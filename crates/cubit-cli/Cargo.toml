@@ -14,9 +14,7 @@ name = "cubit"
 path = "src/main.rs"
 
 [dependencies]
-cubit-nbt.workspace = true
-cubit-anvil.workspace = true
-flate2.workspace = true
+cubit-world.workspace = true
 
 [lints]
 workspace = true

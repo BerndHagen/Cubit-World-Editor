@@ -100,14 +100,9 @@ impl<'a> Reader<'a> {
         let n = self.length(N)?;
         let flavor = self.flavor;
         let bytes = self.take(n * N)?;
-        Ok(bytes
-            .chunks_exact(N)
-            .map(|chunk| {
-                let mut a = [0u8; N];
-                a.copy_from_slice(chunk);
-                convert(a, flavor)
-            })
-            .collect())
+        let (chunks, rest) = bytes.as_chunks::<N>();
+        debug_assert!(rest.is_empty());
+        Ok(chunks.iter().map(|&chunk| convert(chunk, flavor)).collect())
     }
 
     fn payload(&mut self, kind: TagKind, depth: usize) -> Result<Tag> {

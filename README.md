@@ -17,7 +17,7 @@ Not yet supported: LZ4-compressed chunks (a server option since 1.20.5), Bedrock
 
 ## Building
 
-Cubit needs [Rust](https://rustup.rs/) 1.87 or newer.
+Cubit needs [Rust](https://rustup.rs/) 1.88 or newer.
 
 ```sh
 cargo build --release

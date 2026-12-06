@@ -1,0 +1,118 @@
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use cubit_nbt::{Compound, Flavor, NamedTag, Tag};
+use cubit_world::{Error, GameMode, read_summary, scan_folder, verify_world};
+use flate2::Compression;
+use flate2::write::GzEncoder;
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("cubit-world-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write_level(world: &Path, data: Compound) {
+    let mut root = Compound::new();
+    root.insert("Data", Tag::Compound(data));
+    let bytes = cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(root)), Flavor::Java).unwrap();
+    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+    gz.write_all(&bytes).unwrap();
+    std::fs::create_dir_all(world).unwrap();
+    std::fs::write(world.join("level.dat"), gz.finish().unwrap()).unwrap();
+}
+
+fn modern_level() -> Compound {
+    let mut version = Compound::new();
+    version.insert("Name", Tag::String("1.21.11".into()));
+    let mut world_gen = Compound::new();
+    world_gen.insert("seed", Tag::Long(-42));
+    let mut data = Compound::new();
+    data.insert("LevelName", Tag::String("Museum".into()));
+    data.insert("Version", Tag::Compound(version));
+    data.insert("DataVersion", Tag::Int(4671));
+    data.insert("GameType", Tag::Int(1));
+    data.insert("hardcore", Tag::Byte(0));
+    data.insert("LastPlayed", Tag::Long(1_765_000_000_000));
+    data.insert("WorldGenSettings", Tag::Compound(world_gen));
+    data
+}
+
+#[test]
+fn summary_reads_level_fields() {
+    let dir = TempDir::new("summary");
+    let world = dir.0.join("Museum");
+    write_level(&world, modern_level());
+    std::fs::write(world.join("icon.png"), b"png").unwrap();
+    std::fs::create_dir_all(world.join("poi")).unwrap();
+    std::fs::write(world.join("poi").join("r.0.0.mca"), b"").unwrap();
+
+    let s = read_summary(&world).unwrap();
+    assert_eq!(s.name, "Museum");
+    assert_eq!(s.version.as_deref(), Some("1.21.11"));
+    assert_eq!(s.data_version, Some(4671));
+    assert_eq!(s.game_mode, Some(GameMode::Creative));
+    assert!(!s.hardcore);
+    assert_eq!(s.seed, Some(-42));
+    assert_eq!(s.last_played, Some(1_765_000_000_000));
+    assert_eq!(s.icon, Some(world.join("icon.png")));
+    assert_eq!(s.regions.poi_files, 1);
+    assert!(s.size_bytes > 0);
+}
+
+#[test]
+fn old_worlds_use_random_seed_and_folder_name() {
+    let dir = TempDir::new("old");
+    let world = dir.0.join("Beta Save");
+    let mut data = Compound::new();
+    data.insert("RandomSeed", Tag::Long(7));
+    data.insert("LevelName", Tag::String("  ".into()));
+    write_level(&world, data);
+    let s = read_summary(&world).unwrap();
+    assert_eq!((s.name.as_str(), s.seed, s.version), ("Beta Save", Some(7), None));
+}
+
+#[test]
+fn scan_lists_worlds_and_reports_broken_ones() {
+    let dir = TempDir::new("scan");
+    write_level(&dir.0.join("A"), modern_level());
+    std::fs::create_dir_all(dir.0.join("B")).unwrap();
+    std::fs::write(dir.0.join("B").join("level.dat"), b"not nbt").unwrap();
+    std::fs::create_dir_all(dir.0.join("not a world")).unwrap();
+
+    let results = scan_folder(&dir.0).unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].as_ref().unwrap().name, "Museum");
+    assert!(matches!(results[1], Err(Error::Nbt { .. })));
+}
+
+#[test]
+fn verify_checks_level_data_and_can_stop_early() {
+    let dir = TempDir::new("verify");
+    let world = dir.0.join("W");
+    write_level(&world, modern_level());
+    let report = verify_world(&world, |_| true).unwrap();
+    assert!(report.passed());
+    assert_eq!(report.tallies[0].label, "Data files");
+    assert_eq!(report.tallies[0].files, 1);
+
+    let mut calls = 0;
+    verify_world(&world, |_| {
+        calls += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    assert!(matches!(verify_world(&dir.0, |_| true), Err(Error::NotAWorld { .. })));
+}

@@ -34,14 +34,21 @@ dependencies = [
 name = "cubit-cli"
 version = "0.1.0"
 dependencies = [
- "cubit-anvil",
- "cubit-nbt",
- "flate2",
+ "cubit-world",
 ]
 
 [[package]]
 name = "cubit-nbt"
 version = "0.1.0"
+
+[[package]]
+name = "cubit-world"
+version = "0.1.0"
+dependencies = [
+ "cubit-anvil",
+ "cubit-nbt",
+ "flate2",
+]
 
 [[package]]
 name = "flate2"

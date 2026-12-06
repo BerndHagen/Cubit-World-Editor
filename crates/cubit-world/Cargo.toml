@@ -1,0 +1,17 @@
+[package]
+name = "cubit-world"
+description = "World discovery, summaries and integrity checks for Cubit"
+license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+cubit-nbt.workspace = true
+cubit-anvil.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true

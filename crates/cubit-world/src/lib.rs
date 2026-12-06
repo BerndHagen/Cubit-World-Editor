@@ -1,0 +1,15 @@
+//! World discovery, summaries and integrity checks for Java Edition worlds.
+//!
+//! This crate works on world folders as a whole. It finds worlds, reads what
+//! a library needs to show them, and verifies that every file reads and
+//! writes back exactly. It never writes to a world.
+
+mod error;
+mod files;
+mod summary;
+mod verify;
+
+pub use error::{Error, Result};
+pub use files::{RegionKind, data_files, read_nbt_bytes, region_files};
+pub use summary::{GameMode, RegionCounts, WorldSummary, read_summary, scan_folder};
+pub use verify::{Tally, VerifyProgress, VerifyReport, verify_world};

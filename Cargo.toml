@@ -5,13 +5,14 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.87"
+rust-version = "1.88"
 repository = "https://github.com/Cobbleworks/Cubit-World-Editor"
 authors = ["Bernd Hagen"]
 
 [workspace.dependencies]
 cubit-nbt = { path = "crates/cubit-nbt" }
 cubit-anvil = { path = "crates/cubit-anvil" }
+cubit-world = { path = "crates/cubit-world" }
 flate2 = "1"
 
 [workspace.lints.rust]

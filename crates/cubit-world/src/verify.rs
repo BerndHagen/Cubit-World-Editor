@@ -1,39 +1,67 @@
-//! `cubit verify`: proves that a world survives a read and write unchanged.
+//! Proves that a world survives a read and write unchanged.
 //!
 //! For every chunk, the stored data is decompressed, parsed and written back,
 //! and the result must equal the decompressed bytes exactly. Every region is
 //! also rebuilt from its stored chunks and read again. Nothing is written to
 //! the world.
 //!
-//! Some problems are reported as warnings rather than failures, because the
-//! game reads the data the same way Cubit does and Cubit keeps the stored
-//! bytes unchanged: data after a chunk's root tag, and region files shorter
-//! than their header.
+//! Some findings are warnings rather than failures, because the game reads
+//! the data the same way Cubit does and Cubit keeps the stored bytes
+//! unchanged: data after a chunk's root tag, and region files shorter than
+//! their header.
 
-use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cubit_anvil::{ChunkIndex, Region, RegionBuilder};
 use cubit_nbt::Flavor;
 
-use crate::files::{self, RegionKind};
+use crate::{Error, RegionKind, Result, data_files, read_nbt_bytes, region_files};
 
-const MAX_LISTED: usize = 25;
-
-#[derive(Default)]
-struct Tally {
-    files: usize,
-    items: usize,
-    bytes: u64,
+/// Counts for one kind of file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tally {
+    pub label: &'static str,
+    pub files: usize,
+    pub items: usize,
+    /// Uncompressed NBT bytes checked.
+    pub bytes: u64,
 }
 
-#[derive(Default)]
-struct Report {
-    tallies: BTreeMap<&'static str, Tally>,
-    empty_regions: usize,
-    warnings: Vec<String>,
-    failures: Vec<String>,
+/// The outcome of [`verify_world`].
+#[derive(Clone, Debug, Default)]
+pub struct VerifyReport {
+    pub duration: Duration,
+    /// Data files first, then block, entity and POI chunks.
+    pub tallies: Vec<Tally>,
+    /// Region files of zero bytes, which the game creates and reads as empty.
+    pub empty_regions: usize,
+    /// Findings the game tolerates and Cubit preserves.
+    pub warnings: Vec<String>,
+    /// Items that cannot be read or written back exactly.
+    pub failures: Vec<String>,
+}
+
+impl VerifyReport {
+    /// True when nothing failed.
+    pub fn passed(&self) -> bool {
+        self.failures.is_empty()
+    }
+
+    fn tally(&mut self, label: &'static str) -> &mut Tally {
+        if let Some(i) = self.tallies.iter().position(|t| t.label == label) {
+            return &mut self.tallies[i];
+        }
+        self.tallies.push(Tally { label, files: 0, items: 0, bytes: 0 });
+        self.tallies.last_mut().expect("just pushed")
+    }
+}
+
+/// How far a check has come, in files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerifyProgress {
+    pub done: usize,
+    pub total: usize,
 }
 
 /// How one NBT document fared.
@@ -45,36 +73,52 @@ enum Outcome {
     },
 }
 
-pub fn run(world: &Path) -> Result<bool, String> {
+/// Checks every data file and chunk of the world. Reads only.
+///
+/// `progress` is called after each file. Returning `false` from it stops the
+/// check; the report then covers the files checked so far.
+pub fn verify_world(world: &Path, mut progress: impl FnMut(VerifyProgress) -> bool) -> Result<VerifyReport> {
     if !world.join("level.dat").is_file() {
-        return Err(format!("{} has no level.dat; is it a Java world folder?", world.display()));
+        return Err(Error::NotAWorld { path: world.to_owned() });
     }
     let started = Instant::now();
-    let mut report = Report::default();
+    let mut report = VerifyReport::default();
+    let data = data_files(world)?;
+    let regions = region_files(world)?;
+    let total = data.len() + regions.len();
+    let mut done = 0;
 
-    for path in files::data_files(world)? {
-        let name = relative(world, &path);
-        let tally = report.tallies.entry("Data files").or_default();
-        tally.files += 1;
-        tally.items += 1;
-        match files::read_nbt_bytes(&path) {
+    for path in &data {
+        let name = relative(world, path);
+        match read_nbt_bytes(path) {
             Ok(bytes) => {
+                let tally = report.tally("Data files");
+                tally.files += 1;
+                tally.items += 1;
                 tally.bytes += bytes.len() as u64;
                 record(&mut report, &name, round_trip(&bytes));
             }
-            Err(reason) => report.failures.push(reason),
+            Err(reason) => report.failures.push(reason.to_string()),
+        }
+        done += 1;
+        if !progress(VerifyProgress { done, total }) {
+            break;
         }
     }
-
-    for (kind, path) in files::region_files(world)? {
-        verify_region(world, kind, &path, &mut report);
+    if done == data.len() {
+        for (kind, path) in &regions {
+            verify_region(world, *kind, path, &mut report);
+            done += 1;
+            if !progress(VerifyProgress { done, total }) {
+                break;
+            }
+        }
     }
-
-    print_report(world, &report, started.elapsed().as_secs_f64());
-    Ok(report.failures.is_empty())
+    report.duration = started.elapsed();
+    Ok(report)
 }
 
-fn record(report: &mut Report, name: &str, outcome: Result<Outcome, String>) {
+fn record(report: &mut VerifyReport, name: &str, outcome: Result<Outcome, String>) {
     match outcome {
         Ok(Outcome::Exact) => {}
         Ok(Outcome::Trailing { trailing }) => report.warnings.push(format!(
@@ -84,7 +128,7 @@ fn record(report: &mut Report, name: &str, outcome: Result<Outcome, String>) {
     }
 }
 
-fn verify_region(world: &Path, kind: RegionKind, path: &Path, report: &mut Report) {
+fn verify_region(world: &Path, kind: RegionKind, path: &Path, report: &mut VerifyReport) {
     let name = relative(world, path);
     let region = match Region::open(path) {
         Ok(region) => region,
@@ -124,7 +168,7 @@ fn verify_region(world: &Path, kind: RegionKind, path: &Path, report: &mut Repor
     if let Err(reason) = rebuild_matches(&region, &builder) {
         report.failures.push(format!("{name}: region rebuild {reason}"));
     }
-    let tally = report.tallies.entry(kind.label()).or_default();
+    let tally = report.tally(kind.label());
     tally.files += 1;
     tally.items += count;
     tally.bytes += bytes;
@@ -169,40 +213,6 @@ fn rebuild_matches(original: &Region, builder: &RegionBuilder) -> Result<(), Str
         }
     }
     Ok(())
-}
-
-fn print_list(title: &str, items: &[String]) {
-    if items.is_empty() {
-        return;
-    }
-    println!("{title} ({}):", items.len());
-    for item in items.iter().take(MAX_LISTED) {
-        println!("  {item}");
-    }
-    if items.len() > MAX_LISTED {
-        println!("  ... and {} more", items.len() - MAX_LISTED);
-    }
-    println!();
-}
-
-fn print_report(world: &Path, report: &Report, seconds: f64) {
-    println!("Verified {} in {seconds:.2} s", world.display());
-    println!();
-    println!("{:<16}{:>8}{:>10}{:>14}", "", "Files", "Items", "NBT bytes");
-    for (label, tally) in &report.tallies {
-        println!("{label:<16}{:>8}{:>10}{:>14}", tally.files, tally.items, tally.bytes);
-    }
-    if report.empty_regions > 0 {
-        println!("{} region files are empty, as the game leaves them.", report.empty_regions);
-    }
-    println!();
-    print_list("Warnings", &report.warnings);
-    print_list("Failures", &report.failures);
-    if report.failures.is_empty() {
-        println!("Every item read and wrote back byte for byte.");
-    } else {
-        println!("Some items cannot be read or written back exactly.");
-    }
 }
 
 fn relative(world: &Path, path: &Path) -> String {

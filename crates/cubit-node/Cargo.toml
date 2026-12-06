@@ -1,0 +1,33 @@
+[package]
+name = "cubit-node"
+description = "Node-API bindings that connect the Cubit desktop app to the Rust core"
+license = "GPL-3.0-or-later"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+cubit-world.workspace = true
+napi = { version = "3", default-features = false, features = ["napi9"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"
+
+# The napi macros generate unsafe code and allow it locally. "deny" (not the
+# workspace's "forbid") lets them do that while still rejecting any unsafe
+# code written by hand in this crate.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"

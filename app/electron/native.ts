@@ -1,0 +1,64 @@
+/**
+ * Loads the Rust core, compiled as a Node-API addon by `npm run native`.
+ * Only the main process loads it; the sandboxed renderer reaches it through IPC.
+ */
+import path from 'node:path';
+import { app } from 'electron';
+
+export interface NativeWorldInfo {
+  folder: string;
+  name: string;
+  version?: string | null;
+  dataVersion?: number | null;
+  gameMode?: string | null;
+  hardcore: boolean;
+  lastPlayed?: number | null;
+  seed?: string | null;
+  icon?: string | null;
+  sizeBytes: number;
+  blockFiles: number;
+  entityFiles: number;
+  poiFiles: number;
+  chunks: number;
+}
+
+export interface NativeScanEntry {
+  folder: string;
+  world?: NativeWorldInfo | null;
+  error?: string | null;
+}
+
+export interface NativeVerifyFinding {
+  file: string;
+  chunkX?: number | null;
+  chunkZ?: number | null;
+  message: string;
+}
+
+export interface NativeVerifyResult {
+  durationMs: number;
+  cancelled: boolean;
+  tallies: { label: string; files: number; items: number; bytes: number }[];
+  emptyRegions: number;
+  warnings: NativeVerifyFinding[];
+  failures: NativeVerifyFinding[];
+}
+
+export interface NativeVerifyJob {
+  run(): Promise<NativeVerifyResult>;
+  progress(): { done: number; total: number };
+  cancel(): void;
+}
+
+export interface Native {
+  scanWorlds(folder: string): Promise<NativeScanEntry[]>;
+  readWorld(folder: string): Promise<NativeWorldInfo>;
+  VerifyJob: new (folder: string) => NativeVerifyJob;
+}
+
+export function loadNative(): Native {
+  const file = app.isPackaged
+    ? path.join(process.resourcesPath, 'native', 'cubit_node.node')
+    : path.join(__dirname, '..', '..', 'native', 'cubit_node.node');
+  return require(file) as Native;
+}

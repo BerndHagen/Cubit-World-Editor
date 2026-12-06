@@ -1,0 +1,33 @@
+.titlebar {
+  height: var(--titlebar-height);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* The bar spans the window; its content stops short of the native window
+     buttons drawn over the right end. */
+  padding: 0 max(12px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px)) 0 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  app-region: drag;
+}
+
+.titlebar.mac {
+  width: 100%;
+  padding-left: 84px;
+}
+
+.titlebar-wordmark {
+  font-family: var(--font-pixel);
+  font-weight: 700;
+  font-size: 17px;
+  color: #eaf3e6;
+}
+
+.titlebar-section {
+  margin-left: 6px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-hover);
+  color: var(--text-soft);
+}

@@ -1,0 +1,280 @@
+//! Node-API bindings for the Cubit desktop app.
+//!
+//! Every function that touches the disk runs on a worker thread and returns a
+//! promise, so the Electron main process never blocks. Names follow
+//! JavaScript conventions on the JavaScript side.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use napi::bindgen_prelude::*;
+use napi_derive::napi;
+
+/// A world as the library shows it.
+#[napi(object)]
+#[derive(Debug)]
+pub struct WorldInfo {
+    pub folder: String,
+    pub name: String,
+    pub version: Option<String>,
+    pub data_version: Option<i32>,
+    /// `Survival`, `Creative`, `Adventure` or `Spectator`.
+    pub game_mode: Option<String>,
+    pub hardcore: bool,
+    /// Milliseconds since the Unix epoch.
+    pub last_played: Option<f64>,
+    /// A string, because seeds exceed JavaScript's safe integer range.
+    pub seed: Option<String>,
+    pub icon: Option<String>,
+    pub size_bytes: f64,
+    pub block_files: u32,
+    pub entity_files: u32,
+    pub poi_files: u32,
+    pub chunks: u32,
+}
+
+impl From<cubit_world::WorldSummary> for WorldInfo {
+    #[allow(clippy::cast_precision_loss)] // Sizes and times stay far below 2^53.
+    fn from(s: cubit_world::WorldSummary) -> Self {
+        Self {
+            folder: s.folder.display().to_string(),
+            name: s.name,
+            version: s.version,
+            data_version: s.data_version,
+            game_mode: s.game_mode.map(|m| m.label().to_owned()),
+            hardcore: s.hardcore,
+            last_played: s.last_played.map(|v| v as f64),
+            seed: s.seed.map(|v| v.to_string()),
+            icon: s.icon.map(|p| p.display().to_string()),
+            size_bytes: s.size_bytes as f64,
+            block_files: s.regions.block_files,
+            entity_files: s.regions.entity_files,
+            poi_files: s.regions.poi_files,
+            chunks: s.regions.chunks,
+        }
+    }
+}
+
+/// One world found by a scan: its summary, or why it could not be read.
+#[napi(object)]
+#[derive(Debug)]
+pub struct ScanEntry {
+    pub folder: String,
+    pub world: Option<WorldInfo>,
+    pub error: Option<String>,
+}
+
+fn io_error(e: impl std::fmt::Display) -> Error {
+    Error::new(Status::GenericFailure, e.to_string())
+}
+
+#[derive(Debug)]
+pub struct ScanTask(PathBuf);
+
+impl Task for ScanTask {
+    type Output = Vec<ScanEntry>;
+    type JsValue = Vec<ScanEntry>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let entries = cubit_world::scan_folder(&self.0).map_err(io_error)?;
+        Ok(entries
+            .into_iter()
+            .map(|(folder, result)| {
+                let folder = folder.display().to_string();
+                match result {
+                    Ok(summary) => ScanEntry { folder, world: Some(summary.into()), error: None },
+                    Err(e) => ScanEntry { folder, world: None, error: Some(e.to_string()) },
+                }
+            })
+            .collect())
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Lists the worlds directly inside `folder`, such as a `saves` folder.
+#[napi]
+pub fn scan_worlds(folder: String) -> AsyncTask<ScanTask> {
+    AsyncTask::new(ScanTask(PathBuf::from(folder)))
+}
+
+#[derive(Debug)]
+pub struct SummaryTask(PathBuf);
+
+impl Task for SummaryTask {
+    type Output = WorldInfo;
+    type JsValue = WorldInfo;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        cubit_world::read_summary(&self.0).map(Into::into).map_err(io_error)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Reads one world's summary.
+#[napi]
+pub fn read_world(folder: String) -> AsyncTask<SummaryTask> {
+    AsyncTask::new(SummaryTask(PathBuf::from(folder)))
+}
+
+/// Counts for one kind of file in a verify report.
+#[napi(object)]
+#[derive(Debug)]
+pub struct VerifyTally {
+    pub label: String,
+    pub files: u32,
+    pub items: u32,
+    pub bytes: f64,
+}
+
+/// One warning or failure of a world check.
+#[napi(object)]
+#[derive(Debug)]
+pub struct VerifyFinding {
+    /// The file, relative to the world folder.
+    pub file: String,
+    /// World chunk coordinates, when the finding is about one chunk.
+    pub chunk_x: Option<i32>,
+    pub chunk_z: Option<i32>,
+    pub message: String,
+}
+
+impl From<cubit_world::Finding> for VerifyFinding {
+    fn from(f: cubit_world::Finding) -> Self {
+        Self {
+            file: f.file,
+            chunk_x: f.chunk.map(|c| c.0),
+            chunk_z: f.chunk.map(|c| c.1),
+            message: f.message,
+        }
+    }
+}
+
+/// The result of a world check.
+#[napi(object)]
+#[derive(Debug)]
+pub struct VerifyResult {
+    pub duration_ms: f64,
+    /// True when the check was stopped before every file was read.
+    pub cancelled: bool,
+    pub tallies: Vec<VerifyTally>,
+    pub empty_regions: u32,
+    pub warnings: Vec<VerifyFinding>,
+    pub failures: Vec<VerifyFinding>,
+}
+
+/// How far a check has come, in files.
+#[napi(object)]
+#[derive(Debug)]
+pub struct VerifyProgress {
+    pub done: u32,
+    pub total: u32,
+}
+
+#[derive(Debug, Default)]
+struct Shared {
+    done: AtomicUsize,
+    total: AtomicUsize,
+    cancel: AtomicBool,
+}
+
+#[derive(Debug)]
+pub struct VerifyTask {
+    folder: PathBuf,
+    shared: Arc<Shared>,
+}
+
+fn to_u32(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+impl Task for VerifyTask {
+    type Output = VerifyResult;
+    type JsValue = VerifyResult;
+
+    #[allow(clippy::cast_precision_loss)]
+    fn compute(&mut self) -> Result<Self::Output> {
+        let shared = Arc::clone(&self.shared);
+        let report = cubit_world::verify_world(&self.folder, |p| {
+            shared.total.store(p.total, Ordering::Relaxed);
+            shared.done.store(p.done, Ordering::Relaxed);
+            !shared.cancel.load(Ordering::Relaxed)
+        })
+        .map_err(io_error)?;
+        Ok(VerifyResult {
+            duration_ms: report.duration.as_secs_f64() * 1000.0,
+            cancelled: report.stopped,
+            tallies: report
+                .tallies
+                .iter()
+                .map(|t| VerifyTally {
+                    label: t.label.to_owned(),
+                    files: to_u32(t.files),
+                    items: to_u32(t.items),
+                    bytes: t.bytes as f64,
+                })
+                .collect(),
+            empty_regions: to_u32(report.empty_regions),
+            warnings: report.warnings.into_iter().map(Into::into).collect(),
+            failures: report.failures.into_iter().map(Into::into).collect(),
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// A world check that runs in the background and reports progress.
+///
+/// ```js
+/// const job = new VerifyJob(folder);
+/// const done = job.run();          // Promise<VerifyResult>
+/// job.progress();                  // { done, total }
+/// job.cancel();                    // stops after the current file
+/// ```
+#[napi]
+#[derive(Debug)]
+pub struct VerifyJob {
+    folder: PathBuf,
+    shared: Arc<Shared>,
+    started: AtomicBool,
+}
+
+#[napi]
+impl VerifyJob {
+    #[napi(constructor)]
+    pub fn new(folder: String) -> Self {
+        Self { folder: PathBuf::from(folder), shared: Arc::default(), started: AtomicBool::new(false) }
+    }
+
+    /// Starts the check. A job runs once.
+    #[napi]
+    pub fn run(&self) -> Result<AsyncTask<VerifyTask>> {
+        if self.started.swap(true, Ordering::SeqCst) {
+            return Err(Error::new(Status::InvalidArg, "this check has already been started"));
+        }
+        Ok(AsyncTask::new(VerifyTask { folder: self.folder.clone(), shared: Arc::clone(&self.shared) }))
+    }
+
+    /// Files checked so far and the total.
+    #[napi]
+    pub fn progress(&self) -> VerifyProgress {
+        VerifyProgress {
+            done: to_u32(self.shared.done.load(Ordering::Relaxed)),
+            total: to_u32(self.shared.total.load(Ordering::Relaxed)),
+        }
+    }
+
+    /// Asks the check to stop after the current file.
+    #[napi]
+    pub fn cancel(&self) {
+        self.shared.cancel.store(true, Ordering::Relaxed);
+    }
+}

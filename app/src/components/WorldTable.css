@@ -1,0 +1,123 @@
+.world-table {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: world-table / inline-size;
+}
+
+.world-row {
+  display: grid;
+  grid-template-columns: 40px minmax(180px, 3fr) 90px 100px minmax(110px, 1.2fr) 84px 84px;
+  align-items: center;
+  height: var(--row-height);
+  padding: 0 12px;
+  gap: 8px;
+}
+
+.world-head {
+  height: 30px;
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  border-bottom: 1px solid var(--line);
+}
+
+.world-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  margin-left: -6px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+}
+
+.world-sort:hover,
+.world-sort.active {
+  color: var(--text);
+}
+
+.world-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.world-body:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent-line);
+}
+
+.world-body .world-row {
+  margin: 0 6px;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  cursor: default;
+}
+
+.world-body .world-row:hover {
+  background: var(--surface-hover);
+}
+
+.world-body .world-row[aria-selected='true'] {
+  background: var(--accent-tint);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.col-name {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The folder name only takes the space the world's own name leaves over. */
+.world-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.world-folder {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.col-size,
+.col-chunks {
+  text-align: right;
+}
+
+.world-head .col-size,
+.world-head .col-chunks {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.col-played,
+.col-mode {
+  color: var(--text-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Narrow lists drop Mode and Chunks, which the details panel also shows. */
+@container world-table (max-width: 780px) {
+  .world-row {
+    grid-template-columns: 40px minmax(140px, 1fr) 72px minmax(96px, 120px) 76px;
+  }
+
+  .col-mode,
+  .col-chunks {
+    display: none;
+  }
+}

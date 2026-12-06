@@ -1,0 +1,95 @@
+import type { LibraryEntry } from '../shared/api';
+import { baseName, formatBytes, formatCount, formatDate, formatQuantity } from '../lib/format';
+import type { CheckState } from '../lib/check';
+import { CheckPanel } from './CheckPanel';
+import { Icon } from './Icon';
+import { WorldIcon } from './WorldIcon';
+import './WorldDetails.css';
+
+interface Props {
+  entry: LibraryEntry | null;
+  check: CheckState | undefined;
+  /** True while another world is being checked. */
+  busy: boolean;
+  onCheck(): void;
+  onCancelCheck(): void;
+  onShowInFolder(): void;
+}
+
+function Fact({ label, children, mono = false }: { label: string; children: React.ReactNode; mono?: boolean }) {
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd className={mono ? 'mono selectable' : 'selectable'}>{children}</dd>
+    </>
+  );
+}
+
+export function WorldDetails({ entry, check, busy, onCheck, onCancelCheck, onShowInFolder }: Props) {
+  if (!entry) {
+    return (
+      <aside className="details details-empty" aria-label="World details">
+        <p>Select a world to see its details.</p>
+      </aside>
+    );
+  }
+  const w = entry.world;
+  const running = check?.status === 'running';
+
+  return (
+    <aside className="details" aria-label="World details">
+      <div className="details-head">
+        <WorldIcon folder={entry.folder} hasIcon={Boolean(w?.icon)} size={64} />
+        <div className="details-title">
+          <h2>{w?.name ?? baseName(entry.folder)}</h2>
+          <span>{w ? `Java Edition ${w.version ?? '(version unknown)'}` : "This world can't be read"}</span>
+        </div>
+      </div>
+
+      {entry.error && (
+        <p className="details-error selectable" role="alert">
+          <Icon name="warning" />
+          {entry.error}
+        </p>
+      )}
+
+      {w && (
+        <dl className="details-facts">
+          <Fact label="Game mode">
+            {w.gameMode ?? 'Unknown'}
+            {w.hardcore && <span className="badge danger">Hardcore</span>}
+          </Fact>
+          <Fact label="Last played">{w.lastPlayed ? formatDate(w.lastPlayed) : 'Never'}</Fact>
+          <Fact label="Seed" mono>
+            {w.seed ?? 'Unknown'}
+          </Fact>
+          <Fact label="Data version" mono>
+            {w.dataVersion ?? 'Unknown'}
+          </Fact>
+          <Fact label="Size">{formatBytes(w.sizeBytes)}</Fact>
+          <Fact label="Chunks">
+            {formatCount(w.chunks)} in {formatQuantity(w.blockFiles, 'region file')}
+          </Fact>
+          <Fact label="Folder" mono>
+            <span className="details-path" title={entry.folder}>
+              {entry.folder}
+            </span>
+          </Fact>
+        </dl>
+      )}
+
+      <div className="details-actions">
+        <button className="button primary" onClick={onCheck} disabled={!w || running || busy}>
+          <Icon name="shield" />
+          Check world
+        </button>
+        <button className="button" onClick={onShowInFolder}>
+          <Icon name="folder" />
+          Show in folder
+        </button>
+      </div>
+
+      <CheckPanel folder={entry.folder} check={check} onCancel={onCancelCheck} />
+    </aside>
+  );
+}

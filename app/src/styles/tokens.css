@@ -1,0 +1,55 @@
+/* Design tokens. Every colour, size and radius in the app comes from here. */
+:root {
+  /* Surfaces, darkest to lightest */
+  --bg: #0d1110;
+  --surface: #101614;
+  --surface-raised: #151d1a;
+  --surface-hover: #1a2420;
+  --surface-active: #22302a;
+  --input: #0d1110;
+
+  /* Lines */
+  --line: #24302b;
+  --line-strong: #2f3e37;
+
+  /* Text */
+  --text: #e6ece8;
+  --text-soft: #c6d0cb;
+  --text-muted: #8fa098;
+
+  /* Accent: grass green */
+  --accent: #7fcf68;
+  --accent-strong: #9fe08a;
+  --accent-tint: #22382a;
+  --accent-line: #3d6b3a;
+  --on-accent: #0d1110;
+
+  /* States */
+  --warning: #f0cf7a;
+  --warning-tint: #2a2312;
+  --warning-line: #6b5a2c;
+  --danger: #f0938a;
+  --danger-tint: #2c1715;
+  --danger-line: #7a3a33;
+
+  /* Type */
+  --font-ui: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font-pixel: 'Pixelify Sans', var(--font-ui);
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+  --text-xl: 20px;
+
+  /* Shape and space */
+  --radius-sm: 4px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --titlebar-height: 36px;
+  --statusbar-height: 26px;
+  --row-height: 36px;
+  --control-height: 30px;
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+}

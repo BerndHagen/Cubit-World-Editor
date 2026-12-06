@@ -1,0 +1,86 @@
+/**
+ * The Electron main process: one window, a locked-down renderer, and the
+ * Rust core behind IPC.
+ */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { app, BrowserWindow, session } from 'electron';
+
+import { registerIpc } from './ipc';
+import { WorldLibrary } from './library';
+import { loadNative } from './native';
+import { Settings } from './settings';
+
+const devServer = process.env['VITE_DEV_SERVER_URL'];
+/** The app folder; compiled files live in `dist-electron/electron`. */
+const appRoot = path.join(__dirname, '..', '..');
+const indexFile = path.join(appRoot, 'dist', 'index.html');
+
+/** Paths compare without regard to case where the file system ignores it, such as drive letters. */
+function samePath(a: string, b: string): boolean {
+  const [x, y] = [path.resolve(a), path.resolve(b)];
+  return process.platform === 'linux' ? x === y : x.toLowerCase() === y.toLowerCase();
+}
+
+/** True for the app's own page: the dev server's origin, or the built index file. */
+function isTrustedUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (devServer) return parsed.origin === new URL(devServer).origin;
+  return parsed.protocol === 'file:' && samePath(fileURLToPath(parsed), indexFile);
+}
+
+async function createWindow(): Promise<void> {
+  const settings = await Settings.load(app.getPath('userData'));
+  const native = loadNative();
+  const library = new WorldLibrary(native, settings);
+
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1100,
+    minHeight: 680,
+    show: false,
+    title: 'Cubit',
+    backgroundColor: '#0d1110',
+    titleBarStyle: 'hidden',
+    ...(process.platform === 'darwin'
+      ? { trafficLightPosition: { x: 12, y: 11 } }
+      : // One pixel short of the bar, so its bottom line runs under the buttons too.
+        { titleBarOverlay: { color: '#101614', symbolColor: '#c6d0cb', height: 35 } }),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      additionalArguments: [`--cubit-version=${app.getVersion()}`],
+    },
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isTrustedUrl(url)) event.preventDefault();
+  });
+  win.once('ready-to-show', () => win.show());
+
+  registerIpc(win, native, library, isTrustedUrl);
+
+  if (devServer) await win.loadURL(devServer);
+  else await win.loadFile(indexFile);
+}
+
+// Automated checks keep their settings apart from the user's.
+const userDataOverride = process.env['CUBIT_USER_DATA'];
+if (userDataOverride) app.setPath('userData', path.resolve(userDataOverride));
+
+app.whenReady().then(() => {
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  return createWindow();
+});
+
+app.on('window-all-closed', () => app.quit());

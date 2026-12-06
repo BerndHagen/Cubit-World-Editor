@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use cubit_world::{VerifyReport, read_summary, verify_world};
+use cubit_world::{Finding, VerifyReport, read_summary, verify_world};
 
 const USAGE: &str = "\
 Cubit, a world editor for Minecraft
@@ -63,7 +63,7 @@ fn verify(world: &Path) -> cubit_world::Result<bool> {
     Ok(report.passed())
 }
 
-fn print_list(title: &str, items: &[String]) {
+fn print_list(title: &str, items: &[Finding]) {
     if items.is_empty() {
         return;
     }

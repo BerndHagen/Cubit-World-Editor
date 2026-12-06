@@ -93,8 +93,9 @@ fn scan_lists_worlds_and_reports_broken_ones() {
 
     let results = scan_folder(&dir.0).unwrap();
     assert_eq!(results.len(), 2);
-    assert_eq!(results[0].as_ref().unwrap().name, "Museum");
-    assert!(matches!(results[1], Err(Error::Nbt { .. })));
+    assert_eq!(results[0].1.as_ref().unwrap().name, "Museum");
+    assert_eq!(results[1].0, dir.0.join("B"));
+    assert!(matches!(results[1].1, Err(Error::Nbt { .. })));
 }
 
 #[test]
@@ -115,4 +116,61 @@ fn verify_checks_level_data_and_can_stop_early() {
     .unwrap();
     assert_eq!(calls, 1);
     assert!(matches!(verify_world(&dir.0, |_| true), Err(Error::NotAWorld { .. })));
+}
+
+/// Writes a region holding one chunk whose NBT is followed by `trailing` stray bytes.
+fn write_region(world: &Path, name: &str, trailing: usize) {
+    let mut root = Compound::new();
+    root.insert("DataVersion", Tag::Int(4671));
+    let mut nbt = cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(root)), Flavor::Java).unwrap();
+    nbt.extend(std::iter::repeat_n(0u8, trailing));
+    let chunk = cubit_anvil::StoredChunk {
+        compression: cubit_anvil::Compression::Zlib,
+        data: cubit_anvil::Compression::Zlib.compress(&nbt).unwrap().into(),
+        timestamp: 0,
+        external: false,
+    };
+    let mut builder = cubit_anvil::RegionBuilder::new();
+    builder.insert(cubit_anvil::ChunkIndex::new(30, 31).unwrap(), chunk);
+    let folder = world.join("region");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(name), builder.build().unwrap().region).unwrap();
+}
+
+#[test]
+fn stopping_after_the_last_data_file_skips_the_regions() {
+    let dir = TempDir::new("stop");
+    let world = dir.0.join("W");
+    write_level(&world, modern_level());
+    write_region(&world, "r.0.0.mca", 0);
+
+    let mut calls = 0;
+    let report = verify_world(&world, |_| {
+        calls += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    assert!(report.stopped);
+    assert_eq!(report.tallies.len(), 1, "no region was read");
+
+    let report = verify_world(&world, |_| true).unwrap();
+    assert!(!report.stopped);
+    assert_eq!(report.tallies.len(), 2);
+}
+
+#[test]
+fn trailing_bytes_are_a_warning_at_world_chunk_coordinates() {
+    let dir = TempDir::new("trailing");
+    let world = dir.0.join("W");
+    write_level(&world, modern_level());
+    write_region(&world, "r.-1.-1.mca", 72);
+
+    let report = verify_world(&world, |_| true).unwrap();
+    assert!(report.passed());
+    assert_eq!(report.warnings.len(), 1);
+    let w = &report.warnings[0];
+    assert_eq!(w.file, Path::new("region").join("r.-1.-1.mca").display().to_string());
+    assert_eq!(w.chunk, Some((-2, -1)));
+    assert_eq!(w.message, "72 bytes after the root tag");
 }

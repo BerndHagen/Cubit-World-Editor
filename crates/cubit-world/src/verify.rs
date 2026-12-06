@@ -10,10 +10,11 @@
 //! unchanged: data after a chunk's root tag, and region files shorter than
 //! their header.
 
+use std::fmt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use cubit_anvil::{ChunkIndex, Region, RegionBuilder};
+use cubit_anvil::{ChunkIndex, Region, RegionBuilder, parse_region_name};
 use cubit_nbt::Flavor;
 
 use crate::{Error, RegionKind, Result, data_files, read_nbt_bytes, region_files};
@@ -28,6 +29,26 @@ pub struct Tally {
     pub bytes: u64,
 }
 
+/// One warning or failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finding {
+    /// The file, relative to the world folder.
+    pub file: String,
+    /// The chunk in world chunk coordinates (block coordinates divided by
+    /// 16), when the finding is about one chunk.
+    pub chunk: Option<(i32, i32)>,
+    pub message: String,
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.chunk {
+            Some((x, z)) => write!(f, "{} chunk {x}, {z}: {}", self.file, self.message),
+            None => write!(f, "{}: {}", self.file, self.message),
+        }
+    }
+}
+
 /// The outcome of [`verify_world`].
 #[derive(Clone, Debug, Default)]
 pub struct VerifyReport {
@@ -37,9 +58,11 @@ pub struct VerifyReport {
     /// Region files of zero bytes, which the game creates and reads as empty.
     pub empty_regions: usize,
     /// Findings the game tolerates and Cubit preserves.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Finding>,
     /// Items that cannot be read or written back exactly.
-    pub failures: Vec<String>,
+    pub failures: Vec<Finding>,
+    /// True when the progress callback stopped the check before every file was read.
+    pub stopped: bool,
 }
 
 impl VerifyReport {
@@ -86,60 +109,80 @@ pub fn verify_world(world: &Path, mut progress: impl FnMut(VerifyProgress) -> bo
     let data = data_files(world)?;
     let regions = region_files(world)?;
     let total = data.len() + regions.len();
-    let mut done = 0;
 
-    for path in &data {
-        let name = relative(world, path);
-        match read_nbt_bytes(path) {
-            Ok(bytes) => {
-                let tally = report.tally("Data files");
-                tally.files += 1;
-                tally.items += 1;
-                tally.bytes += bytes.len() as u64;
-                record(&mut report, &name, round_trip(&bytes));
-            }
-            Err(reason) => report.failures.push(reason.to_string()),
+    let mut steps =
+        data.iter().map(|path| (None, path)).chain(regions.iter().map(|(kind, path)| (Some(*kind), path)));
+    for done in 1..=total {
+        let Some((kind, path)) = steps.next() else { break };
+        match kind {
+            None => verify_data_file(world, path, &mut report),
+            Some(kind) => verify_region(world, kind, path, &mut report),
         }
-        done += 1;
         if !progress(VerifyProgress { done, total }) {
+            report.stopped = done < total;
             break;
-        }
-    }
-    if done == data.len() {
-        for (kind, path) in &regions {
-            verify_region(world, *kind, path, &mut report);
-            done += 1;
-            if !progress(VerifyProgress { done, total }) {
-                break;
-            }
         }
     }
     report.duration = started.elapsed();
     Ok(report)
 }
 
-fn record(report: &mut VerifyReport, name: &str, outcome: Result<Outcome, String>) {
+fn finding(file: &str, chunk: Option<(i32, i32)>, message: impl fmt::Display) -> Finding {
+    Finding { file: file.to_owned(), chunk, message: message.to_string() }
+}
+
+fn record(
+    report: &mut VerifyReport,
+    file: &str,
+    chunk: Option<(i32, i32)>,
+    outcome: Result<Outcome, String>,
+) {
     match outcome {
         Ok(Outcome::Exact) => {}
-        Ok(Outcome::Trailing { trailing }) => report.warnings.push(format!(
-            "{name}: {trailing} bytes after the root tag; the game ignores them and Cubit keeps them unchanged"
-        )),
-        Err(reason) => report.failures.push(format!("{name}: {reason}")),
+        Ok(Outcome::Trailing { trailing }) => {
+            report.warnings.push(finding(file, chunk, format_args!("{trailing} bytes after the root tag")));
+        }
+        Err(reason) => report.failures.push(finding(file, chunk, reason)),
     }
+}
+
+fn verify_data_file(world: &Path, path: &Path, report: &mut VerifyReport) {
+    let name = relative(world, path);
+    match read_nbt_bytes(path) {
+        Ok(bytes) => {
+            let tally = report.tally("Data files");
+            tally.files += 1;
+            tally.items += 1;
+            tally.bytes += bytes.len() as u64;
+            record(report, &name, None, round_trip(&bytes));
+        }
+        Err(e) => report.failures.push(finding(&name, None, e)),
+    }
+}
+
+/// World chunk coordinates of a chunk in the region at `region` coordinates.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // Local coordinates are 0..32.
+fn world_chunk(region: Option<(i32, i32)>, index: ChunkIndex) -> Option<(i32, i32)> {
+    region.map(|(rx, rz)| (rx * 32 + index.x() as i32, rz * 32 + index.z() as i32))
 }
 
 fn verify_region(world: &Path, kind: RegionKind, path: &Path, report: &mut VerifyReport) {
     let name = relative(world, path);
+    let coords = parse_region_name(path);
     let region = match Region::open(path) {
         Ok(region) => region,
-        Err(e) => return report.failures.push(format!("{name}: {e}")),
+        Err(e) => return report.failures.push(finding(&name, None, e)),
     };
     if region.stored_len() == 0 {
         report.empty_regions += 1;
     } else if region.header_truncated() {
-        report.warnings.push(format!(
-            "{name}: only {} of the 8192 header bytes exist; missing entries read as empty",
-            region.stored_len()
+        report.warnings.push(finding(
+            &name,
+            None,
+            format_args!(
+                "only {} of the 8192 header bytes exist; missing entries read as empty",
+                region.stored_len()
+            ),
         ));
     }
 
@@ -151,22 +194,23 @@ fn verify_region(world: &Path, kind: RegionKind, path: &Path, report: &mut Verif
             Ok(Some(stored)) => stored,
             Ok(None) => continue,
             Err(e) => {
-                report.failures.push(format!("{name}: {e}"));
+                report.failures.push(finding(&name, world_chunk(coords, index), e));
                 continue;
             }
         };
-        let label = format!("{name} chunk {index}");
+        let chunk = world_chunk(coords, index);
         match stored.decompress() {
             Ok(raw) => {
                 bytes += raw.len() as u64;
-                record(report, &label, round_trip(&raw));
+                record(report, &name, chunk, round_trip(&raw));
             }
-            Err(e) => report.failures.push(format!("{label}: {e}")),
+            Err(e) => report.failures.push(finding(&name, chunk, e)),
         }
         builder.insert(index, stored.into_owned());
     }
-    if let Err(reason) = rebuild_matches(&region, &builder) {
-        report.failures.push(format!("{name}: region rebuild {reason}"));
+    if let Err((index, reason)) = rebuild_matches(&region, &builder) {
+        let chunk = index.and_then(|i| world_chunk(coords, i));
+        report.failures.push(finding(&name, chunk, format_args!("rebuilding the region {reason}")));
     }
     let tally = report.tally(kind.label());
     tally.files += 1;
@@ -198,18 +242,20 @@ fn round_trip(bytes: &[u8]) -> Result<Outcome, String> {
     })
 }
 
-/// Rebuilds the region from its chunks and checks every chunk reads back identically.
-fn rebuild_matches(original: &Region, builder: &RegionBuilder) -> Result<(), String> {
-    let built = builder.build().map_err(|e| e.to_string())?;
-    let rebuilt = Region::from_bytes(built.region).map_err(|e| e.to_string())?;
+/// Rebuilds the region from its chunks and checks every chunk reads back
+/// identically. An error names the chunk that differs, when it is one chunk.
+fn rebuild_matches(original: &Region, builder: &RegionBuilder) -> Result<(), (Option<ChunkIndex>, String)> {
+    let failed = |e: cubit_anvil::Error| (None, format!("failed: {e}"));
+    let built = builder.build().map_err(failed)?;
+    let rebuilt = Region::from_bytes(built.region).map_err(failed)?;
     for index in ChunkIndex::all() {
         let Ok(Some(before)) = original.chunk(index) else { continue };
         if before.external {
             continue; // External data is written to its own file and compared above.
         }
-        let after = rebuilt.chunk(index).map_err(|e| e.to_string())?;
+        let after = rebuilt.chunk(index).map_err(|e| (Some(index), format!("made it unreadable: {e}")))?;
         if after.as_ref() != Some(&before) {
-            return Err(format!("changed chunk {index}"));
+            return Err((Some(index), "changed its stored bytes".to_owned()));
         }
     }
     Ok(())

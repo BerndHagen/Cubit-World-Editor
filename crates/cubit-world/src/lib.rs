@@ -12,4 +12,4 @@ mod verify;
 pub use error::{Error, Result};
 pub use files::{RegionKind, data_files, read_nbt_bytes, region_files};
 pub use summary::{GameMode, RegionCounts, WorldSummary, read_summary, scan_folder};
-pub use verify::{Tally, VerifyProgress, VerifyReport, verify_world};
+pub use verify::{Finding, Tally, VerifyProgress, VerifyReport, verify_world};

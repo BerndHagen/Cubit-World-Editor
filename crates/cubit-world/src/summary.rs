@@ -146,11 +146,17 @@ fn region_counts(folder: &Path) -> Result<RegionCounts> {
 
 /// Summaries of every world directly inside `folder`, such as a `saves` folder.
 ///
-/// Each entry is the summary or the reason that world could not be read.
-/// Subfolders without a `level.dat` are skipped.
-pub fn scan_folder(folder: &Path) -> Result<Vec<Result<WorldSummary>>> {
+/// Each entry is the world folder with its summary or the reason it could
+/// not be read. Subfolders without a `level.dat` are skipped.
+pub fn scan_folder(folder: &Path) -> Result<Vec<(PathBuf, Result<WorldSummary>)>> {
     let mut worlds: Vec<PathBuf> =
         read_dir(folder)?.into_iter().filter(|p| p.is_dir() && p.join("level.dat").is_file()).collect();
     worlds.sort();
-    Ok(worlds.iter().map(|w| read_summary(w)).collect())
+    Ok(worlds
+        .into_iter()
+        .map(|w| {
+            let summary = read_summary(&w);
+            (w, summary)
+        })
+        .collect())
 }

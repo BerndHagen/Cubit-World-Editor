@@ -1,0 +1,40 @@
+# Cubit
+
+Cubit is a free, open-source world editor for Minecraft. It is being built to edit Java and Bedrock worlds on Windows, macOS and Linux without ever damaging them.
+
+Cubit is in early development and cannot edit worlds yet. The first milestone is the world-file engine: reading and writing every chunk exactly as the game stored it.
+
+Cubit is an independent project. It is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
+
+## What works today
+
+- `cubit-nbt` reads and writes NBT for Java (big-endian, modified UTF-8) and Bedrock (little-endian, UTF-8). A document written back is byte-for-byte identical to the one read, including compound order, empty-list types, float bit patterns and strings that are not canonically encoded.
+- `cubit-anvil` reads and writes Java region files (`.mca`), including external `.mcc` chunks, gzip, zlib and uncompressed chunks. Unedited chunks are stored with their original compressed bytes.
+- `cubit verify <world>` checks a whole world: every chunk, entity file, POI file, `level.dat`, player file and data file must read and write back byte for byte. It never changes the world.
+- `cubit info <world>` shows the world's name, version and file counts.
+
+Not yet supported: LZ4-compressed chunks (a server option since 1.20.5), Bedrock worlds, and any editing.
+
+## Building
+
+Cubit needs [Rust](https://rustup.rs/) 1.87 or newer.
+
+```sh
+cargo build --release
+cargo test --workspace
+./target/release/cubit verify "path/to/world"
+```
+
+Run `cubit verify` on a copy of a world while the game is closed.
+
+## Layout
+
+| Folder | Contents | Licence |
+| --- | --- | --- |
+| `crates/cubit-nbt` | NBT codec | MIT or Apache-2.0 |
+| `crates/cubit-anvil` | Java region files | MIT or Apache-2.0 |
+| `crates/cubit-cli` | The `cubit` command | GPL-3.0-or-later |
+
+## Licence
+
+The Cubit application, including the command-line tool, is licensed under the [GNU General Public License v3.0 or later](LICENSE). The format libraries under `crates/cubit-nbt` and `crates/cubit-anvil` are available under either the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, so other tools can use them.

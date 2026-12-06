@@ -1,0 +1,22 @@
+[package]
+name = "cubit-cli"
+description = "Command-line tools for Cubit, a world editor for Minecraft"
+license = "GPL-3.0-or-later"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "cubit"
+path = "src/main.rs"
+
+[dependencies]
+cubit-nbt.workspace = true
+cubit-anvil.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true

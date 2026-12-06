@@ -1,0 +1,12 @@
+[package]
+name = "cubit-nbt"
+description = "Exact, lossless NBT codec for Minecraft Java and Bedrock data"
+license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true

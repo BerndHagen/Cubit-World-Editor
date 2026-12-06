@@ -4,7 +4,7 @@ use flate2::Compression as Level;
 use flate2::read::{GzDecoder, ZlibDecoder};
 use flate2::write::{GzEncoder, ZlibEncoder};
 
-use crate::{Error, Result};
+use crate::{Error, Result, lz4};
 
 /// How a chunk's NBT is compressed, by its on-disk id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -15,7 +15,7 @@ pub enum Compression {
     Zlib,
     /// 3: stored without compression.
     None,
-    /// 4: LZ4 block stream, selectable on servers since 1.20.5. Not decoded yet.
+    /// 4: lz4-java block stream, selectable on servers since 1.20.5.
     Lz4,
     /// 127: a named custom algorithm, used by mods. Not decoded.
     Custom,
@@ -55,7 +55,12 @@ impl Compression {
             Self::Gzip => GzDecoder::new(data).read_to_end(&mut out),
             Self::Zlib => ZlibDecoder::new(data).read_to_end(&mut out),
             Self::None => return Ok(data.to_vec()),
-            Self::Lz4 | Self::Custom | Self::Other(_) => {
+            Self::Lz4 => {
+                return lz4::decode_stream(data).map_err(|e| Error::Codec {
+                    source: std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+                });
+            }
+            Self::Custom | Self::Other(_) => {
                 return Err(Error::UnsupportedCompression { id: self.id() });
             }
         };
@@ -78,7 +83,8 @@ impl Compression {
                 enc.finish().map_err(io)
             }
             Self::None => Ok(data.to_vec()),
-            Self::Lz4 | Self::Custom | Self::Other(_) => Err(Error::UnsupportedCompression { id: self.id() }),
+            Self::Lz4 => Ok(lz4::encode_stream(data)),
+            Self::Custom | Self::Other(_) => Err(Error::UnsupportedCompression { id: self.id() }),
         }
     }
 }

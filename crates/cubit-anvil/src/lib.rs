@@ -10,6 +10,7 @@
 
 mod compression;
 mod error;
+mod lz4;
 mod region;
 mod writer;
 

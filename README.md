@@ -9,12 +9,12 @@ Cubit is an independent project. It is not an official Minecraft product and is 
 ## What works today
 
 - `cubit-nbt` reads and writes NBT for Java (big-endian, modified UTF-8) and Bedrock (little-endian, UTF-8). A document written back is byte-for-byte identical to the one read, including compound order, empty-list types, float bit patterns and strings that are not canonically encoded.
-- `cubit-anvil` reads and writes Java region files (`.mca`), including external `.mcc` chunks, gzip, zlib and uncompressed chunks. Unedited chunks are stored with their original compressed bytes.
+- `cubit-anvil` reads and writes Java region files (`.mca`), including external `.mcc` chunks and chunks stored with gzip, zlib, LZ4 (a server option since 1.20.5) or no compression. Unedited chunks are stored with their original compressed bytes.
 - `cubit verify <world>` checks a whole world: every chunk, entity file, POI file, `level.dat`, player file and data file must read and write back byte for byte. It never changes the world.
 - `cubit info <world>` shows the world's name, version and file counts.
 - The desktop app lists the worlds in the Minecraft saves folder and any other folder you add, with their version, game mode, size and chunk count. **Check world** runs the same check as `cubit verify` in the background, with progress, and lists every warning and failure by file and world chunk coordinates. The report can be copied as text.
 
-Not yet supported: LZ4-compressed chunks (a server option since 1.20.5), Bedrock worlds, and any editing.
+Not yet supported: chunks compressed by mods with their own algorithm, Bedrock worlds, and any editing.
 
 ## Building
 

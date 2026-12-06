@@ -135,9 +135,17 @@ fn damaged_regions_report_errors_instead_of_panicking() {
     let too_long = Region::from_bytes(too_long).unwrap();
     assert!(matches!(too_long.chunk(index), Err(Error::BadLength { length: 5000, .. })));
 
-    let mut lz4 = header_with(0, (2 << 8) | 1);
-    lz4[2 * SECTOR_BYTES..2 * SECTOR_BYTES + 5].copy_from_slice(&[0, 0, 0, 2, 4]);
-    let lz4 = Region::from_bytes(lz4).unwrap();
-    let chunk = lz4.chunk(index).unwrap().unwrap();
-    assert!(matches!(chunk.decompress(), Err(Error::UnsupportedCompression { id: 4 })));
+    // One byte of data: a cut-off LZ4 stream, then a mod's named algorithm.
+    let chunk_with = |id: u8| {
+        let mut bytes = header_with(0, (2 << 8) | 1);
+        bytes[2 * SECTOR_BYTES..2 * SECTOR_BYTES + 6].copy_from_slice(&[0, 0, 0, 2, id, 0x4C]);
+        Region::from_bytes(bytes).unwrap()
+    };
+    let lz4 = chunk_with(4);
+    assert!(matches!(lz4.chunk(index).unwrap().unwrap().decompress(), Err(Error::Codec { .. })));
+    let custom = chunk_with(127);
+    assert!(matches!(
+        custom.chunk(index).unwrap().unwrap().decompress(),
+        Err(Error::UnsupportedCompression { id: 127 })
+    ));
 }

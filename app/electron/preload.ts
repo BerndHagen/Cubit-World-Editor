@@ -8,20 +8,35 @@ import type { CubitApi, VerifyProgress } from '../src/shared/api';
 
 const versionArg = process.argv.find((a) => a.startsWith('--cubit-version='));
 
+/**
+ * Calls the main process. Electron wraps a handler's error as "Error invoking
+ * remote method '<channel>': Error: <message>"; the page gets the message alone.
+ */
+async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+  try {
+    return (await ipcRenderer.invoke(channel, ...args)) as T;
+  } catch (error) {
+    const message = String((error as Error)?.message ?? error);
+    throw new Error(message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, ''));
+  }
+}
+
 const api: CubitApi = {
   version: versionArg ? versionArg.slice('--cubit-version='.length) : '0.0.0',
   platform: process.platform,
   library: {
-    load: () => ipcRenderer.invoke('library:load'),
-    addSource: () => ipcRenderer.invoke('library:add-source'),
-    removeSource: (path) => ipcRenderer.invoke('library:remove-source', path),
+    load: () => invoke('library:load'),
+    addSource: () => invoke('library:add-source'),
+    removeSource: (path) => invoke('library:remove-source', path),
   },
-  copyText: (text) => ipcRenderer.invoke('clipboard:write-text', text),
+  copyText: (text) => invoke('clipboard:write-text', text),
   world: {
-    icon: (folder) => ipcRenderer.invoke('world:icon', folder),
-    showInFolder: (folder) => ipcRenderer.invoke('world:show-in-folder', folder),
-    verify: (folder) => ipcRenderer.invoke('world:verify', folder),
-    cancelVerify: () => ipcRenderer.invoke('world:cancel-verify'),
+    icon: (folder) => invoke('world:icon', folder),
+    showInFolder: (folder) => invoke('world:show-in-folder', folder),
+    verify: (folder) => invoke('world:verify', folder),
+    cancelVerify: () => invoke('world:cancel-verify'),
+    backups: (folder) => invoke('world:backups', folder),
+    backUp: (folder) => invoke('world:back-up', folder),
     onVerifyProgress: (listener) => {
       const wrapped = (_event: IpcRendererEvent, progress: VerifyProgress) => listener(progress);
       ipcRenderer.on('world:verify-progress', wrapped);

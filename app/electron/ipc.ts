@@ -90,9 +90,25 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   });
 
   let active: NativeVerifyJob | null = null;
+  // The game rewrites region files in place while a world is open, so a
+  // check could report damage that is not there, and a backup could copy it.
+  const refuseInUse = async (folder: string) => {
+    if (await native.worldInUse(folder)) {
+      throw new Error('The world is open in Minecraft or a server. Close it there first.');
+    }
+  };
+
+  handle('world:backups', (_e, value) => native.listBackups(world(value)));
+  handle('world:back-up', async (_e, value) => {
+    const folder = world(value);
+    await refuseInUse(folder);
+    return native.backUp(folder);
+  });
+
   handle('world:verify', async (event, value): Promise<VerifyResult> => {
     const folder = world(value);
     if (active) throw new Error('A check is already running');
+    await refuseInUse(folder);
     const job = new native.VerifyJob(folder);
     active = job;
     const sendProgress = () => {

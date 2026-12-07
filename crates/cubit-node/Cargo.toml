@@ -14,6 +14,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 cubit-world.workspace = true
+cubit-session.workspace = true
 napi = { version = "3", default-features = false, features = ["napi9"] }
 napi-derive = "3"
 

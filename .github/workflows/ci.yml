@@ -21,6 +21,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+        env:
+          # The session lock is checked against a real Java FileChannel lock.
+          CUBIT_REQUIRE_JAVA: "1"
 
   app:
     runs-on: windows-latest

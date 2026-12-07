@@ -19,11 +19,28 @@ if (!saves) throw new Error('Set CUBIT_SAVES to a folder with copies of worlds')
 const out = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'cubit-ui-check'));
 mkdirSync(out, { recursive: true });
 const userData = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-data-'));
+const backups = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-backups-'));
+
+// Hold "New World" the way the game does, so the library must show it as open in game.
+const lockedWorld = path.join(saves, 'New World');
+const repo = path.dirname(appDir);
+const build = spawnSync('cargo', ['build', '--release', '-q', '-p', 'cubit-session', '--example', 'hold_lock'], {
+  cwd: repo,
+  stdio: 'inherit',
+  shell: process.platform === 'win32',
+});
+if (build.status !== 0) throw new Error('could not build the hold_lock example');
+const holdLock = path.join(repo, 'target', 'release', 'examples', process.platform === 'win32' ? 'hold_lock.exe' : 'hold_lock');
+const holder = spawn(holdLock, [lockedWorld, '600'], { stdio: ['ignore', 'pipe', 'inherit'] });
+await new Promise((resolve, reject) => {
+  holder.stdout.once('data', resolve);
+  holder.once('exit', (code) => reject(new Error(`hold_lock exited with ${code}`)));
+});
 const port = 9339;
 
 const app = spawn(electronPath, ['.', `--remote-debugging-port=${port}`], {
   cwd: appDir,
-  env: { ...process.env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData },
+  env: { ...process.env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData, CUBIT_BACKUPS: backups },
   stdio: 'ignore',
 });
 
@@ -104,6 +121,28 @@ try {
   await page.fill('input[aria-label="Filter worlds"]', '');
 
   await rows.filter({ hasText: 'BuildMuseum2' }).click();
+  // The world the game holds: marked, and nothing that reads or copies it can start.
+  const locked = rows.filter({ hasText: 'New World' });
+  check('A world open in the game is marked', (await locked.locator('.badge', { hasText: 'Open in game' }).count()) === 1);
+  check('Other worlds are not marked', (await page.locator('.world-body .badge', { hasText: 'Open in game' }).count()) === 1);
+  await locked.click();
+  check('Check world waits for the game to close it', await page.getByRole('button', { name: 'Check world' }).isDisabled());
+  check('Back up now waits too', await page.getByRole('button', { name: 'Back up now' }).isDisabled());
+  check('The details say why', (await page.locator('.details-in-use').count()) === 1);
+  await page.screenshot({ path: path.join(out, '2a-open-in-game.png') });
+
+  // Backing up a world: the list starts empty and gains the new backup.
+  await rows.filter({ hasText: 'BuildMuseum2' }).click();
+  await page.getByText('No backups yet').waitFor({ timeout: 5000 }).then(
+    () => check('A world without backups says so', true),
+    () => check('A world without backups says so', false),
+  );
+  await page.getByRole('button', { name: 'Back up now' }).click();
+  await page.locator('.backups-list li', { hasText: 'Backed up by hand' }).waitFor({ timeout: 120000 }).then(
+    () => check('Back up now adds a backup to the list', true),
+    () => check('Back up now adds a backup to the list', false),
+  );
+
   await page.getByRole('button', { name: 'Check world' }).click();
   await page.waitForSelector('.check-bar', { timeout: 5000 }).then(
     () => check('Check shows progress', true),
@@ -167,6 +206,8 @@ try {
   app.kill();
   await exited;
   rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  holder.kill();
+  rmSync(backups, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 const failed = results.filter((r) => !r.ok).length;

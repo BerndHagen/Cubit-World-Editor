@@ -92,6 +92,7 @@ export class WorldLibrary {
             source: sourcePath,
             world: e.world ? toWorldInfo(e.world) : undefined,
             error: e.error ?? undefined,
+            inUse: e.inUse,
           });
         }
       } catch (err) {

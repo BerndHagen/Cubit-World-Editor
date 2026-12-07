@@ -38,6 +38,18 @@ export interface LibraryEntry {
   source: string;
   world?: WorldInfo | undefined;
   error?: string | undefined;
+  /** True while Minecraft, a server or another Cubit window has the world open. */
+  inUse: boolean;
+}
+
+/** One backup of a world, as Cubit's backup store keeps it. */
+export interface BackupInfo {
+  id: string;
+  /** Milliseconds since the Unix epoch. */
+  created: number;
+  label: string;
+  sizeBytes: number;
+  files: number;
 }
 
 export interface Library {
@@ -98,6 +110,10 @@ export interface CubitApi {
     /** Checks the world. Progress arrives through `onVerifyProgress`. */
     verify(folder: string): Promise<VerifyResult>;
     cancelVerify(): Promise<void>;
+    /** The world's backups, newest first. */
+    backups(folder: string): Promise<BackupInfo[]>;
+    /** Backs the world up now; resolves to its backups, newest first. */
+    backUp(folder: string): Promise<BackupInfo[]>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;
   };
 }

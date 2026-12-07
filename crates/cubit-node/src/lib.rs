@@ -63,6 +63,8 @@ pub struct ScanEntry {
     pub folder: String,
     pub world: Option<WorldInfo>,
     pub error: Option<String>,
+    /// True while the game, a server or another Cubit has the world open.
+    pub in_use: bool,
 }
 
 fn io_error(e: impl std::fmt::Display) -> Error {
@@ -80,11 +82,12 @@ impl Task for ScanTask {
         let entries = cubit_world::scan_folder(&self.0).map_err(io_error)?;
         Ok(entries
             .into_iter()
-            .map(|(folder, result)| {
-                let folder = folder.display().to_string();
+            .map(|(path, result)| {
+                let folder = path.display().to_string();
+                let in_use = cubit_session::WorldLock::is_held(&path).unwrap_or(false);
                 match result {
-                    Ok(summary) => ScanEntry { folder, world: Some(summary.into()), error: None },
-                    Err(e) => ScanEntry { folder, world: None, error: Some(e.to_string()) },
+                    Ok(summary) => ScanEntry { folder, world: Some(summary.into()), error: None, in_use },
+                    Err(e) => ScanEntry { folder, world: None, error: Some(e.to_string()), in_use },
                 }
             })
             .collect())
@@ -280,4 +283,96 @@ impl VerifyJob {
     pub fn cancel(&self) {
         self.shared.cancel.store(true, Ordering::Relaxed);
     }
+}
+
+/// One backup of a world.
+#[napi(object)]
+#[derive(Debug)]
+pub struct BackupInfo {
+    pub id: String,
+    /// Milliseconds since the Unix epoch.
+    pub created: f64,
+    pub label: String,
+    /// The world's size in this backup, in bytes.
+    pub size_bytes: f64,
+    pub files: u32,
+}
+
+impl From<&cubit_session::Snapshot> for BackupInfo {
+    #[allow(clippy::cast_precision_loss)] // Times and sizes stay far below 2^53.
+    fn from(s: &cubit_session::Snapshot) -> Self {
+        Self {
+            id: s.id.clone(),
+            created: s.created as f64,
+            label: s.label.clone(),
+            size_bytes: s.size() as f64,
+            files: to_u32(s.files.len()),
+        }
+    }
+}
+
+fn store() -> cubit_session::BackupStore {
+    cubit_session::BackupStore::new(cubit_session::BackupStore::default_location())
+}
+
+#[derive(Debug)]
+pub struct BackupsTask {
+    folder: PathBuf,
+    /// Take a new backup first.
+    back_up: bool,
+}
+
+impl Task for BackupsTask {
+    type Output = Vec<BackupInfo>;
+    type JsValue = Vec<BackupInfo>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let store = store();
+        if self.back_up {
+            // Holding the lock keeps the game from opening the world halfway through.
+            let _lock = cubit_session::WorldLock::acquire(&self.folder).map_err(io_error)?;
+            store.snapshot(&self.folder, "Backed up by hand").map_err(io_error)?;
+        }
+        let snapshots = store.snapshots(&self.folder).map_err(io_error)?;
+        Ok(snapshots.iter().rev().map(BackupInfo::from).collect())
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// The world's backups, newest first.
+#[napi]
+pub fn list_backups(folder: String) -> AsyncTask<BackupsTask> {
+    AsyncTask::new(BackupsTask { folder: PathBuf::from(folder), back_up: false })
+}
+
+/// Backs the world up now and returns its backups, newest first. Fails while
+/// the game has the world open.
+#[napi]
+pub fn back_up(folder: String) -> AsyncTask<BackupsTask> {
+    AsyncTask::new(BackupsTask { folder: PathBuf::from(folder), back_up: true })
+}
+
+#[derive(Debug)]
+pub struct InUseTask(PathBuf);
+
+impl Task for InUseTask {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        cubit_session::WorldLock::is_held(&self.0).map_err(io_error)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// True while the game, a server or another Cubit has the world open.
+#[napi]
+pub fn world_in_use(folder: String) -> AsyncTask<InUseTask> {
+    AsyncTask::new(InUseTask(PathBuf::from(folder)))
 }

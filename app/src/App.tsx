@@ -56,7 +56,12 @@ export function App() {
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // Coming back to Cubit, often after playing: whether the game holds a world may have changed.
+    window.addEventListener('focus', reload);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('focus', reload);
+    };
   }, [reload]);
 
   const entries = useMemo(

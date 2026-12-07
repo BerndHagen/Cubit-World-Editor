@@ -117,23 +117,41 @@ impl WorldLock {
 
     /// True when the game, a server or another session has the world open.
     /// Never disturbs a lock this process holds.
+    ///
+    /// On Windows the lock also blocks reading, so the test only reads the
+    /// file and takes no lock: a game opening the world at that moment is
+    /// never turned away. Elsewhere locks do not block reading, and the test
+    /// takes the lock for an instant and releases it.
     pub fn is_held(world: &Path) -> Result<bool> {
         let world = canonical(world)?;
         if held().as_ref().is_some_and(|set| set.contains(&world)) {
             return Ok(true);
         }
         let path = world.join("session.lock");
-        let file = match OpenOptions::new().read(true).write(true).open(&path) {
+        let open = |write: bool| OpenOptions::new().read(true).write(write).open(&path);
+        let refused = |e: io::Error| match in_use_or_io(&world, &path, e) {
+            SessionError::InUse { .. } => Ok(true),
+            other => Err(other),
+        };
+        if cfg!(windows) {
+            let mut file = match open(false) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return refused(e),
+            };
+            let mut byte = [0u8; 1];
+            match io::Read::read(&mut file, &mut byte) {
+                Ok(1) => return Ok(false),
+                // An empty file cannot show a lock this way; test it as below.
+                Ok(_) => {}
+                Err(e) => return refused(e),
+            }
+        }
+        let file = match open(true) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => {
-                return match in_use_or_io(&world, &path, e) {
-                    SessionError::InUse { .. } => Ok(true),
-                    other => Err(other),
-                };
-            }
+            Err(e) => return refused(e),
         };
-        // Taking and releasing the lock is the only reliable test.
         let free = try_lock(&file).map_err(|source| SessionError::io(&path, source))?;
         if free {
             unlock(&file);

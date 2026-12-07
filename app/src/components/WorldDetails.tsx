@@ -1,6 +1,7 @@
 import type { LibraryEntry } from '../shared/api';
 import { baseName, formatBytes, formatCount, formatDate, formatQuantity } from '../lib/format';
 import type { CheckState } from '../lib/check';
+import { BackupsPanel } from './BackupsPanel';
 import { CheckPanel } from './CheckPanel';
 import { Icon } from './Icon';
 import { WorldIcon } from './WorldIcon';
@@ -46,6 +47,16 @@ export function WorldDetails({ entry, check, busy, onCheck, onCancelCheck, onSho
         </div>
       </div>
 
+      {entry.inUse && (
+        <p className="details-in-use" role="status">
+          <Icon name="warning" />
+          <span>
+            Open in Minecraft or a server. Cubit can't check or back it up while the game is writing to it; close it
+            there first.
+          </span>
+        </p>
+      )}
+
       {entry.error && (
         <p className="details-error selectable" role="alert">
           <Icon name="warning" />
@@ -79,7 +90,12 @@ export function WorldDetails({ entry, check, busy, onCheck, onCancelCheck, onSho
       )}
 
       <div className="details-actions">
-        <button className="button primary" onClick={onCheck} disabled={!w || running || busy}>
+        <button
+          className="button primary"
+          onClick={onCheck}
+          disabled={!w || running || busy || entry.inUse}
+          title={entry.inUse ? 'Close the world in Minecraft first' : undefined}
+        >
           <Icon name="shield" />
           Check world
         </button>
@@ -90,6 +106,8 @@ export function WorldDetails({ entry, check, busy, onCheck, onCancelCheck, onSho
       </div>
 
       <CheckPanel folder={entry.folder} check={check} onCancel={onCancelCheck} />
+
+      {w && <BackupsPanel folder={entry.folder} inUse={entry.inUse} />}
     </aside>
   );
 }

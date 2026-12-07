@@ -49,6 +49,7 @@
   color: var(--text-muted);
 }
 
+.details-in-use,
 .details-error {
   display: flex;
   gap: 8px;
@@ -96,4 +97,9 @@
 
 .details-actions .button {
   flex: 1;
+}
+
+.details-in-use svg {
+  flex: none;
+  margin-top: 1px;
 }

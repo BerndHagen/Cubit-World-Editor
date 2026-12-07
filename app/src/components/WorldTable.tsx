@@ -105,6 +105,11 @@ export function WorldTable({ entries, selected, onSelect, sort, onSort }: Props)
                 <span className="world-name">{entryName(e)}</span>
                 {w?.hardcore && <span className="badge danger">Hardcore</span>}
                 {e.error && <span className="badge warning">Can't be read</span>}
+                {e.inUse && (
+                  <span className="badge warning" title="Minecraft or a server has this world open">
+                    Open in game
+                  </span>
+                )}
                 {w && w.name !== baseName(e.folder) && <span className="world-folder">{baseName(e.folder)}</span>}
               </span>
               <span className="col-version mono" role="gridcell">{w?.version ?? ''}</span>

@@ -79,6 +79,7 @@ version = "0.1.0"
 name = "cubit-node"
 version = "0.1.0"
 dependencies = [
+ "cubit-session",
  "cubit-world",
  "napi",
  "napi-build",

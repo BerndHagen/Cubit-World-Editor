@@ -26,6 +26,15 @@ export interface NativeScanEntry {
   folder: string;
   world?: NativeWorldInfo | null;
   error?: string | null;
+  inUse: boolean;
+}
+
+export interface NativeBackup {
+  id: string;
+  created: number;
+  label: string;
+  sizeBytes: number;
+  files: number;
 }
 
 export interface NativeVerifyFinding {
@@ -55,6 +64,9 @@ export interface Native {
   scanWorlds(folder: string): Promise<NativeScanEntry[]>;
   readWorld(folder: string): Promise<NativeWorldInfo>;
   VerifyJob: new (folder: string) => NativeVerifyJob;
+  listBackups(folder: string): Promise<NativeBackup[]>;
+  backUp(folder: string): Promise<NativeBackup[]>;
+  worldInUse(folder: string): Promise<boolean>;
 }
 
 export function loadNative(): Native {

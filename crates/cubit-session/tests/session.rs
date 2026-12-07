@@ -102,6 +102,11 @@ fn run_locker(java: &Path, dir: &Path, world: &Path, hold_ms: u64) -> (Child, St
 #[test]
 fn the_lock_excludes_and_is_excluded_by_java() {
     let Some(java) = java() else {
+        // CI sets CUBIT_REQUIRE_JAVA so that this check can never pass by being skipped.
+        assert!(
+            std::env::var_os("CUBIT_REQUIRE_JAVA").is_none(),
+            "no Java runtime, but CUBIT_REQUIRE_JAVA is set"
+        );
         eprintln!("skipped: no Java runtime to hold a lock as the game does");
         return;
     };

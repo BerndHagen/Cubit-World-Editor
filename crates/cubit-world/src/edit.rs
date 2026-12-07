@@ -165,70 +165,104 @@ impl<'w> RegionEdits<'w> {
 
     /// The region files, and `.mcc` files, the changed chunks are written to.
     fn into_changes(self) -> Result<Vec<Change>> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX));
         let mut changes = Vec::new();
-        for mut edit in self.regions.into_values().flatten() {
+        for edit in self.regions.into_values().flatten() {
             // Chunks read but left as they were keep their stored bytes.
-            edit.chunks.retain(|_, (_, _, _, changed)| *changed);
-            if edit.chunks.is_empty() {
-                continue;
-            }
-            let mut builder = RegionBuilder::new();
-            for other in edit.region.chunks() {
-                if edit.chunks.contains_key(&other) {
-                    continue;
-                }
-                if let Some(chunk) = edit.region.chunk(other).map_err(|e| edit_error(e.to_string()))? {
-                    builder.insert(other, chunk.into_owned());
+            let mut replaced = BTreeMap::new();
+            for (index, (chunk, compression, external, changed)) in edit.chunks {
+                if changed {
+                    let encoded = chunk.to_nbt(Encode::Changed).map_err(|e| edit_error(e.to_string()))?;
+                    let nbt =
+                        cubit_nbt::to_vec(&encoded, Flavor::Java).map_err(|e| edit_error(e.to_string()))?;
+                    replaced.insert(index, Replacement { nbt, compression, was_external: external });
                 }
             }
-            for (&index, (chunk, compression, _, _)) in &edit.chunks {
-                let encoded = chunk.to_nbt(Encode::Changed).map_err(|e| edit_error(e.to_string()))?;
-                let nbt = cubit_nbt::to_vec(&encoded, Flavor::Java).map_err(|e| edit_error(e.to_string()))?;
-                let data = compression.compress(&nbt).map_err(|e| edit_error(e.to_string()))?;
-                builder.insert(
-                    index,
-                    StoredChunk {
-                        compression: *compression,
-                        external: false,
-                        data: Cow::Owned(data),
-                        timestamp: now,
-                    },
-                );
-            }
-            let built = builder.build().map_err(|e| edit_error(e.to_string()))?;
-            changes.push(Change::write(edit.path, edit.base, built.region));
-
-            let mcc = |i: ChunkIndex| -> Result<String> {
-                let name = edit
-                    .region
-                    .external_path(i)
-                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
-                name.map(|n| format!("{}/{n}", self.folder))
-                    .ok_or_else(|| edit_error("no file name for an external chunk"))
-            };
-            let mut written = Vec::new();
-            for (i, bytes) in built.external {
-                let path = mcc(i)?;
-                let current = cubit_session::journal::base_of(&self.world.join(&path))
-                    .map_err(|e| edit_error(e.to_string()))?;
-                written.push(i);
-                changes.push(Change::write(path, current, bytes));
-            }
-            // The game deletes the .mcc file of a chunk that fits in the region again.
-            for (&index, &(_, _, was_external, _)) in &edit.chunks {
-                if was_external && !written.contains(&index) {
-                    let path = mcc(index)?;
-                    let current = cubit_session::journal::base_of(&self.world.join(&path))
-                        .map_err(|e| edit_error(e.to_string()))?;
-                    if current != Base::Absent {
-                        changes.push(Change::delete(path, current));
-                    }
-                }
+            if !replaced.is_empty() {
+                changes.extend(rewrite_region(
+                    self.world,
+                    &self.folder,
+                    edit.path,
+                    edit.base,
+                    &edit.region,
+                    &replaced,
+                )?);
             }
         }
         Ok(changes)
     }
+}
+
+/// A chunk's new contents for [`rewrite_region`].
+pub(crate) struct Replacement {
+    /// The chunk's NBT document, uncompressed.
+    pub nbt: Vec<u8>,
+    /// How to compress it: as the chunk was stored.
+    pub compression: Compression,
+    /// Whether the chunk was stored in a `.mcc` file.
+    pub was_external: bool,
+}
+
+/// The changes that write a region file with some chunks replaced: the
+/// region itself, which must still be `base`, and the `.mcc` files of
+/// chunks too large for it. Every other chunk keeps its stored bytes. The
+/// game deletes the `.mcc` file of a chunk that fits in the region again,
+/// and so does this.
+pub(crate) fn rewrite_region(
+    world: &Path,
+    folder: &str,
+    path: String,
+    base: Base,
+    region: &Region,
+    replaced: &BTreeMap<ChunkIndex, Replacement>,
+) -> Result<Vec<Change>> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX));
+    let mut builder = RegionBuilder::new();
+    for other in region.chunks() {
+        if replaced.contains_key(&other) {
+            continue;
+        }
+        if let Some(chunk) = region.chunk(other).map_err(|e| edit_error(e.to_string()))? {
+            builder.insert(other, chunk.into_owned());
+        }
+    }
+    for (&index, r) in replaced {
+        let data = r.compression.compress(&r.nbt).map_err(|e| edit_error(e.to_string()))?;
+        builder.insert(
+            index,
+            StoredChunk {
+                compression: r.compression,
+                external: false,
+                data: Cow::Owned(data),
+                timestamp: now,
+            },
+        );
+    }
+    let built = builder.build().map_err(|e| edit_error(e.to_string()))?;
+    let mut changes = vec![Change::write(path, base, built.region)];
+    let mcc = |i: ChunkIndex| -> Result<String> {
+        let name =
+            region.external_path(i).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        name.map(|n| format!("{folder}/{n}")).ok_or_else(|| edit_error("no file name for an external chunk"))
+    };
+    let mut written = Vec::new();
+    for (i, bytes) in built.external {
+        let path = mcc(i)?;
+        let current =
+            cubit_session::journal::base_of(&world.join(&path)).map_err(|e| edit_error(e.to_string()))?;
+        written.push(i);
+        changes.push(Change::write(path, current, bytes));
+    }
+    for (&index, r) in replaced {
+        if r.was_external && !written.contains(&index) {
+            let path = mcc(index)?;
+            let current =
+                cubit_session::journal::base_of(&world.join(&path)).map_err(|e| edit_error(e.to_string()))?;
+            if current != Base::Absent {
+                changes.push(Change::delete(path, current));
+            }
+        }
+    }
+    Ok(changes)
 }

@@ -12,7 +12,7 @@ use crate::{Error, Result, read_nbt_bytes};
 pub const DIMENSIONS_FOLDER: i32 = 4774;
 
 /// One of the game's three dimensions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Dimension {
     Overworld,
     Nether,
@@ -21,6 +21,20 @@ pub enum Dimension {
 
 impl Dimension {
     pub const ALL: [Self; 3] = [Self::Overworld, Self::Nether, Self::End];
+
+    /// A short stable name: `overworld`, `nether` or `end`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Overworld => "overworld",
+            Self::Nether => "nether",
+            Self::End => "end",
+        }
+    }
+
+    /// The dimension with this [`Dimension::name`].
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|d| d.name() == name)
+    }
 
     /// The dimension's folder inside a world saved at `data_version`, with
     /// `/` between folders; empty for the overworld before 26.1.

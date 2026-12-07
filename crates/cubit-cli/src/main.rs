@@ -7,6 +7,7 @@ use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
 use cubit_world::edit::set_block;
+use cubit_world::stage::{Mask, Operation, Pattern, Selection, Stage, Summary};
 use cubit_world::{Finding, VerifyReport, read_summary, verify_world};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -23,10 +24,24 @@ Usage:
                                 of them with --all.
   cubit set-block <world-folder> <x> <y> <z> <block> [nether|end]
                                 Set one block, such as stone or
-                                oak_stairs[facing=east]. Backs the world up
-                                first and refuses while the game has it open.
-                                The game recalculates the chunk's light; height
-                                maps are not updated yet.
+                                oak_stairs[facing=east], at once. Backs the
+                                world up first and refuses while the game has it
+                                open. The game recalculates light and height
+                                maps and fits the neighbours when it loads.
+  cubit stage <world-folder> <command>
+                                Edit in a stage: changes are kept apart from the
+                                world, can be undone and redone, and are written
+                                only by save. Commands:
+      fill <x1> <y1> <z1> <x2> <y2> <z2> <pattern> [nether|end]
+      replace <x1> <y1> <z1> <x2> <y2> <z2> <mask> <pattern> [nether|end]
+      preview fill|replace ...  count what fill or replace would change
+      history | undo | redo
+      save                      write the staged changes into the world
+      discard                   drop them
+                                A pattern is blocks with weights, such as
+                                stone or 60%stone_bricks,40%cracked_stone_bricks;
+                                a mask lists the blocks to replace, such as
+                                stone,oak_log[axis=y].
   cubit recover <world-folder>  Finish or discard a change that was interrupted
   cubit backups <world-folder>  List the world's backups
   cubit restore <world-folder> <backup>
@@ -35,7 +50,8 @@ Usage:
   cubit help                    Show this text
 
 Backups are kept in CUBIT_BACKUPS, by default %LOCALAPPDATA%\\Cubit\\backups on
-Windows and ~/.local/share/cubit/backups elsewhere.";
+Windows and ~/.local/share/cubit/backups elsewhere; stages in CUBIT_STAGES, by
+default next to them in stages.";
 
 const MAX_LISTED: usize = 25;
 
@@ -48,6 +64,7 @@ fn main() -> ExitCode {
         ["set-block", world, x, y, z, block, rest @ ..] if rest.len() <= 1 => {
             set_block_command(Path::new(world), [x, y, z], block, rest.first().copied())
         }
+        ["stage", world, rest @ ..] => stage_command(Path::new(world), rest),
         ["recover", world] => recover(Path::new(world)),
         ["backups", world] => backups(Path::new(world)),
         ["restore", world, id] => restore(Path::new(world), id),
@@ -150,6 +167,162 @@ fn set_block_command(world: &Path, xyz: [&str; 3], block: &str, dimension: Optio
     }
     session.commit(&changes, &format!("Set {x} {y} {z} to {state}"))?;
     println!("Set {x} {y} {z} to {state}.");
+    Ok(true)
+}
+
+/// Splits on commas outside square brackets: `a[x=1,y=2],b` is two items.
+fn split_list(text: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut start) = (Vec::new(), 0, 0);
+    for (i, c) in text.char_indices() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(text[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(text[start..].trim());
+    out.into_iter().filter(|s| !s.is_empty()).collect()
+}
+
+/// `stone` or `60%stone_bricks,40%cracked_stone_bricks`.
+fn parse_pattern(text: &str) -> Result<Pattern> {
+    let mut entries = Vec::new();
+    for item in split_list(text) {
+        let (weight, block) = match item.split_once('%') {
+            Some((w, b)) => {
+                (w.trim().parse::<u32>().map_err(|_| format!("{w} is not a whole-number weight"))?, b)
+            }
+            None => (1, item),
+        };
+        entries.push((block.trim().parse::<BlockState>()?, weight));
+    }
+    Ok(Pattern::weighted(entries)?)
+}
+
+fn parse_dimension(text: Option<&&str>) -> Result<Dimension> {
+    match text.copied() {
+        None | Some("overworld") => Ok(Dimension::Overworld),
+        Some("nether") => Ok(Dimension::Nether),
+        Some("end") => Ok(Dimension::End),
+        Some(other) => Err(format!("{other} is not overworld, nether or end").into()),
+    }
+}
+
+/// A fill or replace from its arguments, after the command word.
+fn parse_operation(kind: &str, args: &[&str]) -> Result<Operation> {
+    let corners = |args: &[&str]| -> Result<Selection> {
+        let mut v = [0i32; 6];
+        for (slot, text) in v.iter_mut().zip(args) {
+            *slot = text.parse().map_err(|_| format!("{text} is not a whole number"))?;
+        }
+        Ok(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]))
+    };
+    match (kind, args) {
+        ("fill", _) if args.len() == 7 || args.len() == 8 => {
+            let (coords, rest) = args.split_at(6);
+            Ok(Operation {
+                name: format!("Fill {}", rest[0]),
+                dimension: parse_dimension(rest.get(1))?,
+                selection: corners(coords)?,
+                pattern: parse_pattern(rest[0])?,
+                mask: None,
+            })
+        }
+        ("replace", _) if args.len() == 8 || args.len() == 9 => {
+            let (coords, rest) = args.split_at(6);
+            let mask = split_list(rest[0])
+                .into_iter()
+                .map(str::parse)
+                .collect::<std::result::Result<Vec<BlockState>, _>>()?;
+            Ok(Operation {
+                name: format!("Replace {} with {}", rest[0], rest[1]),
+                dimension: parse_dimension(rest.get(2))?,
+                selection: corners(coords)?,
+                pattern: parse_pattern(rest[1])?,
+                mask: Some(Mask::new(mask)),
+            })
+        }
+        _ => Err(format!(
+            "{kind} needs two corners and {}; see cubit help",
+            if kind == "replace" { "a mask and a pattern" } else { "a pattern" }
+        )
+        .into()),
+    }
+}
+
+fn print_summary(verb: &str, s: &Summary) {
+    let ungenerated = if s.ungenerated > 0 {
+        format!(", {} chunks not generated and left alone", s.ungenerated)
+    } else {
+        String::new()
+    };
+    println!(
+        "{verb}: {} - {} blocks in {} chunks{ungenerated} ({} ms).",
+        s.name, s.blocks, s.chunks, s.millis
+    );
+}
+
+fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
+    let dir = Stage::location_for(world)?;
+    let mut stage = Stage::open(&dir, world)?;
+    match args {
+        ["fill" | "replace", ..] => {
+            let op = parse_operation(args[0], &args[1..])?;
+            print_summary("Staged", &stage.apply(&op)?);
+        }
+        ["preview", kind @ ("fill" | "replace"), rest @ ..] => {
+            print_summary("Would change", &stage.preview(&parse_operation(kind, rest)?)?);
+        }
+        ["undo"] => match stage.undo()? {
+            Some(s) => print_summary("Undone", &s),
+            None => println!("Nothing to undo."),
+        },
+        ["redo"] => match stage.redo()? {
+            Some(s) => print_summary("Redone", &s),
+            None => println!("Nothing to redo."),
+        },
+        ["history"] => {
+            if stage.history().is_empty() {
+                println!("Nothing staged.");
+            }
+            for (i, r) in stage.history().iter().enumerate() {
+                let state = if i < stage.applied() { "" } else { "  (undone)" };
+                println!(
+                    "{:>3}  {}  {} blocks, {} chunks{state}",
+                    i + 1,
+                    r.summary.name,
+                    r.summary.blocks,
+                    r.summary.chunks
+                );
+            }
+        }
+        ["save"] => {
+            if !stage.has_changes() {
+                println!("Nothing staged to save.");
+                stage.close()?;
+                return Ok(true);
+            }
+            let changes = stage.changes()?;
+            let mut session = Session::edit(world, BackupStore::new(BackupStore::default_location()))?;
+            report_recovery(&session);
+            let applied = stage.applied();
+            session.commit(&changes, &format!("Save {applied} staged operation(s)"))?;
+            stage.close()?;
+            println!("Saved {applied} operation(s): {} files written.", changes.len());
+        }
+        ["discard"] => {
+            stage.close()?;
+            println!("Discarded the staged changes.");
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            return Ok(false);
+        }
+    }
     Ok(true)
 }
 

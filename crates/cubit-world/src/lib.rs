@@ -10,6 +10,7 @@ mod error;
 mod files;
 mod layout;
 pub mod place;
+pub mod stage;
 mod summary;
 mod verify;
 

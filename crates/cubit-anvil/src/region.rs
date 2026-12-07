@@ -117,9 +117,16 @@ pub fn parse_region_name(path: &Path) -> Option<(i32, i32)> {
 impl Region {
     /// Reads a region file. External chunks are looked up next to it.
     pub fn open(path: &Path) -> Result<Self> {
-        let coords = parse_region_name(path).ok_or_else(|| Error::BadFileName { path: path.to_owned() })?;
         let bytes =
             std::fs::read(path).map_err(|source| Error::Io { path: Some(path.to_owned()), source })?;
+        Self::from_file_bytes(path, bytes)
+    }
+
+    /// A region file's bytes, already read from `path`: external chunks are
+    /// looked up next to it. For a caller that must know the exact bytes the
+    /// chunks came from, for example to check later that the file is unchanged.
+    pub fn from_file_bytes(path: &Path, bytes: Vec<u8>) -> Result<Self> {
+        let coords = parse_region_name(path).ok_or_else(|| Error::BadFileName { path: path.to_owned() })?;
         let mut region = Self::from_bytes(bytes)?;
         region.folder = path.parent().map(Path::to_owned);
         region.coords = Some(coords);

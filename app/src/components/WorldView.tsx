@@ -86,35 +86,47 @@ export function WorldView({ folder, world, onClose }: Props) {
       setPhase({ kind: 'ready', info });
 
       // Streaming: keep the columns within the view distance meshed, nearest first.
+      // It runs only when something it depends on changed: the camera entered
+      // another chunk, the view distance changed, or a batch came back and
+      // freed a request. Standing still, it does nothing.
       let inFlight = 0;
       // Columns asked for and not answered yet, and those not asked for yet.
       let inFlightColumns = 0;
       let pending = 0;
-      const requested = new Set<string>();
+      let streamed: { cx: number; cz: number; radius: number } | null = null;
+      let runAgain = false;
+      // Chunk positions as numbers, not strings, so the sets cost no garbage.
+      const OFFSET = 2 ** 21;
+      const columnKey = (x: number, z: number) => (x + OFFSET) * 2 ** 22 + (z + OFFSET);
+      const keyX = (key: number) => Math.floor(key / 2 ** 22) - OFFSET;
+      const keyZ = (key: number) => (key % 2 ** 22) - OFFSET;
+      const requested = new Set<number>();
       const stream = () => {
         if (!renderer || disposed) return;
         const radius = distanceRef.current;
-        renderer.setViewDistance(radius);
         const cx = Math.floor(camera.x / 16);
         const cz = Math.floor(camera.z / 16);
+        if (!runAgain && streamed && streamed.cx === cx && streamed.cz === cz && streamed.radius === radius) return;
+        runAgain = false;
+        streamed = { cx, cz, radius };
+        renderer.setViewDistance(radius);
+        const keep = (radius + 3) ** 2;
         for (const c of [...renderer.keys()]) {
-          if ((c.x - cx) ** 2 + (c.z - cz) ** 2 > (radius + 3) ** 2) renderer.remove(c.x, c.z);
+          if ((c.x - cx) ** 2 + (c.z - cz) ** 2 > keep) renderer.remove(c.x, c.z);
         }
-        for (const key of [...requested]) {
-          const [x, z] = key.split(',').map(Number) as [number, number];
-          if ((x - cx) ** 2 + (z - cz) ** 2 > (radius + 3) ** 2) requested.delete(key);
+        for (const key of requested) {
+          if ((keyX(key) - cx) ** 2 + (keyZ(key) - cz) ** 2 > keep) requested.delete(key);
         }
         const wanted: [number, number, number][] = [];
         for (let dz = -radius; dz <= radius; dz++) {
           for (let dx = -radius; dx <= radius; dx++) {
             const d = dx * dx + dz * dz;
             if (d > radius * radius) continue;
-            const key = `${cx + dx},${cz + dz}`;
-            if (!requested.has(key)) wanted.push([cx + dx, cz + dz, d]);
+            if (!requested.has(columnKey(cx + dx, cz + dz))) wanted.push([cx + dx, cz + dz, d]);
           }
         }
         pending = wanted.length + inFlightColumns;
-        // Exact, every tick, for automated runs; the status bar shows it twice a second.
+        // Exact, for automated runs; the status bar shows it twice a second.
         const el = canvas.current;
         if (el) {
           el.dataset.streamRadius = String(radius);
@@ -123,21 +135,24 @@ export function WorldView({ folder, world, onClose }: Props) {
         if (wanted.length === 0 || inFlight >= IN_FLIGHT) return;
         wanted.sort((a, b) => a[2] - b[2]);
         const batch = wanted.slice(0, BATCH);
-        for (const [x, z] of batch) requested.add(`${x},${z}`);
+        for (const [x, z] of batch) requested.add(columnKey(x, z));
         inFlight += 1;
         inFlightColumns += batch.length;
+        // Room for another batch at once, while this one is meshed.
+        if (inFlight < IN_FLIGHT) runAgain = true;
         api.viewer
           .mesh(batch.flatMap(([x, z]) => [x, z]))
           .then((bytes) => {
             if (disposed || !renderer) return;
             for (const column of parseBatch(bytes)) {
-              if (requested.has(`${column.x},${column.z}`)) renderer.upload(column);
+              if (requested.has(columnKey(column.x, column.z))) renderer.upload(column);
             }
           })
           .catch((e: Error) => !disposed && setPhase({ kind: 'error', message: e.message }))
           .finally(() => {
             inFlight -= 1;
             inFlightColumns -= batch.length;
+            runAgain = true;
           });
       };
 

@@ -1,0 +1,102 @@
+use std::path::{Path, PathBuf};
+
+use crate::backup::{BackupStore, Snapshot};
+use crate::journal::{self, Change, Recovery, Written};
+use crate::lock::WorldLock;
+use crate::{Result, SessionError};
+
+/// A world opened for reading or for editing.
+///
+/// An editing session holds the world's `session.lock` until it is dropped,
+/// completes any commit an earlier session left unfinished, backs the world
+/// up before its first change and records a snapshot after every commit.
+#[derive(Debug)]
+pub struct Session {
+    world: PathBuf,
+    edit: Option<Editing>,
+    recovery: Recovery,
+    interrupted: bool,
+}
+
+#[derive(Debug)]
+struct Editing {
+    _lock: WorldLock,
+    backups: BackupStore,
+    /// The latest snapshot of this session, once the first backup is taken.
+    snapshot: Option<Snapshot>,
+}
+
+impl Session {
+    /// Opens a world for editing. Fails with [`SessionError::InUse`] while
+    /// the game, a server or another session has it open.
+    pub fn edit(world: &Path, backups: BackupStore) -> Result<Self> {
+        let lock = WorldLock::acquire(world)?;
+        let recovery = journal::recover(world)?;
+        Ok(Self {
+            world: world.to_owned(),
+            edit: Some(Editing { _lock: lock, backups, snapshot: None }),
+            recovery,
+            interrupted: false,
+        })
+    }
+
+    /// Opens a world for reading only. Nothing is written, not even to
+    /// finish an interrupted commit; [`Session::interrupted`] reports one.
+    pub fn read_only(world: &Path) -> Result<Self> {
+        if !world.join("level.dat").is_file() {
+            return Err(SessionError::BadPath { path: world.display().to_string() });
+        }
+        Ok(Self {
+            world: world.to_owned(),
+            edit: None,
+            recovery: Recovery::default(),
+            interrupted: journal::needs_recovery(world)?,
+        })
+    }
+
+    pub fn world(&self) -> &Path {
+        &self.world
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.edit.is_none()
+    }
+
+    /// What opening the world for editing had to complete or discard.
+    pub fn recovery(&self) -> Recovery {
+        self.recovery
+    }
+
+    /// For a read-only session: an earlier commit was interrupted, so some
+    /// files may be from before it and some from after it until the world
+    /// is opened for editing.
+    pub fn interrupted(&self) -> bool {
+        self.interrupted
+    }
+
+    /// Writes changes as one commit. Before the session's first commit the
+    /// whole world is backed up; after each commit a snapshot records it.
+    pub fn commit(&mut self, changes: &[Change], label: &str) -> Result<Vec<Written>> {
+        let edit = self.edit.as_mut().ok_or(SessionError::ReadOnly)?;
+        let base = match edit.snapshot.take() {
+            Some(snapshot) => snapshot,
+            None => edit.backups.snapshot(&self.world, "Before the first change")?,
+        };
+        let written = match journal::commit(&self.world, changes) {
+            Ok(written) => written,
+            Err(e) => {
+                edit.snapshot = Some(base);
+                return Err(e);
+            }
+        };
+        edit.snapshot = Some(edit.backups.snapshot_after(&self.world, &base, &written, label)?);
+        Ok(written)
+    }
+
+    /// Puts the world back to a snapshot, as one commit.
+    pub fn restore(&mut self, snapshot: &Snapshot) -> Result<Vec<Written>> {
+        let edit = self.edit.as_ref().ok_or(SessionError::ReadOnly)?;
+        let changes = edit.backups.restore_changes(&self.world, snapshot)?;
+        self.commit(&changes, &format!("Restored {}", snapshot.label))
+    }
+}

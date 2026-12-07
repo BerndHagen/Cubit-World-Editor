@@ -80,3 +80,55 @@ impl fmt::Display for BlockState {
         Ok(())
     }
 }
+
+impl std::str::FromStr for BlockState {
+    type Err = ChunkError;
+
+    /// Reads a state as players write it: `oak_stairs[facing=east,half=top]`.
+    /// A name without a namespace is in `minecraft:`.
+    fn from_str(text: &str) -> Result<Self, ChunkError> {
+        let bad = || {
+            ChunkError::malformed(format!(
+                "{text:?} is not a block state such as stone or oak_stairs[facing=east]"
+            ))
+        };
+        let text = text.trim();
+        let (name, props) = match text.split_once('[') {
+            Some((name, rest)) => (name, Some(rest.strip_suffix(']').ok_or_else(bad)?)),
+            None => (text, None),
+        };
+        let valid =
+            |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_-.:/".contains(c));
+        if !valid(name) || name.matches(':').count() > 1 {
+            return Err(bad());
+        }
+        let name = if name.contains(':') { name.to_owned() } else { format!("minecraft:{name}") };
+        let mut properties = Vec::new();
+        for pair in props.into_iter().flat_map(|p| p.split(',')).filter(|p| !p.trim().is_empty()) {
+            let (key, value) = pair.split_once('=').ok_or_else(bad)?;
+            let (key, value) = (key.trim(), value.trim());
+            if !valid(key) || !valid(value) || properties.iter().any(|(k, _)| k == key) {
+                return Err(bad());
+            }
+            properties.push((key.to_owned(), value.to_owned()));
+        }
+        Ok(Self { name, properties })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_states_as_players_write_them() {
+        let stairs: BlockState = "oak_stairs[facing=east, half=top]".parse().unwrap();
+        assert_eq!(stairs.name, "minecraft:oak_stairs");
+        assert_eq!(stairs.property("half"), Some("top"));
+        assert_eq!(stairs.to_string(), "minecraft:oak_stairs[facing=east,half=top]");
+        assert_eq!("mymod:thing".parse::<BlockState>().unwrap().name, "mymod:thing");
+        for bad in ["", "stone[", "stone[facing]", "a:b:c", "stone[x=1,x=2]", "st one"] {
+            assert!(bad.parse::<BlockState>().is_err(), "{bad:?}");
+        }
+    }
+}

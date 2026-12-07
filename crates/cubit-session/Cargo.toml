@@ -1,0 +1,23 @@
+[package]
+name = "cubit-session"
+description = "Safe editing sessions for Minecraft worlds: game lock, write journal and backups"
+license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+
+[features]
+# Crash points for the crash tests: CUBIT_CRASH_AT=<step> aborts the process there.
+fault-injection = []
+
+[dev-dependencies]
+# The crash tests need the crash points.
+cubit-session = { path = ".", features = ["fault-injection"] }
+
+[lints]
+workspace = true

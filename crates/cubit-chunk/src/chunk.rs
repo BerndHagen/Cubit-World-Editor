@@ -113,6 +113,7 @@ pub struct Chunk {
     z: i32,
     sections: Vec<Section>,
     heightmaps: Vec<Heightmap>,
+    relight: bool,
 }
 
 fn int(compound: &Compound, key: &str) -> Result<i32, ChunkError> {
@@ -293,7 +294,7 @@ impl Chunk {
             None => Vec::new(),
         };
         let heightmaps = decode_heightmaps(level, layout, packing)?;
-        Ok(Self { doc, layout, data_version, x, z, sections, heightmaps })
+        Ok(Self { doc, layout, data_version, x, z, sections, heightmaps, relight: false })
     }
 
     /// Writes the chunk back into its document.
@@ -313,6 +314,9 @@ impl Chunk {
                     .map_err(|e| e.at(format_args!("section {}", section.y)))?;
             }
         }
+        if self.relight && level.contains_key("isLightOn") {
+            level.insert("isLightOn", Tag::Byte(0));
+        }
         if let Some(Tag::Compound(maps)) = level.get_mut("Heightmaps") {
             for map in &self.heightmaps {
                 if encode == Encode::All || map.modified {
@@ -321,6 +325,13 @@ impl Chunk {
             }
         }
         Ok(doc)
+    }
+
+    /// Asks the game to compute the chunk's light again when it loads it,
+    /// after blocks changed. Since 1.14 the game relights a chunk whose
+    /// `isLightOn` is 0; earlier versions have no such flag.
+    pub fn request_relight(&mut self) {
+        self.relight = true;
     }
 
     /// The stored document, as read.

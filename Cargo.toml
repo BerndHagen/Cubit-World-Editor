@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 repository = "https://github.com/Cobbleworks/Cubit-World-Editor"
 authors = ["Bernd Hagen"]
 
@@ -14,7 +14,16 @@ cubit-nbt = { path = "crates/cubit-nbt" }
 cubit-anvil = { path = "crates/cubit-anvil" }
 cubit-chunk = { path = "crates/cubit-chunk" }
 cubit-world = { path = "crates/cubit-world" }
+cubit-session = { path = "crates/cubit-session" }
 flate2 = "1"
+
+# Hashing and compression are far too slow unoptimised, even in tests and
+# development builds of the app.
+[profile.dev.package.cubit-session]
+opt-level = 3
+
+[profile.dev.package.cubit-anvil]
+opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

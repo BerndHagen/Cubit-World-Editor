@@ -16,6 +16,8 @@ pub enum Error {
     NotAWorld { path: PathBuf },
     /// `level.dat` lacks its `Data` compound.
     MissingLevelData { path: PathBuf },
+    /// An edit cannot be made, such as a block in a chunk not generated yet.
+    Edit { reason: String },
 }
 
 impl Error {
@@ -33,6 +35,7 @@ impl fmt::Display for Error {
                 write!(f, "{} has no level.dat; it is not a Java world folder", path.display())
             }
             Self::MissingLevelData { path } => write!(f, "{} has no Data compound", path.display()),
+            Self::Edit { reason } => f.write_str(reason),
         }
     }
 }

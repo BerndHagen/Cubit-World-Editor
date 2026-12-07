@@ -2,8 +2,10 @@
 //!
 //! This crate works on world folders as a whole. It finds worlds, reads what
 //! a library needs to show them, and verifies that every file reads and
-//! writes back exactly. It never writes to a world.
+//! writes back exactly. It never writes to a world itself: [`edit`] turns
+//! edits into journal changes for a `cubit_session::Session` to commit.
 
+pub mod edit;
 mod error;
 mod files;
 mod summary;

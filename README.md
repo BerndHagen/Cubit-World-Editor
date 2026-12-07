@@ -2,7 +2,7 @@
 
 Cubit is a free, open-source world editor for Minecraft. It is being built to edit Java and Bedrock worlds on Windows, macOS and Linux without ever damaging them.
 
-Cubit is in early development and cannot edit worlds yet. The first milestone is the world-file engine: reading and writing every chunk exactly as the game stored it.
+Cubit is in early development. It reads and checks worlds from 1.13 on, and its write path is complete: edits are locked against the game, journalled, backed up and safe against crashes. The editor itself, with its 3D view and tools, is not built yet; for now `cubit set-block` is the only edit.
 
 Cubit is an independent project. It is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
 
@@ -13,13 +13,18 @@ Cubit is an independent project. It is not an official Minecraft product and is 
 - `cubit-chunk` decodes block chunks from 1.13 on into palettes of block states and biomes, height maps, block entities and entities, in both the `Level` layout (1.13 to 1.17) and the flat layout (1.18 and later), and writes them back in place. Fields it does not model, including those of mods, are kept, and an unchanged chunk writes back byte for byte.
 - `cubit verify <world>` checks a whole world: every chunk, entity file, POI file, `level.dat`, player file and data file must read and write back byte for byte. Block chunks are also decoded with `cubit-chunk` and encoded again from the model alone, which must give the same bytes. It never changes the world.
 - `cubit info <world>` shows the world's name, version and file counts.
+- `cubit-session` makes writing safe:
+  - It holds the world's `session.lock` the way the game does, so Cubit refuses to write while the game or a server has the world open, and the game refuses to open a world Cubit is editing.
+  - Every change is a journalled commit: new files are staged in full inside the world's `.cubit` folder, a single rename marks the commit, and files are then replaced atomically. If the process is killed at any point, the next session completes or discards the commit, so every file holds either its old or its new contents.
+  - Before a session's first change the whole world is backed up, and after every commit a snapshot records the files that changed. Backups are content-addressed, so each snapshot can restore the complete world while storing only what changed.
+- `cubit set-block <world> <x> <y> <z> <block>` sets one block through such a session. `cubit backups` lists a world's snapshots, `cubit restore` puts one back (backing up the current state first), and `cubit recover` finishes an interrupted change.
 - The desktop app lists the worlds in the Minecraft saves folder and any other folder you add, with their version, game mode, size and chunk count. **Check world** runs the same check as `cubit verify` in the background, with progress, and lists every warning and failure by file and world chunk coordinates. The report can be copied as text.
 
-Not yet supported: chunks compressed by mods with their own algorithm, Bedrock worlds, and any editing.
+Not yet supported: chunks compressed by mods with their own algorithm, Bedrock worlds, and editing beyond single blocks. `set-block` does not create sections or update height maps yet; it asks the game to recalculate the chunk's light.
 
 ## Building
 
-Cubit needs [Rust](https://rustup.rs/) 1.88 or newer.
+Cubit needs [Rust](https://rustup.rs/) 1.89 or newer.
 
 ```sh
 cargo build --release
@@ -54,6 +59,7 @@ The corpus is kept in `CUBIT_CORPUS`, by default `%LOCALAPPDATA%\Cubit\corpus` o
 | `crates/cubit-nbt` | NBT codec | MIT or Apache-2.0 |
 | `crates/cubit-anvil` | Java region files | MIT or Apache-2.0 |
 | `crates/cubit-chunk` | Typed chunk model: blocks, biomes, height maps, entities | MIT or Apache-2.0 |
+| `crates/cubit-session` | Game lock, write journal and backups | MIT or Apache-2.0 |
 | `crates/cubit-world` | World discovery, summaries and the world check | MIT or Apache-2.0 |
 | `crates/cubit-cli` | The `cubit` command | GPL-3.0-or-later |
 | `crates/cubit-node` | Node-API bindings for the desktop app | GPL-3.0-or-later |
@@ -61,4 +67,4 @@ The corpus is kept in `CUBIT_CORPUS`, by default `%LOCALAPPDATA%\Cubit\corpus` o
 
 ## Licence
 
-The Cubit application, including the command-line tool, is licensed under the [GNU General Public License v3.0 or later](LICENSE). The format libraries under `crates/cubit-nbt`, `crates/cubit-anvil`, `crates/cubit-chunk` and `crates/cubit-world` are available under either the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, so other tools can use them.
+The Cubit application, including the command-line tool, is licensed under the [GNU General Public License v3.0 or later](LICENSE). The libraries under `crates/cubit-nbt`, `crates/cubit-anvil`, `crates/cubit-chunk`, `crates/cubit-session` and `crates/cubit-world` are available under either the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, so other tools can use them.

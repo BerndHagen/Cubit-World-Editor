@@ -8,21 +8,17 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cubit_anvil::{ChunkIndex, Compression, Region, RegionBuilder, StoredChunk};
-use cubit_chunk::{BlockState, Chunk, ChunkError, Encode};
-use cubit_nbt::{Compound, Flavor, Tag};
-use cubit_registry::PlacedBlockEntity;
+use cubit_chunk::{BlockState, Chunk, Encode};
+use cubit_nbt::Flavor;
 use cubit_session::hash::digest;
 use cubit_session::{Base, Change};
 
+use crate::place::place_in_chunk;
 use crate::{Dimension, Error, Result, data_version};
 
 fn edit_error(reason: impl Into<String>) -> Error {
     Error::Edit { reason: reason.into() }
 }
-
-/// The block itself and its six neighbours.
-const AROUND: [[i32; 3]; 7] =
-    [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 /// Sets one block, returning the changes that write it: the region files of
 /// the chunks it changes and, when a chunk is or was too large for its
@@ -38,14 +34,12 @@ const AROUND: [[i32; 3]; 7] =
 ///   ([`Chunk::drop_heightmaps`]);
 /// - the block and its six neighbours, in this chunk or the next, are fitted
 ///   to each other: fences connect, a chest leaves its partner
-///   ([`Chunk::request_shape_update`]). 1.13 does not do this for chunks it
+///   ([`Chunk::request_shape_updates`]). 1.13 does not do this for chunks it
 ///   has finished, and keeps shapes as they were.
 ///
-/// Block entities follow the game's own rule; see
-/// [`cubit_registry::placed_block_entity`]. Before 1.18 a section that is
-/// all air gets blocks first; see [`Chunk::blocks_mut`]. Properties not
-/// given take their default from 26.3 on, where the game's registry is
-/// known; see [`cubit_registry::for_storage`].
+/// Block entities and stored states follow the game's own rules; see
+/// [`place_in_chunk`]. Setting a block to the state it has changes nothing
+/// and returns no changes.
 pub fn set_block(
     world: &Path,
     dimension: Dimension,
@@ -56,54 +50,24 @@ pub fn set_block(
     let world_version = data_version(world)?
         .ok_or_else(|| edit_error("level.dat has no data version; Cubit edits worlds from 1.13 on"))?;
     let mut edits = RegionEdits::new(world, dimension.region_folder(world_version));
-
+    let mut outside = Vec::new();
     edits.edit(cx, cz, Need::Generated, |chunk| {
-        // Since 26.3 the game stores default states by their id alone; write as it does.
-        let state = cubit_registry::for_storage(state, chunk.data_version());
-        let at = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
-        let previous = chunk.block(at(x), y, at(z)).map(|s| s.name.clone());
-        let name = state.name.clone();
-        chunk.blocks_mut(y)?.set((at(y) * 16 + at(z)) * 16 + at(x), state);
-        chunk.request_relight();
-        chunk.drop_heightmaps();
-
-        // Block entities as the game's own setBlock leaves them: a different
-        // block loses the old one; a block the game gives one to gets a fresh
-        // one where none is stored; the same block in another state keeps it.
-        let position = [x, y, z];
-        if previous.as_deref() != Some(name.as_str()) {
-            chunk.remove_block_entity(position)?;
-        }
-        if let PlacedBlockEntity::Of(kind) = cubit_registry::placed_block_entity(chunk.data_version(), &name)
-            && chunk.block_entity_at(position).is_none()
-        {
-            let mut entity = Compound::new();
-            entity.insert("id", Tag::String(kind.into()));
-            entity.insert("x", Tag::Int(x));
-            entity.insert("y", Tag::Int(y));
-            entity.insert("z", Tag::Int(z));
-            chunk.put_block_entity(entity)?;
-        }
-        Ok(())
+        let placed = place_in_chunk(chunk, [([x, y, z], state)])?;
+        outside = placed.outside;
+        Ok(placed.changed > 0)
     })?;
-
-    // Shapes: the block and its neighbours, each listed in its own chunk.
+    // Neighbours in other chunks are fitted through their own chunks; one the
+    // game has not made yet fits itself when it is made.
     let mut by_chunk: BTreeMap<(i32, i32), Vec<[i32; 3]>> = BTreeMap::new();
-    for [dx, dy, dz] in AROUND {
-        let p = [x + dx, y + dy, z + dz];
+    for p in outside {
         by_chunk.entry((p[0].div_euclid(16), p[2].div_euclid(16))).or_default().push(p);
     }
     for ((ncx, ncz), positions) in by_chunk {
-        // A neighbouring chunk the game has not made yet fits itself when it is made.
-        let need = if (ncx, ncz) == (cx, cz) { Need::Generated } else { Need::IfGenerated };
-        edits.edit(ncx, ncz, need, |chunk| {
-            for p in &positions {
-                match chunk.request_shape_update(*p) {
-                    Ok(()) | Err(ChunkError::OutsideBuildHeight { .. }) => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            Ok(())
+        edits.edit(ncx, ncz, Need::IfGenerated, |chunk| {
+            let added = chunk
+                .request_shape_updates(positions)
+                .map_err(|e| edit_error(format!("chunk {ncx}, {ncz}: {e}")))?;
+            Ok(added > 0)
         })?;
     }
     edits.into_changes()
@@ -128,9 +92,10 @@ struct RegionEdit {
     path: String,
     base: Base,
     region: Region,
-    /// Decoded chunks, by index, with the compression they were stored with
-    /// and whether they were stored outside the region.
-    chunks: BTreeMap<ChunkIndex, (Chunk, Compression, bool)>,
+    /// Decoded chunks, by index, with the compression they were stored with,
+    /// whether they were stored outside the region, and whether an edit
+    /// changed them.
+    chunks: BTreeMap<ChunkIndex, (Chunk, Compression, bool, bool)>,
 }
 
 impl<'w> RegionEdits<'w> {
@@ -138,14 +103,16 @@ impl<'w> RegionEdits<'w> {
         Self { world, folder, regions: BTreeMap::new() }
     }
 
-    /// Applies `change` to chunk `cx`, `cz`. A chunk that does not exist is an
-    /// error when `need` is [`Need::Generated`], and is skipped otherwise.
+    /// Applies `change` to chunk `cx`, `cz`; it tells whether it changed the
+    /// chunk, and only changed chunks are written. A chunk that does not
+    /// exist is an error when `need` is [`Need::Generated`], and is skipped
+    /// otherwise.
     fn edit(
         &mut self,
         cx: i32,
         cz: i32,
         need: Need,
-        change: impl FnOnce(&mut Chunk) -> std::result::Result<(), ChunkError>,
+        change: impl FnOnce(&mut Chunk) -> Result<bool>,
     ) -> Result<()> {
         let missing = || edit_error(format!("chunk {cx}, {cz} has not been generated"));
         let (rx, rz) = (cx.div_euclid(32), cz.div_euclid(32));
@@ -189,10 +156,11 @@ impl<'w> RegionEdits<'w> {
                     .map_err(|e| edit_error(e.to_string()))?
                     .0;
                 let chunk = Chunk::from_nbt(doc).map_err(|e| edit_error(format!("chunk {cx}, {cz}: {e}")))?;
-                e.insert((chunk, stored.compression, stored.external))
+                e.insert((chunk, stored.compression, stored.external, false))
             }
         };
-        change(&mut entry.0).map_err(|e| edit_error(format!("chunk {cx}, {cz}: {e}")))
+        entry.3 |= change(&mut entry.0)?;
+        Ok(())
     }
 
     /// The region files, and `.mcc` files, the changed chunks are written to.
@@ -201,7 +169,9 @@ impl<'w> RegionEdits<'w> {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX));
         let mut changes = Vec::new();
-        for edit in self.regions.into_values().flatten() {
+        for mut edit in self.regions.into_values().flatten() {
+            // Chunks read but left as they were keep their stored bytes.
+            edit.chunks.retain(|_, (_, _, _, changed)| *changed);
             if edit.chunks.is_empty() {
                 continue;
             }
@@ -214,7 +184,7 @@ impl<'w> RegionEdits<'w> {
                     builder.insert(other, chunk.into_owned());
                 }
             }
-            for (&index, (chunk, compression, _)) in &edit.chunks {
+            for (&index, (chunk, compression, _, _)) in &edit.chunks {
                 let encoded = chunk.to_nbt(Encode::Changed).map_err(|e| edit_error(e.to_string()))?;
                 let nbt = cubit_nbt::to_vec(&encoded, Flavor::Java).map_err(|e| edit_error(e.to_string()))?;
                 let data = compression.compress(&nbt).map_err(|e| edit_error(e.to_string()))?;
@@ -248,7 +218,7 @@ impl<'w> RegionEdits<'w> {
                 changes.push(Change::write(path, current, bytes));
             }
             // The game deletes the .mcc file of a chunk that fits in the region again.
-            for (&index, &(_, _, was_external)) in &edit.chunks {
+            for (&index, &(_, _, was_external, _)) in &edit.chunks {
                 if was_external && !written.contains(&index) {
                     let path = mcc(index)?;
                     let current = cubit_session::journal::base_of(&self.world.join(&path))

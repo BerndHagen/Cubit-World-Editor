@@ -144,6 +144,10 @@ fn set_block_command(world: &Path, xyz: [&str; 3], block: &str, dimension: Optio
     report_recovery(&session);
     let changes = set_block(world, dimension, position, &state)?;
     let [x, y, z] = position;
+    if changes.is_empty() {
+        println!("{x} {y} {z} is {state} already; nothing to write.");
+        return Ok(true);
+    }
     session.commit(&changes, &format!("Set {x} {y} {z} to {state}"))?;
     println!("Set {x} {y} {z} to {state}.");
     Ok(true)

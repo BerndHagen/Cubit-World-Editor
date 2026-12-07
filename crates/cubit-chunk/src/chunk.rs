@@ -397,39 +397,58 @@ impl Chunk {
         self.heightmaps_dropped = true;
     }
 
-    /// Asks the game to fit the block at a position, in world coordinates
-    /// inside this chunk, to its neighbours when it loads the chunk: fences
-    /// and walls connect, a chest pairs with or leaves its neighbour, stairs
-    /// take their corner shape, as when the game itself places a block.
+    /// Asks the game to fit the blocks at these positions, in world
+    /// coordinates inside this chunk, to their neighbours when it loads the
+    /// chunk: fences and walls connect, a chest pairs with or leaves its
+    /// neighbour, stairs take their corner shape, as when the game itself
+    /// places a block.
     ///
-    /// The position joins the chunk's `PostProcessing` list, which the game
+    /// The positions join the chunk's `PostProcessing` list, which the game
     /// works through after loading a chunk, recomputing each listed block
-    /// from its neighbours' shapes. Listing a position twice has no effect.
-    pub fn request_shape_update(&mut self, position: [i32; 3]) -> Result<(), ChunkError> {
-        let [x, y, z] = position;
-        if (x.div_euclid(16), z.div_euclid(16)) != (self.x, self.z) {
-            return Err(ChunkError::malformed(format!(
-                "{x} {y} {z} is outside chunk {}, {}",
-                self.x, self.z
-            )));
-        }
-        let sy = y.div_euclid(16);
+    /// from its neighbours' shapes. A position listed already is not listed
+    /// again; one above or below the build height is skipped, as it holds no
+    /// block to fit. A position outside the chunk is an error. Returns how
+    /// many positions were added.
+    pub fn request_shape_updates(
+        &mut self,
+        positions: impl IntoIterator<Item = [i32; 3]>,
+    ) -> Result<usize, ChunkError> {
         // The list has one entry per section from the world's lowest: section
         // 0 before 1.18, the chunk's yPos since.
         let lowest = match self.layout {
             Layout::Level => 0,
             Layout::Flat => match self.level().get("yPos") {
                 Some(Tag::Int(v)) => *v,
-                _ => self.sections.iter().filter(|s| s.blocks.is_some()).map(|s| s.y).min().unwrap_or(sy),
+                _ => self.sections.iter().filter(|s| s.blocks.is_some()).map(|s| s.y).min().unwrap_or(0),
             },
         };
-        let index = usize::try_from(sy - lowest).map_err(|_| ChunkError::OutsideBuildHeight { y })?;
+        // Entries run from the lowest section to the highest that holds blocks.
+        let highest = self.sections.iter().filter(|s| s.blocks.is_some()).map(|s| s.y).max();
         let sections = match self.layout {
             Layout::Level => 16,
-            Layout::Flat => self.sections.iter().filter(|s| s.blocks.is_some()).count().max(index + 1),
+            Layout::Flat => highest.map_or(0, |h| usize::try_from(h - lowest + 1).unwrap_or(0)),
         };
-        if index >= sections {
-            return Err(ChunkError::OutsideBuildHeight { y });
+        // The game packs a position within its section as x | y << 4 | z << 8.
+        let mut by_index: std::collections::BTreeMap<usize, Vec<i16>> = std::collections::BTreeMap::new();
+        for [x, y, z] in positions {
+            if (x.div_euclid(16), z.div_euclid(16)) != (self.x, self.z) {
+                return Err(ChunkError::malformed(format!(
+                    "{x} {y} {z} is outside chunk {}, {}",
+                    self.x, self.z
+                )));
+            }
+            let Ok(index) = usize::try_from(y.div_euclid(16) - lowest) else { continue };
+            if index >= sections {
+                continue;
+            }
+            let local = |v: i32| v.rem_euclid(16);
+            by_index
+                .entry(index)
+                .or_default()
+                .push(i16::try_from(local(x) | local(y) << 4 | local(z) << 8).unwrap_or(0));
+        }
+        if by_index.is_empty() {
+            return Ok(0);
         }
         let level = level_mut(&mut self.doc, self.layout)?;
         if !matches!(level.get("PostProcessing"), Some(Tag::List(_))) {
@@ -442,26 +461,30 @@ impl Chunk {
         let Some(Tag::List(lists)) = level.get_mut("PostProcessing") else {
             return Err(ChunkError::malformed("PostProcessing is not a list"));
         };
-        while lists.len() <= index {
-            lists
-                .push(Tag::List(List::empty(TagKind::End)))
-                .map_err(|e| ChunkError::malformed(e.to_string()))?;
+        let mut added = 0;
+        for (index, packed) in by_index {
+            while lists.len() <= index {
+                lists
+                    .push(Tag::List(List::empty(TagKind::End)))
+                    .map_err(|e| ChunkError::malformed(e.to_string()))?;
+            }
+            let mut item =
+                lists.get_mut(index).ok_or_else(|| ChunkError::malformed("PostProcessing is short"))?;
+            let Tag::List(entries) = item.get() else {
+                return Err(ChunkError::malformed("a PostProcessing entry is not a list"));
+            };
+            let mut listed: std::collections::HashSet<i16> =
+                entries.iter().filter_map(|t| if let Tag::Short(v) = t { Some(*v) } else { None }).collect();
+            let mut entries = entries.clone();
+            for p in packed {
+                if listed.insert(p) {
+                    entries.push(Tag::Short(p)).map_err(|e| ChunkError::malformed(e.to_string()))?;
+                    added += 1;
+                }
+            }
+            item.set(Tag::List(entries)).map_err(|e| ChunkError::malformed(e.to_string()))?;
         }
-        let mut item =
-            lists.get_mut(index).ok_or_else(|| ChunkError::malformed("PostProcessing is short"))?;
-        let Tag::List(entries) = item.get() else {
-            return Err(ChunkError::malformed("a PostProcessing entry is not a list"));
-        };
-        // The game packs a position within its section as x | y << 4 | z << 8.
-        let local = |v: i32| v.rem_euclid(16);
-        let packed = i16::try_from(local(x) | local(y) << 4 | local(z) << 8).unwrap_or(0);
-        if entries.iter().any(|t| *t == Tag::Short(packed)) {
-            return Ok(());
-        }
-        let mut entries = entries.clone();
-        entries.push(Tag::Short(packed)).map_err(|e| ChunkError::malformed(e.to_string()))?;
-        item.set(Tag::List(entries)).map_err(|e| ChunkError::malformed(e.to_string()))?;
-        Ok(())
+        Ok(added)
     }
 
     /// The stored document, as read.
@@ -669,6 +692,26 @@ impl Chunk {
         let before = list.len();
         list.retain(|t| !t.as_compound().is_some_and(|c| BlockEntity::new(c).position() == Some(position)));
         Ok(list.len() != before)
+    }
+
+    /// Removes the block entities at these block positions, in one pass;
+    /// returns how many there were.
+    pub fn remove_block_entities(
+        &mut self,
+        positions: &std::collections::HashSet<[i32; 3]>,
+    ) -> Result<usize, ChunkError> {
+        if positions.is_empty() {
+            return Ok(0);
+        }
+        let key = self.layout.block_entities_key();
+        let level = level_mut(&mut self.doc, self.layout)?;
+        let Some(Tag::List(list)) = level.get_mut(key) else { return Ok(0) };
+        let before = list.len();
+        list.retain(|t| {
+            !t.as_compound()
+                .is_some_and(|c| BlockEntity::new(c).position().is_some_and(|p| positions.contains(&p)))
+        });
+        Ok(before - list.len())
     }
 
     /// Adds a block entity, replacing the one at its position. It must have

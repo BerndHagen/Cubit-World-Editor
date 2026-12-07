@@ -9,6 +9,7 @@ pub mod edit;
 mod error;
 mod files;
 mod layout;
+pub mod place;
 mod summary;
 mod verify;
 

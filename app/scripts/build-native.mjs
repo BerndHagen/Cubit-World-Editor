@@ -11,7 +11,6 @@ const profile = process.argv.includes('--debug') ? 'debug' : 'release';
 const cargo = spawnSync('cargo', ['build', '-p', 'cubit-node', ...(profile === 'release' ? ['--release'] : [])], {
   cwd: repo,
   stdio: 'inherit',
-  shell: process.platform === 'win32',
 });
 if (cargo.status !== 0) process.exit(cargo.status ?? 1);
 

@@ -1,0 +1,75 @@
+// Starts the built app for automated runs and connects to its window through
+// the Chrome DevTools Protocol. Shared by ui-check and view-bench.
+//
+// The app runs with throwaway settings and backup folders, and its window
+// ignores the real mouse: Chromium would otherwise turn the desktop cursor's
+// position into hover moves, and pointer lock leaves that cursor in the
+// middle of the window.
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import electronPath from 'electron';
+import { chromium } from 'playwright-core';
+
+export const appDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+export const repoDir = path.dirname(appDir);
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Starts the app on `saves`, a folder of world copies, and returns its page.
+ * `consoleErrors` collects what the page logs as errors; `close` stops the
+ * app and removes its folders.
+ */
+export async function launchApp({ saves, port = 9339, debug = false }) {
+  const userData = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-data-'));
+  const backups = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-backups-'));
+  const app = spawn(electronPath, ['.', `--remote-debugging-port=${port}`], {
+    cwd: appDir,
+    env: { ...process.env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData, CUBIT_BACKUPS: backups, CUBIT_IGNORE_OS_MOUSE: '1' },
+    stdio: 'ignore',
+  });
+  let browser;
+  const close = async () => {
+    await browser?.close().catch(() => {});
+    const exited = new Promise((resolve) => (app.exitCode !== null ? resolve() : app.once('exit', resolve)));
+    app.kill();
+    await exited;
+    rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    rmSync(backups, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  };
+  try {
+    for (let attempt = 0; attempt < 50 && !browser; attempt += 1) {
+      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => sleep(200).then(() => undefined));
+    }
+    if (!browser) throw new Error('Could not connect to the app');
+    let page;
+    for (let attempt = 0; attempt < 50 && !page; attempt += 1) {
+      page = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().endsWith('index.html'));
+      if (!page) await sleep(200);
+    }
+    if (!page) throw new Error('The app window did not open');
+    const consoleErrors = [];
+    page.on('console', (m) => {
+      if (debug) console.log(`  console.${m.type()}: ${m.text()}`);
+      if (m.type() === 'error') consoleErrors.push(m.text());
+    });
+    page.on('pageerror', (e) => consoleErrors.push(String(e)));
+    return { app, page, consoleErrors, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+/**
+ * Sets the page's layout size. Electron's DevTools endpoint has no Browser
+ * window commands, so sizes are set by viewport emulation: the page lays out
+ * exactly as in a window of that content size.
+ */
+export async function resize(page, width, height) {
+  await page.setViewportSize({ width, height });
+  await page.waitForTimeout(300);
+}

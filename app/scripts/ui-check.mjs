@@ -4,31 +4,26 @@
 //   CUBIT_SAVES=<folder with world copies> node scripts/ui-check.mjs [output folder]
 //
 // The app runs with a throwaway settings folder. Point CUBIT_SAVES at copies
-// of worlds, never at the real saves folder.
+// of worlds, never at the real saves folder: BuildMuseum, BuildMuseum2,
+// New World, and the corpus world 26.3 (tools/corpus/build.mjs).
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import electronPath from 'electron';
-import { chromium } from 'playwright-core';
 
-const appDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+import { launchApp, repoDir as repo, resize as resizePage } from './harness.mjs';
+
 const saves = process.env.CUBIT_SAVES;
 if (!saves) throw new Error('Set CUBIT_SAVES to a folder with copies of worlds');
 const out = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'cubit-ui-check'));
 mkdirSync(out, { recursive: true });
-const userData = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-data-'));
-const backups = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-backups-'));
 
 // Hold "New World" the way the game does, so the library must show it as open in game.
 const lockedWorld = path.join(saves, 'New World');
-const repo = path.dirname(appDir);
 const build = spawnSync('cargo', ['build', '--release', '-q', '-p', 'cubit-session', '--example', 'hold_lock'], {
   cwd: repo,
   stdio: 'inherit',
-  shell: process.platform === 'win32',
 });
 if (build.status !== 0) throw new Error('could not build the hold_lock example');
 const holdLock = path.join(repo, 'target', 'release', 'examples', process.platform === 'win32' ? 'hold_lock.exe' : 'hold_lock');
@@ -36,13 +31,6 @@ const holder = spawn(holdLock, [lockedWorld, '600'], { stdio: ['ignore', 'pipe',
 await new Promise((resolve, reject) => {
   holder.stdout.once('data', resolve);
   holder.once('exit', (code) => reject(new Error(`hold_lock exited with ${code}`)));
-});
-const port = 9339;
-
-const app = spawn(electronPath, ['.', `--remote-debugging-port=${port}`], {
-  cwd: appDir,
-  env: { ...process.env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData, CUBIT_BACKUPS: backups, CUBIT_IGNORE_OS_MOUSE: '1' },
-  stdio: 'ignore',
 });
 
 /** The clipboard's text, or null where it cannot be read (only Windows is supported here). */
@@ -109,42 +97,11 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
 }
 
-async function connect() {
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    try {
-      return await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-    } catch {
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
-  throw new Error('Could not connect to the app');
-}
-
-let browser;
+let harness;
 try {
-  browser = await connect();
-  const page = await (async () => {
-    for (let attempt = 0; attempt < 50; attempt += 1) {
-      const found = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().endsWith('index.html'));
-      if (found) return found;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    throw new Error('The app window did not open');
-  })();
-  // Errors the page logs, such as WebGPU validation errors, fail the run at its end.
-  const consoleErrors = [];
-  page.on('console', (m) => {
-    if (process.env.CUBIT_UI_DEBUG) console.log(`  console.${m.type()}: ${m.text()}`);
-    if (m.type() === 'error') consoleErrors.push(m.text());
-  });
-  page.on('pageerror', (e) => consoleErrors.push(String(e)));
-  // Electron's DevTools endpoint has no Browser window commands, so sizes are
-  // set by viewport emulation: the page lays out exactly as in a window of
-  // that content size.
-  const resize = async (width, height) => {
-    await page.setViewportSize({ width, height });
-    await page.waitForTimeout(300);
-  };
+  harness = await launchApp({ saves, debug: Boolean(process.env.CUBIT_UI_DEBUG) });
+  const { page, consoleErrors } = harness;
+  const resize = (width, height) => resizePage(page, width, height);
 
   const started = Date.now();
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
@@ -350,18 +307,39 @@ try {
   check('Dimensions without chunks are unavailable and say why', empty.length === 2, empty.join(', '));
   await page.getByRole('button', { name: 'Library' }).click();
   check('Library returns from the 3D view', (await rows.count()) === count);
+
+  // Since 26.1 the dimensions live in dimensions/minecraft/, and since 26.3
+  // default states are stored by their id alone: the Nether of such a world
+  // must be found, drawn and named with its full states.
+  const modern = rows.filter({ has: page.locator('.world-name', { hasText: /^level-26\.3$/ }) });
+  const modernCount = await modern.count();
+  check('A 26.3 world is listed', modernCount === 1, modernCount === 1 ? '' : 'copy the corpus world 26.3 into CUBIT_SAVES');
+  await modern.click();
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  const nether = page.getByRole('radio', { name: 'Nether' });
+  await nether.waitFor();
+  check('The Nether of a 26.3 world has chunks', (await nether.getAttribute('aria-disabled')) !== 'true', await nether.getAttribute('title'));
+  await nether.click();
+  const netherDrawn = await page
+    .waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 })
+    .then(() => true, () => false);
+  await page.waitForTimeout(3000);
+  const netherPixels = decodePng(await page.locator('.world-view-canvas').screenshot());
+  check(
+    'The 26.3 Nether is drawn',
+    netherDrawn && netherPixels.distinct > 2000 && netherPixels.dominant < 0.8,
+    `${netherPixels.distinct} colours, the commonest covers ${(netherPixels.dominant * 100).toFixed(0)}%`,
+  );
+  await page.screenshot({ path: path.join(out, '6-nether-26.3.png') });
+  await page.getByRole('button', { name: 'Library' }).click();
+
   check('The page logged no errors', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 } catch (error) {
   const firstLine = String(error?.message ?? error).split(/\r?\n/)[0];
   check('Run completes', false, firstLine);
 } finally {
-  await browser?.close().catch(() => {});
-  const exited = new Promise((resolve) => (app.exitCode !== null ? resolve() : app.once('exit', resolve)));
-  app.kill();
-  await exited;
-  rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await harness?.close();
   holder.kill();
-  rmSync(backups, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 const failed = results.filter((r) => !r.ok).length;

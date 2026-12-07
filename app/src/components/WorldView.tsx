@@ -39,7 +39,7 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [distance, setDistance] = useState(16);
   const distanceRef = useRef(distance);
   const [phase, setPhase] = useState<Phase>({ kind: 'loading', message: 'Opening the world...' });
-  const [stats, setStats] = useState<FrameStats & { fps: number; camera: Camera; speed: number } | null>(null);
+  const [stats, setStats] = useState<FrameStats & { fps: number; camera: Camera; speed: number; pending: number } | null>(null);
   const [locked, setLocked] = useState(false);
   const [hover, setHover] = useState<PickHit | null>(null);
 
@@ -87,6 +87,9 @@ export function WorldView({ folder, world, onClose }: Props) {
 
       // Streaming: keep the columns within the view distance meshed, nearest first.
       let inFlight = 0;
+      // Columns asked for and not answered yet, and those not asked for yet.
+      let inFlightColumns = 0;
+      let pending = 0;
       const requested = new Set<string>();
       const stream = () => {
         if (!renderer || disposed) return;
@@ -101,7 +104,6 @@ export function WorldView({ folder, world, onClose }: Props) {
           const [x, z] = key.split(',').map(Number) as [number, number];
           if ((x - cx) ** 2 + (z - cz) ** 2 > (radius + 3) ** 2) requested.delete(key);
         }
-        if (inFlight >= IN_FLIGHT) return;
         const wanted: [number, number, number][] = [];
         for (let dz = -radius; dz <= radius; dz++) {
           for (let dx = -radius; dx <= radius; dx++) {
@@ -111,11 +113,13 @@ export function WorldView({ folder, world, onClose }: Props) {
             if (!requested.has(key)) wanted.push([cx + dx, cz + dz, d]);
           }
         }
-        if (wanted.length === 0) return;
+        pending = wanted.length + inFlightColumns;
+        if (wanted.length === 0 || inFlight >= IN_FLIGHT) return;
         wanted.sort((a, b) => a[2] - b[2]);
         const batch = wanted.slice(0, BATCH);
         for (const [x, z] of batch) requested.add(`${x},${z}`);
         inFlight += 1;
+        inFlightColumns += batch.length;
         api.viewer
           .mesh(batch.flatMap(([x, z]) => [x, z]))
           .then((bytes) => {
@@ -127,6 +131,7 @@ export function WorldView({ folder, world, onClose }: Props) {
           .catch((e: Error) => !disposed && setPhase({ kind: 'error', message: e.message }))
           .finally(() => {
             inFlight -= 1;
+            inFlightColumns -= batch.length;
           });
       };
 
@@ -208,7 +213,7 @@ export function WorldView({ folder, world, onClose }: Props) {
           fps = (fpsFrames * 1000) / (now - fpsTime);
           fpsFrames = 0;
           fpsTime = now;
-          setStats({ ...frameStats, fps, camera: { ...camera }, speed });
+          setStats({ ...frameStats, fps, camera: { ...camera }, speed, pending });
         }
         frame = requestAnimationFrame(tick);
       };
@@ -372,6 +377,7 @@ export function WorldView({ folder, world, onClose }: Props) {
             <span>
               {formatCount(stats.visible)} of {formatCount(stats.columns)} columns drawn
             </span>
+            {stats.pending > 0 && <span className="world-view-loading">{formatCount(stats.pending)} chunks to load</span>}
             <span>{formatCount(stats.faces + stats.quads)} faces</span>
             <span>{formatBytes(stats.bytes)} on the GPU</span>
             <span>{Math.round(stats.fps)} fps</span>

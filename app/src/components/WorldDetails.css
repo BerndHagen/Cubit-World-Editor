@@ -99,6 +99,12 @@
   flex: 1;
 }
 
+.details-actions .button[aria-label] {
+  flex: none;
+  width: var(--control-height);
+  padding: 0;
+}
+
 .details-in-use svg {
   flex: none;
   margin-top: 1px;

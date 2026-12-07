@@ -12,6 +12,7 @@ interface Props {
   check: CheckState | undefined;
   /** True while another world is being checked. */
   busy: boolean;
+  onOpen(): void;
   onCheck(): void;
   onCancelCheck(): void;
   onShowInFolder(): void;
@@ -26,7 +27,7 @@ function Fact({ label, children, mono = false }: { label: string; children: Reac
   );
 }
 
-export function WorldDetails({ entry, check, busy, onCheck, onCancelCheck, onShowInFolder }: Props) {
+export function WorldDetails({ entry, check, busy, onOpen, onCheck, onCancelCheck, onShowInFolder }: Props) {
   if (!entry) {
     return (
       <aside className="details details-empty" aria-label="World details">
@@ -90,8 +91,12 @@ export function WorldDetails({ entry, check, busy, onCheck, onCancelCheck, onSho
       )}
 
       <div className="details-actions">
+        <button className="button primary" onClick={onOpen} disabled={!w} title="Fly through the world in 3D. Nothing is changed.">
+          <Icon name="cube" />
+          Open
+        </button>
         <button
-          className="button primary"
+          className="button"
           onClick={onCheck}
           disabled={!w || running || busy || entry.inUse}
           title={entry.inUse ? 'Close the world in Minecraft first' : undefined}
@@ -99,9 +104,8 @@ export function WorldDetails({ entry, check, busy, onCheck, onCancelCheck, onSho
           <Icon name="shield" />
           Check world
         </button>
-        <button className="button" onClick={onShowInFolder}>
+        <button className="button" onClick={onShowInFolder} title="Show in folder" aria-label="Show in folder">
           <Icon name="folder" />
-          Show in folder
         </button>
       </div>
 

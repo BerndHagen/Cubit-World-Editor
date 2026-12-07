@@ -28,6 +28,9 @@ opt-level = 3
 [profile.dev.package.cubit-assets]
 opt-level = 3
 
+[profile.dev.package.cubit-mesh]
+opt-level = 3
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"

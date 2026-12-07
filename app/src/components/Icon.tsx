@@ -12,6 +12,8 @@ const paths = {
   arrowUp: 'M8 13V3M4 7l4-4 4 4',
   arrowDown: 'M8 3v10M4 9l4 4 4-4',
   chevron: 'M6 4l4 4-4 4',
+  arrowLeft: 'M13 8H3M7 4 3 8l4 4',
+  cube: 'M8 1.8 14 5v6l-6 3.2L2 11V5zM2 5l6 3.2L14 5M8 8.2v6',
 } as const;
 
 export type IconName = keyof typeof paths;

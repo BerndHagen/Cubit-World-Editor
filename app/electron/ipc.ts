@@ -7,9 +7,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { VerifyFinding, VerifyResult } from '../src/shared/api';
+import type { Dimension, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
+import { jarsFor } from './gameAssets';
 import type { WorldLibrary } from './library';
-import type { Native, NativeVerifyFinding, NativeVerifyJob } from './native';
+import type { Native, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -127,4 +128,74 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
 
   handle('world:cancel-verify', () => active?.cancel());
   win.on('closed', () => active?.cancel());
+
+  // The 3D viewer: one world at a time, read-only.
+  let viewer: NativeViewer | null = null;
+  let textures: NativeViewerTextures | null = null;
+  const MAX_COLUMNS = 1024;
+  const dimensionFolder: Record<Dimension, string[]> = {
+    overworld: ['region'],
+    nether: ['DIM-1', 'region'],
+    end: ['DIM1', 'region'],
+  };
+
+  handle('viewer:open', async (event, value, dim): Promise<ViewerInfo> => {
+    const folder = world(value);
+    const dimension: Dimension = dim === 'nether' || dim === 'end' ? dim : 'overworld';
+    const info = library.entry(folder)?.world;
+    viewer = null;
+    textures = null;
+    const jars = await jarsFor(info?.version, (progress) => {
+      if (!event.sender.isDestroyed()) event.sender.send('viewer:progress', progress);
+    });
+    const opened = await native.openViewer(path.join(folder, ...dimensionFolder[dimension]), jars.map((j) => j.jar));
+    const positions = opened.chunkPositions();
+    if (positions.length === 0) {
+      throw new Error(`The ${dimension === 'overworld' ? 'Overworld' : dimension === 'nether' ? 'Nether' : 'End'} has no chunks yet.`);
+    }
+    // Start at the spawn in the overworld; elsewhere above the middle of the chunks.
+    let start: [number, number, number];
+    if (dimension === 'overworld' && info?.spawn) {
+      start = [info.spawn[0] + 0.5, info.spawn[1] + 24, info.spawn[2] + 0.5];
+    } else {
+      let sx = 0;
+      let sz = 0;
+      for (let i = 0; i < positions.length; i += 2) {
+        sx += positions[i]!;
+        sz += positions[i + 1]!;
+      }
+      const n = positions.length / 2;
+      start = [(sx / n) * 16 + 8, 100, (sz / n) * 16 + 8];
+    }
+    textures = opened.textures();
+    viewer = opened;
+    return {
+      textureSize: textures.size,
+      textureLayers: textures.layers,
+      start,
+      chunks: positions.length / 2,
+      assets: jars.map((j) => j.version),
+    };
+  });
+
+  handle('viewer:textures', () => {
+    if (!textures) throw new Error('No world is open for viewing');
+    return textures.levels;
+  });
+
+  handle('viewer:mesh', (_e, value) => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    if (!Array.isArray(value) || value.length % 2 !== 0 || value.length > MAX_COLUMNS * 2) {
+      throw new Error('columns must be up to 1024 x, z pairs');
+    }
+    if (!value.every((v) => Number.isInteger(v) && Math.abs(v as number) < 2_000_000)) {
+      throw new Error('columns must be chunk coordinates');
+    }
+    return viewer.mesh(value as number[]);
+  });
+
+  handle('viewer:close', () => {
+    viewer = null;
+    textures = null;
+  });
 }

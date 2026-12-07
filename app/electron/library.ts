@@ -10,21 +10,27 @@ import type { Library, LibraryEntry, WorldInfo, WorldSource } from '../src/share
 import type { Native, NativeWorldInfo } from './native';
 import type { Settings } from './settings';
 
-/**
- * Where the game keeps its worlds on this platform. `CUBIT_SAVES` replaces
- * it, so automated checks run against copies instead of real worlds.
- */
-export function defaultSavesFolder(): string {
-  const override = process.env['CUBIT_SAVES'];
+/** The game's folder on this platform, or `CUBIT_MINECRAFT` when set. */
+export function minecraftFolder(): string {
+  const override = process.env['CUBIT_MINECRAFT'];
   if (override) return path.resolve(override);
   switch (process.platform) {
     case 'win32':
-      return path.join(app.getPath('appData'), '.minecraft', 'saves');
+      return path.join(app.getPath('appData'), '.minecraft');
     case 'darwin':
-      return path.join(app.getPath('appData'), 'minecraft', 'saves');
+      return path.join(app.getPath('appData'), 'minecraft');
     default:
-      return path.join(os.homedir(), '.minecraft', 'saves');
+      return path.join(os.homedir(), '.minecraft');
   }
+}
+
+/**
+ * Where the game keeps its worlds. `CUBIT_SAVES` replaces it, so automated
+ * checks run against copies instead of real worlds.
+ */
+export function defaultSavesFolder(): string {
+  const override = process.env['CUBIT_SAVES'];
+  return override ? path.resolve(override) : path.join(minecraftFolder(), 'saves');
 }
 
 /** A comparable form of a path: resolved, and case-insensitive where the file system is. */
@@ -44,18 +50,24 @@ function toWorldInfo(w: NativeWorldInfo): WorldInfo {
     hardcore: w.hardcore,
     lastPlayed: opt(w.lastPlayed),
     seed: opt(w.seed),
+    spawn: w.spawn && w.spawn.length === 3 ? [w.spawn[0]!, w.spawn[1]!, w.spawn[2]!] : undefined,
     icon: opt(w.icon),
     sizeBytes: w.sizeBytes,
     blockFiles: w.blockFiles,
     entityFiles: w.entityFiles,
     poiFiles: w.poiFiles,
     chunks: w.chunks,
+    overworldChunks: w.overworldChunks,
+    netherChunks: w.netherChunks,
+    endChunks: w.endChunks,
   };
 }
 
 export class WorldLibrary {
   /** World folders from the latest scan. Only these may be checked or opened. */
   private known = new Map<string, string>();
+  /** The latest scan's entries, by folder key. */
+  private entries = new Map<string, LibraryEntry>();
 
   constructor(
     private readonly native: Native,
@@ -100,7 +112,13 @@ export class WorldLibrary {
       }
     }
     this.known = known;
+    this.entries = new Map(entries.map((e) => [pathKey(e.folder), e]));
     return { sources, entries };
+  }
+
+  /** A world's entry from the latest scan. */
+  entry(folder: string): LibraryEntry | null {
+    return this.entries.get(pathKey(folder)) ?? null;
   }
 
   /** The canonical folder for a world from the latest scan, or null when unknown. */

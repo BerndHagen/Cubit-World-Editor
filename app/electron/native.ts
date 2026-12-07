@@ -14,12 +14,16 @@ export interface NativeWorldInfo {
   hardcore: boolean;
   lastPlayed?: number | null;
   seed?: string | null;
+  spawn?: number[] | null;
   icon?: string | null;
   sizeBytes: number;
   blockFiles: number;
   entityFiles: number;
   poiFiles: number;
   chunks: number;
+  overworldChunks: number;
+  netherChunks: number;
+  endChunks: number;
 }
 
 export interface NativeScanEntry {
@@ -54,6 +58,18 @@ export interface NativeVerifyResult {
   failures: NativeVerifyFinding[];
 }
 
+export interface NativeViewerTextures {
+  size: number;
+  layers: number;
+  levels: Buffer[];
+}
+
+export interface NativeViewer {
+  textures(): NativeViewerTextures;
+  mesh(columns: number[]): Promise<Buffer>;
+  chunkPositions(): number[];
+}
+
 export interface NativeVerifyJob {
   run(): Promise<NativeVerifyResult>;
   progress(): { done: number; total: number };
@@ -67,6 +83,7 @@ export interface Native {
   listBackups(folder: string): Promise<NativeBackup[]>;
   backUp(folder: string): Promise<NativeBackup[]>;
   worldInUse(folder: string): Promise<boolean>;
+  openViewer(regionFolder: string, jars: string[]): Promise<NativeViewer>;
 }
 
 export function loadNative(): Native {

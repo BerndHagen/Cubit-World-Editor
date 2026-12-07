@@ -7,10 +7,11 @@ import { TitleBar } from './components/TitleBar';
 import { WorldDetails } from './components/WorldDetails';
 import { clearIconCache } from './components/WorldIcon';
 import { WorldTable } from './components/WorldTable';
+import { WorldView } from './components/WorldView';
 import type { CheckState } from './lib/check';
 import { formatCount, formatQuantity } from './lib/format';
 import { DEFAULT_DIRECTION, visibleEntries, type Sort, type SortKey } from './lib/library';
-import type { Library } from './shared/api';
+import type { Library, WorldInfo } from './shared/api';
 import './App.css';
 
 export function App() {
@@ -21,6 +22,7 @@ export function App() {
   const [sort, setSort] = useState<Sort>({ key: 'lastPlayed', direction: 'desc' });
   const [selected, setSelected] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, CheckState>>({});
+  const [viewing, setViewing] = useState<{ folder: string; world: WorldInfo } | null>(null);
   const filterInput = useRef<HTMLInputElement>(null);
 
   const applyLibrary = useCallback((next: Library) => {
@@ -96,6 +98,14 @@ export function App() {
   };
 
   const sourceCount = library?.sources.length ?? 0;
+  if (viewing) {
+    return (
+      <div className="app" data-ready={library !== null}>
+        <TitleBar platform={api.platform} section="World" />
+        <WorldView folder={viewing.folder} world={viewing.world} onClose={() => setViewing(null)} />
+      </div>
+    );
+  }
   return (
     <div className="app" data-ready={library !== null}>
       <TitleBar platform={api.platform} section="Library" />
@@ -150,6 +160,7 @@ export function App() {
           entry={entry}
           check={selected ? checks[selected] : undefined}
           busy={running !== null && running !== selected}
+          onOpen={() => entry?.world && setViewing({ folder: entry.folder, world: entry.world })}
           onCheck={() => selected && runCheck(selected)}
           onCancelCheck={() => void api.world.cancelVerify()}
           onShowInFolder={() => selected && void api.world.showInFolder(selected)}

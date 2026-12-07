@@ -1,0 +1,359 @@
+/**
+ * The WebGPU renderer of the world view. Each column's mesh lives in its own
+ * storage buffer; per frame the renderer culls columns against the view and
+ * draws the opaque lists, then the translucent ones back to front.
+ */
+import { boxVisible, frustumPlanes, multiply, perspective, view } from './math';
+import { BufferUsage, ShaderStage, TextureUsage } from './gpu';
+import { SHADER } from './shaders';
+
+const MAGIC = 0x4d425543; // "CUBM"
+const HEADER_WORDS = 7;
+const SLOT_BYTES = 256;
+const MAX_COLUMNS = 16384;
+/**
+ * Sky and fog colour per dimension, as the game shows them: the plains sky
+ * at noon (#78A7FF), the Nether Wastes fog (#330808), and the End's biome
+ * fog (#A080A0) scaled by 0.15 as the game's End effects do. The canvas
+ * is not sRGB, so these are the stored bytes over 255.
+ */
+const SKIES = {
+  overworld: [0x78, 0xa7, 0xff],
+  nether: [0x33, 0x08, 0x08],
+  end: [0x18, 0x13, 0x18],
+} as const;
+export type Sky = keyof typeof SKIES;
+
+export interface Camera {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
+export interface FrameStats {
+  columns: number;
+  visible: number;
+  faces: number;
+  quads: number;
+  bytes: number;
+}
+
+interface Column {
+  x: number;
+  z: number;
+  baseY: number;
+  counts: [number, number, number, number];
+  buffer: GPUBuffer;
+  bindGroup: GPUBindGroup;
+  slot: number;
+  bytes: number;
+}
+
+/** A column mesh read from cubit-mesh bytes, before upload. */
+export interface ColumnData {
+  x: number;
+  z: number;
+  baseY: number;
+  counts: [number, number, number, number];
+  words: Uint32Array;
+}
+
+/** Splits a batch from `viewer.mesh` into its columns. */
+export function parseBatch(bytes: Uint8Array): ColumnData[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out: ColumnData[] = [];
+  let at = 0;
+  while (at + 12 <= bytes.byteLength) {
+    const x = view.getInt32(at, true);
+    const z = view.getInt32(at + 4, true);
+    const len = view.getUint32(at + 8, true);
+    at += 12;
+    if (len >= HEADER_WORDS * 4 && view.getUint32(at, true) === MAGIC) {
+      const counts: [number, number, number, number] = [
+        view.getUint32(at + 12, true),
+        view.getUint32(at + 16, true),
+        view.getUint32(at + 20, true),
+        view.getUint32(at + 24, true),
+      ];
+      const words = new Uint32Array(bytes.slice(at + HEADER_WORDS * 4, at + len).buffer);
+      out.push({ x, z, baseY: view.getInt32(at + 8, true), counts, words });
+    } else {
+      out.push({ x, z, baseY: 0, counts: [0, 0, 0, 0], words: new Uint32Array(0) });
+    }
+    at += len;
+  }
+  return out;
+}
+
+export class WorldRenderer {
+  private device!: GPUDevice;
+  private context!: GPUCanvasContext;
+  private format!: GPUTextureFormat;
+  private depth: GPUTexture | null = null;
+  private cameraBuffer!: GPUBuffer;
+  private columnUniforms!: GPUBuffer;
+  private globals!: GPUBindGroup;
+  private columnLayout!: GPUBindGroupLayout;
+  private pipelines: GPURenderPipeline[] = [];
+  private columns = new Map<string, Column>();
+  private freeSlots: number[] = [];
+  /** Fog starts and ends at these distances in blocks. */
+  private fog: [number, number] = [200, 256];
+  private sky: number[] = SKIES.overworld.map((c) => c / 255);
+
+  /** `onError` hears the first GPU error after setup, and the device's loss. */
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly onError: (message: string) => void = () => {},
+  ) {}
+
+  /** Sets up the GPU; the texture levels come from `viewer.textures`. */
+  async init(textureSize: number, layers: number, levels: Uint8Array[]): Promise<void> {
+    if (!navigator.gpu) throw new Error('This computer does not support WebGPU, which the 3D view needs.');
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) throw new Error('No graphics adapter supports WebGPU.');
+    // WebGPU grants 256 texture array layers unless asked; the game's block
+    // textures need more, which desktop adapters (D3D12, Vulkan, Metal) offer.
+    const maxLayers = adapter.limits.maxTextureArrayLayers;
+    if (layers > maxLayers) {
+      throw new Error(`The game's ${layers} block textures need a graphics adapter with ${layers} texture layers; this one has ${maxLayers}.`);
+    }
+    this.device = await adapter.requestDevice({ requiredLimits: { maxTextureArrayLayers: Math.max(256, layers) } });
+    void this.device.lost.then((info) => {
+      if (info.reason !== 'destroyed') this.onError(`the graphics device was lost (${info.message || 'no reason given'})`);
+    });
+    // A GPU error while setting up makes init throw with that error's own
+    // message; later errors go to onError.
+    this.device.pushErrorScope('out-of-memory');
+    this.device.pushErrorScope('validation');
+    const setup = await this.setup(textureSize, layers, levels).then(() => null, (e: unknown) => e);
+    const gpuError = (await this.device.popErrorScope()) ?? (await this.device.popErrorScope());
+    if (gpuError) throw new Error(gpuError.message);
+    if (setup) throw setup;
+    let reported = false;
+    this.device.addEventListener('uncapturederror', (event) => {
+      const message = (event as GPUUncapturedErrorEvent).error.message;
+      console.error('WebGPU:', message);
+      // The first error is the cause; the ones after it mostly follow from it.
+      if (!reported) this.onError(message);
+      reported = true;
+    });
+  }
+
+  private async setup(textureSize: number, layers: number, levels: Uint8Array[]): Promise<void> {
+    this.context = this.canvas.getContext('webgpu') as GPUCanvasContext;
+    this.format = navigator.gpu.getPreferredCanvasFormat();
+    this.context.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
+
+    const texture = this.device.createTexture({
+      size: [textureSize, textureSize, layers],
+      format: 'rgba8unorm',
+      mipLevelCount: levels.length,
+      usage: TextureUsage.TEXTURE_BINDING | TextureUsage.COPY_DST,
+    });
+    levels.forEach((data, level) => {
+      const size = Math.max(1, textureSize >> level);
+      this.device.queue.writeTexture(
+        { texture, mipLevel: level },
+        data,
+        { bytesPerRow: size * 4, rowsPerImage: size },
+        [size, size, layers],
+      );
+    });
+    // Nearest texels like the game, blended between mip levels to calm distant terrain.
+    const sampler = this.device.createSampler({
+      magFilter: 'nearest',
+      minFilter: 'nearest',
+      mipmapFilter: 'linear',
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge',
+    });
+
+    this.cameraBuffer = this.device.createBuffer({ size: 128, usage: BufferUsage.UNIFORM | BufferUsage.COPY_DST });
+    this.columnUniforms = this.device.createBuffer({
+      size: SLOT_BYTES * MAX_COLUMNS,
+      usage: BufferUsage.UNIFORM | BufferUsage.COPY_DST,
+    });
+    this.freeSlots = Array.from({ length: MAX_COLUMNS }, (_, i) => MAX_COLUMNS - 1 - i);
+
+    const globalLayout = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: ShaderStage.VERTEX | ShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: ShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } },
+        { binding: 2, visibility: ShaderStage.FRAGMENT, sampler: {} },
+      ],
+    });
+    this.columnLayout = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: ShaderStage.VERTEX, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 32 } },
+        { binding: 1, visibility: ShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+      ],
+    });
+    this.globals = this.device.createBindGroup({
+      layout: globalLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.cameraBuffer } },
+        { binding: 1, resource: texture.createView({ dimension: '2d-array' }) },
+        { binding: 2, resource: sampler },
+      ],
+    });
+    const module = this.device.createShaderModule({ code: SHADER });
+    const info = await module.getCompilationInfo();
+    const errors = info.messages.filter((m) => m.type === 'error');
+    if (errors.length > 0) throw new Error(`Shader: ${errors.map((e) => `${e.lineNum}:${e.linePos} ${e.message}`).join('; ')}`);
+    const layout = this.device.createPipelineLayout({ bindGroupLayouts: [globalLayout, this.columnLayout] });
+
+    // Lists 0-3: opaque faces, opaque quads, translucent faces, translucent quads.
+    this.pipelines = [0, 1, 2, 3].map((list) => {
+      const translucent = list >= 2;
+      return this.device.createRenderPipeline({
+        layout,
+        vertex: { module, entryPoint: list % 2 === 0 ? 'face_vs' : 'quad_vs', constants: { LIST: list } },
+        fragment: {
+          module,
+          entryPoint: 'fs',
+          constants: { TRANSLUCENT: translucent ? 1 : 0 },
+          targets: [
+            {
+              format: this.format,
+              ...(translucent && {
+                blend: {
+                  color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+                  alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+                },
+              }),
+            },
+          ],
+        },
+        primitive: { topology: 'triangle-list', cullMode: translucent ? 'none' : 'back', frontFace: 'ccw' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: !translucent, depthCompare: 'greater' },
+      });
+    });
+  }
+
+  setSky(sky: Sky): void {
+    this.sky = SKIES[sky].map((c) => c / 255);
+  }
+
+  setViewDistance(chunks: number): void {
+    this.fog = [Math.max(16, (chunks - 3) * 16), chunks * 16];
+  }
+
+  has(x: number, z: number): boolean {
+    return this.columns.has(`${x},${z}`);
+  }
+
+  /** Uploads a column, replacing an earlier mesh of it. Empty columns take no GPU memory. */
+  upload(c: ColumnData): void {
+    this.remove(c.x, c.z);
+    if (c.words.length === 0 || this.freeSlots.length === 0) return;
+    const buffer = this.device.createBuffer({ size: Math.max(16, c.words.byteLength), usage: BufferUsage.STORAGE | BufferUsage.COPY_DST });
+    this.device.queue.writeBuffer(buffer, 0, c.words);
+    const slot = this.freeSlots.pop()!;
+    const [of, oq, tf] = c.counts;
+    const uniform = new Int32Array(8);
+    uniform.set([c.x * 16, c.baseY, c.z * 16, 0]);
+    const offsets = new Uint32Array(uniform.buffer, 16, 4);
+    offsets.set([0, of * 2, of * 2 + oq * 14, of * 2 + oq * 14 + tf * 2]);
+    this.device.queue.writeBuffer(this.columnUniforms, slot * SLOT_BYTES, uniform);
+    const bindGroup = this.device.createBindGroup({
+      layout: this.columnLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.columnUniforms, offset: 0, size: 32 } },
+        { binding: 1, resource: { buffer } },
+      ],
+    });
+    this.columns.set(`${c.x},${c.z}`, { x: c.x, z: c.z, baseY: c.baseY, counts: c.counts, buffer, bindGroup, slot, bytes: c.words.byteLength });
+  }
+
+  remove(x: number, z: number): void {
+    const key = `${x},${z}`;
+    const c = this.columns.get(key);
+    if (!c) return;
+    c.buffer.destroy();
+    this.freeSlots.push(c.slot);
+    this.columns.delete(key);
+  }
+
+  /** Columns currently on the GPU. */
+  keys(): IterableIterator<Column> {
+    return this.columns.values();
+  }
+
+  private ensureDepth(width: number, height: number): GPUTexture {
+    if (!this.depth || this.depth.width !== width || this.depth.height !== height) {
+      this.depth?.destroy();
+      this.depth = this.device.createTexture({ size: [width, height], format: 'depth32float', usage: TextureUsage.RENDER_ATTACHMENT });
+    }
+    return this.depth;
+  }
+
+  render(camera: Camera, fovY: number): FrameStats {
+    const width = Math.max(1, this.canvas.width);
+    const height = Math.max(1, this.canvas.height);
+    const viewProj = multiply(perspective(fovY, width / height, 0.05), view(camera.yaw, camera.pitch));
+    const eye = [Math.floor(camera.x), Math.floor(camera.y), Math.floor(camera.z)];
+    const data = new ArrayBuffer(128);
+    new Float32Array(data, 0, 16).set(viewProj);
+    new Int32Array(data, 64, 4).set([eye[0]!, eye[1]!, eye[2]!, 0]);
+    new Float32Array(data, 80, 12).set([camera.x - eye[0]!, camera.y - eye[1]!, camera.z - eye[2]!, 0, this.fog[0], this.fog[1], 0, 0, ...this.sky, 1]);
+    this.device.queue.writeBuffer(this.cameraBuffer, 0, data);
+
+    const planes = frustumPlanes(viewProj);
+    const visible: Column[] = [];
+    let bytes = 0;
+    for (const c of this.columns.values()) {
+      bytes += c.bytes;
+      const x0 = c.x * 16 - camera.x;
+      const z0 = c.z * 16 - camera.z;
+      if (boxVisible(planes, [x0, c.baseY - camera.y, z0], [x0 + 16, c.baseY + 400 - camera.y, z0 + 16])) visible.push(c);
+    }
+    // Translucent columns draw far to near.
+    const distance = (c: Column) => (c.x * 16 + 8 - camera.x) ** 2 + (c.z * 16 + 8 - camera.z) ** 2;
+    visible.sort((a, b) => distance(a) - distance(b));
+
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.context.getCurrentTexture().createView(),
+          clearValue: { r: this.sky[0]!, g: this.sky[1]!, b: this.sky[2]!, a: 1 },
+          loadOp: 'clear',
+          storeOp: 'store',
+        },
+      ],
+      depthStencilAttachment: { view: this.ensureDepth(width, height).createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+    });
+    pass.setBindGroup(0, this.globals);
+    let faces = 0;
+    let quads = 0;
+    const draw = (list: number, order: Column[]) => {
+      pass.setPipeline(this.pipelines[list]!);
+      for (const c of order) {
+        const n = c.counts[list]!;
+        if (n === 0) continue;
+        pass.setBindGroup(1, c.bindGroup, [c.slot * SLOT_BYTES]);
+        pass.draw(6, n);
+        if (list % 2 === 0) faces += n;
+        else quads += n;
+      }
+    };
+    draw(0, visible);
+    draw(1, visible);
+    const backToFront = [...visible].reverse();
+    draw(2, backToFront);
+    draw(3, backToFront);
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+    return { columns: this.columns.size, visible: visible.length, faces, quads, bytes };
+  }
+
+  destroy(): void {
+    for (const c of this.columns.values()) c.buffer.destroy();
+    this.columns.clear();
+    this.depth?.destroy();
+    this.device?.destroy();
+  }
+}

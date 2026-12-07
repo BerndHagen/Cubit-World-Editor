@@ -4,7 +4,7 @@
  */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
-import type { CubitApi, VerifyProgress } from '../src/shared/api';
+import type { CubitApi, VerifyProgress, ViewerProgress } from '../src/shared/api';
 
 const versionArg = process.argv.find((a) => a.startsWith('--cubit-version='));
 
@@ -41,6 +41,17 @@ const api: CubitApi = {
       const wrapped = (_event: IpcRendererEvent, progress: VerifyProgress) => listener(progress);
       ipcRenderer.on('world:verify-progress', wrapped);
       return () => ipcRenderer.off('world:verify-progress', wrapped);
+    },
+  },
+  viewer: {
+    open: (folder, dimension) => invoke('viewer:open', folder, dimension),
+    textures: () => invoke('viewer:textures'),
+    mesh: (columns) => invoke('viewer:mesh', columns),
+    close: () => invoke('viewer:close'),
+    onProgress: (listener) => {
+      const wrapped = (_event: IpcRendererEvent, progress: ViewerProgress) => listener(progress);
+      ipcRenderer.on('viewer:progress', wrapped);
+      return () => ipcRenderer.off('viewer:progress', wrapped);
     },
   },
 };

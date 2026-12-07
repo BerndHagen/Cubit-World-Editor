@@ -67,6 +67,9 @@ async function createWindow(): Promise<void> {
     if (!isTrustedUrl(url)) event.preventDefault();
   });
   win.once('ready-to-show', () => win.show());
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.error(`Window process gone: ${details.reason} (exit code ${details.exitCode})`);
+  });
 
   registerIpc(win, native, library, isTrustedUrl);
 
@@ -81,6 +84,10 @@ if (userDataOverride) app.setPath('userData', path.resolve(userDataOverride));
 app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   return createWindow();
+});
+
+app.on('child-process-gone', (_event, details) => {
+  console.error(`${details.type} process gone: ${details.reason} (exit code ${details.exitCode})`);
 });
 
 app.on('window-all-closed', () => app.quit());

@@ -46,6 +46,9 @@ fn modern_level() -> Compound {
     data.insert("hardcore", Tag::Byte(0));
     data.insert("LastPlayed", Tag::Long(1_765_000_000_000));
     data.insert("WorldGenSettings", Tag::Compound(world_gen));
+    let mut spawn = Compound::new();
+    spawn.insert("pos", Tag::IntArray(vec![-240, 68, -32]));
+    data.insert("spawn", Tag::Compound(spawn));
     data
 }
 
@@ -65,6 +68,7 @@ fn summary_reads_level_fields() {
     assert_eq!(s.game_mode, Some(GameMode::Creative));
     assert!(!s.hardcore);
     assert_eq!(s.seed, Some(-42));
+    assert_eq!(s.spawn, Some([-240, 68, -32]), "1.21.9 and later");
     assert_eq!(s.last_played, Some(1_765_000_000_000));
     assert_eq!(s.icon, Some(world.join("icon.png")));
     assert_eq!(s.regions.poi_files, 1);
@@ -77,10 +81,14 @@ fn old_worlds_use_random_seed_and_folder_name() {
     let world = dir.0.join("Beta Save");
     let mut data = Compound::new();
     data.insert("RandomSeed", Tag::Long(7));
+    data.insert("SpawnX", Tag::Int(5));
+    data.insert("SpawnY", Tag::Int(70));
+    data.insert("SpawnZ", Tag::Int(-6));
     data.insert("LevelName", Tag::String("  ".into()));
     write_level(&world, data);
     let s = read_summary(&world).unwrap();
     assert_eq!((s.name.as_str(), s.seed, s.version), ("Beta Save", Some(7), None));
+    assert_eq!(s.spawn, Some([5, 70, -6]), "before 1.21.9");
 }
 
 #[test]
@@ -192,4 +200,31 @@ fn trailing_bytes_are_a_warning_at_world_chunk_coordinates() {
     assert_eq!(w.file, Path::new("region").join("r.-1.-1.mca").display().to_string());
     assert_eq!(w.chunk, Some((-2, -1)));
     assert_eq!(w.message, "72 bytes after the root tag");
+}
+
+/// A region whose header lists `chunks` chunks; the summary reads only headers.
+fn write_header_only(folder: &Path, chunks: usize) {
+    let mut header = vec![0u8; 8192];
+    for entry in header.chunks_mut(4).take(chunks) {
+        entry.copy_from_slice(&[0, 0, 2, 1]);
+    }
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join("r.0.0.mca"), header).unwrap();
+}
+
+#[test]
+fn chunks_are_counted_per_dimension() {
+    let dir = TempDir::new("dimensions");
+    let world = dir.0.join("W");
+    write_level(&world, modern_level());
+    write_header_only(&world.join("region"), 5);
+    write_header_only(&world.join("DIM-1").join("region"), 3);
+    write_header_only(&world.join("DIM1").join("region"), 2);
+    write_header_only(&world.join("dimensions").join("pack").join("moon").join("region"), 7);
+    // Entity regions are not block chunks.
+    write_header_only(&world.join("DIM-1").join("entities"), 4);
+
+    let r = read_summary(&world).unwrap().regions;
+    assert_eq!((r.overworld_chunks, r.nether_chunks, r.end_chunks), (5, 3, 2));
+    assert_eq!(r.chunks, 17, "the data pack dimension counts in the total");
 }

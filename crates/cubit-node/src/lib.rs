@@ -4,6 +4,8 @@
 //! promise, so the Electron main process never blocks. Names follow
 //! JavaScript conventions on the JavaScript side.
 
+pub mod viewer;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -26,12 +28,17 @@ pub struct WorldInfo {
     pub last_played: Option<f64>,
     /// A string, because seeds exceed JavaScript's safe integer range.
     pub seed: Option<String>,
+    /// The world spawn as block coordinates x, y, z.
+    pub spawn: Option<Vec<i32>>,
     pub icon: Option<String>,
     pub size_bytes: f64,
     pub block_files: u32,
     pub entity_files: u32,
     pub poi_files: u32,
     pub chunks: u32,
+    pub overworld_chunks: u32,
+    pub nether_chunks: u32,
+    pub end_chunks: u32,
 }
 
 impl From<cubit_world::WorldSummary> for WorldInfo {
@@ -46,12 +53,16 @@ impl From<cubit_world::WorldSummary> for WorldInfo {
             hardcore: s.hardcore,
             last_played: s.last_played.map(|v| v as f64),
             seed: s.seed.map(|v| v.to_string()),
+            spawn: s.spawn.map(|p| p.to_vec()),
             icon: s.icon.map(|p| p.display().to_string()),
             size_bytes: s.size_bytes as f64,
             block_files: s.regions.block_files,
             entity_files: s.regions.entity_files,
             poi_files: s.regions.poi_files,
             chunks: s.regions.chunks,
+            overworld_chunks: s.regions.overworld_chunks,
+            nether_chunks: s.regions.nether_chunks,
+            end_chunks: s.regions.end_chunks,
         }
     }
 }

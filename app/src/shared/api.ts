@@ -14,12 +14,18 @@ export interface WorldInfo {
   lastPlayed?: number | undefined;
   /** A string, because seeds exceed JavaScript's safe integer range. */
   seed?: string | undefined;
+  /** The world spawn as block coordinates. */
+  spawn?: [number, number, number] | undefined;
   icon?: string | undefined;
   sizeBytes: number;
   blockFiles: number;
   entityFiles: number;
   poiFiles: number;
   chunks: number;
+  /** Chunks per dimension; data pack dimensions count only in `chunks`. */
+  overworldChunks: number;
+  netherChunks: number;
+  endChunks: number;
 }
 
 /** A folder the library scans for worlds. */
@@ -92,6 +98,28 @@ export interface VerifyProgress {
   total: number;
 }
 
+export type Dimension = 'overworld' | 'nether' | 'end';
+
+/** What opening a world for viewing returns. */
+export interface ViewerInfo {
+  /** Texture layer size in pixels and number of layers. */
+  textureSize: number;
+  textureLayers: number;
+  /** Where the camera starts, in block coordinates. */
+  start: [number, number, number];
+  /** How many chunks the dimension has. */
+  chunks: number;
+  /** The game versions whose files draw the world, the first used first. */
+  assets: string[];
+}
+
+export interface ViewerProgress {
+  /** Downloading a game version's files from Mojang. */
+  version: string;
+  received: number;
+  total: number;
+}
+
 export interface CubitApi {
   version: string;
   platform: 'win32' | 'darwin' | 'linux' | string;
@@ -115,5 +143,15 @@ export interface CubitApi {
     /** Backs the world up now; resolves to its backups, newest first. */
     backUp(folder: string): Promise<BackupInfo[]>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;
+  };
+  viewer: {
+    /** Opens a world's dimension for viewing, read-only. */
+    open(folder: string, dimension: Dimension): Promise<ViewerInfo>;
+    /** The texture array's mipmap levels, each with every layer's RGBA. */
+    textures(): Promise<Uint8Array[]>;
+    /** Meshes columns given as x, z pairs; see the cubit-mesh format. */
+    mesh(columns: number[]): Promise<Uint8Array>;
+    close(): Promise<void>;
+    onProgress(listener: (progress: ViewerProgress) => void): () => void;
   };
 }

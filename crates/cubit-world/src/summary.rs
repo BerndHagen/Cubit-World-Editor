@@ -47,6 +47,10 @@ pub struct RegionCounts {
     pub poi_files: u32,
     /// Chunks listed in the block region headers.
     pub chunks: u32,
+    /// Of those, the chunks of the overworld, the Nether and the End.
+    pub overworld_chunks: u32,
+    pub nether_chunks: u32,
+    pub end_chunks: u32,
 }
 
 /// What the library needs to show and sort a world.
@@ -65,6 +69,8 @@ pub struct WorldSummary {
     /// When the world was last played, in milliseconds since the Unix epoch.
     pub last_played: Option<i64>,
     pub seed: Option<i64>,
+    /// The world spawn as block coordinates.
+    pub spawn: Option<[i32; 3]>,
     /// `icon.png`, when the world has one.
     pub icon: Option<PathBuf>,
     /// Total size of all files in the folder.
@@ -99,10 +105,22 @@ pub fn read_summary(folder: &Path) -> Result<WorldSummary> {
         hardcore: data.get_i64("hardcore").is_some_and(|v| v != 0),
         last_played: data.get_i64("LastPlayed"),
         seed: seed(data),
+        spawn: spawn(data),
         icon: icon.is_file().then_some(icon),
         size_bytes: folder_size(folder)?,
         regions: region_counts(folder)?,
     })
+}
+
+/// The spawn: `spawn.pos` since 1.21.9, `SpawnX`, `SpawnY` and `SpawnZ` before.
+fn spawn(data: &Compound) -> Option<[i32; 3]> {
+    if let Some(cubit_nbt::Tag::IntArray(p)) = data.get_compound("spawn").and_then(|s| s.get("pos"))
+        && let [x, y, z] = p.as_slice()
+    {
+        return Some([*x, *y, *z]);
+    }
+    let int = |k| data.get_i64(k).and_then(|v| i32::try_from(v).ok());
+    Some([int("SpawnX")?, int("SpawnY")?, int("SpawnZ")?])
 }
 
 /// The seed: `WorldGenSettings.seed` since 1.16, `RandomSeed` before.
@@ -133,8 +151,17 @@ fn region_counts(folder: &Path) -> Result<RegionCounts> {
         match kind {
             RegionKind::Blocks => {
                 counts.block_files += 1;
-                if let Ok(region) = Region::open(&path) {
-                    counts.chunks += u32::try_from(region.chunks().count()).unwrap_or(0);
+                let Ok(region) = Region::open(&path) else { continue };
+                let n = u32::try_from(region.chunks().count()).unwrap_or(0);
+                counts.chunks += n;
+                // `region` sits in the world folder, `DIM-1` or `DIM1`; other
+                // dimensions, such as those of data packs, count only in the total.
+                let parent = path.parent().and_then(Path::parent);
+                match parent.and_then(|p| p.strip_prefix(folder).ok()).and_then(Path::to_str) {
+                    Some("") => counts.overworld_chunks += n,
+                    Some("DIM-1") => counts.nether_chunks += n,
+                    Some("DIM1") => counts.end_chunks += n,
+                    _ => {}
                 }
             }
             RegionKind::Entities => counts.entity_files += 1,

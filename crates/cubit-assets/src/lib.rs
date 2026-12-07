@@ -582,3 +582,182 @@ impl Assets {
         TextureArray { size, layers, names: cache.textures.iter().map(|(n, _, _)| n.clone()).collect() }
     }
 }
+
+/// A biome's colours, as the game computes them for tinted blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BiomeColors {
+    /// RGB of grass, short grass, ferns and sugar cane.
+    pub grass: u32,
+    /// RGB of most leaves and vines.
+    pub foliage: u32,
+    /// RGB of leaf litter (since 1.21.5).
+    pub dry_foliage: u32,
+    /// RGB of water.
+    pub water: u32,
+}
+
+/// Plains, used when a biome's data is not available.
+pub const DEFAULT_BIOME: BiomeColors =
+    BiomeColors { grass: 0x91BD59, foliage: 0x77AB2F, dry_foliage: 0xA0A69C, water: 0x3F76E4 };
+
+fn color_value(json: Option<&Json>) -> Option<u32> {
+    match json? {
+        Json::String(s) => u32::from_str_radix(s.strip_prefix('#')?, 16).ok(),
+        Json::Number(n) => Some(*n as u32 & 0xFF_FFFF),
+        _ => None,
+    }
+}
+
+impl Assets {
+    fn colormap(&self, name: &str) -> Option<Image> {
+        let bytes = self.read(&format!("assets/minecraft/textures/colormap/{name}.png")).ok().flatten()?;
+        png::decode(&bytes).ok().filter(|i| i.width == 256 && i.height == 256)
+    }
+
+    /// The colours of a biome such as `minecraft:swamp`, from its data file
+    /// and the colour maps, with the game's grass modifiers. Falls back to
+    /// plains when the data is not in these assets.
+    ///
+    /// The swamp's grass varies with a noise function in the game; here it
+    /// takes the colour that covers most of a swamp.
+    pub fn biome_colors(&self, biome: &str) -> BiomeColors {
+        let id = resource(biome);
+        let (ns, path) = id.split_once(':').unwrap_or(("minecraft", &id));
+        let Some(doc) = self.json(&format!("data/{ns}/worldgen/biome/{path}.json")).ok().flatten() else {
+            return DEFAULT_BIOME;
+        };
+        let temperature = doc.get("temperature").and_then(Json::as_f64).unwrap_or(0.8).clamp(0.0, 1.0);
+        let downfall =
+            doc.get("downfall").and_then(Json::as_f64).unwrap_or(0.4).clamp(0.0, 1.0) * temperature;
+        let lookup = |map: Option<Image>, fallback: u32| {
+            let Some(map) = map else { return fallback };
+            let x = ((1.0 - temperature) * 255.0) as usize;
+            let y = ((1.0 - downfall) * 255.0) as usize;
+            let i = (y.min(255) * 256 + x.min(255)) * 4;
+            u32::from(map.rgba[i]) << 16 | u32::from(map.rgba[i + 1]) << 8 | u32::from(map.rgba[i + 2])
+        };
+        let effects = doc.get("effects");
+        let get = |key: &str| effects.and_then(|e| color_value(e.get(key)));
+        let mut grass =
+            get("grass_color").unwrap_or_else(|| lookup(self.colormap("grass"), DEFAULT_BIOME.grass));
+        match effects.and_then(|e| e.get("grass_color_modifier")).and_then(Json::as_str) {
+            Some("dark_forest") => grass = ((grass & 0xFE_FEFE) + 0x28_340A) >> 1,
+            Some("swamp") => grass = 0x6A_7039,
+            _ => {}
+        }
+        BiomeColors {
+            grass,
+            foliage: get("foliage_color")
+                .unwrap_or_else(|| lookup(self.colormap("foliage"), DEFAULT_BIOME.foliage)),
+            dry_foliage: get("dry_foliage_color")
+                .unwrap_or_else(|| lookup(self.colormap("dry_foliage"), DEFAULT_BIOME.dry_foliage)),
+            water: get("water_color").unwrap_or(DEFAULT_BIOME.water),
+        }
+    }
+}
+
+impl Assets {
+    /// The texture layer of a texture id such as `minecraft:block/water_still`,
+    /// loading it if needed; layer 0 when it is missing.
+    pub fn texture_layer(&self, id: &str) -> Result<u32, AssetError> {
+        Ok(self.texture(&resource(id), &mut Vec::new())?.0)
+    }
+
+    /// Loads every texture any block state of these assets can use, so the
+    /// texture array is complete before meshing starts. Returns the number
+    /// of layers.
+    pub fn preload_block_textures(&self) -> Result<usize, AssetError> {
+        let mut names: Vec<String> = Vec::new();
+        for archive in &self.archives {
+            for n in archive.names() {
+                if let Some((ns, rest)) =
+                    n.strip_prefix("assets/").and_then(|r| r.split_once("/blockstates/"))
+                    && let Some(block) = rest.strip_suffix(".json")
+                {
+                    names.push(format!("{ns}:{block}"));
+                }
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        let mut models = std::collections::BTreeSet::new();
+        for name in &names {
+            let Some(file) = self.block_state_file(name)? else { continue };
+            let mut collect = |v: &Json| {
+                let items: Vec<&Json> = match v.as_array() {
+                    Some(items) => items.iter().collect(),
+                    None => vec![v],
+                };
+                for item in items {
+                    if let Some(m) = item.get("model").and_then(Json::as_str) {
+                        models.insert(resource(m));
+                    }
+                }
+            };
+            for (_, v) in file.get("variants").and_then(Json::as_object).unwrap_or(&[]) {
+                collect(v);
+            }
+            for part in file.get("multipart").and_then(Json::as_array).unwrap_or(&[]) {
+                if let Some(apply) = part.get("apply") {
+                    collect(apply);
+                }
+            }
+        }
+        let mut problems = Vec::new();
+        for id in &models {
+            let Some(model) = self.model(id)? else { continue };
+            for def in model.textures.values() {
+                if !def.value.starts_with('#') {
+                    self.texture(&resource(&def.value), &mut problems)?;
+                }
+            }
+        }
+        for fluid in ["minecraft:block/water_still", "minecraft:block/lava_still"] {
+            self.texture(fluid, &mut problems)?;
+        }
+        Ok(self.lock().textures.len())
+    }
+}
+
+impl TextureArray {
+    /// Mipmap levels, the full size first, each holding every layer one after
+    /// another. Colours are averaged weighted by alpha, so fully clear pixels
+    /// do not darken the edges of leaves and glass.
+    pub fn mip_levels(&self) -> Vec<Vec<u8>> {
+        let mut levels = vec![self.layers.concat()];
+        let mut size = self.size as usize;
+        let mut current: Vec<Vec<u8>> = self.layers.clone();
+        while size > 1 {
+            let half = size / 2;
+            current = current
+                .iter()
+                .map(|layer| {
+                    let mut out = vec![0u8; half * half * 4];
+                    for y in 0..half {
+                        for x in 0..half {
+                            let (mut rgb, mut alpha, mut weight) = ([0u32; 3], 0u32, 0u32);
+                            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                                let i = ((y * 2 + dy) * size + x * 2 + dx) * 4;
+                                let a = u32::from(layer[i + 3]);
+                                for c in 0..3 {
+                                    rgb[c] += u32::from(layer[i + c]) * a;
+                                }
+                                alpha += a;
+                                weight += a;
+                            }
+                            let o = (y * half + x) * 4;
+                            for c in 0..3 {
+                                out[o + c] = rgb[c].checked_div(weight).map_or(0, |v| v as u8);
+                            }
+                            out[o + 3] = (alpha / 4) as u8;
+                        }
+                    }
+                    out
+                })
+                .collect();
+            size = half;
+            levels.push(current.concat());
+        }
+        levels
+    }
+}

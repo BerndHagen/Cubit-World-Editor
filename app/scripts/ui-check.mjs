@@ -7,6 +7,7 @@
 // of worlds, never at the real saves folder.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +55,52 @@ function clipboardText() {
 function setClipboardText(text) {
   if (process.platform !== 'win32') return;
   spawnSync('powershell', ['-NoProfile', '-Command', '$input | Out-String | Set-Clipboard'], { input: text, encoding: 'utf8' });
+}
+
+/**
+ * Counts the colours of an 8-bit RGB or RGBA PNG, as screenshots are: how
+ * many distinct ones, and the share of pixels the commonest covers.
+ */
+function decodePng(png) {
+  let at = 8;
+  let width = 0;
+  let height = 0;
+  let channels = 0;
+  const data = [];
+  while (at < png.length) {
+    const length = png.readUInt32BE(at);
+    const type = png.toString('latin1', at + 4, at + 8);
+    const body = png.subarray(at + 8, at + 8 + length);
+    if (type === 'IHDR') {
+      width = body.readUInt32BE(0);
+      height = body.readUInt32BE(4);
+      if (body[8] !== 8 || (body[9] !== 2 && body[9] !== 6) || body[12] !== 0) throw new Error('unexpected PNG format');
+      channels = body[9] === 6 ? 4 : 3;
+    } else if (type === 'IDAT') data.push(body);
+    at += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(data));
+  const stride = width * channels;
+  const rows = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    for (let x = 0; x < stride; x++) {
+      const v = raw[y * (stride + 1) + 1 + x];
+      const a = x >= channels ? rows[y * stride + x - channels] : 0;
+      const b = y > 0 ? rows[(y - 1) * stride + x] : 0;
+      const c = x >= channels && y > 0 ? rows[(y - 1) * stride + x - channels] : 0;
+      const p = a + b - c;
+      const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c;
+      const predicted = [0, a, b, (a + b) >> 1, paeth][filter];
+      rows[y * stride + x] = (v + predicted) & 255;
+    }
+  }
+  const counts = new Map();
+  for (let i = 0; i < rows.length; i += channels) {
+    const key = (rows[i] << 16) | (rows[i + 1] << 8) | rows[i + 2];
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return { distinct: counts.size, dominant: Math.max(...counts.values()) / (width * height) };
 }
 
 const results = [];
@@ -197,6 +244,36 @@ try {
       .map((m) => `${m.name} ${m.box.toFixed(2)}/${m.text.toFixed(2)}`),
   );
   check('World names are not cut off at the minimum size', names.length === 0, names.join(', '));
+
+  // The 3D view, judged on its pixels: a frame the GPU rejects leaves the
+  // DOM looking fine and the canvas black.
+  await resize(1440, 900);
+  // Both BuildMuseum copies carry the level name BuildMuseum and only overworld chunks.
+  await rows.filter({ has: page.locator('.world-name', { hasText: /^BuildMuseum$/ }) }).first().click();
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  const status = page.locator('.world-view-status');
+  const drawn = await page
+    .waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 })
+    .then(() => true, () => false);
+  const overlay = (await page.locator('.world-view-overlay').count()) ? await page.locator('.world-view-overlay').innerText() : '';
+  check('The 3D view draws the world', drawn && overlay === '', (overlay || (await status.innerText())).replace(/\s+/g, ' '));
+  // Let streaming settle, then read the canvas's pixels.
+  await page.waitForTimeout(3000);
+  const pixels = decodePng(await page.locator('.world-view-canvas').screenshot());
+  check(
+    'The canvas shows terrain, not one colour',
+    pixels.distinct > 2000 && pixels.dominant < 0.8,
+    `${pixels.distinct} colours, the commonest covers ${(pixels.dominant * 100).toFixed(0)}%`,
+  );
+  await page.screenshot({ path: path.join(out, '4-world-view.png') });
+  const empty = [];
+  for (const name of ['Nether', 'End']) {
+    const radio = page.getByRole('radio', { name });
+    if ((await radio.getAttribute('aria-disabled')) === 'true' && (await radio.getAttribute('title'))?.includes('no chunks')) empty.push(name);
+  }
+  check('Dimensions without chunks are unavailable and say why', empty.length === 2, empty.join(', '));
+  await page.getByRole('button', { name: 'Library' }).click();
+  check('Library returns from the 3D view', (await rows.count()) === count);
 } catch (error) {
   const firstLine = String(error?.message ?? error).split(/\r?\n/)[0];
   check('Run completes', false, firstLine);

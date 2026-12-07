@@ -6,7 +6,7 @@
 // small integer angles, rotations and tint indices.
 #![allow(clippy::cast_possible_truncation)]
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use crate::json::Json;
 
@@ -123,7 +123,9 @@ pub struct Sprite {
 /// A model with its parents merged.
 #[derive(Clone, Debug, Default)]
 pub struct Model {
-    pub textures: HashMap<String, TextureDef>,
+    /// Ordered, so everything that walks them, such as loading textures into
+    /// layers, does so the same way on every run.
+    pub textures: BTreeMap<String, TextureDef>,
     pub elements: Vec<Element>,
     pub ambient_occlusion: bool,
 }
@@ -212,7 +214,7 @@ pub(crate) fn parse_elements(json: &Json) -> Result<Vec<Element>, String> {
 
 /// Follows `#name` references to a sprite, or `None` when one is missing.
 /// Forcing translucency anywhere along the chain applies to the sprite.
-pub fn resolve_texture(textures: &HashMap<String, TextureDef>, reference: &str) -> Option<Sprite> {
+pub fn resolve_texture(textures: &BTreeMap<String, TextureDef>, reference: &str) -> Option<Sprite> {
     let mut current = reference.to_owned();
     let mut force_translucent = false;
     for _ in 0..32 {

@@ -14,6 +14,14 @@ const paths = {
   chevron: 'M6 4l4 4-4 4',
   arrowLeft: 'M13 8H3M7 4 3 8l4 4',
   cube: 'M8 1.8 14 5v6l-6 3.2L2 11V5zM2 5l6 3.2L14 5M8 8.2v6',
+  undo: 'M5 3.5 2 6.5l3 3M2 6.5h7.5a3.5 3.5 0 0 1 0 7H7',
+  redo: 'M11 3.5l3 3-3 3M14 6.5H6.5a3.5 3.5 0 0 0 0 7H9',
+  look: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  box: 'M2.5 2.5h11v11h-11z',
+  fill: 'M2.5 8.5 7.5 3.5l5 5-5 5zM2.5 8.5h10M13.5 11c0 .9.6 1.8.6 1.8s.6-.9.6-1.8',
+  replace: 'M3 5.5h9l-2.5-2.5M13 10.5H4l2.5 2.5',
+  save: 'M3 2.5h8l2.5 2.5v8.5H3zM5.5 2.5v3h4v-3M5 13.5v-4h6v4',
+  trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 9h5.6l.7-9',
 } as const;
 
 export type IconName = keyof typeof paths;

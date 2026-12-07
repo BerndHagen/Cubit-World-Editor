@@ -126,6 +126,55 @@ export interface PickHit {
   boxes: number[];
 }
 
+/** A block of a pattern and its weight. */
+export interface PatternEntry {
+  /** Such as `stone_bricks` or `oak_stairs[facing=east]`. */
+  block: string;
+  weight: number;
+}
+
+/** A fill: a box's blocks set to a pattern, only where the mask matches when there is one. */
+export interface EditOperation {
+  /** Shown in the history. */
+  name: string;
+  dimension: Dimension;
+  /** Opposite corners, both included. */
+  from: [number, number, number];
+  to: [number, number, number];
+  pattern: PatternEntry[];
+  /** Blocks to change, such as `stone` or `oak_log[axis=y]`; null for every block. */
+  mask: string[] | null;
+}
+
+/** What an operation changed, or would change. */
+export interface EditSummary {
+  name: string;
+  blocks: number;
+  chunks: number;
+  /** Chunks of the box the game has not generated; left alone. */
+  ungenerated: number;
+  millis: number;
+}
+
+/** What applying, undoing or redoing did; `summary` is null when there was nothing to undo or redo. */
+export interface EditResult {
+  summary: EditSummary | null;
+  /** Chunks that changed, which the view draws again. */
+  changed: { dimension: Dimension; x: number; z: number }[];
+  /** The history afterwards. */
+  history: HistoryEntry[];
+}
+
+/** One operation of the history. */
+export interface HistoryEntry {
+  name: string;
+  blocks: number;
+  chunks: number;
+  millis: number;
+  /** False for an operation undone and waiting to be redone. */
+  applied: boolean;
+}
+
 export interface ViewerProgress {
   /** Downloading a game version's files from Mojang. */
   version: string;
@@ -168,5 +217,23 @@ export interface CubitApi {
     pick(origin: [number, number, number], direction: [number, number, number], maxDistance: number, fluids: boolean): Promise<PickHit | null>;
     close(): Promise<void>;
     onProgress(listener: (progress: ViewerProgress) => void): () => void;
+  };
+  /**
+   * Staged editing of one world: edits are kept apart from it, with undo and
+   * redo, and written only by `save`. The viewer shows the staged world.
+   */
+  editor: {
+    /** Opens the world's stage, with what an earlier session staged; resolves to its history. */
+    open(folder: string): Promise<HistoryEntry[]>;
+    /** Counts what an operation would change. */
+    preview(op: EditOperation): Promise<EditResult>;
+    apply(op: EditOperation): Promise<EditResult>;
+    undo(): Promise<EditResult>;
+    redo(): Promise<EditResult>;
+    /** Writes the staged edits into the world, backed up first; refused while the game has it open. */
+    save(): Promise<{ operations: number; files: number }>;
+    /** Drops the staged edits. */
+    discard(): Promise<void>;
+    close(): Promise<void>;
   };
 }

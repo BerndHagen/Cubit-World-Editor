@@ -1,0 +1,47 @@
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgb(5 8 7 / 60%);
+}
+
+.confirm {
+  width: 400px;
+  max-width: calc(100vw - 48px);
+  padding: 18px 20px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 45%);
+}
+
+.confirm h2 {
+  margin: 0 0 8px;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.confirm-body {
+  color: var(--text-soft);
+  line-height: 18px;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.button.danger {
+  background: var(--danger-tint);
+  border-color: var(--danger-line);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.button.danger:hover:not(:disabled) {
+  background: var(--danger-hover);
+}

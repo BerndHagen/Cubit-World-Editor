@@ -4,7 +4,7 @@
  */
 import path from 'node:path';
 import { app } from 'electron';
-import type { Dimension } from '../src/shared/api';
+import type { Dimension, EditOperation, EditSummary, HistoryEntry } from '../src/shared/api';
 
 export interface NativeWorldInfo {
   folder: string;
@@ -75,6 +75,9 @@ export interface NativePickHit {
 
 export interface NativeViewer {
   textures(): NativeViewerTextures;
+  /** Forgets chunks given as x, z pairs, so they are read again. */
+  forget(chunks: number[]): void;
+  forgetAll(): void;
   pick(origin: number[], direction: number[], maxDistance: number, fluids: boolean): Promise<NativePickHit | null>;
   mesh(columns: number[]): Promise<Buffer>;
   chunkPositions(): number[];
@@ -86,6 +89,24 @@ export interface NativeVerifyJob {
   cancel(): void;
 }
 
+export interface NativeEditResult {
+  summary?: EditSummary | null;
+  changed: { dimension: string; x: number; z: number }[];
+}
+
+/** An operation as the core takes it: no mask is `undefined`, as Node-API's optional fields refuse `null`. */
+export type NativeEditOperation = Omit<EditOperation, 'mask'> & { mask?: string[] };
+
+export interface NativeEditor {
+  preview(op: NativeEditOperation): Promise<NativeEditResult>;
+  apply(op: NativeEditOperation): Promise<NativeEditResult>;
+  undo(): Promise<NativeEditResult>;
+  redo(): Promise<NativeEditResult>;
+  history(): HistoryEntry[];
+  save(): Promise<{ operations: number; files: number }>;
+  discard(): Promise<{ operations: number; files: number }>;
+}
+
 export interface Native {
   scanWorlds(folder: string): Promise<NativeScanEntry[]>;
   readWorld(folder: string): Promise<NativeWorldInfo>;
@@ -95,6 +116,8 @@ export interface Native {
   worldInUse(folder: string): Promise<boolean>;
   /** Opens a dimension of a world; the core knows where each version keeps it. */
   openViewer(world: string, dimension: Dimension, jars: string[]): Promise<NativeViewer>;
+  /** Opens a world's stage for editing. */
+  openEditor(world: string): Promise<NativeEditor>;
 }
 
 export function loadNative(): Native {

@@ -7,10 +7,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { Dimension, PickHit, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
+import type { Dimension, EditOperation, EditResult, PickHit, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
 import { jarsFor } from './gameAssets';
 import type { WorldLibrary } from './library';
-import type { Native, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeEditOperation, NativeEditor, NativeEditResult, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -203,5 +203,85 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('viewer:close', () => {
     viewer = null;
     textures = null;
+  });
+
+  // Staged editing of the world in view.
+  let editor: NativeEditor | null = null;
+  const BLOCK = /^[a-z0-9_.:-]+(\[[a-z0-9_]+=[a-z0-9_]+(,[a-z0-9_]+=[a-z0-9_]+)*\])?$/;
+  const MAX_SPAN = 30_000_000;
+  /** An operation from the page, checked field by field, as the core takes it. */
+  const operation = (value: unknown): NativeEditOperation => {
+    const v = value as Partial<EditOperation> | null;
+    const corner = (c: unknown) =>
+      Array.isArray(c) && c.length === 3 && c.every((n) => Number.isInteger(n) && Math.abs(n as number) <= MAX_SPAN);
+    const block = (b: unknown) => typeof b === 'string' && b.length <= 256 && BLOCK.test(b.replace(/\s+/g, ''));
+    if (
+      !v ||
+      typeof v.name !== 'string' ||
+      v.name.length > 200 ||
+      (v.dimension !== 'overworld' && v.dimension !== 'nether' && v.dimension !== 'end') ||
+      !corner(v.from) ||
+      !corner(v.to) ||
+      !Array.isArray(v.pattern) ||
+      v.pattern.length === 0 ||
+      v.pattern.length > 64 ||
+      !v.pattern.every((e) => block(e?.block) && Number.isInteger(e?.weight) && e.weight >= 0 && e.weight <= 1_000_000) ||
+      !(v.mask === null || (Array.isArray(v.mask) && v.mask.length <= 64 && v.mask.every(block)))
+    ) {
+      throw new Error('That operation is not complete: it needs a dimension, two corners, a pattern and, for a replace, a mask');
+    }
+    return {
+      name: v.name,
+      dimension: v.dimension,
+      from: v.from as [number, number, number],
+      to: v.to as [number, number, number],
+      pattern: v.pattern.map((e) => ({ block: e.block.replace(/\s+/g, ''), weight: e.weight })),
+      ...(v.mask ? { mask: v.mask.map((m) => m.replace(/\s+/g, '')) } : {}),
+    };
+  };
+  const requireEditor = () => {
+    if (!editor) throw new Error('No world is open for editing');
+    return editor;
+  };
+  /** The result for the page; chunks that changed are read again by the viewer. */
+  const result = (r: NativeEditResult, e: NativeEditor): EditResult => {
+    const changed = r.changed.map((c) => ({ dimension: c.dimension as Dimension, x: c.x, z: c.z }));
+    if (viewer && changed.length) viewer.forget(changed.flatMap((c) => [c.x, c.z]));
+    return { summary: r.summary ?? null, changed, history: e.history() };
+  };
+
+  handle('editor:open', async (_e, value) => {
+    editor = null;
+    editor = await native.openEditor(world(value));
+    return editor.history();
+  });
+  handle('editor:preview', async (_e, op) => {
+    const e = requireEditor();
+    return result(await e.preview(operation(op)), e);
+  });
+  handle('editor:apply', async (_e, op) => {
+    const e = requireEditor();
+    return result(await e.apply(operation(op)), e);
+  });
+  handle('editor:undo', async () => {
+    const e = requireEditor();
+    return result(await e.undo(), e);
+  });
+  handle('editor:redo', async () => {
+    const e = requireEditor();
+    return result(await e.redo(), e);
+  });
+  handle('editor:save', async () => {
+    const saved = await requireEditor().save();
+    // The world's files changed and nothing is staged now.
+    viewer?.forgetAll();
+    return saved;
+  });
+  handle('editor:discard', async () => {
+    await requireEditor().discard();
+    viewer?.forgetAll();
+  });
+  handle('editor:close', () => {
+    editor = null;
   });
 }

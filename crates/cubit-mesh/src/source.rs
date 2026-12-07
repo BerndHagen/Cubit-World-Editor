@@ -32,6 +32,17 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Bounded<K, V> {
         self.map.get(key).cloned()
     }
 
+    fn remove(&mut self, key: &K) {
+        if self.map.remove(key).is_some() {
+            self.order.retain(|k| k != key);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+    }
+
     fn insert(&mut self, key: K, value: V) {
         if self.map.insert(key.clone(), value).is_none() {
             self.order.push_back(key);
@@ -54,9 +65,15 @@ pub struct CacheStats {
     pub regions: usize,
 }
 
-/// The block chunks of one dimension of a world.
+/// Chunks that stand in for the world's own, such as staged edits: the
+/// chunk's NBT document, or `None` where the world's own chunk shows.
+pub type Overlay = Arc<dyn Fn(i32, i32) -> Option<Vec<u8>> + Send + Sync>;
+
+/// The block chunks of one dimension of a world, seen through an optional
+/// [`Overlay`].
 pub struct WorldSource {
     folder: PathBuf,
+    overlay: Option<Overlay>,
     regions: RegionCache,
     chunks: ChunkCache,
 }
@@ -72,9 +89,29 @@ impl WorldSource {
     pub fn new(region_folder: &Path) -> Self {
         Self {
             folder: region_folder.to_owned(),
+            overlay: None,
             regions: Mutex::new(Bounded::new(REGION_CACHE)),
             chunks: Mutex::new(Bounded::new(CHUNK_CACHE)),
         }
+    }
+
+    /// Reads from a block region folder, with `overlay` asked first for each chunk.
+    pub fn with_overlay(region_folder: &Path, overlay: Overlay) -> Self {
+        Self { overlay: Some(overlay), ..Self::new(region_folder) }
+    }
+
+    /// Drops cached chunks so they are read again, after they changed.
+    pub fn forget(&self, chunks: &[(i32, i32)]) {
+        let mut cache = self.chunks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for key in chunks {
+            cache.remove(key);
+        }
+    }
+
+    /// Drops every cached chunk and region file, after the world's files changed.
+    pub fn forget_all(&self) {
+        self.chunks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+        self.regions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
 
     fn region(&self, rx: i32, rz: i32) -> Option<Arc<Region>> {
@@ -107,6 +144,10 @@ impl WorldSource {
     }
 
     fn read(&self, cx: i32, cz: i32) -> Option<Arc<ViewChunk>> {
+        if let Some(nbt) = self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
+            let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
+            return Chunk::from_nbt(doc).ok().map(|chunk| Arc::new(ViewChunk::new(&chunk)));
+        }
         let region = self.region(cx.div_euclid(32), cz.div_euclid(32))?;
         let local = |v: i32| usize::try_from(v.rem_euclid(32)).unwrap_or(0);
         let stored = region.chunk(ChunkIndex::new(local(cx), local(cz))?).ok()??;

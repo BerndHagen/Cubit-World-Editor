@@ -1,17 +1,33 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
+import { boxOf, columnsToRedraw, operation, type Box, type Corners, type Mode, type PatternRow } from '../lib/edit';
 import { formatBytes, formatCount } from '../lib/format';
-import type { Dimension, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
+import type { Dimension, EditResult, EditSummary, HistoryEntry, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
 import { forward, rayThrough } from '../view/math';
 import { parseBatch, WorldRenderer, type Camera, type FrameStats } from '../view/renderer';
-import { Icon } from './Icon';
+import { ConfirmDialog } from './ConfirmDialog';
+import { EditPanel, editProblem } from './EditPanel';
+import { HistoryPanel } from './HistoryPanel';
+import { Icon, type IconName } from './Icon';
 import './WorldView.css';
 
 const VIEW_DISTANCES = [8, 12, 16, 24, 32];
 const BATCH = 48;
 const IN_FLIGHT = 2;
 const FOV = (70 * Math.PI) / 180;
+/** The selection box's colour: the accent, as RGBA from 0 to 1. */
+const SELECTION_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
+
+type Tool = 'look' | 'select';
+
+/** What the view's loop offers the editing interface. */
+interface ViewControl {
+  setSelection(box: Box | null): void;
+  /** Draws columns again, given as x, z, where they are loaded. */
+  redraw(columns: [number, number][]): void;
+  redrawAll(): void;
+}
 const DIMENSIONS: { id: Dimension; label: string; chunks: (w: WorldInfo) => number }[] = [
   { id: 'overworld', label: 'Overworld', chunks: (w) => w.overworldChunks },
   { id: 'nether', label: 'Nether', chunks: (w) => w.netherChunks },
@@ -30,7 +46,11 @@ interface Props {
   onClose(): void;
 }
 
-/** The 3D view of a world, read-only: fly through it with the keyboard and mouse. */
+/**
+ * A world in 3D with the editor around it: fly through it, select a box,
+ * fill or replace its blocks. Edits are staged, with undo and redo, until
+ * they are saved.
+ */
 export function WorldView({ folder, world, onClose }: Props) {
   const name = world.name;
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -43,9 +63,148 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [locked, setLocked] = useState(false);
   const [hover, setHover] = useState<PickHit | null>(null);
 
+  // Editing.
+  const [tool, setTool] = useState<Tool>('look');
+  const [mode, setMode] = useState<Mode>('fill');
+  const [corners, setCorners] = useState<Corners | null>(null);
+  const [rows, setRows] = useState<PatternRow[]>([{ block: 'stone', weight: '1' }]);
+  const [mask, setMask] = useState('');
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [editorReady, setEditorReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<EditSummary | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const toolRef = useRef(tool);
+  const hoverRef = useRef<PickHit | null>(null);
+  const control = useRef<ViewControl | null>(null);
+  const cornersRef = useRef(corners);
+  toolRef.current = tool;
+  hoverRef.current = hover;
+  cornersRef.current = corners;
+  const staged = history.filter((h) => h.applied).length;
+
   useEffect(() => {
     distanceRef.current = distance;
   }, [distance]);
+
+  // The world's stage: what an earlier session staged shows at once.
+  useEffect(() => {
+    let closed = false;
+    api.editor
+      .open(folder)
+      .then((h) => {
+        if (closed) return;
+        setHistory(h);
+        setEditorReady(true);
+      })
+      .catch((e: Error) => !closed && setNotice({ text: `Editing is not available: ${e.message}`, error: true }));
+    return () => {
+      closed = true;
+      void api.editor.close();
+    };
+  }, [folder]);
+
+  // Coordinates belong to a dimension.
+  useEffect(() => setCorners(null), [dimension]);
+  useEffect(() => control.current?.setSelection(corners ? boxOf(corners) : null), [corners]);
+  // A preview counts the operation as it stood.
+  useEffect(() => setPreview(null), [mode, corners, rows, mask, dimension]);
+
+  /** Runs one edit at a time and draws what it changed. */
+  const run = useCallback(
+    async (step: () => Promise<EditResult>, after?: (r: EditResult) => void) => {
+      if (busy) return;
+      setBusy(true);
+      setEditError(null);
+      try {
+        const r = await step();
+        setHistory(r.history);
+        control.current?.redraw(columnsToRedraw(r.changed.filter((c) => c.dimension === dimension)));
+        after?.(r);
+      } catch (e) {
+        setEditError((e as Error).message);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, dimension],
+  );
+
+  const ready = editorReady && dimension !== null && !busy;
+  const currentOp = () => (dimension && corners ? operation(mode, dimension, boxOf(corners), rows, mask) : null);
+  const canRun = ready && editProblem(mode, corners, rows, mask) === null;
+  const doPreview = () => {
+    const op = currentOp();
+    if (canRun && op) void run(() => api.editor.preview(op), (r) => setPreview(r.summary));
+  };
+  const doApply = () => {
+    const op = currentOp();
+    if (canRun && op) void run(() => api.editor.apply(op), () => setPreview(null));
+  };
+  const doUndo = () => ready && staged > 0 && void run(() => api.editor.undo());
+  const doRedo = () => ready && history.length > staged && void run(() => api.editor.redo());
+  const doSave = async () => {
+    if (!ready || staged === 0) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const saved = await api.editor.save();
+      setHistory([]);
+      setNotice({ text: `Saved ${saved.operations} ${saved.operations === 1 ? 'operation' : 'operations'} into the world. A backup was taken first.`, error: false });
+    } catch (e) {
+      setNotice({ text: `Not saved: ${(e as Error).message}`, error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const doDiscard = async () => {
+    setConfirmDiscard(false);
+    setBusy(true);
+    try {
+      await api.editor.discard();
+      setHistory([]);
+      control.current?.redrawAll();
+      setNotice({ text: 'Discarded the staged changes; the world is as it was.', error: false });
+    } catch (e) {
+      setNotice({ text: `Not discarded: ${(e as Error).message}`, error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Shortcuts, as the prototype lists them; never while typing or looking around.
+  const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
+  shortcuts.current = (e: KeyboardEvent) => {
+    if (document.pointerLockElement || confirmDiscard) return;
+    const target = e.target as HTMLElement | null;
+    const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && e.key === 'Enter') {
+      e.preventDefault();
+      doApply();
+      return;
+    }
+    if (typing) return;
+    const key = e.key.toLowerCase();
+    if (ctrl && key === 'z' && !e.shiftKey) doUndo();
+    else if (ctrl && (key === 'y' || (key === 'z' && e.shiftKey))) doRedo();
+    else if (ctrl && key === 's') void doSave();
+    else if (ctrl || e.altKey) return;
+    else if (key === 'b') setTool('select');
+    else if (key === 'l') setTool('look');
+    else if (key === 'f' && e.shiftKey) setMode('fill');
+    else if (key === 'r' && !e.shiftKey) setMode('replace');
+    else if (e.key === 'Escape' && toolRef.current === 'select') setCorners(null);
+    else return;
+    e.preventDefault();
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => shortcuts.current(e);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     const element = canvas.current;
@@ -84,6 +243,26 @@ export function WorldView({ folder, world, onClose }: Props) {
       }
       [camera.x, camera.y, camera.z] = info.start;
       setPhase({ kind: 'ready', info });
+      const drawn = renderer;
+      const redraw = (columns: [number, number][]) => {
+        const wanted = columns.filter(([x, z]) => drawn.has(x, z));
+        for (let i = 0; i < wanted.length; i += BATCH) {
+          const batch = wanted.slice(i, i + BATCH);
+          api.viewer
+            .mesh(batch.flat())
+            .then((bytes) => {
+              if (!disposed) for (const column of parseBatch(bytes)) drawn.upload(column);
+            })
+            .catch((e: Error) => !disposed && setPhase({ kind: 'error', message: e.message }));
+        }
+      };
+      control.current = {
+        setSelection: (box) => drawn.setSelection(box, SELECTION_COLOR),
+        redraw,
+        redrawAll: () => redraw([...drawn.keys()].map((c) => [c.x, c.z])),
+      };
+      const selected = cornersRef.current;
+      drawn.setSelection(selected ? boxOf(selected) : null, SELECTION_COLOR);
 
       // Streaming: keep the columns within the view distance meshed, nearest first.
       // It runs only when something it depends on changed: the camera entered
@@ -215,8 +394,8 @@ export function WorldView({ folder, world, onClose }: Props) {
         if (keys.has('KeyS')) move(-fx, -fz);
         if (keys.has('KeyA')) move(fz, -fx);
         if (keys.has('KeyD')) move(-fz, fx);
-        if (keys.has('Space')) camera.y += step;
-        if (keys.has('ShiftLeft') || keys.has('ShiftRight')) camera.y -= step;
+        if (keys.has('Space') || keys.has('KeyE')) camera.y += step;
+        if (keys.has('KeyQ') || keys.has('ShiftLeft') || keys.has('ShiftRight')) camera.y -= step;
 
         const rect = element.getBoundingClientRect();
         const ratio = window.devicePixelRatio || 1;
@@ -241,8 +420,21 @@ export function WorldView({ folder, world, onClose }: Props) {
       frame = requestAnimationFrame(tick);
     };
 
+    // Movement keys while looking around, or while the view has the focus.
     const onKey = (down: boolean) => (e: KeyboardEvent) => {
-      if (document.pointerLockElement !== element) return;
+      const focused = document.activeElement === element;
+      if (document.pointerLockElement !== element && !(focused && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+        if (!down) keys.delete(e.code);
+        return;
+      }
+      if (document.pointerLockElement !== element) {
+        // Shift is left out here: it picks the second corner.
+        if (!['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space'].includes(e.code)) return;
+        if (down) keys.add(e.code);
+        else keys.delete(e.code);
+        e.preventDefault();
+        return;
+      }
       // The hint promises Esc lets go; do not depend on the host doing it.
       if (down && e.code === 'Escape') {
         e.preventDefault();
@@ -255,7 +447,13 @@ export function WorldView({ folder, world, onClose }: Props) {
     };
     const keyDown = onKey(true);
     const keyUp = onKey(false);
+    // Holding the right button looks around without capturing the pointer.
+    let dragLook = false;
     const onMouse = (e: MouseEvent) => {
+      if (dragLook) {
+        camera.yaw -= e.movementX * 0.0025;
+        camera.pitch = Math.max(-1.55, Math.min(1.55, camera.pitch - e.movementY * 0.0025));
+      }
       if (document.pointerLockElement !== element) {
         const rect = element.getBoundingClientRect();
         const inside = e.clientX >= rect.left && e.clientX < rect.right && e.clientY >= rect.top && e.clientY < rect.bottom;
@@ -277,15 +475,39 @@ export function WorldView({ folder, world, onClose }: Props) {
       setLocked(isLocked);
       if (!isLocked) keys.clear();
     };
-    const onClick = () => {
+    const onClick = (e: MouseEvent) => {
+      if (toolRef.current === 'select') {
+        // The block under the cursor is a corner: the first, or with Shift the second.
+        const hit = hoverRef.current;
+        if (!hit) return;
+        const block = [...hit.block] as [number, number, number];
+        setCorners((c) => (e.shiftKey && c ? { a: c.a, b: block } : { a: block, b: null }));
+        return;
+      }
       // Chromium refuses a lock right after one was let go; the hint stays and a later click works.
       if (document.pointerLockElement !== element) element.requestPointerLock().catch(() => {});
+    };
+    const onDown = (e: MouseEvent) => {
+      element.focus();
+      if (e.button === 2) dragLook = true;
+    };
+    const onUp = (e: MouseEvent) => {
+      if (e.button === 2) dragLook = false;
+    };
+    const onMenu = (e: MouseEvent) => e.preventDefault();
+    const onBlur = () => {
+      dragLook = false;
+      if (document.pointerLockElement !== element) keys.clear();
     };
     window.addEventListener('keydown', keyDown);
     window.addEventListener('keyup', keyUp);
     window.addEventListener('mousemove', onMouse);
     element.addEventListener('wheel', onWheel, { passive: false });
     element.addEventListener('click', onClick);
+    element.addEventListener('mousedown', onDown);
+    window.addEventListener('mouseup', onUp);
+    element.addEventListener('contextmenu', onMenu);
+    element.addEventListener('blur', onBlur);
     element.addEventListener('mouseleave', onLeave);
     document.addEventListener('pointerlockchange', onLock);
 
@@ -299,7 +521,12 @@ export function WorldView({ folder, world, onClose }: Props) {
       window.removeEventListener('mousemove', onMouse);
       element.removeEventListener('wheel', onWheel);
       element.removeEventListener('click', onClick);
+      element.removeEventListener('mousedown', onDown);
+      window.removeEventListener('mouseup', onUp);
+      element.removeEventListener('contextmenu', onMenu);
+      element.removeEventListener('blur', onBlur);
       element.removeEventListener('mouseleave', onLeave);
+      control.current = null;
       document.removeEventListener('pointerlockchange', onLock);
       if (document.pointerLockElement === element) document.exitPointerLock();
       renderer?.destroy();
@@ -307,7 +534,7 @@ export function WorldView({ folder, world, onClose }: Props) {
     };
   }, [folder, dimension]);
 
-  const ready = phase.kind === 'ready' ? phase.info : null;
+  const viewing = phase.kind === 'ready' ? phase.info : null;
   return (
     <div className="world-view">
       <div className="world-view-toolbar">
@@ -315,7 +542,9 @@ export function WorldView({ folder, world, onClose }: Props) {
           <Icon name="arrowLeft" />
           Library
         </button>
-        <span className="world-view-name">{name}</span>
+        <span className="world-view-name" title={name}>
+          {name}
+        </span>
         <div className="segmented" role="radiogroup" aria-label="Dimension">
           {DIMENSIONS.map((d) => {
             // aria-disabled rather than disabled, so the tooltip still shows.
@@ -345,10 +574,32 @@ export function WorldView({ folder, world, onClose }: Props) {
             ))}
           </select>
         </label>
-        <span className="world-view-readonly">Read-only</span>
+        <div className="world-view-edit-state">
+          <span className={`badge${staged > 0 ? ' warning' : ''}`}>{staged === 0 ? 'No unsaved changes' : `${staged} unsaved ${staged === 1 ? 'change' : 'changes'}`}</span>
+          <button className="button" disabled={!editorReady || busy || history.length === 0} onClick={() => setConfirmDiscard(true)}>
+            <Icon name="trash" />
+            Discard
+          </button>
+          <button className="button primary" disabled={!editorReady || busy || staged === 0} onClick={() => void doSave()} title="Ctrl+S">
+            <Icon name="save" />
+            Save
+          </button>
+        </div>
       </div>
+      <div className="world-view-tools" role="toolbar" aria-label="Editing tools">
+        <ToolButton icon="undo" label="Undo" keys="Ctrl+Z" disabled={!ready || staged === 0} onClick={doUndo} />
+        <ToolButton icon="redo" label="Redo" keys="Ctrl+Y" disabled={!ready || history.length === staged} onClick={doRedo} />
+        <span className="world-view-tools-sep" />
+        <ToolButton icon="look" label="Look" keys="L" pressed={tool === 'look'} onClick={() => setTool('look')} />
+        <ToolButton icon="box" label="Box select" keys="B" pressed={tool === 'select'} onClick={() => setTool('select')} />
+        <span className="world-view-tools-sep" />
+        <ToolButton icon="fill" label="Fill" keys="Shift+F" pressed={mode === 'fill'} onClick={() => setMode('fill')} />
+        <ToolButton icon="replace" label="Replace" keys="R" pressed={mode === 'replace'} onClick={() => setMode('replace')} />
+      </div>
+      <div className="world-view-work">
+      <div className="world-view-main">
       <div className="world-view-stage">
-        <canvas ref={canvas} className="world-view-canvas" aria-label={`3D view of ${name}`} />
+        <canvas ref={canvas} className="world-view-canvas" tabIndex={0} aria-label={`3D view of ${name}`} />
         {phase.kind === 'loading' && (
           <div className="world-view-overlay" role="status">
             <strong>{phase.message}</strong>
@@ -376,10 +627,33 @@ export function WorldView({ folder, world, onClose }: Props) {
             <span className="selectable">{phase.message}</span>
           </div>
         )}
-        {ready && locked && <div className="world-view-crosshair" aria-hidden="true" />}
-        {ready && !locked && (
-          <div className="world-view-hint">Click to look around. W A S D to move, Space and Shift to rise and sink, Ctrl to hurry, scroll to change speed, Esc to let go.</div>
+        {viewing && locked && <div className="world-view-crosshair" aria-hidden="true" />}
+        {viewing && !locked && tool === 'look' && (
+          <div className="world-view-hint">Click to look around. W A S D to move, Space or E and Shift or Q to rise and sink, Ctrl to hurry, scroll to change speed, Esc to let go.</div>
         )}
+        {viewing && tool === 'select' && (
+          <div className="world-view-hint">
+            Click a block for the first corner, Shift+click for the second. Hold the right mouse button to look around; W A S D to move, E and Q to rise and sink.
+          </div>
+        )}
+      </div>
+      <HistoryPanel history={history} notice={notice} />
+      </div>
+      <EditPanel
+        mode={mode}
+        onMode={setMode}
+        corners={corners}
+        onCorners={setCorners}
+        rows={rows}
+        onRows={setRows}
+        mask={mask}
+        onMask={setMask}
+        busy={busy || !editorReady}
+        preview={preview}
+        error={editError}
+        onPreview={doPreview}
+        onApply={doApply}
+      />
       </div>
       <footer className="world-view-status">
         {stats ? (
@@ -405,11 +679,34 @@ export function WorldView({ folder, world, onClose }: Props) {
             <span>{Math.round(stats.speed)} blocks/s</span>
           </>
         ) : (
-          <span>{ready ? `${formatCount(ready.chunks)} chunks` : ''}</span>
+          <span>{viewing ? `${formatCount(viewing.chunks)} chunks` : ''}</span>
         )}
         <span className="statusbar-spacer" />
-        {ready && <span>Drawn with the {ready.assets.join(' and ')} game files</span>}
+        {viewing && <span>Drawn with the {viewing.assets.join(' and ')} game files</span>}
       </footer>
+      {confirmDiscard && (
+        <ConfirmDialog title="Discard the staged changes?" confirm="Discard" danger onConfirm={() => void doDiscard()} onCancel={() => setConfirmDiscard(false)}>
+          {staged === 0
+            ? 'Only undone operations are left; they will be dropped.'
+            : `${staged} ${staged === 1 ? 'operation' : 'operations'} will be dropped. The world on disk has never had them, so it stays as it is.`}
+        </ConfirmDialog>
+      )}
     </div>
+  );
+}
+
+function ToolButton(props: { icon: IconName; label: string; keys: string; pressed?: boolean; disabled?: boolean; onClick(): void }) {
+  return (
+    <button
+      className={`tool-button${props.pressed ? ' pressed' : ''}`}
+      aria-pressed={props.pressed}
+      aria-label={props.label}
+      title={`${props.label}  ${props.keys}`}
+      disabled={props.disabled}
+      onClick={props.onClick}
+    >
+      <Icon name={props.icon} />
+      <span>{props.label}</span>
+    </button>
   );
 }

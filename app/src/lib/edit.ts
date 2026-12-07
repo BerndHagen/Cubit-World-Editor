@@ -1,0 +1,149 @@
+/**
+ * The editing interface's logic, without React or the GPU: selections,
+ * patterns and masks as the inspector holds them, turned into operations.
+ */
+import type { Dimension, EditOperation, PatternEntry } from '../shared/api';
+
+export type Vec3 = [number, number, number];
+
+/** Two corners as picked: the second is absent until it is picked. */
+export interface Corners {
+  a: Vec3;
+  b: Vec3 | null;
+}
+
+/** A box, both corners included, min below max on every axis. */
+export interface Box {
+  min: Vec3;
+  max: Vec3;
+}
+
+export function boxOf(corners: Corners): Box {
+  const b = corners.b ?? corners.a;
+  return {
+    min: [0, 1, 2].map((i) => Math.min(corners.a[i]!, b[i]!)) as Vec3,
+    max: [0, 1, 2].map((i) => Math.max(corners.a[i]!, b[i]!)) as Vec3,
+  };
+}
+
+export function boxSize(box: Box): Vec3 {
+  return [0, 1, 2].map((i) => box.max[i]! - box.min[i]! + 1) as Vec3;
+}
+
+export function boxVolume(box: Box): number {
+  return boxSize(box).reduce((a, b) => a * b, 1);
+}
+
+/** The chunks a box touches. */
+export function boxChunks(box: Box): number {
+  const span = (lo: number, hi: number) => Math.floor(hi / 16) - Math.floor(lo / 16) + 1;
+  return span(box.min[0], box.max[0]) * span(box.min[2], box.max[2]);
+}
+
+/** A block id or state as typed: `stone`, `minecraft:stone`, `oak_log[axis=x]`; spaces are ignored. */
+const BLOCK = /^([a-z0-9_.-]+:)?[a-z0-9_./-]+(\[[a-z0-9_]+=[a-z0-9_]+(,[a-z0-9_]+=[a-z0-9_]+)*\])?$/;
+
+export function normaliseBlock(text: string): string {
+  return text.replace(/\s+/g, '').toLowerCase();
+}
+
+export function isBlock(text: string): boolean {
+  return BLOCK.test(normaliseBlock(text));
+}
+
+/** A pattern row as edited: the weight is text so that a half-typed number stays. */
+export interface PatternRow {
+  block: string;
+  weight: string;
+}
+
+/** Why a pattern cannot be used, or null when it can. */
+export function patternProblem(rows: readonly PatternRow[]): string | null {
+  const used = rows.filter((r) => r.block.trim() !== '');
+  if (used.length === 0) return 'Add a block to the pattern.';
+  for (const r of used) {
+    if (!isBlock(r.block)) return `"${r.block.trim()}" is not a block, such as stone or oak_log[axis=x].`;
+    if (!/^\d+$/.test(r.weight.trim())) return `The weight of ${normaliseBlock(r.block)} must be a whole number.`;
+  }
+  if (used.every((r) => Number(r.weight) === 0)) return 'At least one block needs a weight above zero.';
+  return null;
+}
+
+export function patternEntries(rows: readonly PatternRow[]): PatternEntry[] {
+  return rows
+    .filter((r) => r.block.trim() !== '')
+    .map((r) => ({ block: normaliseBlock(r.block), weight: Number(r.weight) }));
+}
+
+/** Each block's share of the pattern, as a whole percentage. */
+export function shares(rows: readonly PatternRow[]): number[] {
+  const weights = rows.map((r) => (r.block.trim() && /^\d+$/.test(r.weight.trim()) ? Number(r.weight) : 0));
+  const total = weights.reduce((a, b) => a + b, 0);
+  return weights.map((w) => (total ? Math.round((100 * w) / total) : 0));
+}
+
+/** The mask as typed, `stone, oak_log[axis=y]`: commas inside brackets do not split. */
+export function maskItems(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '[') depth++;
+    else if (c === ']') depth--;
+    else if (c === ',' && depth === 0) {
+      out.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(text.slice(start));
+  return out.map(normaliseBlock).filter((s) => s !== '');
+}
+
+export function maskProblem(text: string): string | null {
+  const items = maskItems(text);
+  if (items.length === 0) return 'Name the blocks to replace.';
+  const bad = items.find((i) => !isBlock(i));
+  return bad ? `"${bad}" is not a block, such as stone or oak_log[axis=y].` : null;
+}
+
+export type Mode = 'fill' | 'replace';
+
+/** The history's name for an operation, short enough for one row. */
+export function operationName(mode: Mode, rows: readonly PatternRow[], mask: string): string {
+  const entries = patternEntries(rows);
+  const short = (b: string) => b.replace(/^minecraft:/, '');
+  const p = shares(rows.filter((r) => r.block.trim() !== ''));
+  const pattern =
+    entries.length === 1 ? short(entries[0]!.block) : entries.map((e, i) => `${p[i]}% ${short(e.block)}`).join(', ');
+  return mode === 'fill' ? `Fill with ${pattern}` : `Replace ${maskItems(mask).map(short).join(', ')} with ${pattern}`;
+}
+
+export function operation(mode: Mode, dimension: Dimension, box: Box, rows: readonly PatternRow[], mask: string): EditOperation {
+  return {
+    name: operationName(mode, rows, mask),
+    dimension,
+    from: box.min,
+    to: box.max,
+    pattern: patternEntries(rows),
+    mask: mode === 'replace' ? maskItems(mask) : null,
+  };
+}
+
+/** The columns to draw again after chunks changed: each and its eight neighbours, whose faces and shading border on it. */
+export function columnsToRedraw(changed: readonly { x: number; z: number }[]): [number, number][] {
+  const seen = new Set<string>();
+  const out: [number, number][] = [];
+  for (const c of changed) {
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const key = `${c.x + dx},${c.z + dz}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push([c.x + dx, c.z + dz]);
+        }
+      }
+    }
+  }
+  return out;
+}

@@ -60,6 +60,8 @@
 }
 
 .world-view-distance {
+  flex: none;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -76,13 +78,71 @@
   font: inherit;
 }
 
-.world-view-readonly {
-  margin-left: auto;
-  padding: 2px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-hover);
-  color: var(--text-muted);
+.world-view-edit-state .badge {
+  flex: none;
+  white-space: nowrap;
 }
+
+.world-view-edit-state {
+  margin-left: auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.world-view-tools {
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.world-view-tools-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 6px;
+  background: var(--line-strong);
+}
+
+.tool-button {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-soft);
+}
+
+.tool-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.tool-button.pressed {
+  background: var(--accent-tint);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.world-view-work {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.world-view-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 
 .world-view-stage {
   position: relative;
@@ -131,7 +191,9 @@
   border-radius: var(--radius);
   background: rgb(13 17 16 / 80%);
   color: var(--text-soft);
-  white-space: nowrap;
+  max-width: calc(100% - 32px);
+  width: max-content;
+  text-align: center;
   pointer-events: none;
 }
 

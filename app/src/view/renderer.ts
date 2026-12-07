@@ -110,6 +110,13 @@ export class WorldRenderer {
   private outlineUniform!: GPUBuffer;
   private outlineBindGroup!: GPUBindGroup;
   private outlineCount = 0;
+  /** The selection box: drawn where visible, and faintly through what hides it. */
+  private selectionPipeline!: GPURenderPipeline;
+  private selectionHiddenPipeline!: GPURenderPipeline;
+  private selectionVertices!: GPUBuffer;
+  private selectionUniforms!: [GPUBuffer, GPUBuffer];
+  private selectionBindGroups!: [GPUBindGroup, GPUBindGroup];
+  private hasSelection = false;
   private outlineColor: readonly number[] = OUTLINE_COLORS.overworld;
   private columns = new Map<string, Column>();
   private freeSlots: number[] = [];
@@ -261,28 +268,67 @@ export class WorldRenderer {
       entries: [{ binding: 0, resource: { buffer: this.outlineUniform } }],
     });
     const outlineModule = this.device.createShaderModule({ code: OUTLINE_SHADER });
-    this.outlinePipeline = this.device.createRenderPipeline({
-      layout: this.device.createPipelineLayout({ bindGroupLayouts: [globalLayout, outlineLayout] }),
-      vertex: {
-        module: outlineModule,
-        entryPoint: 'outline_vs',
-        buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }],
-      },
-      fragment: {
-        module: outlineModule,
-        entryPoint: 'outline_fs',
-        targets: [
-          {
-            format: this.format,
-            blend: {
-              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+    const linePipeline = (depthCompare: GPUCompareFunction) =>
+      this.device.createRenderPipeline({
+        layout: this.device.createPipelineLayout({ bindGroupLayouts: [globalLayout, outlineLayout] }),
+        vertex: {
+          module: outlineModule,
+          entryPoint: 'outline_vs',
+          buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }],
+        },
+        fragment: {
+          module: outlineModule,
+          entryPoint: 'outline_fs',
+          targets: [
+            {
+              format: this.format,
+              blend: {
+                color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+                alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+              },
             },
-          },
-        ],
-      },
-      primitive: { topology: 'line-list' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater-equal' },
+          ],
+        },
+        primitive: { topology: 'line-list' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare },
+      });
+    this.outlinePipeline = linePipeline('greater-equal');
+    this.selectionPipeline = this.outlinePipeline;
+    this.selectionHiddenPipeline = linePipeline('less');
+    this.selectionVertices = this.device.createBuffer({ size: 24 * 12, usage: BufferUsage.VERTEX | BufferUsage.COPY_DST });
+    const uniform = () => this.device.createBuffer({ size: 32, usage: BufferUsage.UNIFORM | BufferUsage.COPY_DST });
+    this.selectionUniforms = [uniform(), uniform()];
+    this.selectionBindGroups = [0, 1].map((i) =>
+      this.device.createBindGroup({ layout: outlineLayout, entries: [{ binding: 0, resource: { buffer: this.selectionUniforms[i]! } }] }),
+    ) as [GPUBindGroup, GPUBindGroup];
+  }
+
+  /**
+   * Shows a selection box from `min` to `max`, both blocks included, in
+   * `color` (RGBA, 0 to 1); null hides it.
+   */
+  setSelection(selection: { min: readonly [number, number, number]; max: readonly [number, number, number] } | null, color: readonly number[]): void {
+    this.hasSelection = selection !== null;
+    if (!selection) return;
+    const size = [0, 1, 2].map((i) => selection.max[i]! - selection.min[i]! + 1);
+    const pad = OUTLINE_OFFSET * 2;
+    const corner = (c: number) => [0, 1, 2].map((i) => (c & (1 << i) ? size[i]! + pad : -pad));
+    const lines = new Float32Array(24 * 3);
+    let at = 0;
+    for (let c = 0; c < 8; c++) {
+      for (const bit of [1, 2, 4]) {
+        if (c & bit) continue;
+        lines.set(corner(c), at);
+        lines.set(corner(c | bit), at + 3);
+        at += 6;
+      }
+    }
+    this.device.queue.writeBuffer(this.selectionVertices, 0, lines);
+    [1, 0.35].forEach((strength, i) => {
+      const data = new ArrayBuffer(32);
+      new Int32Array(data, 0, 4).set([...selection.min, 0]);
+      new Float32Array(data, 16, 4).set([color[0]!, color[1]!, color[2]!, (color[3] ?? 1) * strength]);
+      this.device.queue.writeBuffer(this.selectionUniforms[i]!, 0, data);
     });
   }
 
@@ -432,6 +478,15 @@ export class WorldRenderer {
     const backToFront = [...visible].reverse();
     draw(2, backToFront);
     draw(3, backToFront);
+    if (this.hasSelection) {
+      pass.setVertexBuffer(0, this.selectionVertices);
+      pass.setPipeline(this.selectionHiddenPipeline);
+      pass.setBindGroup(1, this.selectionBindGroups[1]);
+      pass.draw(24);
+      pass.setPipeline(this.selectionPipeline);
+      pass.setBindGroup(1, this.selectionBindGroups[0]);
+      pass.draw(24);
+    }
     if (this.outlineCount > 0) {
       pass.setPipeline(this.outlinePipeline);
       pass.setBindGroup(1, this.outlineBindGroup);

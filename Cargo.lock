@@ -104,6 +104,7 @@ name = "cubit-node"
 version = "0.1.0"
 dependencies = [
  "cubit-assets",
+ "cubit-chunk",
  "cubit-mesh",
  "cubit-session",
  "cubit-world",

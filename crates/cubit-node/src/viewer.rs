@@ -57,7 +57,15 @@ impl Task for OpenTask {
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(error)?;
         let mesher = Mesher::new(Arc::new(Assets::with_archives(archives))).map_err(error)?;
-        Ok(Viewer { mesher: Arc::new(mesher), source: Arc::new(WorldSource::new(&region_folder)) })
+        // The view shows the world as staged: a staged chunk stands in for the
+        // world's own (see cubit_world::stage).
+        let stage = cubit_world::stage::Stage::location_for(&self.world).map_err(error)?;
+        let dimension = self.dimension;
+        let overlay: cubit_mesh::Overlay = Arc::new(move |cx, cz| {
+            cubit_world::stage::staged_chunk_in(&stage, dimension, cx, cz).ok().flatten()
+        });
+        let source = WorldSource::with_overlay(&region_folder, overlay);
+        Ok(Viewer { mesher: Arc::new(mesher), source: Arc::new(source) })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -218,6 +226,20 @@ impl Viewer {
             layers: u32::try_from(array.layers.len()).unwrap_or(0),
             levels: array.mip_levels().into_iter().map(Buffer::from).collect(),
         }
+    }
+
+    /// Forgets chunks, given as x, z pairs, so they are read again: after an
+    /// edit changed them.
+    #[napi]
+    pub fn forget(&self, chunks: Vec<i32>) {
+        let chunks: Vec<(i32, i32)> = chunks.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect();
+        self.source.forget(&chunks);
+    }
+
+    /// Forgets everything read, after the world's own files changed.
+    #[napi]
+    pub fn forget_all(&self) {
+        self.source.forget_all();
     }
 
     /// Meshes columns given as x, z pairs.

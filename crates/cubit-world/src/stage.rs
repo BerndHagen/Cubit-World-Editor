@@ -324,11 +324,7 @@ impl Stage {
     /// The staged NBT document of a chunk, when it differs from the world's;
     /// what a viewer of the staged world shows.
     pub fn staged_chunk(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Vec<u8>>> {
-        let path = self.chunk_path(dimension, cx, cz);
-        if !path.is_file() {
-            return Ok(None);
-        }
-        read_z(&path).map(Some)
+        staged_chunk_in(&self.dir, dimension, cx, cz)
     }
 
     /// The changes that write every staged chunk into the world, for a
@@ -394,6 +390,17 @@ impl Stage {
     /// Removes the stage folder: after a commit, or to discard the edits.
     pub fn close(self) -> Result<()> {
         remove_dir(&self.dir)
+    }
+
+    /// Empties the stage and keeps it open: after a commit, or to discard
+    /// the edits and go on editing.
+    pub fn reset(&mut self) -> Result<()> {
+        remove_dir(&self.dir)?;
+        std::fs::create_dir_all(&self.dir).map_err(|e| Error::io(&self.dir, e))?;
+        self.applied = 0;
+        self.pending = Pending::None;
+        self.history.clear();
+        self.write_meta()
     }
 
     // ----- running operations
@@ -626,7 +633,7 @@ impl Stage {
     }
 
     fn chunk_path(&self, dimension: Dimension, cx: i32, cz: i32) -> PathBuf {
-        self.dir.join("chunks").join(dimension.name()).join(format!("c.{cx}.{cz}.z"))
+        chunk_path_in(&self.dir, dimension, cx, cz)
     }
 
     fn write_meta(&self) -> Result<()> {
@@ -673,6 +680,26 @@ impl Stage {
             return Err(bad());
         }
         Ok(())
+    }
+}
+
+fn chunk_path_in(dir: &Path, dimension: Dimension, cx: i32, cz: i32) -> PathBuf {
+    dir.join("chunks").join(dimension.name()).join(format!("c.{cx}.{cz}.z"))
+}
+
+/// A chunk's staged NBT document in the stage folder `dir`, without opening
+/// the stage: for a viewer that shows the staged world while the stage is
+/// used elsewhere. Staged files are replaced whole, so a read sees the chunk
+/// before or after an edit, never half of one.
+pub fn staged_chunk_in(dir: &Path, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Vec<u8>>> {
+    let path = chunk_path_in(dir, dimension, cx, cz);
+    match std::fs::read(&path) {
+        Ok(data) => cubit_anvil::Compression::Zlib
+            .decompress(&data)
+            .map(Some)
+            .map_err(|e| stage_error(format!("{}: {e}", path.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::io(&path, e)),
     }
 }
 

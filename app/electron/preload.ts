@@ -43,6 +43,16 @@ const api: CubitApi = {
       return () => ipcRenderer.off('world:verify-progress', wrapped);
     },
   },
+  editor: {
+    open: (folder) => invoke('editor:open', folder),
+    preview: (op) => invoke('editor:preview', op),
+    apply: (op) => invoke('editor:apply', op),
+    undo: () => invoke('editor:undo'),
+    redo: () => invoke('editor:redo'),
+    save: () => invoke('editor:save'),
+    discard: () => invoke('editor:discard'),
+    close: () => invoke('editor:close'),
+  },
   viewer: {
     open: (folder, dimension) => invoke('viewer:open', folder, dimension),
     textures: () => invoke('viewer:textures'),

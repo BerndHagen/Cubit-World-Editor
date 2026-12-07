@@ -258,3 +258,20 @@ fn a_stage_belongs_to_its_world() {
     let (_other, other_world, _) = setup("stage-owner-other");
     assert!(Stage::open(&stage_dir, &other_world).unwrap_err().to_string().contains("belongs to"));
 }
+
+#[test]
+fn reset_empties_the_stage_and_keeps_it_usable() {
+    let (_dir, world, stage_dir) = setup("stage-reset");
+    let mut stage = Stage::open(&stage_dir, &world).unwrap();
+    stage.apply(&stone_box()).unwrap();
+    stage.reset().unwrap();
+    assert_eq!((stage.history().len(), stage.applied()), (0, 0));
+    assert_eq!(stage.staged_chunk(Dimension::Overworld, 0, 0).unwrap(), None);
+    assert!(stage.undo().unwrap().is_none());
+    // It goes on working, and reopens empty.
+    stage.apply(&fill("Glass", [6, 64, 6], [6, 64, 6], Pattern::single(state("glass")), None)).unwrap();
+    drop(stage);
+    let stage = Stage::open(&stage_dir, &world).unwrap();
+    assert_eq!((stage.history().len(), stage.applied()), (1, 1));
+    assert_eq!(stage.history()[0].summary.name, "Glass");
+}

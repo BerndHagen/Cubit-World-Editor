@@ -17,6 +17,7 @@ Cubit is an independent project. It is not an official Minecraft product and is 
   - It holds the world's `session.lock` the way the game does, so Cubit refuses to write while the game or a server has the world open, and the game refuses to open a world Cubit is editing.
   - Every change is a journalled commit: new files are staged in full inside the world's `.cubit` folder, a single rename marks the commit, and files are then replaced atomically. If the process is killed at any point, the next session completes or discards the commit, so every file holds either its old or its new contents.
   - Before a session's first change the whole world is backed up, and after every commit a snapshot records the files that changed. Backups are content-addressed, so each snapshot can restore the complete world while storing only what changed.
+- `cubit-assets` reads the game's own block art from the client jar the player has installed; Cubit never ships it. It resolves block states through their variants or multipart rules, merges models with their parents and bakes them into quads with element and block state rotations, uvlock and cull faces, including the 26.1 additions (texture objects with `force_translucent`, shade direction overrides, light emission, multi-axis element rotation). Textures are decoded by its own zip and PNG readers into one texture array; render layers come from the textures' transparency. Water and lava, and blocks the game draws with entity renderers (chests, signs, beds), are reported as such.
 - `cubit set-block <world> <x> <y> <z> <block>` sets one block through such a session. `cubit backups` lists a world's snapshots, `cubit restore` puts one back (backing up the current state first), and `cubit recover` finishes an interrupted change.
 - The desktop app lists the worlds in the Minecraft saves folder and any other folder you add, with their version, game mode, size and chunk count. **Check world** runs the same check as `cubit verify` in the background, with progress, and lists every warning and failure by file and world chunk coordinates. The report can be copied as text.
 
@@ -59,6 +60,7 @@ The corpus is kept in `CUBIT_CORPUS`, by default `%LOCALAPPDATA%\Cubit\corpus` o
 | `crates/cubit-nbt` | NBT codec | MIT or Apache-2.0 |
 | `crates/cubit-anvil` | Java region files | MIT or Apache-2.0 |
 | `crates/cubit-chunk` | Typed chunk model: blocks, biomes, height maps, entities | MIT or Apache-2.0 |
+| `crates/cubit-assets` | Block models, block states and textures from the game | MIT or Apache-2.0 |
 | `crates/cubit-session` | Game lock, write journal and backups | MIT or Apache-2.0 |
 | `crates/cubit-world` | World discovery, summaries and the world check | MIT or Apache-2.0 |
 | `crates/cubit-cli` | The `cubit` command | GPL-3.0-or-later |
@@ -67,4 +69,4 @@ The corpus is kept in `CUBIT_CORPUS`, by default `%LOCALAPPDATA%\Cubit\corpus` o
 
 ## Licence
 
-The Cubit application, including the command-line tool, is licensed under the [GNU General Public License v3.0 or later](LICENSE). The libraries under `crates/cubit-nbt`, `crates/cubit-anvil`, `crates/cubit-chunk`, `crates/cubit-session` and `crates/cubit-world` are available under either the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, so other tools can use them.
+The Cubit application, including the command-line tool, is licensed under the [GNU General Public License v3.0 or later](LICENSE). The libraries under `crates/cubit-nbt`, `crates/cubit-anvil`, `crates/cubit-chunk`, `crates/cubit-assets`, `crates/cubit-session` and `crates/cubit-world` are available under either the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, so other tools can use them.

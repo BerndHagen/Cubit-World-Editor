@@ -1,0 +1,572 @@
+//! Block models, block states and textures from an installed Minecraft client.
+//!
+//! Cubit never ships the game's art. [`Assets`] reads it from the client jar
+//! the player already has, resolves a [`BlockState`] to its model through the
+//! block state file (variants or multipart), merges the model with its
+//! parents and bakes it into quads ready for meshing. Textures are decoded
+//! once and numbered as layers of a texture array.
+//!
+//! Some blocks have no block model in the game either: water and lava are
+//! drawn by the fluid renderer, and chests, signs, beds and similar blocks by
+//! entity renderers. [`BlockKind`] says which kind a state is, so the
+//! renderer can treat them on purpose instead of drawing nothing by accident.
+
+// Block state files store numbers as JSON doubles: small rotations and weights.
+#![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+
+mod json;
+mod model;
+mod png;
+mod zip;
+
+use std::collections::HashMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use cubit_chunk::BlockState;
+
+pub use json::{Json, parse as parse_json};
+pub use model::{Dir, Quad};
+pub use png::{Image, decode as decode_png};
+pub use zip::Archive;
+
+use model::{MISSING_TEXTURE, Model, ModelTransform, TextureDef, parse_elements, resource, resource_path};
+
+/// Why assets could not be read.
+#[derive(Debug)]
+pub enum AssetError {
+    Io(PathBuf, std::io::Error),
+    Archive(String),
+    /// A file of the game's assets is not in the expected form.
+    Asset {
+        path: String,
+        reason: String,
+    },
+}
+
+impl fmt::Display for AssetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(path, e) => write!(f, "{}: {e}", path.display()),
+            Self::Archive(reason) => f.write_str(reason),
+            Self::Asset { path, reason } => write!(f, "{path}: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for AssetError {}
+
+/// How a block is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlockKind {
+    /// Air, cave air and void air: nothing to draw.
+    Air,
+    /// Drawn from its block model.
+    Model,
+    /// Water or lava, drawn by the fluid renderer.
+    Fluid,
+    /// No model faces: drawn by an entity renderer in the game (chests,
+    /// signs, beds, banners, heads), or invisible (barriers, light blocks).
+    NoModel,
+}
+
+/// The render pass a block belongs to, from its textures' transparency.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Layer {
+    /// Fully opaque textures.
+    Solid,
+    /// Pixels either fully opaque or fully clear, such as leaves and glass.
+    Cutout,
+    /// Partly transparent pixels, such as stained glass and ice.
+    Translucent,
+}
+
+/// A quad with its texture as a layer of the texture array.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BakedQuad {
+    pub positions: [[f32; 3]; 4],
+    pub uvs: [[f32; 2]; 4],
+    pub texture: u32,
+    pub dir: Option<Dir>,
+    pub normal: [f32; 3],
+    pub cullface: Option<Dir>,
+    pub tint: i32,
+    pub shade: bool,
+    /// The direction its shading follows, when axis-aligned.
+    pub shade_dir: Option<Dir>,
+    /// Light it emits, 0 to 15.
+    pub light: u8,
+}
+
+/// One choice of a block state's model: a weighted alternative, as in
+/// variants with several models. Meshing picks one per position.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alternative {
+    pub weight: u32,
+    pub quads: Vec<BakedQuad>,
+}
+
+/// A block state ready to mesh.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BakedBlock {
+    pub kind: BlockKind,
+    pub layer: Layer,
+    /// Groups of alternatives; meshing takes one alternative from each group
+    /// (one group for variants, one per matching part for multipart).
+    pub parts: Vec<Vec<Alternative>>,
+    /// For each direction: the block covers that whole side with opaque faces,
+    /// so a neighbour's face against it is hidden.
+    pub occludes: [bool; 6],
+    /// A full cube of see-through faces that hides faces against the same
+    /// block, as glass does. Leaves do not, as in the game's fancy graphics.
+    pub culls_same: bool,
+    pub ambient_occlusion: bool,
+    /// Problems found while resolving the state, such as a missing texture.
+    pub problems: Vec<String>,
+}
+
+/// The block's textures as layers of one texture array.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextureArray {
+    /// Width and height of every layer.
+    pub size: u32,
+    /// RGBA for each layer, `size * size * 4` bytes each.
+    pub layers: Vec<Vec<u8>>,
+    /// The texture id of each layer.
+    pub names: Vec<String>,
+}
+
+/// A model reference from a block state file: model, x, y, uvlock, weight.
+type ModelRef = (String, i32, i32, bool, u32);
+
+/// Layer 0: the game's missing texture, magenta and black.
+const MISSING: &str = MISSING_TEXTURE;
+
+#[derive(Default)]
+struct Cache {
+    models: HashMap<String, Arc<Model>>,
+    states: HashMap<String, Arc<Json>>,
+    baked: HashMap<BlockState, Arc<BakedBlock>>,
+    texture_ids: HashMap<String, u32>,
+    textures: Vec<(String, Image, Layer)>,
+}
+
+/// The game's assets from one or more archives, searched in order.
+pub struct Assets {
+    archives: Vec<Archive>,
+    cache: Mutex<Cache>,
+}
+
+impl fmt::Debug for Assets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Assets").field("archives", &self.archives.len()).finish_non_exhaustive()
+    }
+}
+
+fn layer_of(image: &Image) -> Layer {
+    let mut cutout = false;
+    for a in image.rgba.as_chunks::<4>().0.iter().map(|p| p[3]) {
+        match a {
+            255 => {}
+            0 => cutout = true,
+            _ => return Layer::Translucent,
+        }
+    }
+    if cutout { Layer::Cutout } else { Layer::Solid }
+}
+
+fn missing_image() -> Image {
+    let mut rgba = Vec::with_capacity(16 * 16 * 4);
+    for y in 0..16 {
+        for x in 0..16 {
+            rgba.extend_from_slice(if (x < 8) == (y < 8) { &[248, 0, 248, 255] } else { &[0, 0, 0, 255] });
+        }
+    }
+    Image { width: 16, height: 16, rgba }
+}
+
+fn condition_value(json: &Json) -> String {
+    match json {
+        Json::String(s) => s.clone(),
+        Json::Bool(b) => b.to_string(),
+        Json::Number(n) => format!("{n}"),
+        _ => String::new(),
+    }
+}
+
+/// Multipart `when`: properties with `a|b` alternatives, or OR / AND lists.
+fn matches_when(when: &Json, state: &BlockState) -> bool {
+    if let Some(any) = when.get("OR").and_then(Json::as_array) {
+        return any.iter().any(|w| matches_when(w, state));
+    }
+    if let Some(all) = when.get("AND").and_then(Json::as_array) {
+        return all.iter().all(|w| matches_when(w, state));
+    }
+    when.as_object().unwrap_or(&[]).iter().all(|(key, value)| {
+        let value = condition_value(value);
+        let (negate, value) = match value.strip_prefix('!') {
+            Some(rest) => (true, rest.to_owned()),
+            None => (false, value),
+        };
+        let found = state.property(key).is_some_and(|v| value.split('|').any(|alt| alt == v));
+        found != negate
+    })
+}
+
+/// Variant keys: `facing=east,half=top`, or empty for every state.
+fn matches_variant(key: &str, state: &BlockState) -> bool {
+    key.split(',')
+        .filter(|c| !c.is_empty() && *c != "normal")
+        .all(|c| c.split_once('=').is_some_and(|(k, v)| state.property(k) == Some(v)))
+}
+
+impl Assets {
+    /// Opens a client jar; further archives, such as resource packs, can be
+    /// put in front with [`Assets::with_archives`].
+    pub fn open(jar: &Path) -> Result<Self, AssetError> {
+        Ok(Self::with_archives(vec![Archive::open(jar)?]))
+    }
+
+    /// Assets from archives searched in order, the first match winning.
+    pub fn with_archives(archives: Vec<Archive>) -> Self {
+        let assets = Self { archives, cache: Mutex::new(Cache::default()) };
+        assets.lock().textures.push((MISSING.to_owned(), missing_image(), Layer::Solid));
+        assets.lock().texture_ids.insert(MISSING.to_owned(), 0);
+        assets
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Cache> {
+        self.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, AssetError> {
+        for archive in &self.archives {
+            if let Some(bytes) = archive.read(path)? {
+                return Ok(Some(bytes));
+            }
+        }
+        Ok(None)
+    }
+
+    fn json(&self, path: &str) -> Result<Option<Json>, AssetError> {
+        match self.read(path)? {
+            Some(bytes) => json::parse(&bytes)
+                .map(Some)
+                .map_err(|reason| AssetError::Asset { path: path.to_owned(), reason }),
+            None => Ok(None),
+        }
+    }
+
+    /// A model with its parents merged, or `None` when a file is missing.
+    fn model(&self, id: &str) -> Result<Option<Arc<Model>>, AssetError> {
+        let id = resource(id);
+        if let Some(m) = self.lock().models.get(&id) {
+            return Ok(Some(m.clone()));
+        }
+        // Walk up the parent chain, then merge from the root down.
+        let mut chain = Vec::new();
+        let mut next = Some(id.clone());
+        while let Some(current) = next.take() {
+            if chain.len() > 32 {
+                return Err(AssetError::Asset { path: id, reason: "parent chain too long".into() });
+            }
+            if current.starts_with("minecraft:builtin/") {
+                break;
+            }
+            let path = resource_path(&current, "models", ".json");
+            let Some(doc) = self.json(&path)? else { return Ok(None) };
+            next = doc.get("parent").and_then(Json::as_str).map(str::to_owned);
+            chain.push((path, doc));
+        }
+        let mut model = Model { ambient_occlusion: true, ..Model::default() };
+        for (path, doc) in chain.iter().rev() {
+            for (name, value) in doc.get("textures").and_then(Json::as_object).unwrap_or(&[]) {
+                // A plain id or reference, or since 26.1 {"sprite": ..., "force_translucent": ...}.
+                let def = match value {
+                    Json::String(v) => Some(TextureDef { value: v.clone(), force_translucent: false }),
+                    Json::Object(_) => value.get("sprite").and_then(Json::as_str).map(|sprite| TextureDef {
+                        value: sprite.to_owned(),
+                        force_translucent: value
+                            .get("force_translucent")
+                            .and_then(Json::as_bool)
+                            .unwrap_or(false),
+                    }),
+                    _ => None,
+                };
+                if let Some(def) = def {
+                    model.textures.insert(name.clone(), def);
+                }
+            }
+            if let Some(elements) = doc.get("elements") {
+                model.elements = parse_elements(elements)
+                    .map_err(|reason| AssetError::Asset { path: path.clone(), reason })?;
+            }
+            if let Some(ao) = doc.get("ambientocclusion").and_then(Json::as_bool) {
+                model.ambient_occlusion = ao;
+            }
+        }
+        let model = Arc::new(model);
+        self.lock().models.insert(id, model.clone());
+        Ok(Some(model))
+    }
+
+    fn block_state_file(&self, name: &str) -> Result<Option<Arc<Json>>, AssetError> {
+        if let Some(doc) = self.lock().states.get(name) {
+            return Ok(Some(doc.clone()));
+        }
+        let Some(doc) = self.json(&resource_path(name, "blockstates", ".json"))? else { return Ok(None) };
+        let doc = Arc::new(doc);
+        self.lock().states.insert(name.to_owned(), doc.clone());
+        Ok(Some(doc))
+    }
+
+    /// The layer number of a texture, loading it on first use. Missing or
+    /// unreadable textures get layer 0, the missing texture.
+    fn texture(&self, id: &str, problems: &mut Vec<String>) -> Result<(u32, Layer), AssetError> {
+        {
+            let cache = self.lock();
+            if let Some(&layer) = cache.texture_ids.get(id) {
+                return Ok((layer, cache.textures[layer as usize].2));
+            }
+        }
+        let path = resource_path(id, "textures", ".png");
+        let image = match self.read(&path)? {
+            None => {
+                problems.push(format!("texture {id} is missing"));
+                return Ok((0, Layer::Solid));
+            }
+            Some(bytes) => match png::decode(&bytes) {
+                Ok(image) => image,
+                Err(e) => {
+                    problems.push(format!("texture {id}: {e}"));
+                    return Ok((0, Layer::Solid));
+                }
+            },
+        };
+        // Animated textures stack square frames vertically; the first frame stands for all.
+        let frame = image.width as usize;
+        let image = if image.height > image.width {
+            Image { width: image.width, height: image.width, rgba: image.rgba[..frame * frame * 4].to_vec() }
+        } else {
+            image
+        };
+        let layer_kind = layer_of(&image);
+        let mut cache = self.lock();
+        // Another thread may have loaded it meanwhile.
+        if let Some(&layer) = cache.texture_ids.get(id) {
+            return Ok((layer, cache.textures[layer as usize].2));
+        }
+        let layer = u32::try_from(cache.textures.len()).unwrap_or(u32::MAX);
+        cache.textures.push((id.to_owned(), image, layer_kind));
+        cache.texture_ids.insert(id.to_owned(), layer);
+        Ok((layer, layer_kind))
+    }
+
+    /// Resolves and bakes a block state. Cached per state.
+    pub fn bake(&self, state: &BlockState) -> Result<Arc<BakedBlock>, AssetError> {
+        if let Some(b) = self.lock().baked.get(state) {
+            return Ok(b.clone());
+        }
+        let baked = Arc::new(self.bake_uncached(state)?);
+        self.lock().baked.insert(state.clone(), baked.clone());
+        Ok(baked)
+    }
+
+    fn bake_uncached(&self, state: &BlockState) -> Result<BakedBlock, AssetError> {
+        let mut block = BakedBlock {
+            kind: BlockKind::Model,
+            layer: Layer::Solid,
+            parts: Vec::new(),
+            occludes: [false; 6],
+            culls_same: false,
+            ambient_occlusion: true,
+            problems: Vec::new(),
+        };
+        if matches!(state.name.as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air") {
+            block.kind = BlockKind::Air;
+            return Ok(block);
+        }
+        if matches!(state.name.as_str(), "minecraft:water" | "minecraft:lava" | "minecraft:bubble_column") {
+            block.kind = BlockKind::Fluid;
+            block.layer = if state.name == "minecraft:lava" { Layer::Solid } else { Layer::Translucent };
+            return Ok(block);
+        }
+        let Some(file) = self.block_state_file(&state.name)? else {
+            block.problems.push(format!("no block state file for {}", state.name));
+            block.parts.push(vec![self.missing_cube()?]);
+            return Ok(block);
+        };
+
+        let mut groups: Vec<Vec<ModelRef>> = Vec::new();
+        let alternatives = |json: &Json| -> Vec<ModelRef> {
+            let one = |v: &Json| {
+                (
+                    v.get("model").and_then(Json::as_str).unwrap_or("").to_owned(),
+                    v.get("x").and_then(Json::as_f64).unwrap_or(0.0) as i32,
+                    v.get("y").and_then(Json::as_f64).unwrap_or(0.0) as i32,
+                    v.get("uvlock").and_then(Json::as_bool).unwrap_or(false),
+                    v.get("weight").and_then(Json::as_f64).map_or(1, |w| w.max(1.0) as u32),
+                )
+            };
+            match json.as_array() {
+                Some(items) => items.iter().map(one).collect(),
+                None => vec![one(json)],
+            }
+        };
+        if let Some(variants) = file.get("variants").and_then(Json::as_object) {
+            match variants.iter().find(|(key, _)| matches_variant(key, state)) {
+                Some((_, value)) => groups.push(alternatives(value)),
+                None => block.problems.push(format!("no variant matches {state}")),
+            }
+        } else if let Some(parts) = file.get("multipart").and_then(Json::as_array) {
+            for part in parts {
+                if part.get("when").is_none_or(|w| matches_when(w, state))
+                    && let Some(apply) = part.get("apply")
+                {
+                    groups.push(alternatives(apply));
+                }
+            }
+        } else {
+            block
+                .problems
+                .push(format!("block state file for {} has neither variants nor multipart", state.name));
+        }
+
+        let mut ambient = true;
+        for group in groups {
+            let mut alts = Vec::new();
+            for (model_id, x, y, uvlock, weight) in group {
+                let Some(model) = self.model(&model_id)? else {
+                    block.problems.push(format!("model {model_id} is missing"));
+                    continue;
+                };
+                ambient &= model.ambient_occlusion;
+                let mut bake_problems = Vec::new();
+                let quads = model::bake(&model, &ModelTransform::new(x, y, uvlock), &mut bake_problems);
+                block.problems.extend(bake_problems.into_iter().map(|p| format!("{model_id}: {p}")));
+                let mut baked = Vec::with_capacity(quads.len());
+                for q in quads {
+                    let (texture, layer) = self.texture(&q.texture, &mut block.problems)?;
+                    let layer = if q.force_translucent { Layer::Translucent } else { layer };
+                    block.layer = block.layer.max(layer);
+                    baked.push(BakedQuad {
+                        positions: q.positions,
+                        uvs: q.uvs,
+                        texture,
+                        dir: q.dir,
+                        normal: q.normal,
+                        cullface: q.cullface,
+                        tint: q.tint,
+                        shade: q.shade,
+                        shade_dir: q.shade_dir,
+                        light: q.light,
+                    });
+                }
+                alts.push(Alternative { weight, quads: baked });
+            }
+            if !alts.is_empty() {
+                block.parts.push(alts);
+            }
+        }
+        block.ambient_occlusion = ambient;
+        if block.parts.iter().all(|g| g.iter().all(|a| a.quads.is_empty())) {
+            block.kind = BlockKind::NoModel;
+        }
+        self.compute_occlusion(&mut block);
+        Ok(block)
+    }
+
+    fn missing_cube(&self) -> Result<Alternative, AssetError> {
+        let mut model = Model { ambient_occlusion: true, ..Model::default() };
+        model.textures.insert("all".into(), TextureDef { value: MISSING.into(), force_translucent: false });
+        let json = json::parse(
+            br##"[{"from":[0,0,0],"to":[16,16,16],"faces":{"down":{"texture":"#all","cullface":"down"},"up":{"texture":"#all","cullface":"up"},"north":{"texture":"#all","cullface":"north"},"south":{"texture":"#all","cullface":"south"},"west":{"texture":"#all","cullface":"west"},"east":{"texture":"#all","cullface":"east"}}}]"##,
+        )
+        .map_err(|reason| AssetError::Asset { path: "missing".into(), reason })?;
+        model.elements =
+            parse_elements(&json).map_err(|reason| AssetError::Asset { path: "missing".into(), reason })?;
+        let quads = model::bake(&model, &ModelTransform::new(0, 0, false), &mut Vec::new());
+        Ok(Alternative {
+            weight: 1,
+            quads: quads
+                .into_iter()
+                .map(|q| BakedQuad {
+                    positions: q.positions,
+                    uvs: q.uvs,
+                    texture: 0,
+                    dir: q.dir,
+                    normal: q.normal,
+                    cullface: q.cullface,
+                    tint: -1,
+                    shade: true,
+                    shade_dir: q.dir,
+                    light: 0,
+                })
+                .collect(),
+        })
+    }
+
+    /// A side is covered when the first alternative of some group has a quad
+    /// on that side's plane spanning the whole square.
+    fn compute_occlusion(&self, block: &mut BakedBlock) {
+        let cache = self.lock();
+        let opaque = |t: u32| cache.textures.get(t as usize).is_some_and(|(_, _, l)| *l == Layer::Solid);
+        let mut covered = [false; 6];
+        let mut full_faces = [false; 6];
+        for group in &block.parts {
+            let Some(first) = group.first() else { continue };
+            for q in &first.quads {
+                let Some(d) = q.cullface.filter(|&c| Some(c) == q.dir) else { continue };
+                let axis = match d {
+                    Dir::Down | Dir::Up => 1,
+                    Dir::North | Dir::South => 2,
+                    Dir::West | Dir::East => 0,
+                };
+                let plane = if matches!(d, Dir::Up | Dir::South | Dir::East) { 1.0 } else { 0.0 };
+                let on_plane = q.positions.iter().all(|p| (p[axis] - plane).abs() < 1e-4);
+                let others: Vec<usize> = (0..3).filter(|&a| a != axis).collect();
+                let spans = others.iter().all(|&a| {
+                    let lo = q.positions.iter().map(|p| p[a]).fold(f32::INFINITY, f32::min);
+                    let hi = q.positions.iter().map(|p| p[a]).fold(f32::NEG_INFINITY, f32::max);
+                    lo <= 1e-4 && hi >= 1.0 - 1e-4
+                });
+                if on_plane && spans {
+                    full_faces[d.index()] = true;
+                    if opaque(q.texture) {
+                        covered[d.index()] = true;
+                    }
+                }
+            }
+        }
+        block.occludes = covered;
+        let full_cube = full_faces.iter().all(|&f| f);
+        block.culls_same = full_cube && block.layer != Layer::Solid && !block.parts.is_empty();
+        drop(cache);
+    }
+
+    /// Every texture loaded so far, as layers of one size. Smaller textures
+    /// are scaled up by whole pixels; layer 0 is the missing texture.
+    pub fn texture_array(&self) -> TextureArray {
+        let cache = self.lock();
+        let size = cache.textures.iter().map(|(_, i, _)| i.width.max(i.height)).max().unwrap_or(16);
+        let layers = cache
+            .textures
+            .iter()
+            .map(|(_, image, _)| {
+                let mut out = vec![0u8; (size * size * 4) as usize];
+                for y in 0..size {
+                    for x in 0..size {
+                        let sx = x * image.width / size;
+                        let sy = y * image.height / size;
+                        let from = ((sy * image.width + sx) * 4) as usize;
+                        let to = ((y * size + x) * 4) as usize;
+                        out[to..to + 4].copy_from_slice(&image.rgba[from..from + 4]);
+                    }
+                }
+                out
+            })
+            .collect();
+        TextureArray { size, layers, names: cache.textures.iter().map(|(n, _, _)| n.clone()).collect() }
+    }
+}

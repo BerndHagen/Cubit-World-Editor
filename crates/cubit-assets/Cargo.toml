@@ -1,0 +1,21 @@
+[package]
+name = "cubit-assets"
+description = "Reads block models, block states and textures from an installed Minecraft client"
+license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+cubit-chunk.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+cubit-anvil.workspace = true
+cubit-nbt.workspace = true
+flate2.workspace = true

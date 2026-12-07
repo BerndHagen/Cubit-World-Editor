@@ -6,7 +6,7 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
-repository = "https://github.com/Cobbleworks/Cubit-World-Editor"
+repository = "https://github.com/BerndHagen/Cubit-World-Editor"
 authors = ["Bernd Hagen"]
 
 [workspace.dependencies]

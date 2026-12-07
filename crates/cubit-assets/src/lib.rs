@@ -17,6 +17,7 @@
 mod json;
 mod model;
 mod png;
+pub mod upgrade;
 mod zip;
 
 use std::collections::HashMap;
@@ -391,6 +392,17 @@ impl Assets {
             block.kind = BlockKind::Fluid;
             block.layer = if state.name == "minecraft:lava" { Layer::Solid } else { Layer::Translucent };
             return Ok(block);
+        }
+        // A state saved by an older version, in the form these assets know.
+        let has_file = |name: &str| self.block_state_file(name).ok().flatten().is_some();
+        let walls_use_heights = |name: &str| {
+            self.read(&resource_path(name, "blockstates", ".json")).ok().flatten().is_some_and(|b| {
+                let text = String::from_utf8_lossy(&b);
+                text.contains("\"low\"") || text.contains("|low") || text.contains("low|")
+            })
+        };
+        if let Some(newer) = upgrade::upgrade(state, has_file, walls_use_heights) {
+            return Ok((*self.bake(&newer)?).clone());
         }
         let Some(file) = self.block_state_file(&state.name)? else {
             block.problems.push(format!("no block state file for {}", state.name));

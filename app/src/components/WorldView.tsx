@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
 import { formatBytes, formatCount } from '../lib/format';
-import type { Dimension, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
-import { forward } from '../view/math';
+import type { Dimension, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
+import { forward, rayThrough } from '../view/math';
 import { parseBatch, WorldRenderer, type Camera, type FrameStats } from '../view/renderer';
 import { Icon } from './Icon';
 import './WorldView.css';
@@ -41,6 +41,7 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading', message: 'Opening the world...' });
   const [stats, setStats] = useState<FrameStats & { fps: number; camera: Camera; speed: number } | null>(null);
   const [locked, setLocked] = useState(false);
+  const [hover, setHover] = useState<PickHit | null>(null);
 
   useEffect(() => {
     distanceRef.current = distance;
@@ -49,6 +50,7 @@ export function WorldView({ folder, world, onClose }: Props) {
   useEffect(() => {
     const element = canvas.current;
     setStats(null);
+    setHover(null);
     if (!dimension) {
       setPhase({ kind: 'empty' });
       return;
@@ -60,6 +62,8 @@ export function WorldView({ folder, world, onClose }: Props) {
     const keys = new Set<string>();
     const camera: Camera = { x: 0, y: 100, z: 0, yaw: 0, pitch: -0.3 };
     let speed = 24;
+    // The cursor over the canvas in normalised device coordinates, while the pointer is free.
+    let cursor: [number, number] | null = null;
 
     const stopProgress = api.viewer.onProgress((progress) => {
       if (!disposed) setPhase({ kind: 'loading', message: `Getting the game files for ${progress.version}`, progress });
@@ -126,6 +130,46 @@ export function WorldView({ folder, world, onClose }: Props) {
           });
       };
 
+      // Picking: along the crosshair while looking around, else through the cursor.
+      // A new pick goes out only when the ray changed, one at a time.
+      let picking = false;
+      let pickedRay = '';
+      let hovered = '';
+      const pick = () => {
+        if (!renderer || picking) return;
+        const isLocked = document.pointerLockElement === element;
+        const aspect = element.width / Math.max(1, element.height);
+        const direction = isLocked
+          ? forward(camera.yaw, camera.pitch)
+          : cursor && rayThrough(camera.yaw, camera.pitch, FOV, aspect, cursor[0], cursor[1]);
+        const ray = direction ? [camera.x, camera.y, camera.z, ...direction].map((v) => v.toFixed(4)).join(',') : '';
+        if (ray === pickedRay) return;
+        pickedRay = ray;
+        if (!direction) {
+          renderer.setOutline(null);
+          hovered = '';
+          setHover(null);
+          return;
+        }
+        picking = true;
+        api.viewer
+          .pick([camera.x, camera.y, camera.z], direction, distanceRef.current * 16, false)
+          .then((hit) => {
+            if (disposed || !renderer) return;
+            renderer.setOutline(hit);
+            // React hears of a new block or face only, not of every move along one.
+            const key = hit ? `${hit.block.join(',')},${hit.face},${hit.state}` : '';
+            if (key !== hovered) {
+              hovered = key;
+              setHover(hit);
+            }
+          })
+          .catch((e: Error) => !disposed && setPhase({ kind: 'error', message: e.message }))
+          .finally(() => {
+            picking = false;
+          });
+      };
+
       let last = performance.now();
       let fpsFrames = 0;
       let fpsTime = last;
@@ -157,6 +201,7 @@ export function WorldView({ folder, world, onClose }: Props) {
           element.height = h;
         }
         stream();
+        pick();
         const frameStats = renderer.render(camera, FOV);
         fpsFrames += 1;
         if (now - fpsTime >= 500) {
@@ -172,6 +217,12 @@ export function WorldView({ folder, world, onClose }: Props) {
 
     const onKey = (down: boolean) => (e: KeyboardEvent) => {
       if (document.pointerLockElement !== element) return;
+      // The hint promises Esc lets go; do not depend on the host doing it.
+      if (down && e.code === 'Escape') {
+        e.preventDefault();
+        document.exitPointerLock();
+        return;
+      }
       if (down) keys.add(e.code);
       else keys.delete(e.code);
       e.preventDefault();
@@ -179,7 +230,12 @@ export function WorldView({ folder, world, onClose }: Props) {
     const keyDown = onKey(true);
     const keyUp = onKey(false);
     const onMouse = (e: MouseEvent) => {
-      if (document.pointerLockElement !== element) return;
+      if (document.pointerLockElement !== element) {
+        const rect = element.getBoundingClientRect();
+        const inside = e.clientX >= rect.left && e.clientX < rect.right && e.clientY >= rect.top && e.clientY < rect.bottom;
+        cursor = inside ? [((e.clientX - rect.left) / rect.width) * 2 - 1, 1 - ((e.clientY - rect.top) / rect.height) * 2] : null;
+        return;
+      }
       camera.yaw -= e.movementX * 0.0025;
       camera.pitch = Math.max(-1.55, Math.min(1.55, camera.pitch - e.movementY * 0.0025));
     };
@@ -187,19 +243,24 @@ export function WorldView({ folder, world, onClose }: Props) {
       e.preventDefault();
       speed = Math.max(2, Math.min(400, speed * (e.deltaY < 0 ? 1.25 : 0.8)));
     };
+    const onLeave = () => {
+      cursor = null;
+    };
     const onLock = () => {
       const isLocked = document.pointerLockElement === element;
       setLocked(isLocked);
       if (!isLocked) keys.clear();
     };
     const onClick = () => {
-      if (document.pointerLockElement !== element) void element.requestPointerLock();
+      // Chromium refuses a lock right after one was let go; the hint stays and a later click works.
+      if (document.pointerLockElement !== element) element.requestPointerLock().catch(() => {});
     };
     window.addEventListener('keydown', keyDown);
     window.addEventListener('keyup', keyUp);
     window.addEventListener('mousemove', onMouse);
     element.addEventListener('wheel', onWheel, { passive: false });
     element.addEventListener('click', onClick);
+    element.addEventListener('mouseleave', onLeave);
     document.addEventListener('pointerlockchange', onLock);
 
     start().catch((e: Error) => !disposed && setPhase({ kind: 'error', message: e.message }));
@@ -212,6 +273,7 @@ export function WorldView({ folder, world, onClose }: Props) {
       window.removeEventListener('mousemove', onMouse);
       element.removeEventListener('wheel', onWheel);
       element.removeEventListener('click', onClick);
+      element.removeEventListener('mouseleave', onLeave);
       document.removeEventListener('pointerlockchange', onLock);
       if (document.pointerLockElement === element) document.exitPointerLock();
       renderer?.destroy();
@@ -288,6 +350,7 @@ export function WorldView({ folder, world, onClose }: Props) {
             <span className="selectable">{phase.message}</span>
           </div>
         )}
+        {ready && locked && <div className="world-view-crosshair" aria-hidden="true" />}
         {ready && !locked && (
           <div className="world-view-hint">Click to look around. W A S D to move, Space and Shift to rise and sink, Ctrl to hurry, scroll to change speed, Esc to let go.</div>
         )}
@@ -301,6 +364,11 @@ export function WorldView({ folder, world, onClose }: Props) {
             <span className="mono">
               chunk {Math.floor(stats.camera.x / 16)} {Math.floor(stats.camera.z / 16)}
             </span>
+            {hover && (
+              <span className="world-view-hover" title={hover.state}>
+                <span className="mono">{hover.state}</span> at <span className="mono">{hover.block.join(' ')}</span>, {hover.face} side
+              </span>
+            )}
             <span>
               {formatCount(stats.visible)} of {formatCount(stats.columns)} columns drawn
             </span>

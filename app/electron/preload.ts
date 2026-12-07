@@ -47,6 +47,7 @@ const api: CubitApi = {
     open: (folder, dimension) => invoke('viewer:open', folder, dimension),
     textures: () => invoke('viewer:textures'),
     mesh: (columns) => invoke('viewer:mesh', columns),
+    pick: (origin, direction, maxDistance, fluids) => invoke('viewer:pick', origin, direction, maxDistance, fluids),
     close: () => invoke('viewer:close'),
     onProgress: (listener) => {
       const wrapped = (_event: IpcRendererEvent, progress: ViewerProgress) => listener(progress);

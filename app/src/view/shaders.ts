@@ -125,3 +125,35 @@ fn fs(in: VOut) -> @location(0) vec4f {
   return vec4f(rgb, select(1.0, texel.a, TRANSLUCENT));
 }
 `;
+
+/**
+ * The outline of the block under the cursor: its boxes' edges as lines,
+ * relative to the block, drawn over the terrain like the game's.
+ */
+export const OUTLINE_SHADER = /* wgsl */ `
+struct Camera {
+  view_proj: mat4x4f,
+  eye_block: vec4i,
+  eye_frac: vec4f,
+  fog: vec4f,
+  sky: vec4f,
+};
+@group(0) @binding(0) var<uniform> cam: Camera;
+
+struct Outline {
+  origin: vec4i,
+  color: vec4f,
+};
+@group(1) @binding(0) var<uniform> outline: Outline;
+
+@vertex
+fn outline_vs(@location(0) local: vec3f) -> @builtin(position) vec4f {
+  let rel = vec3f(outline.origin.xyz - cam.eye_block.xyz) + local - cam.eye_frac.xyz;
+  return cam.view_proj * vec4f(rel, 1.0);
+}
+
+@fragment
+fn outline_fs() -> @location(0) vec4f {
+  return outline.color;
+}
+`;

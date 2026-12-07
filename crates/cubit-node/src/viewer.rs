@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cubit_assets::{Archive, Assets};
-use cubit_mesh::{Mesher, WorldSource};
+use cubit_mesh::{Mesher, PickOptions, WorldSource};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -120,8 +120,80 @@ impl Task for MeshTask {
     }
 }
 
+/// The block a ray hit.
+#[napi(object)]
+#[derive(Debug)]
+pub struct PickHit {
+    /// Block coordinates x, y, z.
+    pub block: Vec<i32>,
+    /// `down`, `up`, `north`, `south`, `west` or `east`.
+    pub face: String,
+    /// The block state, such as `minecraft:oak_stairs[facing=east,half=bottom]`.
+    pub state: String,
+    pub distance: f64,
+    /// The outline: boxes relative to the block, six numbers each (min x y z, max x y z).
+    pub boxes: Vec<f64>,
+}
+
+#[derive(Debug)]
+pub struct PickTask {
+    mesher: Arc<Mesher>,
+    source: Arc<WorldSource>,
+    origin: [f64; 3],
+    direction: [f64; 3],
+    max_distance: f64,
+    options: PickOptions,
+}
+
+impl Task for PickTask {
+    type Output = Option<PickHit>;
+    type JsValue = Option<PickHit>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let hit =
+            self.mesher.pick(&self.source, self.origin, self.direction, self.max_distance, self.options);
+        Ok(hit.map(|h| PickHit {
+            block: h.block.to_vec(),
+            face: format!("{:?}", h.face).to_lowercase(),
+            state: h.state.to_string(),
+            distance: h.distance,
+            boxes: h.boxes.iter().flat_map(|b| b.iter().flatten().map(|&v| f64::from(v))).collect(),
+        }))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
 #[napi]
 impl Viewer {
+    /// The first block the ray hits within `max_distance` blocks. Water and
+    /// lava stop it only when `fluids` is true.
+    #[napi]
+    pub fn pick(
+        &self,
+        origin: Vec<f64>,
+        direction: Vec<f64>,
+        max_distance: f64,
+        fluids: bool,
+    ) -> Result<AsyncTask<PickTask>> {
+        let three = |v: &[f64], what: &str| -> Result<[f64; 3]> {
+            match v {
+                [x, y, z] if v.iter().all(|c| c.is_finite()) => Ok([*x, *y, *z]),
+                _ => Err(error(format!("{what} must be three finite numbers"))),
+            }
+        };
+        Ok(AsyncTask::new(PickTask {
+            mesher: self.mesher.clone(),
+            source: self.source.clone(),
+            origin: three(&origin, "origin")?,
+            direction: three(&direction, "direction")?,
+            max_distance: max_distance.clamp(0.0, 4096.0),
+            options: PickOptions { fluids },
+        }))
+    }
+
     /// The texture array with its mipmaps. Fixed once the viewer is open.
     #[napi]
     pub fn textures(&self) -> ViewerTextures {

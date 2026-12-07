@@ -106,6 +106,9 @@ pub struct BakedQuad {
 pub struct Alternative {
     pub weight: u32,
     pub quads: Vec<BakedQuad>,
+    /// The model's element boxes in block units, for picking; see
+    /// `model::element_boxes`.
+    pub boxes: Vec<[[f32; 3]; 2]>,
 }
 
 /// A block state ready to mesh.
@@ -455,7 +458,9 @@ impl Assets {
                 };
                 ambient &= model.ambient_occlusion;
                 let mut bake_problems = Vec::new();
-                let quads = model::bake(&model, &ModelTransform::new(x, y, uvlock), &mut bake_problems);
+                let transform = ModelTransform::new(x, y, uvlock);
+                let quads = model::bake(&model, &transform, &mut bake_problems);
+                let boxes = model::element_boxes(&model, &transform);
                 block.problems.extend(bake_problems.into_iter().map(|p| format!("{model_id}: {p}")));
                 let mut baked = Vec::with_capacity(quads.len());
                 for q in quads {
@@ -475,7 +480,7 @@ impl Assets {
                         light: q.light,
                     });
                 }
-                alts.push(Alternative { weight, quads: baked });
+                alts.push(Alternative { weight, quads: baked, boxes });
             }
             if !alts.is_empty() {
                 block.parts.push(alts);
@@ -501,6 +506,7 @@ impl Assets {
         let quads = model::bake(&model, &ModelTransform::new(0, 0, false), &mut Vec::new());
         Ok(Alternative {
             weight: 1,
+            boxes: vec![[[0.0; 3], [1.0; 3]]],
             quads: quads
                 .into_iter()
                 .map(|q| BakedQuad {

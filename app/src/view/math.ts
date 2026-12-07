@@ -26,8 +26,10 @@ export function forward(yaw: number, pitch: number): [number, number, number] {
   return [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
 }
 
-/** A rotation-only view matrix for a camera at the origin. */
-export function view(yaw: number, pitch: number): Mat4 {
+type Vec3 = [number, number, number];
+
+/** The camera's right, up and forward directions. */
+export function basis(yaw: number, pitch: number): { right: Vec3; up: Vec3; forward: Vec3 } {
   const [fx, fy, fz] = forward(yaw, pitch);
   // right = forward x up, normalised; up = right x forward.
   let rx = -fz;
@@ -35,9 +37,27 @@ export function view(yaw: number, pitch: number): Mat4 {
   const rl = Math.hypot(rx, rz) || 1;
   rx /= rl;
   rz /= rl;
-  const ux = -rz * fy;
-  const uy = rz * fx - rx * fz;
-  const uz = rx * fy;
+  return { right: [rx, 0, rz], up: [-rz * fy, rz * fx - rx * fz, rx * fy], forward: [fx, fy, fz] };
+}
+
+/**
+ * The direction of the ray through a point of the view, given in normalised
+ * device coordinates (-1 to 1, y up) for a perspective of `fovY` and `aspect`.
+ */
+export function rayThrough(yaw: number, pitch: number, fovY: number, aspect: number, ndcX: number, ndcY: number): Vec3 {
+  const { right, up, forward: f } = basis(yaw, pitch);
+  const t = Math.tan(fovY / 2);
+  const [a, b] = [ndcX * t * aspect, ndcY * t];
+  return [0, 1, 2].map((i) => f[i]! + right[i]! * a + up[i]! * b) as Vec3;
+}
+
+/** A rotation-only view matrix for a camera at the origin. */
+export function view(yaw: number, pitch: number): Mat4 {
+  const {
+    right: [rx, , rz],
+    up: [ux, uy, uz],
+    forward: [fx, fy, fz],
+  } = basis(yaw, pitch);
   // prettier-ignore
   return new Float32Array([
     rx, ux, -fx, 0,

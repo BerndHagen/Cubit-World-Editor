@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { Dimension, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
+import type { Dimension, PickHit, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
 import { jarsFor } from './gameAssets';
 import type { WorldLibrary } from './library';
 import type { Native, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
@@ -192,6 +192,17 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       throw new Error('columns must be chunk coordinates');
     }
     return viewer.mesh(value as number[]);
+  });
+
+  handle('viewer:pick', async (_e, origin, direction, maxDistance, fluids): Promise<PickHit | null> => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    const vector = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((c) => typeof c === 'number' && Number.isFinite(c));
+    if (!vector(origin) || !vector(direction) || typeof maxDistance !== 'number' || typeof fluids !== 'boolean') {
+      throw new Error('pick takes an origin, a direction, a distance and whether fluids stop the ray');
+    }
+    const hit = await viewer.pick(origin as number[], direction as number[], maxDistance, fluids);
+    if (!hit) return null;
+    return { ...hit, block: hit.block as [number, number, number], face: hit.face as PickHit['face'] };
   });
 
   handle('viewer:close', () => {

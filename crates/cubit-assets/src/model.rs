@@ -348,6 +348,50 @@ impl ModelTransform {
     }
 }
 
+/// The box around each element with at least one face, in block units after
+/// the element's rotation and the variant's: what the block is picked by.
+/// Flat elements, such as rails, get a sixteenth of a block of thickness, as
+/// the game's outlines have.
+pub fn element_boxes(model: &Model, transform: &ModelTransform) -> Vec<[[f32; 3]; 2]> {
+    const MIN: f32 = 1.0 / 16.0;
+    let mut out = Vec::new();
+    for element in model.elements.iter().filter(|e| !e.faces.is_empty()) {
+        let from = element.from.map(|v| v / 16.0);
+        let to = element.to.map(|v| v / 16.0);
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for corner in 0..8 {
+            let mut p = [0, 1, 2].map(|a| if corner >> a & 1 == 0 { from[a] } else { to[a] });
+            if let Some(r) = &element.rotation {
+                let origin = r.origin.map(|v| v / 16.0);
+                let mut v = mul(&r.matrix, [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]]);
+                if let Some((axis, scale)) = r.rescale {
+                    for (a, c) in v.iter_mut().enumerate() {
+                        if a != axis {
+                            *c *= scale;
+                        }
+                    }
+                }
+                p = [v[0] + origin[0], v[1] + origin[1], v[2] + origin[2]];
+            }
+            let p = transform.apply(p);
+            for a in 0..3 {
+                lo[a] = lo[a].min(p[a]);
+                hi[a] = hi[a].max(p[a]);
+            }
+        }
+        for a in 0..3 {
+            if hi[a] - lo[a] < MIN {
+                let mid = f32::midpoint(lo[a], hi[a]).clamp(MIN / 2.0, 1.0 - MIN / 2.0);
+                lo[a] = mid - MIN / 2.0;
+                hi[a] = mid + MIN / 2.0;
+            }
+        }
+        out.push([lo, hi]);
+    }
+    out
+}
+
 /// Bakes a merged model's elements into quads. A face whose texture is not
 /// defined gets the missing texture, and the problem is added to `problems`.
 pub fn bake(model: &Model, transform: &ModelTransform, problems: &mut Vec<String>) -> Vec<Quad> {

@@ -5,12 +5,18 @@
  */
 import { boxVisible, frustumPlanes, multiply, perspective, view } from './math';
 import { BufferUsage, ShaderStage, TextureUsage } from './gpu';
-import { SHADER } from './shaders';
+import { OUTLINE_SHADER, SHADER } from './shaders';
 
 const MAGIC = 0x4d425543; // "CUBM"
 const HEADER_WORDS = 7;
 const SLOT_BYTES = 256;
 const MAX_COLUMNS = 16384;
+/** Boxes an outline can have; block models have far fewer elements. */
+const MAX_OUTLINE_BOXES = 64;
+/** How far the outline stands off the faces, in blocks, so it is not hidden by them. */
+const OUTLINE_OFFSET = 0.002;
+/** Dark and see-through like the game's outline; light where the sky is dark. */
+const OUTLINE_COLORS = { overworld: [0, 0, 0, 0.55], nether: [1, 1, 1, 0.5], end: [1, 1, 1, 0.5] } as const;
 /**
  * Sky and fog colour per dimension, as the game shows them: the plains sky
  * at noon (#78A7FF), the Nether Wastes fog (#330808), and the End's biome
@@ -97,6 +103,12 @@ export class WorldRenderer {
   private globals!: GPUBindGroup;
   private columnLayout!: GPUBindGroupLayout;
   private pipelines: GPURenderPipeline[] = [];
+  private outlinePipeline!: GPURenderPipeline;
+  private outlineVertices!: GPUBuffer;
+  private outlineUniform!: GPUBuffer;
+  private outlineBindGroup!: GPUBindGroup;
+  private outlineCount = 0;
+  private outlineColor: readonly number[] = OUTLINE_COLORS.overworld;
   private columns = new Map<string, Column>();
   private freeSlots: number[] = [];
   /** Fog starts and ends at these distances in blocks. */
@@ -231,10 +243,80 @@ export class WorldRenderer {
         depthStencil: { format: 'depth32float', depthWriteEnabled: !translucent, depthCompare: 'greater' },
       });
     });
+
+    const outlineLayout = this.device.createBindGroupLayout({
+      entries: [{ binding: 0, visibility: ShaderStage.VERTEX | ShaderStage.FRAGMENT, buffer: { type: 'uniform' } }],
+    });
+    this.outlineUniform = this.device.createBuffer({ size: 32, usage: BufferUsage.UNIFORM | BufferUsage.COPY_DST });
+    this.outlineVertices = this.device.createBuffer({
+      size: MAX_OUTLINE_BOXES * 24 * 12,
+      usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
+    });
+    this.outlineBindGroup = this.device.createBindGroup({
+      layout: outlineLayout,
+      entries: [{ binding: 0, resource: { buffer: this.outlineUniform } }],
+    });
+    const outlineModule = this.device.createShaderModule({ code: OUTLINE_SHADER });
+    this.outlinePipeline = this.device.createRenderPipeline({
+      layout: this.device.createPipelineLayout({ bindGroupLayouts: [globalLayout, outlineLayout] }),
+      vertex: {
+        module: outlineModule,
+        entryPoint: 'outline_vs',
+        buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }],
+      },
+      fragment: {
+        module: outlineModule,
+        entryPoint: 'outline_fs',
+        targets: [
+          {
+            format: this.format,
+            blend: {
+              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+            },
+          },
+        ],
+      },
+      primitive: { topology: 'line-list' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater-equal' },
+    });
+  }
+
+  /**
+   * Outlines a block: `boxes` relative to it, six numbers each (min x y z,
+   * max x y z), as `viewer.pick` returns them. Null removes the outline.
+   */
+  setOutline(outline: { block: readonly [number, number, number]; boxes: readonly number[] } | null): void {
+    const count = outline ? Math.min(MAX_OUTLINE_BOXES, Math.floor(outline.boxes.length / 6)) : 0;
+    this.outlineCount = count;
+    if (!outline || count === 0) return;
+    const lines = new Float32Array(count * 24 * 3);
+    let at = 0;
+    for (let i = 0; i < count; i++) {
+      const b = outline.boxes.slice(i * 6, i * 6 + 6);
+      const lo = [b[0]! - OUTLINE_OFFSET, b[1]! - OUTLINE_OFFSET, b[2]! - OUTLINE_OFFSET];
+      const hi = [b[3]! + OUTLINE_OFFSET, b[4]! + OUTLINE_OFFSET, b[5]! + OUTLINE_OFFSET];
+      const corner = (c: number) => [c & 1 ? hi[0]! : lo[0]!, c & 2 ? hi[1]! : lo[1]!, c & 4 ? hi[2]! : lo[2]!];
+      // The twelve edges join corners that differ in one axis.
+      for (let c = 0; c < 8; c++) {
+        for (const bit of [1, 2, 4]) {
+          if (c & bit) continue;
+          lines.set(corner(c), at);
+          lines.set(corner(c | bit), at + 3);
+          at += 6;
+        }
+      }
+    }
+    this.device.queue.writeBuffer(this.outlineVertices, 0, lines);
+    const uniform = new ArrayBuffer(32);
+    new Int32Array(uniform, 0, 4).set([...outline.block, 0]);
+    new Float32Array(uniform, 16, 4).set(this.outlineColor);
+    this.device.queue.writeBuffer(this.outlineUniform, 0, uniform);
   }
 
   setSky(sky: Sky): void {
     this.sky = SKIES[sky].map((c) => c / 255);
+    this.outlineColor = OUTLINE_COLORS[sky];
   }
 
   setViewDistance(chunks: number): void {
@@ -345,6 +427,12 @@ export class WorldRenderer {
     const backToFront = [...visible].reverse();
     draw(2, backToFront);
     draw(3, backToFront);
+    if (this.outlineCount > 0) {
+      pass.setPipeline(this.outlinePipeline);
+      pass.setBindGroup(1, this.outlineBindGroup);
+      pass.setVertexBuffer(0, this.outlineVertices);
+      pass.draw(this.outlineCount * 24);
+    }
     pass.end();
     this.device.queue.submit([encoder.finish()]);
     return { columns: this.columns.size, visible: visible.length, faces, quads, bytes };

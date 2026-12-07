@@ -113,6 +113,19 @@ export interface ViewerInfo {
   assets: string[];
 }
 
+export type Face = 'down' | 'up' | 'north' | 'south' | 'west' | 'east';
+
+/** The block a ray from the camera hit first. */
+export interface PickHit {
+  block: [number, number, number];
+  face: Face;
+  /** The block state, such as `minecraft:oak_stairs[facing=east,half=bottom]`. */
+  state: string;
+  distance: number;
+  /** The outline: boxes relative to the block, six numbers each (min x y z, max x y z). */
+  boxes: number[];
+}
+
 export interface ViewerProgress {
   /** Downloading a game version's files from Mojang. */
   version: string;
@@ -151,6 +164,8 @@ export interface CubitApi {
     textures(): Promise<Uint8Array[]>;
     /** Meshes columns given as x, z pairs; see the cubit-mesh format. */
     mesh(columns: number[]): Promise<Uint8Array>;
+    /** The first block along a ray within `maxDistance` blocks; fluids stop it only when asked. */
+    pick(origin: [number, number, number], direction: [number, number, number], maxDistance: number, fluids: boolean): Promise<PickHit | null>;
     close(): Promise<void>;
     onProgress(listener: (progress: ViewerProgress) => void): () => void;
   };

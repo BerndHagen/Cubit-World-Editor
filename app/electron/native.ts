@@ -64,8 +64,17 @@ export interface NativeViewerTextures {
   levels: Buffer[];
 }
 
+export interface NativePickHit {
+  block: number[];
+  face: string;
+  state: string;
+  distance: number;
+  boxes: number[];
+}
+
 export interface NativeViewer {
   textures(): NativeViewerTextures;
+  pick(origin: number[], direction: number[], maxDistance: number, fluids: boolean): Promise<NativePickHit | null>;
   mesh(columns: number[]): Promise<Buffer>;
   chunkPositions(): number[];
 }

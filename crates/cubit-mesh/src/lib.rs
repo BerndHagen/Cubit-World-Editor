@@ -43,6 +43,7 @@
     clippy::cast_precision_loss
 )]
 
+mod pick;
 mod source;
 
 use std::collections::HashMap;
@@ -51,6 +52,7 @@ use std::sync::{Arc, Mutex};
 use cubit_assets::{Assets, BakedBlock, BakedQuad, BiomeColors, BlockKind, DEFAULT_BIOME, Dir, Layer};
 use cubit_chunk::{BlockState, Chunk};
 
+pub use pick::{Hit, PickOptions};
 pub use source::WorldSource;
 
 const MAGIC: u32 = u32::from_le_bytes(*b"CUBM");

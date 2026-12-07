@@ -41,7 +41,7 @@ const port = 9339;
 
 const app = spawn(electronPath, ['.', `--remote-debugging-port=${port}`], {
   cwd: appDir,
-  env: { ...process.env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData, CUBIT_BACKUPS: backups },
+  env: { ...process.env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData, CUBIT_BACKUPS: backups, CUBIT_IGNORE_OS_MOUSE: '1' },
   stdio: 'ignore',
 });
 
@@ -131,6 +131,13 @@ try {
     }
     throw new Error('The app window did not open');
   })();
+  // Errors the page logs, such as WebGPU validation errors, fail the run at its end.
+  const consoleErrors = [];
+  page.on('console', (m) => {
+    if (process.env.CUBIT_UI_DEBUG) console.log(`  console.${m.type()}: ${m.text()}`);
+    if (m.type() === 'error') consoleErrors.push(m.text());
+  });
+  page.on('pageerror', (e) => consoleErrors.push(String(e)));
   // Electron's DevTools endpoint has no Browser window commands, so sizes are
   // set by viewport emulation: the page lays out exactly as in a window of
   // that content size.
@@ -266,6 +273,75 @@ try {
     `${pixels.distinct} colours, the commonest covers ${(pixels.dominant * 100).toFixed(0)}%`,
   );
   await page.screenshot({ path: path.join(out, '4-world-view.png') });
+  // Picking: through the cursor while it is free, along the crosshair while
+  // locked. Every wait is for a condition, and its time is reported.
+  const canvasBox = await page.locator('.world-view-canvas').boundingBox();
+  // Read in one go: the element comes and goes with the pick.
+  const hoverText = () => page.evaluate(() => document.querySelector('.world-view-hover')?.innerText ?? '');
+  const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  /** Polls `probe` until `accept` takes its value; the value and the milliseconds it took. */
+  const until = async (probe, accept, timeout = 5000) => {
+    const start = Date.now();
+    for (;;) {
+      const value = await probe();
+      if (accept(value) || Date.now() - start > timeout) return { value, ms: Date.now() - start, ok: accept(value) };
+      await page.waitForTimeout(16);
+    }
+  };
+  const moveTo = (fx, fy) => page.mouse.move(canvasBox.x + canvasBox.width * fx, canvasBox.y + canvasBox.height * fy);
+  const named = /^minecraft:\S+ at -?\d+ -?\d+ -?\d+, (down|up|north|south|west|east) side$/;
+  const centreClip = { x: canvasBox.x + canvasBox.width / 2 - 60, y: canvasBox.y + canvasBox.height / 2 - 60, width: 120, height: 120 };
+  const bareCentre = async () => {
+    await page.mouse.move(5, 5);
+    await until(hoverText, (t) => t === '');
+    await frames();
+    return page.screenshot({ clip: centreClip });
+  };
+  const bare = await bareCentre();
+  await moveTo(0.5, 0.5);
+  const free = await until(hoverText, (t) => named.test(t));
+  check('The block under the cursor is named', free.ok, `${free.value}, after ${free.ms} ms`);
+  await frames();
+  const outlined = await page.screenshot({ clip: centreClip });
+  await page.screenshot({ path: path.join(out, '5-pick.png') });
+  // The same view without the outline again: the difference is the outline, not streaming.
+  const bareAgain = await bareCentre();
+  check('The block under the cursor is outlined', bare.equals(bareAgain) && !bare.equals(outlined), bare.equals(bareAgain) ? '' : 'the view changed meanwhile');
+  await page.locator('.world-view-canvas').click({ position: { x: canvasBox.width / 2, y: canvasBox.height / 2 } });
+  const crosshairShown = () =>
+    page.evaluate(
+      () => document.pointerLockElement?.classList.contains('world-view-canvas') === true && document.querySelectorAll('.world-view-crosshair').length === 1,
+    );
+  const lockedNow = await until(crosshairShown, (v) => v);
+  check('A click locks the pointer and shows the crosshair', lockedNow.ok, `after ${lockedNow.ms} ms`);
+  const crosshair = await until(hoverText, (t) => t === free.value);
+  check('The crosshair picks the block the cursor did', crosshair.ok, crosshair.value);
+  // Held, the mouse turns the camera: the crosshair moves on, and back.
+  const centre = { x: canvasBox.x + canvasBox.width / 2, y: canvasBox.y + canvasBox.height / 2 };
+  await page.mouse.move(centre.x + 240, centre.y, { steps: 4 });
+  const turned = await until(hoverText, (t) => t !== free.value);
+  await page.mouse.move(centre.x, centre.y, { steps: 4 });
+  const back = await until(hoverText, (t) => t === free.value);
+  check('Held, the mouse turns the camera', turned.ok && back.ok, `${turned.value || 'nothing'}, then ${back.value}`);
+  await page.keyboard.press('Escape');
+  const released = await until(
+    () => page.evaluate(() => document.pointerLockElement === null && document.querySelectorAll('.world-view-crosshair').length === 0),
+    (v) => v,
+  );
+  check('Esc lets go of the pointer', released.ok, `after ${released.ms} ms`);
+  // Let go, the mouse moves the cursor again and the camera stays.
+  await moveTo(0.5, 0.05);
+  const sky = await until(hoverText, (t) => t === '');
+  check('Sky picks nothing', sky.ok, sky.value);
+  await moveTo(0.5, 0.5);
+  const again = await until(hoverText, (t) => t === free.value);
+  check('Let go, the mouse moves the cursor, not the camera', again.ok, again.value);
+  await moveTo(0.5, 0.5);
+  await until(hoverText, (t) => t === free.value);
+  await page.mouse.move(5, 5);
+  const left = await until(hoverText, (t) => t === '');
+  check('Leaving the canvas clears the pick', left.ok, left.value);
+
   const empty = [];
   for (const name of ['Nether', 'End']) {
     const radio = page.getByRole('radio', { name });
@@ -274,6 +350,7 @@ try {
   check('Dimensions without chunks are unavailable and say why', empty.length === 2, empty.join(', '));
   await page.getByRole('button', { name: 'Library' }).click();
   check('Library returns from the 3D view', (await rows.count()) === count);
+  check('The page logged no errors', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 } catch (error) {
   const firstLine = String(error?.message ?? error).split(/\r?\n/)[0];
   check('Run completes', false, firstLine);

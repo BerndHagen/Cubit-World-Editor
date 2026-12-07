@@ -67,6 +67,9 @@ async function createWindow(): Promise<void> {
     if (!isTrustedUrl(url)) event.preventDefault();
   });
   win.once('ready-to-show', () => win.show());
+  // Automated checks drive the window through DevTools; the real mouse, wherever
+  // it rests on the desktop, must not hover or click in it meanwhile.
+  if (process.env['CUBIT_IGNORE_OS_MOUSE'] === '1') win.setIgnoreMouseEvents(true);
   win.webContents.on('render-process-gone', (_event, details) => {
     console.error(`Window process gone: ${details.reason} (exit code ${details.exitCode})`);
   });
@@ -82,7 +85,10 @@ const userDataOverride = process.env['CUBIT_USER_DATA'];
 if (userDataOverride) app.setPath('userData', path.resolve(userDataOverride));
 
 app.whenReady().then(() => {
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  // The 3D view locks the pointer to look around; nothing else is granted.
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) =>
+    callback(permission === 'pointerLock' && isTrustedUrl(wc.getURL())),
+  );
   return createWindow();
 });
 

@@ -2,7 +2,7 @@
 
 Cubit is a free, open-source world editor for Minecraft. It is being built to edit Java and Bedrock worlds on Windows, macOS and Linux without ever damaging them.
 
-Cubit is in early development. It reads and checks worlds from 1.13 on, and its write path is complete: edits are locked against the game, journalled, backed up and safe against crashes. The editor itself, with its 3D view and tools, is not built yet; for now `cubit set-block` is the only edit.
+Cubit is in early development. It reads and checks worlds from 1.13 on, and its write path is complete: edits are locked against the game, journalled, backed up and safe against crashes. The app shows worlds in a read-only 3D view that names and outlines the block under the cursor; the editing tools are not built yet, and for now `cubit set-block` is the only edit.
 
 Cubit is an independent project. It is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
 

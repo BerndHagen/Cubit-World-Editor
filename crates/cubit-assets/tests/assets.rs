@@ -111,6 +111,25 @@ fn assets() -> Assets {
         ),
         ("assets/minecraft/models/block/test_post.json", br#"{"parent":"block/test_parent","textures":{"side":"block/clear"}}"#),
         ("assets/minecraft/models/block/test_broken.json", br#"{"parent":"block/test_parent"}"#),
+        // Shapes as the game's own models write them, for the pick boxes.
+        (
+            "assets/minecraft/blockstates/test_stair_shape.json",
+            br#"{"variants":{"facing=east":{"model":"block/test_stair_shape"},"facing=south":{"model":"block/test_stair_shape","y":90}}}"#,
+        ),
+        (
+            "assets/minecraft/models/block/test_stair_shape.json",
+            br##"{"textures":{"all":"block/opaque"},"elements":[{"from":[0,0,0],"to":[16,8,16],"faces":{"up":{"texture":"#all"}}},{"from":[8,8,0],"to":[16,16,16],"faces":{"up":{"texture":"#all"}}}]}"##,
+        ),
+        ("assets/minecraft/blockstates/test_cross.json", br#"{"variants":{"":{"model":"block/test_cross"}}}"#),
+        (
+            "assets/minecraft/models/block/test_cross.json",
+            br##"{"textures":{"cross":"block/clear"},"elements":[{"from":[0.8,0,8],"to":[15.2,16,8],"rotation":{"origin":[8,8,8],"axis":"y","angle":45,"rescale":true},"faces":{"north":{"texture":"#cross"}}}]}"##,
+        ),
+        ("assets/minecraft/blockstates/test_rail.json", br#"{"variants":{"":{"model":"block/test_rail"}}}"#),
+        (
+            "assets/minecraft/models/block/test_rail.json",
+            br##"{"textures":{"rail":"block/clear"},"elements":[{"from":[0,1,0],"to":[16,1,16],"faces":{"up":{"texture":"#rail"}}},{"from":[0,0,0],"to":[16,16,16]}]}"##,
+        ),
         ("assets/minecraft/textures/block/opaque.png", &opaque),
         ("assets/minecraft/textures/block/clear.png", &clear),
     ];
@@ -165,4 +184,37 @@ fn problems_are_reported_without_failing() {
     let textures = assets.texture_array();
     assert_eq!(textures.names[0], "cubit:missing");
     assert_eq!(textures.size, 16, "2x2 textures scale up to the 16 px missing texture");
+}
+
+#[test]
+fn pick_boxes_follow_the_model_elements_and_their_rotations() {
+    let assets = assets();
+    let boxes = |text: &str| {
+        let baked = assets.bake(&state(text)).unwrap();
+        let mut b: Vec<[[f32; 3]; 2]> = baked.parts[0][0]
+            .boxes
+            .iter()
+            .map(|b| b.map(|c| c.map(|v| (v * 16.0 * 100.0).round() / 100.0)))
+            .collect();
+        b.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        b
+    };
+    // A stair is its two steps, not a cube; turned south, the high step moves south.
+    assert_eq!(
+        boxes("test_stair_shape[facing=east]"),
+        vec![[[0.0, 0.0, 0.0], [16.0, 8.0, 16.0]], [[8.0, 8.0, 0.0], [16.0, 16.0, 16.0]]]
+    );
+    assert_eq!(
+        boxes("test_stair_shape[facing=south]"),
+        vec![[[0.0, 0.0, 0.0], [16.0, 8.0, 16.0]], [[0.0, 8.0, 8.0], [16.0, 16.0, 16.0]]]
+    );
+    // A plane turned 45 degrees and rescaled spans the block's diagonal.
+    let cross = boxes("test_cross");
+    assert_eq!(cross.len(), 1);
+    assert!(
+        cross[0][0][0] < 1.0 && cross[0][1][0] > 15.0 && cross[0][0][2] < 1.0 && cross[0][1][2] > 15.0,
+        "{cross:?}"
+    );
+    // A flat element gets a sixteenth of thickness; an element without faces adds no box.
+    assert_eq!(boxes("test_rail"), vec![[[0.0, 0.5, 0.0], [16.0, 1.5, 16.0]]]);
 }

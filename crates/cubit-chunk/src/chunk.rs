@@ -117,6 +117,9 @@ pub struct Chunk {
     sections: Vec<Section>,
     heightmaps: Vec<Heightmap>,
     relight: bool,
+    /// Set when blocks changed in ways the height maps were not updated for;
+    /// see [`Chunk::drop_heightmaps`].
+    heightmaps_dropped: bool,
 }
 
 fn int(compound: &Compound, key: &str) -> Result<i32, ChunkError> {
@@ -242,6 +245,27 @@ fn decode_section(
     decode().map_err(|e| e.at(format_args!("section {y}")))
 }
 
+/// The sky light of a section that is all air, for chunks the game does not
+/// relight: each column carries down the light at the bottom of the section
+/// above, 15 straight down and anything less one level weaker per block, as
+/// sky light travels; with no section above, open sky. Light spreading in
+/// from the sides is left out.
+fn air_sky_light(above: Option<&[i8]>) -> Vec<i8> {
+    let nibble = |light: &[i8], i: usize| (light[i / 2].cast_unsigned() >> ((i % 2) * 4)) & 0x0f;
+    let mut out = vec![0u8; 2048];
+    for column in 0..256 {
+        let mut value = above.map_or(15, |light| nibble(light, column));
+        for y in (0..16).rev() {
+            if value < 15 {
+                value = value.saturating_sub(1);
+            }
+            let i = y * 256 + column;
+            out[i / 2] |= value << ((i % 2) * 4);
+        }
+    }
+    out.into_iter().map(u8::cast_signed).collect()
+}
+
 /// Bits of a height map stored in `len` longs since 1.18, where they depend on the world's height.
 fn flat_heightmap_bits(len: usize) -> Option<u32> {
     (1..=16).find(|&bits| crate::packed::packed_len(COLUMNS, bits, Packing::Aligned) == len)
@@ -305,7 +329,17 @@ impl Chunk {
             None => Vec::new(),
         };
         let heightmaps = decode_heightmaps(level, layout, packing)?;
-        Ok(Self { doc, layout, data_version, x, z, sections, heightmaps, relight: false })
+        Ok(Self {
+            doc,
+            layout,
+            data_version,
+            x,
+            z,
+            sections,
+            heightmaps,
+            relight: false,
+            heightmaps_dropped: false,
+        })
     }
 
     /// Writes the chunk back into its document.
@@ -328,7 +362,11 @@ impl Chunk {
         if self.relight && level.contains_key("isLightOn") {
             level.insert("isLightOn", Tag::Byte(0));
         }
-        if let Some(Tag::Compound(maps)) = level.get_mut("Heightmaps") {
+        if self.heightmaps_dropped {
+            if let Some(Tag::Compound(maps)) = level.get_mut("Heightmaps") {
+                *maps = Compound::new();
+            }
+        } else if let Some(Tag::Compound(maps)) = level.get_mut("Heightmaps") {
             for map in &self.heightmaps {
                 if encode == Encode::All || map.modified {
                     maps.insert(map.name.as_str(), Tag::LongArray(pack(&map.values, map.bits, packing)?));
@@ -343,6 +381,20 @@ impl Chunk {
     /// `isLightOn` is 0; earlier versions have no such flag.
     pub fn request_relight(&mut self) {
         self.relight = true;
+    }
+
+    /// Leaves the height maps out when the chunk is written, after blocks
+    /// changed, so the game computes them again when it loads the chunk.
+    ///
+    /// The game fills in every height map a chunk's status calls for that
+    /// the chunk does not store, by its own rules for each kind of surface:
+    /// which blocks block motion depends on their collision shapes, which
+    /// are not in the game's data. Leaving them out keeps them exact where
+    /// Cubit could only approximate them. The `Heightmaps` compound itself
+    /// stays, empty. [`Chunk::heightmaps`] is empty from then on.
+    pub fn drop_heightmaps(&mut self) {
+        self.heightmaps.clear();
+        self.heightmaps_dropped = true;
     }
 
     /// The stored document, as read.
@@ -390,6 +442,101 @@ impl Chunk {
     /// The section at section height `y`, mutably.
     pub fn section_mut(&mut self, y: i32) -> Option<&mut Section> {
         self.sections.iter_mut().find(|s| s.y == y)
+    }
+
+    /// The blocks of the section that holds block height `y`, for editing.
+    ///
+    /// Before 1.18 the game leaves out sections that are all air, or keeps
+    /// them for their light only; such a section gets blocks here, all air,
+    /// and a missing one is inserted into the section list in height order,
+    /// as the game orders it. That is done within the vanilla build height,
+    /// sections 0 to 15, and between the lowest and highest sections the
+    /// chunk already holds blocks in, which covers the taller worlds data
+    /// packs could make in 1.17. Since 1.18 every section within the build
+    /// height is stored with blocks, so a height without them is outside it.
+    pub fn blocks_mut(&mut self, y: i32) -> Result<&mut PalettedContainer<BlockState>, ChunkError> {
+        let sy = y.div_euclid(16);
+        let outside = ChunkError::OutsideBuildHeight { y };
+        let found = self.sections.iter().position(|s| s.y == sy);
+        let has_blocks = found.is_some_and(|i| self.sections[i].blocks.is_some());
+        if !has_blocks {
+            if self.layout != Layout::Level {
+                return Err(outside);
+            }
+            let block_sections = || self.sections.iter().filter(|s| s.blocks.is_some()).map(|s| s.y);
+            let within_chunk = matches!(
+                (block_sections().min(), block_sections().max()),
+                (Some(low), Some(high)) if (low..=high).contains(&sy)
+            );
+            if !(0..=15).contains(&sy) && !within_chunk {
+                return Err(outside);
+            }
+        }
+        let index = match found {
+            Some(i) => i,
+            None => self.insert_section(sy)?,
+        };
+        let section = &mut self.sections[index];
+        Ok(section.blocks.get_or_insert_with(|| {
+            PalettedContainer::filled(BlockState::new("minecraft:air"), SECTION_BLOCKS)
+        }))
+    }
+
+    /// Adds an empty section at section height `sy` to the stored list, after
+    /// every section below it; returns its index in [`Chunk::sections`],
+    /// which keeps the list's order.
+    fn insert_section(&mut self, sy: i32) -> Result<usize, ChunkError> {
+        let y = i8::try_from(sy).map_err(|_| ChunkError::OutsideBuildHeight { y: sy * 16 })?;
+        let key = self.layout.sections_key();
+        let level = level_mut(&mut self.doc, self.layout)?;
+        if !level.contains_key(key) {
+            level.insert(key, Tag::List(List::empty(TagKind::Compound)));
+        }
+        let relit = level.contains_key("isLightOn");
+        let Some(Tag::List(list)) = level.get_mut(key) else {
+            return Err(ChunkError::malformed(format!("{key} is not a list")));
+        };
+        // After every stored section below it, wherever the list has them.
+        let position = self.sections.iter().filter(|s| s.y < sy).map(|s| s.list_index + 1).max().unwrap_or(0);
+        let mut compound = Compound::new();
+        compound.insert("Y", Tag::Byte(y));
+        // Chunks without isLightOn (1.13) are never relit, and the game reads
+        // both light arrays of every section unconditionally.
+        if !relit {
+            let above = self.sections.iter().filter(|s| s.y > sy).min_by_key(|s| s.y);
+            let sky_above = above.and_then(|s| list.items().get(s.list_index)).and_then(|t| match t {
+                Tag::Compound(c) => match c.get("SkyLight") {
+                    Some(Tag::ByteArray(light)) if light.len() == 2048 => Some(light.clone()),
+                    _ => None,
+                },
+                _ => None,
+            });
+            let has_sky = list.iter().any(|t| t.as_compound().is_some_and(|c| c.contains_key("SkyLight")));
+            compound.insert("BlockLight", Tag::ByteArray(vec![0; 2048]));
+            if has_sky {
+                compound.insert("SkyLight", Tag::ByteArray(air_sky_light(sky_above.as_deref())));
+            }
+        }
+        list.insert(position, Tag::Compound(compound)).map_err(|e| ChunkError::malformed(e.to_string()))?;
+        for section in &mut self.sections {
+            if section.list_index >= position {
+                section.list_index += 1;
+            }
+        }
+        // Sections keep the list's order.
+        let at = self.sections.iter().filter(|s| s.list_index < position).count();
+        self.sections.insert(
+            at,
+            Section {
+                y: sy,
+                list_index: position,
+                blocks: None,
+                biomes: None,
+                stored_palette: Vec::new(),
+                stored_strings: false,
+            },
+        );
+        Ok(at)
     }
 
     /// The block at `x`, `z` within the chunk (0 to 15) and world height `y`.

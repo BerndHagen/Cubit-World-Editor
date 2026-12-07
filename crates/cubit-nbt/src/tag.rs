@@ -224,6 +224,23 @@ impl List {
         Ok(())
     }
 
+    /// Inserts an item at `index`, shifting later items up. An empty list of
+    /// kind End adopts the item's kind.
+    ///
+    /// # Panics
+    ///
+    /// When `index` is greater than the list's length, as [`Vec::insert`] does.
+    pub fn insert(&mut self, index: usize, item: Tag) -> Result<()> {
+        if self.items.is_empty() && self.kind == TagKind::End {
+            self.kind = item.kind();
+        }
+        if item.kind() != self.kind {
+            return Err(Error::ListKindMismatch { expected: self.kind, found: item.kind() });
+        }
+        self.items.insert(index, item);
+        Ok(())
+    }
+
     /// Mutable access to an item. Replacing it with another kind is not possible through this.
     pub fn get_mut(&mut self, index: usize) -> Option<ListItemMut<'_>> {
         let kind = self.kind;

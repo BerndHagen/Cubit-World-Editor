@@ -124,6 +124,20 @@ fn list_rejects_mixed_kinds() {
 }
 
 #[test]
+fn list_insert_keeps_one_kind() {
+    let mut list = List::empty(TagKind::End);
+    list.insert(0, Tag::Int(3)).unwrap();
+    list.insert(0, Tag::Int(1)).unwrap();
+    list.insert(1, Tag::Int(2)).unwrap();
+    assert_eq!(list.items(), [Tag::Int(1), Tag::Int(2), Tag::Int(3)]);
+    assert_eq!(
+        list.insert(0, Tag::Byte(0)),
+        Err(Error::ListKindMismatch { expected: TagKind::Int, found: TagKind::Byte })
+    );
+    assert_eq!(list.len(), 3);
+}
+
+#[test]
 fn malformed_input_is_rejected_without_panicking() {
     type Case<'a> = (&'a [u8], fn(&Error) -> bool);
     let cases: &[Case] = &[

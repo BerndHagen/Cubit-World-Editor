@@ -23,9 +23,12 @@ fn edit_error(reason: impl Into<String>) -> Error {
 ///
 /// Every other chunk of the region keeps its stored bytes. The edited chunk
 /// keeps its compression and every field the chunk model does not change,
-/// and is marked for the game to compute its light again. Height maps are
-/// not updated yet. Properties not given take their default from 26.3 on,
-/// where the game's registry is known; see [`cubit_registry::for_storage`].
+/// and is marked for the game to compute its light again. Its height maps are
+/// left out, so the game computes them again when it loads the chunk; see
+/// [`Chunk::drop_heightmaps`]. Before 1.18 a section that is all air gets
+/// blocks first; see [`Chunk::blocks_mut`]. Properties not given take their
+/// default from 26.3 on, where the game's registry is known; see
+/// [`cubit_registry::for_storage`].
 pub fn set_block(
     world: &Path,
     dimension: Dimension,
@@ -59,16 +62,11 @@ pub fn set_block(
     // Since 26.3 the game stores default states by their id alone; write as it does.
     let state = cubit_registry::for_storage(state, chunk.data_version());
 
-    let section = chunk
-        .section_mut(y.div_euclid(16))
-        .ok_or_else(|| edit_error(format!("chunk {cx}, {cz} has no section at height {y}")))?;
-    let blocks = section
-        .blocks
-        .as_mut()
-        .ok_or_else(|| edit_error(format!("chunk {cx}, {cz} stores no blocks at height {y}")))?;
+    let blocks = chunk.blocks_mut(y).map_err(|e| edit_error(format!("chunk {cx}, {cz}: {e}")))?;
     let at = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
     blocks.set((at(y) * 16 + at(z)) * 16 + at(x), state);
     chunk.request_relight();
+    chunk.drop_heightmaps();
 
     let encoded = chunk.to_nbt(Encode::Changed).map_err(|e| edit_error(e.to_string()))?;
     let nbt = cubit_nbt::to_vec(&encoded, Flavor::Java).map_err(|e| edit_error(e.to_string()))?;

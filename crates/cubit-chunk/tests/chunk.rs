@@ -373,3 +373,151 @@ fn chunks_before_26_3_keep_the_old_entry_form_for_new_states() {
     let palette = block_palette(&chunk.to_nbt(Encode::Changed).unwrap(), 1);
     assert_eq!(palette.items()[1], Tag::Compound(compound(vec![("Name", string("minecraft:glass"))])));
 }
+
+/// The Y of each stored section, in list order.
+fn stored_section_ys(doc: &NamedTag, key: &str, level: bool) -> Vec<i8> {
+    let root = doc.tag.as_compound().unwrap();
+    let parent = if level { root.get_compound("Level").unwrap() } else { root };
+    parent
+        .get_list(key)
+        .unwrap()
+        .iter()
+        .map(|s| match s.as_compound().unwrap().get("Y") {
+            Some(Tag::Byte(y)) => *y,
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn sections_before_1_18_are_added_where_the_game_leaves_them_out() {
+    // Section 2 has blocks; add a light-only section 5, as the game stores air with light.
+    let mut doc = level_chunk(2586);
+    let level = doc.tag.as_compound_mut().unwrap().get_mut("Level").and_then(Tag::as_compound_mut).unwrap();
+    let Some(Tag::List(sections)) = level.get_mut("Sections") else { panic!() };
+    sections
+        .push(Tag::Compound(compound(vec![
+            ("Y", Tag::Byte(5)),
+            ("SkyLight", Tag::ByteArray(vec![15; 2048])),
+        ])))
+        .unwrap();
+    let mut chunk = Chunk::from_nbt(doc).unwrap();
+
+    let glass = BlockState::new("minecraft:glass");
+    for y in [200, 80, 0] {
+        chunk.blocks_mut(y).unwrap().set(((y.rem_euclid(16) as usize) * 16 + 4) * 16 + 3, glass.clone());
+    }
+    let written = chunk.to_nbt(Encode::Changed).unwrap();
+    // New sections 0 and 12 sit in height order; section 5 kept its light and gained blocks.
+    assert_eq!(stored_section_ys(&written, "Sections", true), [0, 2, 5, 12]);
+    let reread = Chunk::from_nbt(written.clone()).unwrap();
+    for y in [200, 80, 0] {
+        assert_eq!(reread.block(3, y, 4), Some(&glass), "y {y}");
+        assert_eq!(reread.block(4, y, 4).unwrap().name, "minecraft:air", "y {y}");
+    }
+    assert_eq!(
+        reread.block(5, 32, 2).unwrap().name,
+        format!("minecraft:b{}", 37 % 17),
+        "section 2 unchanged"
+    );
+    let level = written.tag.as_compound().unwrap().get_compound("Level").unwrap();
+    let five = level.get_list("Sections").unwrap().items()[2].as_compound().unwrap().clone();
+    assert!(
+        five.contains_key("SkyLight") && five.contains_key("Palette") && five.contains_key("BlockStates")
+    );
+    assert_eq!(bytes(&reread.to_nbt(Encode::All).unwrap()), bytes(&written), "a stable round trip");
+
+    // Outside the vanilla height, and the chunk's own, nothing is added.
+    for y in [-1, 256, 1000] {
+        assert_eq!(chunk.blocks_mut(y).err(), Some(ChunkError::OutsideBuildHeight { y }), "y {y}");
+    }
+}
+
+#[test]
+fn sections_since_1_18_are_never_added() {
+    let mut chunk = Chunk::from_nbt(flat_chunk()).unwrap();
+    // The fixture stores sections -4 and -3 only; -2 would be inside a real world, but the
+    // game always stores it, so a chunk without it is not one Cubit adds sections to.
+    assert!(chunk.blocks_mut(-64).is_ok());
+    assert_eq!(chunk.blocks_mut(-17).err(), Some(ChunkError::OutsideBuildHeight { y: -17 }));
+    assert_eq!(chunk.blocks_mut(-65).err(), Some(ChunkError::OutsideBuildHeight { y: -65 }));
+}
+
+#[test]
+fn dropped_height_maps_are_left_out_for_the_game_to_compute() {
+    let mut chunk = Chunk::from_nbt(flat_chunk()).unwrap();
+    chunk.drop_heightmaps();
+    assert!(chunk.heightmaps().is_empty());
+    let written = chunk.to_nbt(Encode::Changed).unwrap();
+    let maps = written.tag.as_compound().unwrap().get_compound("Heightmaps").unwrap();
+    assert!(maps.is_empty(), "the compound stays, empty");
+    assert!(Chunk::from_nbt(written).unwrap().heightmaps().is_empty());
+}
+
+/// The section with the given Y as stored, from a Level-layout document.
+fn stored_section(doc: &NamedTag, y: i8) -> Compound {
+    let level = doc.tag.as_compound().unwrap().get_compound("Level").unwrap();
+    level
+        .get_list("Sections")
+        .unwrap()
+        .iter()
+        .map(|s| s.as_compound().unwrap().clone())
+        .find(|s| s.get("Y") == Some(&Tag::Byte(y)))
+        .unwrap()
+}
+
+fn nibble(light: &[i8], x: usize, y: usize, z: usize) -> u8 {
+    let i = (y * 16 + z) * 16 + x;
+    (light[i / 2].cast_unsigned() >> ((i % 2) * 4)) & 0x0f
+}
+
+#[test]
+fn new_sections_of_1_13_get_the_light_arrays_the_game_requires() {
+    // 1.13: no isLightOn; section 2 keeps sky light, 15 in column 0 and 10 in column 1 at its bottom.
+    let mut doc = level_chunk(1631);
+    let level = doc.tag.as_compound_mut().unwrap().get_mut("Level").and_then(Tag::as_compound_mut).unwrap();
+    let Some(Tag::List(sections)) = level.get_mut("Sections") else { panic!() };
+    let mut sky = vec![0i8; 2048];
+    sky[0] = 0xAF_u8.cast_signed(); // index 0: 15, index 1: 10
+    let mut section = sections.get_mut(0).unwrap();
+    let c = section.as_compound_mut().unwrap();
+    c.insert("SkyLight", Tag::ByteArray(sky));
+    c.insert("BlockLight", Tag::ByteArray(vec![0; 2048]));
+    let mut chunk = Chunk::from_nbt(doc).unwrap();
+    chunk.blocks_mut(0).unwrap(); // section 0, below section 2
+    chunk.blocks_mut(100).unwrap(); // section 6, open sky
+    let written = chunk.to_nbt(Encode::Changed).unwrap();
+
+    let array = |c: &Compound, key: &str| match c.get(key) {
+        Some(Tag::ByteArray(a)) => a.clone(),
+        other => panic!("{key}: {other:?}"),
+    };
+    let low = stored_section(&written, 0);
+    assert!(array(&low, "BlockLight").iter().all(|&b| b == 0) && array(&low, "BlockLight").len() == 2048);
+    let low_sky = array(&low, "SkyLight");
+    assert_eq!(low_sky.len(), 2048);
+    // Column 0 carries 15 all the way down; column 1 loses one level per block from 10.
+    assert!((0..16).all(|y| nibble(&low_sky, 0, y, 0) == 15));
+    assert_eq!(
+        (0..16).rev().map(|y| nibble(&low_sky, 1, y, 0)).collect::<Vec<_>>(),
+        [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(nibble(&low_sky, 5, 3, 7), 0, "dark below a dark column");
+    let high = array(&stored_section(&written, 6), "SkyLight");
+    assert!(high.iter().all(|&b| b.cast_unsigned() == 0xff), "open sky above everything");
+}
+
+#[test]
+fn new_sections_of_relit_chunks_leave_light_to_the_game() {
+    let mut doc = level_chunk(2586);
+    let level = doc.tag.as_compound_mut().unwrap().get_mut("Level").and_then(Tag::as_compound_mut).unwrap();
+    level.insert("isLightOn", Tag::Byte(1));
+    let mut chunk = Chunk::from_nbt(doc).unwrap();
+    chunk.blocks_mut(100).unwrap();
+    chunk.request_relight();
+    let written = chunk.to_nbt(Encode::Changed).unwrap();
+    let section = stored_section(&written, 6);
+    assert!(!section.contains_key("BlockLight") && !section.contains_key("SkyLight"));
+    let level = written.tag.as_compound().unwrap().get_compound("Level").unwrap();
+    assert_eq!(level.get("isLightOn"), Some(&Tag::Byte(0)));
+}

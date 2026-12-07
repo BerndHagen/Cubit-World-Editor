@@ -142,6 +142,36 @@ struct BlockInfo {
     tint: Tint,
 }
 
+/// A texture of an icon, with the colour that tints it, as RGB, where the
+/// game tints it. A face can have several, drawn in order: grass's side is
+/// dirt with a tinted overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IconLayer {
+    pub texture: u32,
+    pub tint: Option<u32>,
+}
+
+/// How a palette shows a block, as the game's inventory does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaletteIcon {
+    /// A full cube, drawn from above with its top, south and east faces.
+    Cube { top: Vec<IconLayer>, south: Vec<IconLayer>, east: Vec<IconLayer> },
+    /// Any other block, by one face or its particle texture.
+    Flat(Vec<IconLayer>),
+    /// Nothing to show, such as light.
+    None,
+}
+
+/// A block of a palette: see [`Mesher::palette`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaletteBlock {
+    /// Such as `minecraft:oak_log`.
+    pub id: String,
+    /// The state the icon shows, with every property its first variant has.
+    pub state: BlockState,
+    pub icon: PaletteIcon,
+}
+
 /// One column's mesh.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ColumnMesh {
@@ -317,6 +347,77 @@ impl Mesher {
 
     pub fn assets(&self) -> &Assets {
         &self.assets
+    }
+
+    /// Every block of the world's game version with an icon, for a palette,
+    /// shown in its default state: full cubes by their top, south and east faces, as the game's
+    /// inventory draws them; other blocks by a side, else their top or any
+    /// face; water and lava by their still texture; blocks the game draws
+    /// with entity renderers (chests, signs) by their particle texture.
+    /// Tinted textures carry the colour they have in a plains biome. The air
+    /// blocks are left out.
+    pub fn palette(&self) -> Vec<PaletteBlock> {
+        let plains = self.biome("minecraft:plains");
+        let mut out = Vec::new();
+        for id in self.assets.block_ids() {
+            // The block's default state, as the game's own icon shows it (a log
+            // standing upright), where the registry knows it and these assets
+            // draw it; else the first variant of its block state file.
+            let default = cubit_registry::default_properties(i32::MAX, &id).map(|props| BlockState {
+                name: id.clone(),
+                properties: props.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+            });
+            let state = match default {
+                Some(state) if self.info(&state).baked.problems.is_empty() => state,
+                _ => match self.assets.icon_state(&id) {
+                    Ok(state) => state,
+                    Err(_) => continue,
+                },
+            };
+            let info = self.info(&state);
+            let layer = |q: &BakedQuad| IconLayer {
+                texture: q.texture,
+                tint: if q.tint >= 0 { tint_color(info.tint, &plains) } else { None },
+            };
+            let icon = match info.baked.kind {
+                BlockKind::Air => continue,
+                BlockKind::Fluid => {
+                    let lava = info.fluid == Some(Fluid::Lava);
+                    let texture = if lava { self.lava_texture } else { self.water_texture };
+                    PaletteIcon::Flat(vec![IconLayer { texture, tint: (!lava).then_some(plains.water) }])
+                }
+                BlockKind::Model => {
+                    // The first choice of each part: what the block shows when placed.
+                    let quads: Vec<&BakedQuad> =
+                        info.baked.parts.iter().filter_map(|g| g.first()).flat_map(|a| &a.quads).collect();
+                    let face = |d: Dir| -> Vec<IconLayer> {
+                        quads.iter().filter(|q| q.dir == Some(d)).map(|q| layer(q)).collect()
+                    };
+                    if info.solid_cube {
+                        PaletteIcon::Cube {
+                            top: face(Dir::Up),
+                            south: face(Dir::South),
+                            east: face(Dir::East),
+                        }
+                    } else {
+                        let preference = [Dir::North, Dir::South, Dir::East, Dir::West, Dir::Up, Dir::Down];
+                        match preference.iter().map(|d| face(*d)).find(|f| !f.is_empty()) {
+                            Some(layers) => PaletteIcon::Flat(layers),
+                            None => match quads.first() {
+                                Some(q) => PaletteIcon::Flat(vec![layer(q)]),
+                                None => PaletteIcon::None,
+                            },
+                        }
+                    }
+                }
+                BlockKind::NoModel => match self.assets.particle_layer(&state).ok().flatten() {
+                    Some(texture) => PaletteIcon::Flat(vec![IconLayer { texture, tint: None }]),
+                    None => PaletteIcon::None,
+                },
+            };
+            out.push(PaletteBlock { id, state, icon });
+        }
+        out
     }
 
     /// What the mesher knows of a state with every property; see

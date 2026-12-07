@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cubit_assets::{Archive, Assets};
-use cubit_mesh::{Mesher, PickOptions, WorldSource};
+use cubit_mesh::{IconLayer, Mesher, PaletteIcon, PickOptions, WorldSource};
 use cubit_world::Dimension;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -31,6 +31,78 @@ pub struct ViewerTextures {
     pub size: u32,
     pub layers: u32,
     pub levels: Vec<Buffer>,
+}
+
+/// A texture of a palette icon, with its tint as RGB where the game tints it.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct PaletteLayer {
+    pub texture: u32,
+    pub tint: Option<u32>,
+}
+
+/// A block of the palette and how to draw its icon: `cube` from `top`,
+/// `south` and `east`, `flat` from `flat`, or `none`.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct PaletteEntry {
+    pub id: String,
+    /// The state the icon shows, such as `minecraft:oak_log[axis=y]`.
+    pub state: String,
+    pub kind: String,
+    pub top: Vec<PaletteLayer>,
+    pub south: Vec<PaletteLayer>,
+    pub east: Vec<PaletteLayer>,
+    pub flat: Vec<PaletteLayer>,
+}
+
+fn layers(l: &[IconLayer]) -> Vec<PaletteLayer> {
+    l.iter().map(|l| PaletteLayer { texture: l.texture, tint: l.tint }).collect()
+}
+
+#[derive(Debug)]
+pub struct PaletteTask(Arc<Mesher>);
+
+impl Task for PaletteTask {
+    type Output = Vec<PaletteEntry>;
+    type JsValue = Vec<PaletteEntry>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(self
+            .0
+            .palette()
+            .into_iter()
+            .map(|b| {
+                let mut entry = PaletteEntry {
+                    id: b.id,
+                    state: b.state.to_string(),
+                    kind: "none".into(),
+                    top: Vec::new(),
+                    south: Vec::new(),
+                    east: Vec::new(),
+                    flat: Vec::new(),
+                };
+                match &b.icon {
+                    PaletteIcon::Cube { top, south, east } => {
+                        entry.kind = "cube".into();
+                        entry.top = layers(top);
+                        entry.south = layers(south);
+                        entry.east = layers(east);
+                    }
+                    PaletteIcon::Flat(l) => {
+                        entry.kind = "flat".into();
+                        entry.flat = layers(l);
+                    }
+                    PaletteIcon::None => {}
+                }
+                entry
+            })
+            .collect())
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
 }
 
 #[derive(Debug)]
@@ -226,6 +298,12 @@ impl Viewer {
             layers: u32::try_from(array.layers.len()).unwrap_or(0),
             levels: array.mip_levels().into_iter().map(Buffer::from).collect(),
         }
+    }
+
+    /// Every block of the world's version with its icon; see `Mesher::palette`.
+    #[napi]
+    pub fn palette(&self) -> AsyncTask<PaletteTask> {
+        AsyncTask::new(PaletteTask(self.mesher.clone()))
     }
 
     /// Forgets chunks, given as x, z pairs, so they are read again: after an

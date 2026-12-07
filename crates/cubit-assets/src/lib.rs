@@ -663,6 +663,66 @@ impl Assets {
 }
 
 impl Assets {
+    /// The blocks of the first archive, the world's own game version, by the
+    /// block state files it has: every block of that version, sorted. Later
+    /// archives fill in assets only and add no blocks.
+    pub fn block_ids(&self) -> Vec<String> {
+        let Some(first) = self.archives.first() else { return Vec::new() };
+        let mut ids: Vec<String> = first
+            .names()
+            .filter_map(|n| {
+                let (ns, rest) = n.strip_prefix("assets/")?.split_once("/blockstates/")?;
+                Some(format!("{ns}:{}", rest.strip_suffix(".json")?))
+            })
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// The state that stands for a block in a palette: its block state
+    /// file's first variant, or the block alone where the file is made of
+    /// parts (fences, walls), which draws its post.
+    pub fn icon_state(&self, id: &str) -> Result<BlockState, AssetError> {
+        let mut state = BlockState::new(id);
+        if let Some(file) = self.block_state_file(id)?
+            && let Some((key, _)) = file.get("variants").and_then(Json::as_object).and_then(|v| v.first())
+        {
+            for pair in key.split(',').filter(|c| !c.is_empty() && *c != "normal") {
+                if let Some((k, v)) = pair.split_once('=') {
+                    state.properties.push((k.to_owned(), v.to_owned()));
+                }
+            }
+        }
+        Ok(state)
+    }
+
+    /// The texture layer of the particle texture of a state's first model,
+    /// for blocks the game draws without model faces (chests, signs, beds).
+    /// Only a layer loaded already is returned, so the texture array a
+    /// caller holds stays complete.
+    pub fn particle_layer(&self, state: &BlockState) -> Result<Option<u32>, AssetError> {
+        let Some(file) = self.block_state_file(&state.name)? else { return Ok(None) };
+        let first_model = |v: &Json| {
+            let v = v.as_array().and_then(|a| a.first()).unwrap_or(v);
+            v.get("model").and_then(Json::as_str).map(str::to_owned)
+        };
+        let model_id = match file.get("variants").and_then(Json::as_object) {
+            Some(variants) => variants
+                .iter()
+                .find(|(key, _)| matches_variant(key, state))
+                .or_else(|| variants.first())
+                .and_then(|(_, v)| first_model(v)),
+            None => file
+                .get("multipart")
+                .and_then(Json::as_array)
+                .and_then(|parts| parts.iter().find_map(|p| p.get("apply").and_then(first_model))),
+        };
+        let Some(model) = model_id.map(|id| self.model(&id)).transpose()?.flatten() else { return Ok(None) };
+        let Some(sprite) = model::resolve_texture(&model.textures, "#particle") else { return Ok(None) };
+        Ok(self.lock().texture_ids.get(&sprite.id).copied())
+    }
+
     /// The texture layer of a texture id such as `minecraft:block/water_still`,
     /// loading it if needed; layer 0 when it is missing.
     pub fn texture_layer(&self, id: &str) -> Result<u32, AssetError> {

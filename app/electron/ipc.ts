@@ -7,10 +7,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { Dimension, EditOperation, EditResult, PickHit, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
+import type { Dimension, EditOperation, EditResult, PaletteEntry, PickHit, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
 import { jarsFor } from './gameAssets';
 import type { WorldLibrary } from './library';
-import type { Native, NativeEditOperation, NativeEditor, NativeEditResult, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeEditOperation, NativeEditor, NativeEditResult, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -187,6 +187,20 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       throw new Error('columns must be chunk coordinates');
     }
     return viewer.mesh(value as number[]);
+  });
+
+  handle('viewer:palette', async (): Promise<PaletteEntry[]> => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    const layer = (l: NativePaletteLayer) => ({ texture: l.texture, tint: l.tint ?? null });
+    return (await viewer.palette()).map((e) => ({
+      id: e.id,
+      state: e.state,
+      kind: e.kind === 'cube' || e.kind === 'flat' ? e.kind : 'none',
+      top: e.top.map(layer),
+      south: e.south.map(layer),
+      east: e.east.map(layer),
+      flat: e.flat.map(layer),
+    }));
   });
 
   handle('viewer:pick', async (_e, origin, direction, maxDistance, fluids): Promise<PickHit | null> => {

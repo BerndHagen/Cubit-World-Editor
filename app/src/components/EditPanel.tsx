@@ -14,7 +14,9 @@ import {
   type PatternRow,
   type Vec3,
 } from '../lib/edit';
-import type { EditSummary } from '../shared/api';
+import type { EditSummary, PaletteEntry } from '../shared/api';
+import type { IconSheet } from '../view/icons';
+import { BlockIcon, BlockPalette } from './BlockPalette';
 import { Icon } from './Icon';
 import './EditPanel.css';
 
@@ -34,7 +36,19 @@ interface Props {
   error: string | null;
   onPreview(): void;
   onApply(): void;
+  /** The pattern row the palette and a middle-click in the view fill. */
+  activeRow: number;
+  onActiveRow(row: number): void;
+  palette: { entries: PaletteEntry[]; sheet: IconSheet | null; version: string | null } | null;
+  recent: string[];
+  onPick(id: string): void;
 }
+
+/** A block as typed, as the palette names it: `stone_bricks[...]` is `minecraft:stone_bricks`. */
+const paletteId = (block: string) => {
+  const id = block.trim().replace(/\[.*$/, '');
+  return id.includes(':') ? id : `minecraft:${id}`;
+};
 
 /** Why the operation cannot run yet, or null. */
 export function editProblem(mode: Mode, corners: Corners | null, rows: PatternRow[], mask: string): string | null {
@@ -69,7 +83,7 @@ function NumberField({ value, label, onCommit }: { value: number; label: string;
 
 /** The operation inspector: what to change and where, with its preview. */
 export function EditPanel(props: Props) {
-  const { mode, corners, rows, mask, busy, preview, error } = props;
+  const { mode, corners, rows, mask, busy, preview, error, activeRow } = props;
   const box = corners ? boxOf(corners) : null;
   const problem = editProblem(mode, corners, rows, mask);
   const share = shares(rows);
@@ -149,13 +163,15 @@ export function EditPanel(props: Props) {
         </div>
         <div className="edit-rows">
           {rows.map((r, i) => (
-            <div key={i} className="edit-row">
+            <div key={i} className={`edit-row${i === activeRow ? ' active' : ''}`}>
+              <BlockIcon id={paletteId(r.block)} sheet={props.palette?.sheet ?? null} size={22} />
               <input
                 className="edit-block mono"
                 aria-label={`Block ${i + 1}`}
                 value={r.block}
                 placeholder="stone_bricks"
                 spellCheck={false}
+                onFocus={() => props.onActiveRow(i)}
                 onChange={(e) => setRow(i, { block: e.target.value })}
               />
               <input className="edit-weight mono" aria-label={`Weight of block ${i + 1}`} value={r.weight} inputMode="numeric" onChange={(e) => setRow(i, { weight: e.target.value })} />
@@ -163,13 +179,29 @@ export function EditPanel(props: Props) {
                 <span style={{ width: `${share[i]}%` }} />
               </span>
               <span className="edit-percent mono">{share[i]}%</span>
-              <button className="icon-button" aria-label={`Remove block ${i + 1}`} title="Remove" disabled={rows.length === 1} onClick={() => props.onRows(rows.filter((_, j) => j !== i))}>
+              <button
+                className="icon-button"
+                aria-label={`Remove block ${i + 1}`}
+                title="Remove"
+                disabled={rows.length === 1}
+                onClick={() => {
+                  props.onRows(rows.filter((_, j) => j !== i));
+                  props.onActiveRow(Math.max(0, Math.min(activeRow, rows.length - 2)));
+                }}
+              >
                 <Icon name="close" size={14} />
               </button>
             </div>
           ))}
         </div>
-        <button className="edit-link" disabled={rows.length >= 64} onClick={() => props.onRows([...rows, { block: '', weight: '1' }])}>
+        <button
+          className="edit-link"
+          disabled={rows.length >= 64}
+          onClick={() => {
+            props.onRows([...rows, { block: '', weight: '1' }]);
+            props.onActiveRow(rows.length);
+          }}
+        >
           <Icon name="plus" size={14} />
           Add block
         </button>
@@ -202,6 +234,16 @@ export function EditPanel(props: Props) {
           <span className="edit-muted">Preview counts what would change; nothing is written until you save.</span>
         )}
       </div>
+      {props.palette && (
+        <BlockPalette
+          entries={props.palette.entries}
+          sheet={props.palette.sheet}
+          version={props.palette.version}
+          recent={props.recent}
+          current={rows[activeRow]?.block ?? ''}
+          onPick={props.onPick}
+        />
+      )}
     </aside>
   );
 }

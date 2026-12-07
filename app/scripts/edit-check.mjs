@@ -68,17 +68,70 @@ try {
   const canvas = await page.locator('.world-view-canvas').boundingBox();
   await page.mouse.click(canvas.x + canvas.width * 0.5, canvas.y + canvas.height * 0.5);
   await page.mouse.move(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
-  await page.waitForTimeout(200);
   // page.mouse.click takes no modifiers; Shift is held on the keyboard, as a person does.
   await page.keyboard.down('Shift');
   await page.mouse.click(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
   await page.keyboard.up('Shift');
+  // Each click picks along its own ray, which takes a moment to answer.
+  await page.waitForFunction(() => !(document.querySelector('.edit-meta')?.textContent ?? 'Shift+click').includes('Shift+click'), null, { timeout: 5000 }).catch(() => {});
   const meta = await page.locator('.edit-meta').innerText().catch(() => '');
   check('Two clicks select a box, with its size and blocks', /\d+ x \d+ x \d+ = [\d.,]+ blocks/.test(meta) && !meta.includes('Shift+click'), meta);
   await page.screenshot({ path: path.join(out, '1-selection.png') });
 
+  // The palette: the world's blocks with icons drawn from the game's textures.
+  await page.waitForFunction(() => !!document.querySelector('.palette-grid .block-icon:not(.empty)'), null, { timeout: 30000 });
+  const count = await page.locator('.palette-count').innerText();
+  check("The palette lists the blocks of the world's version", /^1[.,]\d{3} in 1\.21\.11$/.test(count), count);
+  const sheet = await page.evaluate(async () => {
+    const icon = document.querySelector('.palette-grid .block-icon:not(.empty)');
+    const url = /url\("?([^")]+)"?\)/.exec(icon?.style.backgroundImage ?? '')?.[1];
+    if (!url) return null;
+    // As the page shows it: an image (fetch is not allowed, connect-src is 'none').
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const bitmap = await createImageBitmap(image);
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    const data = ctx.getImageData(0, 0, bitmap.width, Math.min(bitmap.height, 256)).data;
+    const colours = new Set();
+    let opaque = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] > 200) {
+        opaque++;
+        colours.add((data[i] >> 3) * 1024 + (data[i + 1] >> 3) * 32 + (data[i + 2] >> 3));
+      }
+    }
+    return { width: bitmap.width, height: bitmap.height, colours: colours.size, opaque };
+  });
+  check('The icons are drawn from the textures', sheet !== null && sheet.colours > 500 && sheet.opaque > 50000, JSON.stringify(sheet));
+  await page.screenshot({ path: path.join(out, '1b-palette.png') });
+
+  // Middle-click picks the block under the cursor into the active row.
+  await page.mouse.click(canvas.x + canvas.width * 0.5, canvas.y + canvas.height * 0.5, { button: 'middle' });
+  const expected = before.split(' at ')[0].replace(/^minecraft:/, '');
+  await page
+    .waitForFunction((v) => (document.querySelector('input[aria-label="Block 1"]')?.value ?? '') === v, expected, { timeout: 5000 })
+    .catch(() => {});
+  const picked = await page.getByRole('textbox', { name: 'Block 1', exact: true }).inputValue();
+  check('Middle-click picks the block under the cursor', picked === expected, picked);
+  // The grid from the keyboard: one tab stop, arrows move, Enter picks.
+  await page.getByRole('listbox', { name: 'Blocks' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  const second = await page.locator('.palette-footer').innerText();
+  check('Arrow keys and Enter pick from the grid', (await page.getByRole('textbox', { name: 'Block 1', exact: true }).inputValue()) === second, second);
+
+  // Search, then pick glass with the mouse.
+  await page.getByRole('textbox', { name: 'Search blocks' }).fill('glass');
+  await page.getByRole('option', { name: 'glass', exact: true }).click();
+  check('Search and a click put a block into the active row', (await page.getByRole('textbox', { name: 'Block 1', exact: true }).inputValue()) === 'glass');
+  await page.getByRole('textbox', { name: 'Search blocks' }).fill('');
+  const recent = await page.locator('.palette-recent button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label')));
+  check('Recent blocks lead with the last one picked', recent[0] === 'glass', recent.join(', '));
+
   // Fill it with glass: preview, then apply.
-  await page.getByRole('textbox', { name: 'Block 1', exact: true }).fill('glass');
   await page.getByRole('button', { name: 'Preview' }).click();
   // A result or an error, whichever comes: the check reports what the inspector says.
   await page

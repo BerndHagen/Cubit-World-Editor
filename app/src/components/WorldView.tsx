@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { boxOf, columnsToRedraw, operation, type Box, type Corners, type Mode, type PatternRow } from '../lib/edit';
 import { formatBytes, formatCount } from '../lib/format';
-import type { Dimension, EditResult, EditSummary, HistoryEntry, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
+import type { Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
+import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { parseBatch, WorldRenderer, type Camera, type FrameStats } from '../view/renderer';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -20,6 +21,18 @@ const FOV = (70 * Math.PI) / 180;
 const SELECTION_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
 
 type Tool = 'look' | 'select';
+
+const RECENT_KEY = 'cubit.recentBlocks';
+const RECENT_MAX = 8;
+
+function loadRecent(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX) : [];
+  } catch {
+    return [];
+  }
+}
 
 /** What the view's loop offers the editing interface. */
 interface ViewControl {
@@ -76,12 +89,15 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [editError, setEditError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [palette, setPalette] = useState<{ entries: PaletteEntry[]; sheet: IconSheet | null; version: string | null } | null>(null);
+  const [activeRow, setActiveRow] = useState(0);
+  const [recent, setRecent] = useState<string[]>(loadRecent);
+  const activeRowRef = useRef(activeRow);
+  activeRowRef.current = activeRow;
   const toolRef = useRef(tool);
-  const hoverRef = useRef<PickHit | null>(null);
   const control = useRef<ViewControl | null>(null);
   const cornersRef = useRef(corners);
   toolRef.current = tool;
-  hoverRef.current = hover;
   cornersRef.current = corners;
   const staged = history.filter((h) => h.applied).length;
 
@@ -105,6 +121,20 @@ export function WorldView({ folder, world, onClose }: Props) {
       void api.editor.close();
     };
   }, [folder]);
+
+  /** Puts a block, or a full state picked from the view, into the active pattern row. */
+  const pickBlock = useCallback((block: string) => {
+    const bare = block.replace(/\[.*$/, '');
+    const id = bare.includes(':') ? bare : `minecraft:${bare}`;
+    setRows((rows) => rows.map((r, i) => (i === activeRowRef.current ? { ...r, block: block.replace(/^minecraft:/, '') } : r)));
+    setRecent((recent) => {
+      const next = [id, ...recent.filter((r) => r !== id)].slice(0, RECENT_MAX);
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+  const pickRef = useRef(pickBlock);
+  pickRef.current = pickBlock;
 
   // Coordinates belong to a dimension.
   useEffect(() => setCorners(null), [dimension]);
@@ -217,6 +247,7 @@ export function WorldView({ folder, world, onClose }: Props) {
     if (!element) return;
     let disposed = false;
     let renderer: WorldRenderer | null = null;
+    let iconUrl: string | null = null;
     let frame = 0;
     const keys = new Set<string>();
     const camera: Camera = { x: 0, y: 100, z: 0, yaw: 0, pitch: -0.3 };
@@ -243,6 +274,21 @@ export function WorldView({ folder, world, onClose }: Props) {
       }
       [camera.x, camera.y, camera.z] = info.start;
       setPhase({ kind: 'ready', info });
+      // The palette: the world's blocks, drawn from the textures loaded above.
+      api.viewer
+        .palette()
+        .then(async (entries) => {
+          if (disposed) return;
+          setPalette({ entries, sheet: null, version: info.assets[0] ?? null });
+          const sheet = await drawIcons(entries, levels[0]!, info.textureSize);
+          if (disposed) {
+            URL.revokeObjectURL(sheet.url);
+            return;
+          }
+          iconUrl = sheet.url;
+          setPalette({ entries, sheet, version: info.assets[0] ?? null });
+        })
+        .catch((e: Error) => !disposed && setNotice({ text: `The block palette is not available: ${e.message}`, error: true }));
       const drawn = renderer;
       const redraw = (columns: [number, number][]) => {
         const wanted = columns.filter(([x, z]) => drawn.has(x, z));
@@ -475,21 +521,49 @@ export function WorldView({ folder, world, onClose }: Props) {
       setLocked(isLocked);
       if (!isLocked) keys.clear();
     };
+    /**
+     * The block a click hit: picked along the click's own ray, not taken from
+     * the hover, which may still answer for where the cursor was before.
+     * While looking around, along the crosshair.
+     */
+    const pickAtClick = (e: MouseEvent): Promise<PickHit | null> => {
+      const locked = document.pointerLockElement === element;
+      const rect = element.getBoundingClientRect();
+      const aspect = element.width / Math.max(1, element.height);
+      const direction = locked
+        ? forward(camera.yaw, camera.pitch)
+        : rayThrough(camera.yaw, camera.pitch, FOV, aspect, ((e.clientX - rect.left) / rect.width) * 2 - 1, 1 - ((e.clientY - rect.top) / rect.height) * 2);
+      return api.viewer.pick([camera.x, camera.y, camera.z], direction, distanceRef.current * 16, false);
+    };
     const onClick = (e: MouseEvent) => {
       if (toolRef.current === 'select') {
-        // The block under the cursor is a corner: the first, or with Shift the second.
-        const hit = hoverRef.current;
-        if (!hit) return;
-        const block = [...hit.block] as [number, number, number];
-        setCorners((c) => (e.shiftKey && c ? { a: c.a, b: block } : { a: block, b: null }));
+        // The block clicked is a corner: the first, or with Shift the second.
+        const shift = e.shiftKey;
+        pickAtClick(e)
+          .then((hit) => {
+            if (disposed || !hit) return;
+            const block = [...hit.block] as [number, number, number];
+            setCorners((c) => (shift && c ? { a: c.a, b: block } : { a: block, b: null }));
+          })
+          .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
         return;
       }
       // Chromium refuses a lock right after one was let go; the hint stays and a later click works.
       if (document.pointerLockElement !== element) element.requestPointerLock().catch(() => {});
     };
     const onDown = (e: MouseEvent) => {
-      element.focus();
+      // Focus for the movement keys, without the keyboard focus ring a click does not call for.
+      element.focus({ focusVisible: false } as FocusOptions);
       if (e.button === 2) dragLook = true;
+      // The middle button picks; it must not start scrolling.
+      if (e.button === 1) e.preventDefault();
+    };
+    // A middle click picks the block under the cursor, as in the game.
+    const onAux = (e: MouseEvent) => {
+      if (e.button !== 1) return;
+      pickAtClick(e)
+        .then((hit) => !disposed && hit && pickRef.current(hit.state))
+        .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
     };
     const onUp = (e: MouseEvent) => {
       if (e.button === 2) dragLook = false;
@@ -507,6 +581,7 @@ export function WorldView({ folder, world, onClose }: Props) {
     element.addEventListener('mousedown', onDown);
     window.addEventListener('mouseup', onUp);
     element.addEventListener('contextmenu', onMenu);
+    element.addEventListener('auxclick', onAux);
     element.addEventListener('blur', onBlur);
     element.addEventListener('mouseleave', onLeave);
     document.addEventListener('pointerlockchange', onLock);
@@ -524,6 +599,9 @@ export function WorldView({ folder, world, onClose }: Props) {
       element.removeEventListener('mousedown', onDown);
       window.removeEventListener('mouseup', onUp);
       element.removeEventListener('contextmenu', onMenu);
+      element.removeEventListener('auxclick', onAux);
+      if (iconUrl) URL.revokeObjectURL(iconUrl);
+      setPalette(null);
       element.removeEventListener('blur', onBlur);
       element.removeEventListener('mouseleave', onLeave);
       control.current = null;
@@ -633,7 +711,7 @@ export function WorldView({ folder, world, onClose }: Props) {
         )}
         {viewing && tool === 'select' && (
           <div className="world-view-hint">
-            Click a block for the first corner, Shift+click for the second. Hold the right mouse button to look around; W A S D to move, E and Q to rise and sink.
+            Click a block for the first corner, Shift+click for the second; middle-click picks a block. Hold the right mouse button to look around; W A S D to move, E and Q to rise and sink.
           </div>
         )}
       </div>
@@ -653,6 +731,11 @@ export function WorldView({ folder, world, onClose }: Props) {
         error={editError}
         onPreview={doPreview}
         onApply={doApply}
+        activeRow={Math.min(activeRow, rows.length - 1)}
+        onActiveRow={setActiveRow}
+        palette={palette}
+        recent={recent}
+        onPick={pickBlock}
       />
       </div>
       <footer className="world-view-status">

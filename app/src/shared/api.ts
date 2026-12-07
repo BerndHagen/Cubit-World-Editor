@@ -126,6 +126,29 @@ export interface PickHit {
   boxes: number[];
 }
 
+/** A texture of a palette icon: a layer of the texture array, tinted with RGB where the game tints it. */
+export interface PaletteLayer {
+  texture: number;
+  tint: number | null;
+}
+
+/**
+ * A block of the world's version and how to draw its icon: a cube from its
+ * top, south and east faces, as the game's inventory does, a flat face, or
+ * nothing to show.
+ */
+export interface PaletteEntry {
+  /** Such as `minecraft:oak_log`. */
+  id: string;
+  /** The state the icon shows, such as `minecraft:oak_log[axis=y]`. */
+  state: string;
+  kind: 'cube' | 'flat' | 'none';
+  top: PaletteLayer[];
+  south: PaletteLayer[];
+  east: PaletteLayer[];
+  flat: PaletteLayer[];
+}
+
 /** A block of a pattern and its weight. */
 export interface PatternEntry {
   /** Such as `stone_bricks` or `oak_stairs[facing=east]`. */
@@ -213,6 +236,8 @@ export interface CubitApi {
     textures(): Promise<Uint8Array[]>;
     /** Meshes columns given as x, z pairs; see the cubit-mesh format. */
     mesh(columns: number[]): Promise<Uint8Array>;
+    /** Every block of the world's version with its icon, for the palette. */
+    palette(): Promise<PaletteEntry[]>;
     /** The first block along a ray within `maxDistance` blocks; fluids stop it only when asked. */
     pick(origin: [number, number, number], direction: [number, number, number], maxDistance: number, fluids: boolean): Promise<PickHit | null>;
     close(): Promise<void>;

@@ -73,8 +73,14 @@ export interface NativePickHit {
   boxes: number[];
 }
 
+export interface NativePaletteLayer {
+  texture: number;
+  tint?: number | null;
+}
+
 export interface NativeViewer {
   textures(): NativeViewerTextures;
+  palette(): Promise<{ id: string; state: string; kind: string; top: NativePaletteLayer[]; south: NativePaletteLayer[]; east: NativePaletteLayer[]; flat: NativePaletteLayer[] }[]>;
   /** Forgets chunks given as x, z pairs, so they are read again. */
   forget(chunks: number[]): void;
   forgetAll(): void;

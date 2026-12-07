@@ -5,6 +5,7 @@
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   background: var(--surface);
   border-left: 1px solid var(--line);
 }
@@ -50,6 +51,11 @@
 /* The pattern heading shares the rows' columns, so Weight sits over the weights. */
 .edit-row.edit-section-head {
   display: grid;
+}
+
+.edit-row.edit-section-head h3 {
+  grid-column: 1 / span 2;
+  white-space: nowrap;
 }
 
 .edit-link {
@@ -141,9 +147,21 @@
 
 .edit-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px 40px 32px 24px;
-  gap: 6px;
+  grid-template-columns: 22px minmax(0, 1fr) 40px 28px 32px 22px;
+  gap: 4px;
   align-items: center;
+  padding: 1px;
+  border-radius: var(--radius-sm);
+}
+
+/* The row the palette fills. */
+.edit-row.active:not(.edit-section-head) {
+  background: var(--accent-tint);
+}
+
+.edit-row .block-icon.empty {
+  width: 18px;
+  height: 18px;
 }
 
 .edit-weight {

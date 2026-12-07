@@ -147,6 +147,7 @@ fn every_step_of_a_commit_survives_a_crash() {
         "applied-2",
         "applied-3",
         "applied-4",
+        "finished",
         "cleaned",
     ];
     let committed_from = 2;

@@ -13,7 +13,8 @@
 //!    commit will be completed.
 //! 3. **Apply.** Each staged file is renamed over its target, which replaces
 //!    the file atomically: a reader sees the whole old file or the whole new
-//!    one. Deleted files are removed. Then the journal folder is removed.
+//!    one. Deleted files are removed. Then the folder is renamed to
+//!    `<id>.done` and deleted, so a committed folder always has its manifest.
 //!
 //! [`recover`] runs before a world is edited: it removes `.prepare` folders
 //! and completes committed ones, checking each target against the manifest.
@@ -31,6 +32,8 @@ use crate::{Result, SessionError};
 /// The journal folder, relative to the world.
 pub const JOURNAL_DIR: &str = ".cubit/journal";
 const PREPARE_SUFFIX: &str = ".prepare";
+/// A commit whose files are all in place, being removed.
+const DONE_SUFFIX: &str = ".done";
 const MANIFEST: &str = "manifest";
 const MANIFEST_HEADER: &str = "cubit-journal 1";
 
@@ -344,6 +347,11 @@ pub fn recover(world: &Path) -> Result<Recovery> {
     let mut recovery = Recovery::default();
     for dir in pending(world)? {
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if name.ends_with(DONE_SUFFIX) {
+            // Every file of this commit is in place; only its deletion was interrupted.
+            fs::remove_dir_all(&dir).map_err(io_at(&dir))?;
+            continue;
+        }
         if name.ends_with(PREPARE_SUFFIX) {
             fs::remove_dir_all(&dir).map_err(io_at(&dir))?;
             recovery.discarded += 1;
@@ -353,7 +361,9 @@ pub fn recover(world: &Path) -> Result<Recovery> {
         for (index, entry) in entries.iter().enumerate() {
             apply_entry(world, &dir, index, entry, Check::Verify)?;
         }
-        fs::remove_dir_all(&dir).map_err(io_at(&dir))?;
+        let done = dir.with_file_name(format!("{name}{DONE_SUFFIX}"));
+        rename(&dir, &done)?;
+        fs::remove_dir_all(&done).map_err(io_at(&done))?;
         recovery.completed += 1;
     }
     tidy(world);
@@ -410,7 +420,12 @@ pub fn commit(world: &Path, changes: &[Change]) -> Result<Vec<Written>> {
     for (index, entry) in entries.iter().enumerate() {
         apply_entry(world, &committed, index, entry, Check::Trusted)?;
     }
-    fs::remove_dir_all(&committed).map_err(io_at(&committed))?;
+    // Mark the commit finished before deleting it, so an interrupted deletion
+    // never leaves a committed folder without its manifest.
+    let done = journal.join(format!("{id}{DONE_SUFFIX}"));
+    rename(&committed, &done)?;
+    crash_point("finished");
+    fs::remove_dir_all(&done).map_err(io_at(&done))?;
     crash_point("cleaned");
     tidy(world);
     Ok(entries.into_iter().map(|e| Written { path: e.path, digest: e.new }).collect())

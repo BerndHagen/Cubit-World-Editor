@@ -114,6 +114,12 @@ export function WorldView({ folder, world, onClose }: Props) {
           }
         }
         pending = wanted.length + inFlightColumns;
+        // Exact, every tick, for automated runs; the status bar shows it twice a second.
+        const el = canvas.current;
+        if (el) {
+          el.dataset.streamRadius = String(radius);
+          el.dataset.pending = String(pending);
+        }
         if (wanted.length === 0 || inFlight >= IN_FLIGHT) return;
         wanted.sort((a, b) => a[2] - b[2]);
         const batch = wanted.slice(0, BATCH);

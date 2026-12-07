@@ -20,18 +20,38 @@ const distance = Number(distanceArg);
 const STAND_MS = 10000;
 const FLY_MS = 15000;
 
-/** Working set and private bytes of a process and its descendants, in bytes (Windows). */
+/**
+ * Working set and private bytes of a process and its descendants, in bytes,
+ * in all and by Chromium process type (main, renderer, gpu-process, utility).
+ * Windows only.
+ */
 function processMemory(rootPid) {
   if (process.platform !== 'win32') return null;
   const script = `
-    $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, WorkingSetSize, PrivatePageCount
+    $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, WorkingSetSize, PrivatePageCount, CommandLine
     $ids = @(${rootPid}); $added = $true
     while ($added) { $added = $false; foreach ($p in $all) { if ($ids -contains $p.ParentProcessId -and -not ($ids -contains $p.ProcessId)) { $ids += $p.ProcessId; $added = $true } } }
-    $mine = $all | Where-Object { $ids -contains $_.ProcessId }
-    "{0} {1} {2}" -f ($mine | Measure-Object WorkingSetSize -Sum).Sum, ($mine | Measure-Object PrivatePageCount -Sum).Sum, $mine.Count`;
+    $all | Where-Object { $ids -contains $_.ProcessId } | ForEach-Object {
+      $type = if ($_.CommandLine -match '--type=(\\S+)') { $Matches[1] } else { 'main' }
+      "{0} {1} {2}" -f $type, $_.WorkingSetSize, $_.PrivatePageCount
+    }`;
   const r = spawnSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8' });
-  const [workingSet, privateBytes, processes] = r.stdout.trim().split(/\s+/).map(Number);
-  return { workingSet, privateBytes, processes };
+  const byType = {};
+  let workingSet = 0;
+  let privateBytes = 0;
+  let processes = 0;
+  for (const line of r.stdout.trim().split(/\r?\n/)) {
+    const [type, ws, pb] = line.trim().split(/\s+/);
+    if (!type) continue;
+    const entry = (byType[type] ??= { workingSet: 0, privateBytes: 0, processes: 0 });
+    entry.workingSet += Number(ws);
+    entry.privateBytes += Number(pb);
+    entry.processes += 1;
+    workingSet += Number(ws);
+    privateBytes += Number(pb);
+    processes += 1;
+  }
+  return { workingSet, privateBytes, processes, byType };
 }
 
 function summarize(intervals, refresh) {
@@ -77,13 +97,15 @@ try {
   // Fill: from choosing the distance until nothing is left to load.
   const filling = Date.now();
   await page.locator('.world-view-distance select').selectOption(String(distance));
+  // The stream publishes, every tick, the radius it worked to and the columns
+  // still to load; the status bar's figure lags by up to half a second.
   await page.waitForFunction(
-    () => {
-      const status = document.querySelector('.world-view-status');
-      return status && !status.querySelector('.world-view-loading') && /faces/.test(status.textContent ?? '');
+    (distance) => {
+      const c = document.querySelector('.world-view-canvas');
+      return c?.dataset.streamRadius === String(distance) && c.dataset.pending === '0';
     },
-    null,
-    { timeout: 600000, polling: 100 },
+    distance,
+    { timeout: 600000, polling: 'raf' },
   );
   report.fillMs = Date.now() - filling;
   await page.waitForTimeout(1000);
@@ -122,8 +144,8 @@ try {
   let flying = true;
   const watch = (async () => {
     while (flying) {
-      const text = await page.evaluate(() => document.querySelector('.world-view-loading')?.textContent ?? '0');
-      maxPending = Math.max(maxPending, Number(text.replace(/\D/g, '')) || 0);
+      const pending = await page.evaluate(() => Number(document.querySelector('.world-view-canvas')?.dataset.pending ?? 0));
+      maxPending = Math.max(maxPending, pending);
       await page.waitForTimeout(250);
     }
   })();
@@ -154,7 +176,9 @@ console.log(line('flying  ', report.flying));
 console.log(`most chunks waiting while flying: ${report.flyingMaxPending}`);
 for (const key of ['memoryBefore', 'memoryStanding', 'memoryFlying']) {
   const m = report[key];
-  if (m) console.log(`${key}: working set ${mib(m.workingSet)}, private ${mib(m.privateBytes)} in ${m.processes} processes`);
+  if (!m) continue;
+  const parts = Object.entries(m.byType).map(([type, t]) => `${type} ${mib(t.privateBytes)}`).join(', ');
+  console.log(`${key}: working set ${mib(m.workingSet)}, private ${mib(m.privateBytes)} in ${m.processes} processes (private: ${parts})`);
 }
 if (report.consoleErrors?.length) console.log(`console errors: ${report.consoleErrors.slice(0, 3).join(' | ')}`);
 if (outFile) writeFileSync(outFile, JSON.stringify(report, null, 2));

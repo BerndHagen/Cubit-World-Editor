@@ -8,8 +8,11 @@ use std::sync::{Arc, Mutex};
 use cubit_anvil::{ChunkIndex, Region};
 use cubit_chunk::Chunk;
 
-/// How many decoded chunks stay in memory. Meshing a column reads it and its
-/// eight neighbours, so neighbouring columns share most of their reads.
+use crate::ViewChunk;
+
+/// How many chunks stay in memory, in their compact view form (tens of KB
+/// each). Meshing a column reads it and its eight neighbours, so
+/// neighbouring columns share most of their reads.
 const CHUNK_CACHE: usize = 2048;
 const REGION_CACHE: usize = 32;
 
@@ -42,7 +45,14 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Bounded<K, V> {
 }
 
 type RegionCache = Mutex<Bounded<(i32, i32), Option<Arc<Region>>>>;
-type ChunkCache = Mutex<Bounded<(i32, i32), Option<Arc<Chunk>>>>;
+type ChunkCache = Mutex<Bounded<(i32, i32), Option<Arc<ViewChunk>>>>;
+
+/// How full a [`WorldSource`]'s caches are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheStats {
+    pub chunks: usize,
+    pub regions: usize,
+}
 
 /// The block chunks of one dimension of a world.
 pub struct WorldSource {
@@ -81,8 +91,9 @@ impl WorldSource {
         region
     }
 
-    /// The decoded chunk, or `None` when it does not exist or cannot be read.
-    pub fn chunk(&self, cx: i32, cz: i32) -> Option<Arc<Chunk>> {
+    /// The chunk's blocks and biomes, or `None` when it does not exist or
+    /// cannot be read.
+    pub fn chunk(&self, cx: i32, cz: i32) -> Option<Arc<ViewChunk>> {
         if let Some(c) = self.chunks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&(cx, cz))
         {
             return c;
@@ -95,13 +106,21 @@ impl WorldSource {
         decoded
     }
 
-    fn read(&self, cx: i32, cz: i32) -> Option<Arc<Chunk>> {
+    fn read(&self, cx: i32, cz: i32) -> Option<Arc<ViewChunk>> {
         let region = self.region(cx.div_euclid(32), cz.div_euclid(32))?;
         let local = |v: i32| usize::try_from(v.rem_euclid(32)).unwrap_or(0);
         let stored = region.chunk(ChunkIndex::new(local(cx), local(cz))?).ok()??;
         let raw = stored.decompress().ok()?;
         let doc = cubit_nbt::from_slice_prefix(&raw, cubit_nbt::Flavor::Java).ok()?.0;
-        Chunk::from_nbt(doc).ok().map(Arc::new)
+        Chunk::from_nbt(doc).ok().map(|chunk| Arc::new(ViewChunk::new(&chunk)))
+    }
+
+    /// How many chunks and region files the caches hold, for measurements.
+    pub fn cache_stats(&self) -> CacheStats {
+        CacheStats {
+            chunks: (self.chunks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).map.len()),
+            regions: (self.regions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).map.len()),
+        }
     }
 
     /// The chunks that exist in the region files of the folder, as chunk

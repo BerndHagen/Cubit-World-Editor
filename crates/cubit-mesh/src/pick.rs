@@ -111,9 +111,8 @@ impl Mesher {
         options: PickOptions,
     ) -> Option<(BlockState, Vec<[[f32; 3]; 2]>)> {
         let chunk = source.chunk(x.div_euclid(16), z.div_euclid(16))?;
-        let stored = chunk.block(x.rem_euclid(16) as usize, y, z.rem_euclid(16) as usize)?;
-        let state = cubit_registry::complete(stored, chunk.data_version());
-        let info = self.info(&state);
+        let state = chunk.block(x.rem_euclid(16) as usize, y, z.rem_euclid(16) as usize)?;
+        let info = self.info(state);
         let boxes: Vec<[[f32; 3]; 2]> = match info.baked.kind {
             BlockKind::Air => return None,
             BlockKind::Fluid => {
@@ -134,7 +133,7 @@ impl Mesher {
                 boxes
             }
         };
-        (!boxes.is_empty()).then(|| (state.into_owned(), boxes))
+        (!boxes.is_empty()).then(|| (state.clone(), boxes))
     }
 }
 

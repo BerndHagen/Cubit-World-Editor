@@ -45,15 +45,17 @@
 
 mod pick;
 mod source;
+mod view;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use cubit_assets::{Assets, BakedBlock, BakedQuad, BiomeColors, BlockKind, DEFAULT_BIOME, Dir, Layer};
-use cubit_chunk::{BlockState, Chunk};
+use cubit_chunk::BlockState;
 
 pub use pick::{Hit, PickOptions};
-pub use source::WorldSource;
+pub use source::{CacheStats, WorldSource};
+pub use view::{ViewBlocks, ViewChunk, ViewSection};
 
 const MAGIC: u32 = u32::from_le_bytes(*b"CUBM");
 pub const FORMAT_VERSION: u32 = 1;
@@ -371,7 +373,7 @@ impl Mesher {
     /// Meshes the column at `cx`, `cz`, reading it and its neighbours from `source`.
     pub fn mesh_column(&self, source: &WorldSource, cx: i32, cz: i32) -> ColumnMesh {
         let Some(center) = source.chunk(cx, cz) else { return ColumnMesh::default() };
-        let neighbours: [Option<Arc<Chunk>>; 9] = std::array::from_fn(|i| {
+        let neighbours: [Option<Arc<ViewChunk>>; 9] = std::array::from_fn(|i| {
             let (dx, dz) = (i as i32 % 3 - 1, i as i32 / 3 - 1);
             if dx == 0 && dz == 0 { Some(center.clone()) } else { source.chunk(cx + dx, cz + dz) }
         });
@@ -380,7 +382,7 @@ impl Mesher {
 
     /// Meshes the middle of a 3 x 3 block of chunks, given row by row from
     /// the north-west (index `(dz + 1) * 3 + dx + 1`).
-    pub fn mesh(&self, chunks: &[Option<Arc<Chunk>>; 9], cx: i32, cz: i32) -> ColumnMesh {
+    pub fn mesh(&self, chunks: &[Option<Arc<ViewChunk>>; 9], cx: i32, cz: i32) -> ColumnMesh {
         let Some(center) = chunks[4].as_ref() else { return ColumnMesh::default() };
         let block_sections: Vec<i32> =
             center.sections().iter().filter(|s| s.blocks.is_some()).map(|s| s.y).collect();
@@ -403,7 +405,6 @@ impl Mesher {
                 0 => 0..16,
                 _ => 0..1,
             };
-            let data_version = chunk.data_version();
             for section in chunk.sections() {
                 let Some(blocks) = &section.blocks else { continue };
                 let sy = section.y * 16 - base_y;
@@ -414,14 +415,12 @@ impl Mesher {
                     .palette()
                     .iter()
                     .map(|state| {
-                        let state = cubit_registry::complete(state, data_version).into_owned();
-                        *local.entry(state).or_insert_with_key(|state| {
+                        *local.entry(state.clone()).or_insert_with_key(|state| {
                             table.push(self.info(state));
                             u16::try_from(table.len() - 1).unwrap_or(0)
                         })
                     })
                     .collect();
-                let indices = blocks.indices();
                 for ly in 0..16 {
                     let y = sy + ly;
                     if y < -1 || y > height as i32 {
@@ -429,9 +428,9 @@ impl Mesher {
                     }
                     for lz in range(dz) {
                         for lx in range(dx) {
-                            let palette = indices[(ly as usize * 16 + lz as usize) * 16 + lx as usize];
+                            let palette = blocks.index((ly as usize * 16 + lz as usize) * 16 + lx as usize);
                             if let Some(g) = grid.index(lx + dx * 16, y, lz + dz * 16) {
-                                grid.ids[g] = ids[usize::from(palette)];
+                                grid.ids[g] = ids[palette];
                             }
                         }
                     }

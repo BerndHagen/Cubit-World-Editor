@@ -1,4 +1,4 @@
-use cubit_nbt::{Compound, List, NamedTag, Tag};
+use cubit_nbt::{Compound, List, NamedTag, Tag, TagKind};
 
 use crate::packed::{Packing, bits_for, pack, unpack};
 use crate::{BlockEntity, BlockState, ChunkError, Entity, PalettedContainer};
@@ -66,6 +66,9 @@ pub struct Section {
     /// written back in their stored form. Key order differs between writers:
     /// the game puts Properties first, some tools put Name first.
     stored_palette: Vec<(BlockState, Tag)>,
+    /// True when the stored block palette was a list of strings (26.3 and
+    /// later, when every entry is a default state).
+    stored_strings: bool,
 }
 
 /// One height map: the height of a kind of surface in each of the 256 columns.
@@ -175,7 +178,14 @@ fn decode_section(
         _ => return Err(ChunkError::malformed("a section has no Y")),
     };
     let decode = || -> Result<Section, ChunkError> {
-        let mut section = Section { y, list_index, blocks: None, biomes: None, stored_palette: Vec::new() };
+        let mut section = Section {
+            y,
+            list_index,
+            blocks: None,
+            biomes: None,
+            stored_palette: Vec::new(),
+            stored_strings: false,
+        };
         match layout {
             Layout::Level => {
                 if let Some(palette) = list(s, "Palette")? {
@@ -194,6 +204,7 @@ fn decode_section(
                 if let Some(states) = s.get_compound("block_states") {
                     let palette = list(states, "palette")?
                         .ok_or_else(|| ChunkError::malformed("block_states has no palette"))?;
+                    section.stored_strings = palette.kind() == TagKind::String;
                     let palette = read_block_palette(palette, &mut section.stored_palette)?;
                     let bits = block_bits(palette.len(), layout);
                     section.blocks = Some(decode_container(
@@ -310,7 +321,7 @@ impl Chunk {
                 let compound = item
                     .as_compound_mut()
                     .ok_or_else(|| ChunkError::malformed("a section is not a compound"))?;
-                encode_section(compound, section, self.layout, packing, encode)
+                encode_section(compound, section, self.layout, packing, self.data_version, encode)
                     .map_err(|e| e.at(format_args!("section {}", section.y)))?;
             }
         }
@@ -471,17 +482,48 @@ fn read_block_palette(
     Ok(palette)
 }
 
-/// The palette list: states read from disk in their stored form, new ones in the game's form.
+/// The palette list: states read from disk in their stored form, new ones in
+/// the game's form for `data_version`.
+///
+/// Since 26.3 a palette whose entries are all block ids (default states) is
+/// a list of strings; one that also holds compounds wraps each id as
+/// `{"": id}`, as the game writes lists of mixed types. An unchanged palette
+/// keeps the list type it was stored with.
 fn block_palette(
     container: &PalettedContainer<BlockState>,
-    stored: &[(BlockState, Tag)],
+    section: &Section,
+    data_version: i32,
 ) -> Result<Tag, ChunkError> {
     let entry = |state: &BlockState| {
-        stored.iter().find(|(s, _)| s == state).map_or_else(|| state.to_nbt(), |(_, tag)| tag.clone())
+        section
+            .stored_palette
+            .iter()
+            .find(|(s, _)| s == state)
+            .map_or_else(|| state.to_nbt(data_version), |(_, tag)| tag.clone())
     };
-    List::from_items(container.palette().iter().map(entry).collect())
-        .map(Tag::List)
-        .map_err(|e| ChunkError::malformed(e.to_string()))
+    let entries: Vec<Tag> = container.palette().iter().map(entry).collect();
+    let id = |tag: &Tag| match tag {
+        Tag::String(id) => Some(id.clone()),
+        Tag::Compound(c) if c.len() == 1 => c.get("").and_then(Tag::as_str).map(Into::into),
+        _ => None,
+    };
+    let items =
+        if entries.iter().all(|t| id(t).is_some()) && (section.stored_strings || container.is_modified()) {
+            entries.iter().filter_map(id).map(Tag::String).collect()
+        } else {
+            entries
+                .into_iter()
+                .map(|t| match t {
+                    Tag::String(id) => {
+                        let mut wrapped = Compound::new();
+                        wrapped.insert("", Tag::String(id));
+                        Tag::Compound(wrapped)
+                    }
+                    other => other,
+                })
+                .collect()
+        };
+    List::from_items(items).map(Tag::List).map_err(|e| ChunkError::malformed(e.to_string()))
 }
 
 fn encode_section(
@@ -489,6 +531,7 @@ fn encode_section(
     section: &Section,
     layout: Layout,
     packing: Packing,
+    data_version: i32,
     encode: Encode,
 ) -> Result<(), ChunkError> {
     let wanted = |modified: bool| encode == Encode::All || modified;
@@ -496,14 +539,14 @@ fn encode_section(
         let bits = block_bits(blocks.palette().len(), layout);
         match layout {
             Layout::Level => {
-                compound.insert("Palette", block_palette(blocks, &section.stored_palette)?);
+                compound.insert("Palette", block_palette(blocks, section, data_version)?);
                 compound.insert("BlockStates", Tag::LongArray(pack(blocks.indices(), bits, packing)?));
             }
             Layout::Flat => {
                 let mut states = compound.get_compound("block_states").cloned().unwrap_or_default();
                 write_container(
                     &mut states,
-                    block_palette(blocks, &section.stored_palette)?,
+                    block_palette(blocks, section, data_version)?,
                     blocks.indices(),
                     bits,
                     packing,

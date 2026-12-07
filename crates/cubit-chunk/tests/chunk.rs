@@ -294,3 +294,82 @@ fn entity_chunks_list_their_entities() {
         (Some("minecraft:villager"), Some([1.5, 64.0, -3.5]), Some([1, 2, 3, 4]))
     );
 }
+
+/// The flat chunk as 26.3 saves it: default states by their id alone.
+fn chunk_26_3() -> NamedTag {
+    let mut doc = flat_chunk();
+    let root = doc.tag.as_compound_mut().unwrap();
+    root.insert("DataVersion", Tag::Int(5023));
+    let Some(Tag::List(sections)) = root.get_mut("sections") else { panic!() };
+    for (i, ids) in
+        [vec!["minecraft:stone", "minecraft:bedrock"], vec!["minecraft:air"]].into_iter().enumerate()
+    {
+        let mut section = sections.get_mut(i).unwrap();
+        let states = section
+            .as_compound_mut()
+            .unwrap()
+            .get_mut("block_states")
+            .and_then(Tag::as_compound_mut)
+            .unwrap();
+        states.insert("palette", list(ids.into_iter().map(string).collect()));
+    }
+    doc
+}
+
+fn block_palette(doc: &NamedTag, section: usize) -> List {
+    let root = doc.tag.as_compound().unwrap();
+    let section = &root.get_list("sections").unwrap().items()[section];
+    section.as_compound().unwrap().get_compound("block_states").unwrap().get_list("palette").unwrap().clone()
+}
+
+#[test]
+fn palettes_of_26_3_switch_between_ids_and_wrapped_compounds_as_the_game_does() {
+    let doc = chunk_26_3();
+    let chunk = Chunk::from_nbt(doc.clone()).unwrap();
+    assert_eq!(chunk.block(0, -64, 0).unwrap().name, "minecraft:bedrock");
+    for encode in [Encode::Changed, Encode::All] {
+        assert_eq!(bytes(&chunk.to_nbt(encode).unwrap()), bytes(&doc), "{encode:?}");
+    }
+
+    // A state that is not the default joins: the list becomes compounds and wraps the ids.
+    let mut chunk = chunk;
+    let stairs = BlockState {
+        name: "minecraft:oak_stairs".into(),
+        properties: vec![("facing".into(), "east".into()), ("half".into(), "top".into())],
+    };
+    chunk.section_mut(-3).unwrap().blocks.as_mut().unwrap().set(0, stairs.clone());
+    let edited = chunk.to_nbt(Encode::Changed).unwrap();
+    let palette = block_palette(&edited, 1);
+    let props = compound(vec![("facing", string("east")), ("half", string("top"))]);
+    assert_eq!(
+        palette.items(),
+        [
+            Tag::Compound(compound(vec![("", string("minecraft:air"))])),
+            Tag::Compound(compound(vec![
+                ("id", string("minecraft:oak_stairs")),
+                ("properties", Tag::Compound(props))
+            ])),
+        ]
+    );
+    // That mixed list is read back, and written back unchanged.
+    let reread = Chunk::from_nbt(edited.clone()).unwrap();
+    assert_eq!(reread.block(0, -48, 0), Some(&stairs));
+    assert_eq!(reread.block(1, -48, 0).unwrap().name, "minecraft:air");
+    assert_eq!(bytes(&reread.to_nbt(Encode::All).unwrap()), bytes(&edited));
+
+    // Back to default states only: a list of ids again.
+    let mut reread = reread;
+    let air = reread.section_mut(-3).unwrap().blocks.as_mut().unwrap();
+    air.set(0, BlockState::new("minecraft:air"));
+    air.compact();
+    let palette = block_palette(&reread.to_nbt(Encode::Changed).unwrap(), 1);
+    assert_eq!(palette.items(), [string("minecraft:air")]);
+}
+
+#[test]
+fn chunks_before_26_3_keep_the_old_entry_form_for_new_states() {
+    let mut chunk = Chunk::from_nbt(flat_chunk()).unwrap();
+    chunk.section_mut(-3).unwrap().blocks.as_mut().unwrap().set(0, BlockState::new("minecraft:glass"));
+    let palette = block_palette(&chunk.to_nbt(Encode::Changed).unwrap(), 1);
+    assert_eq!(palette.items()[1], Tag::Compound(compound(vec![("Name", string("minecraft:glass"))])));
+}

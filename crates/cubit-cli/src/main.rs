@@ -5,7 +5,8 @@ use std::process::ExitCode;
 
 use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
-use cubit_world::edit::{Dimension, set_block};
+use cubit_world::Dimension;
+use cubit_world::edit::set_block;
 use cubit_world::{Finding, VerifyReport, read_summary, verify_world};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

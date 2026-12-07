@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cubit_assets::{Archive, Assets};
 use cubit_mesh::{Mesher, PickOptions, WorldSource};
+use cubit_world::Dimension;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -34,7 +35,8 @@ pub struct ViewerTextures {
 
 #[derive(Debug)]
 pub struct OpenTask {
-    region_folder: PathBuf,
+    world: PathBuf,
+    dimension: Dimension,
     jars: Vec<PathBuf>,
 }
 
@@ -43,6 +45,11 @@ impl Task for OpenTask {
     type JsValue = Viewer;
 
     fn compute(&mut self) -> Result<Self::Output> {
+        // The world's own data version decides where its dimensions are.
+        let data_version = cubit_world::data_version(&self.world)
+            .map_err(error)?
+            .ok_or_else(|| error("level.dat has no data version; Cubit reads worlds from 1.13 on"))?;
+        let region_folder = self.world.join(self.dimension.region_folder(data_version));
         let archives = self
             .jars
             .iter()
@@ -50,7 +57,7 @@ impl Task for OpenTask {
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(error)?;
         let mesher = Mesher::new(Arc::new(Assets::with_archives(archives))).map_err(error)?;
-        Ok(Viewer { mesher: Arc::new(mesher), source: Arc::new(WorldSource::new(&self.region_folder)) })
+        Ok(Viewer { mesher: Arc::new(mesher), source: Arc::new(WorldSource::new(&region_folder)) })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -58,14 +65,22 @@ impl Task for OpenTask {
     }
 }
 
-/// Opens a block region folder with client jars, the first searched first.
-/// Loads every block texture, so this takes a moment.
+/// Opens a dimension of a world, `overworld`, `nether` or `end`, with client
+/// jars, the first searched first. Loads every block texture, so this takes
+/// a moment.
 #[napi]
-pub fn open_viewer(region_folder: String, jars: Vec<String>) -> AsyncTask<OpenTask> {
-    AsyncTask::new(OpenTask {
-        region_folder: PathBuf::from(region_folder),
+pub fn open_viewer(world: String, dimension: String, jars: Vec<String>) -> Result<AsyncTask<OpenTask>> {
+    let dimension = match dimension.as_str() {
+        "overworld" => Dimension::Overworld,
+        "nether" => Dimension::Nether,
+        "end" => Dimension::End,
+        other => return Err(error(format!("{other:?} is not overworld, nether or end"))),
+    };
+    Ok(AsyncTask::new(OpenTask {
+        world: PathBuf::from(world),
+        dimension,
         jars: jars.into_iter().map(PathBuf::from).collect(),
-    })
+    }))
 }
 
 #[derive(Debug)]

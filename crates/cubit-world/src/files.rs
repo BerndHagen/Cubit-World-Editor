@@ -53,7 +53,13 @@ pub fn region_files(world: &Path) -> Result<Vec<(RegionKind, PathBuf)>> {
     Ok(out)
 }
 
-/// The NBT data files: `level.dat`, its backup, player files and `data/`.
+/// The NBT data files: `level.dat`, its backup, player files, and the saved
+/// data of the world and of each dimension.
+///
+/// Player files are in `playerdata/`, since 26.1 in `players/data/`. Saved
+/// data is in `data/` and the `data/` of `DIM-1`, `DIM1` and each folder
+/// under `dimensions/`; since 26.1 it is namespaced in subfolders, such as
+/// `data/minecraft/maps/`. Data packs are not saved data and are left out.
 pub fn data_files(world: &Path) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for name in ["level.dat", "level.dat_old"] {
@@ -62,16 +68,30 @@ pub fn data_files(world: &Path) -> Result<Vec<PathBuf>> {
             out.push(path);
         }
     }
-    for folder in ["playerdata", "data"] {
-        let dir = world.join(folder);
-        if dir.is_dir() {
-            let mut files: Vec<PathBuf> = read_dir(&dir)?
-                .into_iter()
-                .filter(|p| p.extension().is_some_and(|e| e == "dat") && p.is_file())
-                .collect();
-            files.sort();
-            out.extend(files);
+    let mut roots: Vec<PathBuf> = ["playerdata", "players/data", "data", "DIM-1/data", "DIM1/data"]
+        .iter()
+        .map(|f| world.join(f))
+        .collect();
+    let dimensions = world.join("dimensions");
+    if dimensions.is_dir() {
+        for namespace in read_dir(&dimensions)?.into_iter().filter(|p| p.is_dir()) {
+            for dimension in read_dir(&namespace)?.into_iter().filter(|p| p.is_dir()) {
+                roots.push(dimension.join("data"));
+            }
         }
+    }
+    for root in roots.into_iter().filter(|r| r.is_dir()) {
+        let mut files = Vec::new();
+        walk(&root, &mut |dir| {
+            files.extend(
+                read_dir(dir)?
+                    .into_iter()
+                    .filter(|p| p.extension().is_some_and(|e| e == "dat") && p.is_file()),
+            );
+            Ok(())
+        })?;
+        files.sort();
+        out.extend(files);
     }
     Ok(out)
 }

@@ -41,6 +41,11 @@ const WORLDS = [
   { id: '1.20.6', version: '1.20.6' },
   { id: '1.21.11', version: '1.21.11' },
   { id: '1.21.11-lz4', version: '1.21.11', properties: { 'region-file-compression': 'lz4' } },
+  // Year-numbered releases: 26.1 moved the dimensions into dimensions/,
+  // 26.3 stores default block states by their id alone.
+  { id: '26.1.2', version: '26.1.2' },
+  { id: '26.2', version: '26.2' },
+  { id: '26.3', version: '26.3' },
 ];
 
 const SEED = 'cubit-corpus';
@@ -140,10 +145,20 @@ function forceloadCommands() {
   return commands;
 }
 
+/** Orders release versions such as 1.14.4 and the year-numbered 26.1.2. */
+function compareVersions(a, b) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
 /** forceload arrived in 1.14.4; earlier versions keep only the spawn area. */
 function hasForceload(version) {
-  const [, minor, patch = 0] = version.split('.').map(Number);
-  return minor > 14 || (minor === 14 && patch >= 4);
+  return compareVersions(version, '1.14.4') >= 0;
 }
 
 function runServer({ java, cwd, version, logFile }) {

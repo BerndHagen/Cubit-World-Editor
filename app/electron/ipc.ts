@@ -133,11 +133,6 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   let viewer: NativeViewer | null = null;
   let textures: NativeViewerTextures | null = null;
   const MAX_COLUMNS = 1024;
-  const dimensionFolder: Record<Dimension, string[]> = {
-    overworld: ['region'],
-    nether: ['DIM-1', 'region'],
-    end: ['DIM1', 'region'],
-  };
 
   handle('viewer:open', async (event, value, dim): Promise<ViewerInfo> => {
     const folder = world(value);
@@ -148,7 +143,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const jars = await jarsFor(info?.version, (progress) => {
       if (!event.sender.isDestroyed()) event.sender.send('viewer:progress', progress);
     });
-    const opened = await native.openViewer(path.join(folder, ...dimensionFolder[dimension]), jars.map((j) => j.jar));
+    const opened = await native.openViewer(folder, dimension, jars.map((j) => j.jar));
     const positions = opened.chunkPositions();
     if (positions.length === 0) {
       throw new Error(`The ${dimension === 'overworld' ? 'Overworld' : dimension === 'nether' ? 'Nether' : 'End'} has no chunks yet.`);

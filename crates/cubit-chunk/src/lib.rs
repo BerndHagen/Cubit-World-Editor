@@ -24,7 +24,7 @@ mod entities;
 mod error;
 pub mod packed;
 
-pub use block::BlockState;
+pub use block::{BlockState, ID_PALETTE};
 pub use chunk::{Chunk, Encode, FLATTENING, Heightmap, Layout, SECTION_BIOMES, SECTION_BLOCKS, Section};
 pub use container::PalettedContainer;
 pub use entities::{BlockEntity, Entity, EntityChunk};

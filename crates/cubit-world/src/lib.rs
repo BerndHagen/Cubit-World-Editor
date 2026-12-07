@@ -8,10 +8,12 @@
 pub mod edit;
 mod error;
 mod files;
+mod layout;
 mod summary;
 mod verify;
 
 pub use error::{Error, Result};
 pub use files::{RegionKind, data_files, read_nbt_bytes, region_files};
+pub use layout::{DIMENSIONS_FOLDER, Dimension, data_version, level_data};
 pub use summary::{GameMode, RegionCounts, WorldSummary, read_summary, scan_folder};
 pub use verify::{Finding, Tally, VerifyProgress, VerifyReport, verify_world};

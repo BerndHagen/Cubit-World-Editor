@@ -6,7 +6,7 @@ use cubit_anvil::Region;
 use cubit_nbt::{Compound, Flavor};
 
 use crate::files::{read_dir, walk};
-use crate::{Error, RegionKind, Result, read_nbt_bytes, region_files};
+use crate::{Dimension, RegionKind, Result, level_data, read_nbt_bytes, region_files};
 
 /// The game mode a world starts players in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -78,21 +78,10 @@ pub struct WorldSummary {
     pub regions: RegionCounts,
 }
 
-/// Reads a world's summary. Reads only `level.dat` and region headers.
+/// Reads a world's summary. Reads only `level.dat`, since 26.1 also the
+/// world generation settings, and region headers.
 pub fn read_summary(folder: &Path) -> Result<WorldSummary> {
-    let level_path = folder.join("level.dat");
-    if !level_path.is_file() {
-        return Err(Error::NotAWorld { path: folder.to_owned() });
-    }
-    let bytes = read_nbt_bytes(&level_path)?;
-    let level = cubit_nbt::from_slice_prefix(&bytes, Flavor::Java)
-        .map_err(|source| Error::Nbt { path: level_path.clone(), source })?
-        .0;
-    let data = level
-        .tag
-        .as_compound()
-        .and_then(|root| root.get_compound("Data"))
-        .ok_or(Error::MissingLevelData { path: level_path })?;
+    let data = &level_data(folder)?;
 
     let folder_name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let icon = folder.join("icon.png");
@@ -102,9 +91,9 @@ pub fn read_summary(folder: &Path) -> Result<WorldSummary> {
         version: data.get_compound("Version").and_then(|v| v.get_str("Name")).map(str::to_owned),
         data_version: data.get_i64("DataVersion").and_then(|v| i32::try_from(v).ok()),
         game_mode: data.get_i64("GameType").and_then(GameMode::from_id),
-        hardcore: data.get_i64("hardcore").is_some_and(|v| v != 0),
+        hardcore: hardcore(data),
         last_played: data.get_i64("LastPlayed"),
-        seed: seed(data),
+        seed: seed(folder, data),
         spawn: spawn(data),
         icon: icon.is_file().then_some(icon),
         size_bytes: folder_size(folder)?,
@@ -123,11 +112,26 @@ fn spawn(data: &Compound) -> Option<[i32; 3]> {
     Some([int("SpawnX")?, int("SpawnY")?, int("SpawnZ")?])
 }
 
-/// The seed: `WorldGenSettings.seed` since 1.16, `RandomSeed` before.
-fn seed(data: &Compound) -> Option<i64> {
+/// Hardcore: `difficulty_settings.hardcore` since 26.1, `hardcore` before.
+fn hardcore(data: &Compound) -> bool {
+    data.get_compound("difficulty_settings")
+        .and_then(|d| d.get_i64("hardcore"))
+        .or_else(|| data.get_i64("hardcore"))
+        .is_some_and(|v| v != 0)
+}
+
+/// The seed: since 26.1 in `data/minecraft/world_gen_settings.dat`;
+/// `WorldGenSettings.seed` in `level.dat` from 1.16, `RandomSeed` before.
+fn seed(folder: &Path, data: &Compound) -> Option<i64> {
+    let settings = || -> Option<i64> {
+        let bytes = read_nbt_bytes(&folder.join("data/minecraft/world_gen_settings.dat")).ok()?;
+        let doc = cubit_nbt::from_slice_prefix(&bytes, Flavor::Java).ok()?.0;
+        doc.tag.as_compound()?.get_compound("data")?.get_i64("seed")
+    };
     data.get_compound("WorldGenSettings")
         .and_then(|w| w.get_i64("seed"))
         .or_else(|| data.get_i64("RandomSeed"))
+        .or_else(settings)
 }
 
 fn folder_size(folder: &Path) -> Result<u64> {
@@ -154,14 +158,18 @@ fn region_counts(folder: &Path) -> Result<RegionCounts> {
                 let Ok(region) = Region::open(&path) else { continue };
                 let n = u32::try_from(region.chunks().count()).unwrap_or(0);
                 counts.chunks += n;
-                // `region` sits in the world folder, `DIM-1` or `DIM1`; other
-                // dimensions, such as those of data packs, count only in the total.
+                // The game's dimensions by their folder in either layout; others,
+                // such as those of data packs, count only in the total.
                 let parent = path.parent().and_then(Path::parent);
-                match parent.and_then(|p| p.strip_prefix(folder).ok()).and_then(Path::to_str) {
-                    Some("") => counts.overworld_chunks += n,
-                    Some("DIM-1") => counts.nether_chunks += n,
-                    Some("DIM1") => counts.end_chunks += n,
-                    _ => {}
+                let relative = parent.and_then(|p| p.strip_prefix(folder).ok());
+                let relative = relative.map(|p| {
+                    p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+                });
+                match relative.as_deref().and_then(Dimension::from_folder) {
+                    Some(Dimension::Overworld) => counts.overworld_chunks += n,
+                    Some(Dimension::Nether) => counts.nether_chunks += n,
+                    Some(Dimension::End) => counts.end_chunks += n,
+                    None => {}
                 }
             }
             RegionKind::Entities => counts.entity_files += 1,

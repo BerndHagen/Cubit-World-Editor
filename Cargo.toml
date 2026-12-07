@@ -13,6 +13,7 @@ authors = ["Bernd Hagen"]
 cubit-nbt = { path = "crates/cubit-nbt" }
 cubit-anvil = { path = "crates/cubit-anvil" }
 cubit-chunk = { path = "crates/cubit-chunk" }
+cubit-registry = { path = "crates/cubit-registry" }
 cubit-world = { path = "crates/cubit-world" }
 cubit-session = { path = "crates/cubit-session" }
 flate2 = "1"

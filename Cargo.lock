@@ -61,6 +61,8 @@ dependencies = [
  "cubit-anvil",
  "cubit-chunk",
  "cubit-nbt",
+ "cubit-registry",
+ "cubit-world",
  "flate2",
 ]
 
@@ -70,6 +72,7 @@ version = "0.1.0"
 dependencies = [
  "cubit-anvil",
  "cubit-nbt",
+ "flate2",
 ]
 
 [[package]]
@@ -89,6 +92,7 @@ dependencies = [
  "cubit-assets",
  "cubit-chunk",
  "cubit-nbt",
+ "cubit-registry",
 ]
 
 [[package]]
@@ -109,6 +113,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cubit-registry"
+version = "0.1.0"
+dependencies = [
+ "cubit-chunk",
+]
+
+[[package]]
 name = "cubit-session"
 version = "0.1.0"
 dependencies = [
@@ -123,6 +134,7 @@ dependencies = [
  "cubit-anvil",
  "cubit-chunk",
  "cubit-nbt",
+ "cubit-registry",
  "cubit-session",
  "flate2",
 ]

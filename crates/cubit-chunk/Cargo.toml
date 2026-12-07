@@ -15,4 +15,5 @@ cubit-nbt.workspace = true
 workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 cubit-anvil.workspace = true

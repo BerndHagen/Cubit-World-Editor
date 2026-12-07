@@ -4,6 +4,7 @@
  */
 import path from 'node:path';
 import { app } from 'electron';
+import type { Dimension } from '../src/shared/api';
 
 export interface NativeWorldInfo {
   folder: string;
@@ -92,7 +93,8 @@ export interface Native {
   listBackups(folder: string): Promise<NativeBackup[]>;
   backUp(folder: string): Promise<NativeBackup[]>;
   worldInUse(folder: string): Promise<boolean>;
-  openViewer(regionFolder: string, jars: string[]): Promise<NativeViewer>;
+  /** Opens a dimension of a world; the core knows where each version keeps it. */
+  openViewer(world: string, dimension: Dimension, jars: string[]): Promise<NativeViewer>;
 }
 
 export function loadNative(): Native {

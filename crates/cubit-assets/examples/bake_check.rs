@@ -1,7 +1,9 @@
 //! Bakes every block state that occurs in the given worlds with the assets
 //! of a client jar, and reports how each was drawn and any problems.
+//! States stored by their id alone (26.3 and later) get their default
+//! properties first, as the viewer does; `--raw` bakes them as stored.
 //!
-//!   cargo run -p cubit-assets --example bake_check -- <jar> <world folder>...
+//!   cargo run -p cubit-assets --example bake_check -- [--raw] <jar> <world folder>...
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -12,11 +14,13 @@ use cubit_chunk::{BlockState, Chunk};
 
 fn states_in(
     world: &Path,
+    raw: bool,
     out: &mut BTreeSet<String>,
     states: &mut Vec<BlockState>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    for folder in ["region", "DIM-1/region", "DIM1/region"] {
-        let Ok(entries) = std::fs::read_dir(world.join(folder)) else { continue };
+    let version = cubit_world::data_version(world)?.ok_or("level.dat has no data version")?;
+    for dimension in cubit_world::Dimension::ALL {
+        let Ok(entries) = std::fs::read_dir(world.join(dimension.region_folder(version))) else { continue };
         for entry in entries {
             let path = entry?.path();
             if path.extension().is_none_or(|e| e != "mca") || std::fs::metadata(&path)?.len() == 0 {
@@ -29,8 +33,13 @@ fn states_in(
                 let Ok(chunk) = Chunk::from_nbt(doc) else { continue };
                 for section in chunk.sections() {
                     for state in section.blocks.iter().flat_map(|b| b.palette()) {
+                        let state = if raw {
+                            state.clone()
+                        } else {
+                            cubit_registry::complete(state, chunk.data_version()).into_owned()
+                        };
                         if out.insert(state.to_string()) {
-                            states.push(state.clone());
+                            states.push(state);
                         }
                     }
                 }
@@ -41,14 +50,16 @@ fn states_in(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let raw = args.iter().any(|a| a == "--raw");
+    args.retain(|a| a != "--raw");
     let (jar, worlds) = args.split_first().ok_or("usage: bake_check <jar> <world folder>...")?;
     let started = std::time::Instant::now();
     let assets = Assets::open(Path::new(jar))?;
     let opened = started.elapsed();
     let (mut seen, mut states) = (BTreeSet::new(), Vec::new());
     for world in worlds {
-        states_in(Path::new(world), &mut seen, &mut states)?;
+        states_in(Path::new(world), raw, &mut seen, &mut states)?;
     }
     let baking = std::time::Instant::now();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();

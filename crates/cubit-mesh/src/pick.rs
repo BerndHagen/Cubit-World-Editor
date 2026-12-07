@@ -102,8 +102,8 @@ impl Mesher {
         Some(Hit { block: [x, y, z], face, state, distance, boxes })
     }
 
-    /// The block at a position and the boxes a ray can hit it by, relative
-    /// to the block; `None` where nothing can be hit.
+    /// The block at a position, with every property, and the boxes a ray can
+    /// hit it by, relative to the block; `None` where nothing can be hit.
     pub fn hit_boxes(
         &self,
         source: &WorldSource,
@@ -111,8 +111,9 @@ impl Mesher {
         options: PickOptions,
     ) -> Option<(BlockState, Vec<[[f32; 3]; 2]>)> {
         let chunk = source.chunk(x.div_euclid(16), z.div_euclid(16))?;
-        let state = chunk.block(x.rem_euclid(16) as usize, y, z.rem_euclid(16) as usize)?;
-        let info = self.info(state);
+        let stored = chunk.block(x.rem_euclid(16) as usize, y, z.rem_euclid(16) as usize)?;
+        let state = cubit_registry::complete(stored, chunk.data_version());
+        let info = self.info(&state);
         let boxes: Vec<[[f32; 3]; 2]> = match info.baked.kind {
             BlockKind::Air => return None,
             BlockKind::Fluid => {
@@ -133,7 +134,7 @@ impl Mesher {
                 boxes
             }
         };
-        (!boxes.is_empty()).then(|| (state.clone(), boxes))
+        (!boxes.is_empty()).then(|| (state.into_owned(), boxes))
     }
 }
 

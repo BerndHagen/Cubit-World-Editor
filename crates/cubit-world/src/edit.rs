@@ -12,26 +12,7 @@ use cubit_nbt::Flavor;
 use cubit_session::hash::digest;
 use cubit_session::{Base, Change};
 
-use crate::{Error, Result};
-
-/// One of the game's three dimensions, by where its block regions are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Dimension {
-    Overworld,
-    Nether,
-    End,
-}
-
-impl Dimension {
-    /// The block region folder inside a world, with `/` between folders.
-    pub fn region_folder(self) -> &'static str {
-        match self {
-            Self::Overworld => "region",
-            Self::Nether => "DIM-1/region",
-            Self::End => "DIM1/region",
-        }
-    }
-}
+use crate::{Dimension, Error, Result, data_version};
 
 fn edit_error(reason: impl Into<String>) -> Error {
     Error::Edit { reason: reason.into() }
@@ -43,7 +24,8 @@ fn edit_error(reason: impl Into<String>) -> Error {
 /// Every other chunk of the region keeps its stored bytes. The edited chunk
 /// keeps its compression and every field the chunk model does not change,
 /// and is marked for the game to compute its light again. Height maps are
-/// not updated yet.
+/// not updated yet. Properties not given take their default from 26.3 on,
+/// where the game's registry is known; see [`cubit_registry::for_storage`].
 pub fn set_block(
     world: &Path,
     dimension: Dimension,
@@ -51,8 +33,10 @@ pub fn set_block(
     state: &BlockState,
 ) -> Result<Vec<Change>> {
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
-    let region_path =
-        format!("{}/r.{}.{}.mca", dimension.region_folder(), cx.div_euclid(32), cz.div_euclid(32));
+    let world_version = data_version(world)?
+        .ok_or_else(|| edit_error("level.dat has no data version; Cubit edits worlds from 1.13 on"))?;
+    let folder = dimension.region_folder(world_version);
+    let region_path = format!("{folder}/r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32));
     let file = world.join(&region_path);
     let bytes = std::fs::read(&file).map_err(|e| Error::io(&file, e))?;
     let base = Base::Is(digest(&bytes));
@@ -72,6 +56,8 @@ pub fn set_block(
     let raw = stored.decompress().map_err(|e| edit_error(e.to_string()))?;
     let doc = cubit_nbt::from_slice_prefix(&raw, Flavor::Java).map_err(|e| edit_error(e.to_string()))?.0;
     let mut chunk = Chunk::from_nbt(doc).map_err(|e| edit_error(format!("chunk {cx}, {cz}: {e}")))?;
+    // Since 26.3 the game stores default states by their id alone; write as it does.
+    let state = cubit_registry::for_storage(state, chunk.data_version());
 
     let section = chunk
         .section_mut(y.div_euclid(16))
@@ -81,7 +67,7 @@ pub fn set_block(
         .as_mut()
         .ok_or_else(|| edit_error(format!("chunk {cx}, {cz} stores no blocks at height {y}")))?;
     let at = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
-    blocks.set((at(y) * 16 + at(z)) * 16 + at(x), state.clone());
+    blocks.set((at(y) * 16 + at(z)) * 16 + at(x), state);
     chunk.request_relight();
 
     let encoded = chunk.to_nbt(Encode::Changed).map_err(|e| edit_error(e.to_string()))?;
@@ -113,7 +99,6 @@ pub fn set_block(
     let built = builder.build().map_err(|e| edit_error(e.to_string()))?;
 
     let mut changes = vec![Change::write(region_path, base, built.region)];
-    let folder = dimension.region_folder();
     let mcc = |i: ChunkIndex| -> Result<String> {
         let name =
             region.external_path(i).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));

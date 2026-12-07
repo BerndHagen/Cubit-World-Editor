@@ -228,3 +228,77 @@ fn chunks_are_counted_per_dimension() {
     assert_eq!((r.overworld_chunks, r.nether_chunks, r.end_chunks), (5, 3, 2));
     assert_eq!(r.chunks, 17, "the data pack dimension counts in the total");
 }
+
+fn write_nbt(path: &Path, root: Compound) {
+    let bytes = cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(root)), Flavor::Java).unwrap();
+    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+    gz.write_all(&bytes).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, gz.finish().unwrap()).unwrap();
+}
+
+/// A level.dat as 26.1 and later write it: no seed, hardcore under difficulty_settings.
+fn level_26() -> Compound {
+    let mut data = modern_level();
+    data.remove("WorldGenSettings");
+    data.remove("hardcore");
+    data.insert("DataVersion", Tag::Int(5023));
+    let mut difficulty = Compound::new();
+    difficulty.insert("difficulty", Tag::String("hard".into()));
+    difficulty.insert("hardcore", Tag::Byte(1));
+    data.insert("difficulty_settings", Tag::Compound(difficulty));
+    data
+}
+
+#[test]
+fn worlds_since_26_1_keep_dimensions_seed_and_players_in_their_new_places() {
+    let dir = TempDir::new("layout-26");
+    let world = dir.0.join("W");
+    write_level(&world, level_26());
+    let mut settings = Compound::new();
+    settings.insert("seed", Tag::Long(1_747_564_154));
+    let mut root = Compound::new();
+    root.insert("data", Tag::Compound(settings));
+    write_nbt(&world.join("data/minecraft/world_gen_settings.dat"), root);
+    let dims = world.join("dimensions/minecraft");
+    write_header_only(&dims.join("overworld/region"), 5);
+    write_header_only(&dims.join("the_nether/region"), 3);
+    write_header_only(&dims.join("the_end/region"), 2);
+    write_header_only(&world.join("dimensions/pack/moon/region"), 7);
+    for file in [
+        "players/data/0a0b.dat",
+        "data/minecraft/maps/1.dat",
+        "dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat",
+    ] {
+        write_nbt(&world.join(file), Compound::new());
+    }
+    // Data packs are not saved data.
+    write_nbt(&world.join("datapacks/pack/data/x.dat"), Compound::new());
+
+    let s = read_summary(&world).unwrap();
+    assert_eq!((s.seed, s.hardcore), (Some(1_747_564_154), true));
+    let r = s.regions;
+    assert_eq!((r.overworld_chunks, r.nether_chunks, r.end_chunks, r.chunks), (5, 3, 2, 17));
+    let files: Vec<String> = cubit_world::data_files(&world)
+        .unwrap()
+        .iter()
+        .map(|p| {
+            p.strip_prefix(&world)
+                .unwrap()
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "level.dat",
+            "players/data/0a0b.dat",
+            "data/minecraft/maps/1.dat",
+            "data/minecraft/world_gen_settings.dat",
+            "dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat",
+        ]
+    );
+}

@@ -317,6 +317,8 @@ impl Mesher {
         &self.assets
     }
 
+    /// What the mesher knows of a state with every property; see
+    /// [`cubit_registry::complete`] for states stored by their id alone.
     fn info(&self, state: &BlockState) -> Arc<BlockInfo> {
         if let Some(info) = self.blocks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(state) {
             return info.clone();
@@ -401,6 +403,7 @@ impl Mesher {
                 0 => 0..16,
                 _ => 0..1,
             };
+            let data_version = chunk.data_version();
             for section in chunk.sections() {
                 let Some(blocks) = &section.blocks else { continue };
                 let sy = section.y * 16 - base_y;
@@ -411,7 +414,8 @@ impl Mesher {
                     .palette()
                     .iter()
                     .map(|state| {
-                        *local.entry(state.clone()).or_insert_with(|| {
+                        let state = cubit_registry::complete(state, data_version).into_owned();
+                        *local.entry(state).or_insert_with_key(|state| {
                             table.push(self.info(state));
                             u16::try_from(table.len() - 1).unwrap_or(0)
                         })

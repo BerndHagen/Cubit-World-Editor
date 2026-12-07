@@ -24,9 +24,16 @@
 //! read, never written, until the changes are committed, and a region file
 //! the game changed since it was staged makes the commit fail rather than
 //! overwrite the game's work.
+//!
+//! An operation works on its chunks in parallel, on every core; the result
+//! never depends on the order the threads finish in. A [`Progress`] follows
+//! it from another thread and can stop it: a stopped operation is rolled
+//! back as a failed one is, and leaves the stage as it was.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 use cubit_anvil::{ChunkIndex, Region};
@@ -139,6 +146,58 @@ impl Mask {
         })
     }
 }
+
+/// Follows a long operation from another thread and can stop it.
+///
+/// An operation counts the chunks of its selection as it finishes them, and
+/// checks for a cancel before each chunk: a cancelled operation ends with
+/// [`Error::Cancelled`] and changes nothing. Undo and redo count their
+/// chunks too but always finish, as a half-undone operation is no state to
+/// leave the stage in.
+#[derive(Debug, Default)]
+pub struct Progress {
+    done: AtomicU64,
+    total: AtomicU64,
+    cancelled: AtomicBool,
+}
+
+impl Progress {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Chunks finished so far.
+    pub fn done(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    /// Chunks to work through; 0 until the operation knows.
+    pub fn total(&self) -> u64 {
+        self.total.load(Ordering::Relaxed)
+    }
+
+    /// Asks the operation to stop before its next chunk.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+
+    fn begin(&self, total: usize) {
+        self.done.store(0, Ordering::Relaxed);
+        self.total.store(total as u64, Ordering::Relaxed);
+    }
+
+    fn step(&self) {
+        self.done.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Nothing follows the operation.
+static UNWATCHED: Progress =
+    Progress { done: AtomicU64::new(0), total: AtomicU64::new(0), cancelled: AtomicBool::new(false) };
 
 /// What an operation does to the blocks of a selection.
 #[derive(Clone, Debug, PartialEq)]
@@ -272,52 +331,82 @@ impl Stage {
 
     /// Counts what `op` would change, writing nothing.
     pub fn preview(&self, op: &Operation) -> Result<Summary> {
-        self.run(op, None)
+        self.preview_with(op, &UNWATCHED)
+    }
+
+    /// [`Stage::preview`], followed by `progress`, which can stop it.
+    pub fn preview_with(&self, op: &Operation, progress: &Progress) -> Result<Summary> {
+        self.run(op, None, progress)
     }
 
     /// Applies `op` to the staged chunks and records it; undone operations
     /// that were waiting to be redone are dropped. An operation that changes
     /// nothing is not recorded and leaves them.
     pub fn apply(&mut self, op: &Operation) -> Result<Summary> {
+        self.apply_with(op, &UNWATCHED)
+    }
+
+    /// [`Stage::apply`], followed by `progress`, which can stop it. An
+    /// operation that fails or is stopped is rolled back: the stage is as it
+    /// was before.
+    pub fn apply_with(&mut self, op: &Operation, progress: &Progress) -> Result<Summary> {
         self.pending = Pending::Apply;
         self.write_meta()?;
         let next = self.next_dir();
         remove_dir(&next)?;
-        let mut writer = OpWriter { dir: next.clone(), touched: BTreeSet::new(), regions: BTreeMap::new() };
-        let summary = self.run(op, Some(&mut writer))?;
-        if writer.touched.is_empty() {
+        let writer = OpWriter { dir: next.clone(), touched: Mutex::default(), regions: Mutex::default() };
+        let summary = match self.run(op, Some(&writer), progress) {
+            Ok(summary) => summary,
+            Err(e) => {
+                // Without op.dat, finishing the pending operation rolls it back.
+                self.finish_pending(&UNWATCHED)?;
+                return Err(e);
+            }
+        };
+        let touched = writer.touched.into_inner().unwrap_or_else(PoisonError::into_inner);
+        if touched.is_empty() {
             remove_dir(&next)?;
         } else {
             let record = Record {
                 summary: summary.clone(),
-                chunks: writer.touched.into_iter().collect(),
-                regions: writer.regions,
+                chunks: touched.into_iter().collect(),
+                regions: writer.regions.into_inner().unwrap_or_else(PoisonError::into_inner),
             };
             write_nbt(&next.join("op.dat"), record_to_nbt(&record))?;
         }
-        self.finish_pending()?;
+        self.finish_pending(&UNWATCHED)?;
         Ok(summary)
     }
 
     /// Undoes the last applied operation; `None` when there is none.
     pub fn undo(&mut self) -> Result<Option<Summary>> {
+        self.undo_with(&UNWATCHED)
+    }
+
+    /// [`Stage::undo`], counting its chunks in `progress`.
+    pub fn undo_with(&mut self, progress: &Progress) -> Result<Option<Summary>> {
         if self.applied == 0 {
             return Ok(None);
         }
         self.pending = Pending::Undo;
         self.write_meta()?;
-        self.finish_pending()?;
+        self.finish_pending(progress)?;
         Ok(Some(self.history[self.applied].summary.clone()))
     }
 
     /// Redoes the next undone operation; `None` when there is none.
     pub fn redo(&mut self) -> Result<Option<Summary>> {
+        self.redo_with(&UNWATCHED)
+    }
+
+    /// [`Stage::redo`], counting its chunks in `progress`.
+    pub fn redo_with(&mut self, progress: &Progress) -> Result<Option<Summary>> {
         if self.applied == self.history.len() {
             return Ok(None);
         }
         self.pending = Pending::Redo;
         self.write_meta()?;
-        self.finish_pending()?;
+        self.finish_pending(progress)?;
         Ok(Some(self.history[self.applied - 1].summary.clone()))
     }
 
@@ -407,17 +496,17 @@ impl Stage {
 
     /// Runs `op`. With a writer it stages the result and records each
     /// chunk's before and after; without one it only counts.
-    fn run(&self, op: &Operation, mut writer: Option<&mut OpWriter>) -> Result<Summary> {
+    fn run(&self, op: &Operation, writer: Option<&OpWriter>, progress: &Progress) -> Result<Summary> {
         let started = Instant::now();
         let mut summary = Summary { name: op.name.clone(), ..Summary::default() };
-        let mut regions = RegionCache::default();
-        let mut changed: BTreeSet<(i32, i32)> = BTreeSet::new();
-        let mut neighbours: BTreeMap<(i32, i32), Vec<[i32; 3]>> = BTreeMap::new();
+        let regions = RegionCache::default();
+        let staged_regions = self.regions();
         let sel = op.selection;
-        for (cx, cz) in sel.chunks() {
-            let Some(mut chunk) = self.current_chunk(op.dimension, cx, cz, &mut regions)? else {
-                summary.ungenerated += 1;
-                continue;
+        let chunks: Vec<(i32, i32)> = sel.chunks().collect();
+        progress.begin(chunks.len());
+        let outcomes = parallel(&chunks, progress, true, |&(cx, cz)| {
+            let Some(mut chunk) = self.current_chunk(op.dimension, cx, cz, &regions)? else {
+                return Ok(Outcome::Ungenerated);
             };
             let mut blocks: Vec<([i32; 3], &BlockState)> = Vec::new();
             let x0 = sel.min[0].max(cx * 16);
@@ -445,32 +534,52 @@ impl Stage {
             }
             let placed = place_in_chunk(&mut chunk, blocks)?;
             if placed.changed == 0 {
-                continue;
+                return Ok(Outcome::Unchanged);
             }
-            summary.blocks += placed.changed as u64;
-            changed.insert((cx, cz));
-            for p in placed.outside {
-                neighbours.entry((p[0].div_euclid(16), p[2].div_euclid(16))).or_default().push(p);
+            if let Some(writer) = writer {
+                self.stage_chunk(writer, op.dimension, &chunk, &regions, &staged_regions)?;
             }
-            if let Some(writer) = writer.as_deref_mut() {
-                self.stage_chunk(writer, op.dimension, &chunk, &mut regions)?;
+            Ok(Outcome::Changed { blocks: placed.changed as u64, outside: placed.outside })
+        })?;
+        let mut changed: BTreeSet<(i32, i32)> = BTreeSet::new();
+        let mut neighbours: BTreeMap<(i32, i32), Vec<[i32; 3]>> = BTreeMap::new();
+        for (&(cx, cz), outcome) in chunks.iter().zip(outcomes) {
+            match outcome {
+                Outcome::Ungenerated => summary.ungenerated += 1,
+                Outcome::Unchanged => {}
+                Outcome::Changed { blocks, outside } => {
+                    summary.blocks += blocks;
+                    changed.insert((cx, cz));
+                    for p in outside {
+                        neighbours.entry((p[0].div_euclid(16), p[2].div_euclid(16))).or_default().push(p);
+                    }
+                }
             }
         }
         // Neighbours across chunk borders, in a second pass so that a chunk
-        // changed above gets its requests on top of its new state.
-        for ((cx, cz), positions) in neighbours {
+        // changed above gets its requests on top of its new state. Each
+        // chunk's requests are in the order the first pass made them.
+        let neighbours: Vec<(ChunkPos, Vec<[i32; 3]>)> = neighbours.into_iter().collect();
+        let fitted = parallel(&neighbours, progress, false, |((cx, cz), positions)| {
             // A chunk changed above is read in its new, staged state; during a
             // preview in its old one, which is the same chunk, counted once.
-            let Some(mut chunk) = self.current_chunk(op.dimension, cx, cz, &mut regions)? else {
-                continue;
+            let Some(mut chunk) = self.current_chunk(op.dimension, *cx, *cz, &regions)? else {
+                return Ok(false);
             };
-            let added = chunk.request_shape_updates(positions).map_err(|e| stage_error(e.to_string()))?;
+            let added = chunk
+                .request_shape_updates(positions.iter().copied())
+                .map_err(|e| stage_error(e.to_string()))?;
             if added == 0 {
-                continue;
+                return Ok(false);
             }
-            changed.insert((cx, cz));
-            if let Some(writer) = writer.as_deref_mut() {
-                self.stage_chunk(writer, op.dimension, &chunk, &mut regions)?;
+            if let Some(writer) = writer {
+                self.stage_chunk(writer, op.dimension, &chunk, &regions, &staged_regions)?;
+            }
+            Ok(true)
+        })?;
+        for ((key, _), fitted) in neighbours.iter().zip(fitted) {
+            if fitted {
+                changed.insert(*key);
             }
         }
         summary.chunks = changed.len() as u64;
@@ -485,7 +594,7 @@ impl Stage {
         dimension: Dimension,
         cx: i32,
         cz: i32,
-        regions: &mut RegionCache,
+        regions: &RegionCache,
     ) -> Result<Option<Chunk>> {
         let nbt = match self.staged_chunk(dimension, cx, cz)? {
             Some(nbt) => nbt,
@@ -503,38 +612,43 @@ impl Stage {
     }
 
     /// Writes a chunk's new state into the stage, recording its state before
-    /// the operation first.
+    /// the operation first. `staged_regions` are the region files operations
+    /// in effect staged from already, as [`Stage::regions`] gives them.
     fn stage_chunk(
         &self,
-        writer: &mut OpWriter,
+        writer: &OpWriter,
         dimension: Dimension,
         chunk: &Chunk,
-        regions: &mut RegionCache,
+        regions: &RegionCache,
+        staged_regions: &BTreeMap<String, Digest>,
     ) -> Result<()> {
         let (cx, cz) = chunk.position();
         let key = (dimension, cx, cz);
         let current = self.chunk_path(dimension, cx, cz);
-        if writer.touched.insert(key) {
+        let first = writer.touched.lock().unwrap_or_else(PoisonError::into_inner).insert(key);
+        if first {
             let before = if current.is_file() { Side::Staged(read_z(&current)?) } else { Side::Disk };
             write_side(&writer.dir.join("before"), key, &before)?;
             // The digest the commit will check: the region as it is now, read
             // by the first operation in effect to stage from it.
             let folder = dimension.region_folder(self.world_version);
             let path = format!("{folder}/r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32));
-            if !self.regions().contains_key(&path) && !writer.regions.contains_key(&path) {
+            if !staged_regions.contains_key(&path) {
                 let digest = regions.digest(&self.world, &path)?;
-                writer.regions.insert(path, digest);
+                writer.regions.lock().unwrap_or_else(PoisonError::into_inner).entry(path).or_insert(digest);
             }
         }
         let encoded = chunk.to_nbt(Encode::Changed).map_err(|e| stage_error(e.to_string()))?;
         let nbt = cubit_nbt::to_vec(&encoded, Flavor::Java).map_err(|e| stage_error(e.to_string()))?;
-        write_side(&writer.dir.join("after"), key, &Side::Staged(nbt.clone()))?;
-        write_z(&current, &nbt)
+        // The same bytes twice: the operation's "after" and the chunk as staged now.
+        let data = compress(&nbt)?;
+        write_atomic(&side_path(&writer.dir.join("after"), key, false), &data)?;
+        write_atomic(&current, &data)
     }
 
     // ----- undo, redo, recovery
 
-    fn finish_pending(&mut self) -> Result<()> {
+    fn finish_pending(&mut self, progress: &Progress) -> Result<()> {
         match self.pending {
             Pending::None => return Ok(()),
             Pending::Apply => {
@@ -565,12 +679,12 @@ impl Stage {
             }
             Pending::Undo => {
                 let n = self.applied;
-                self.restore(n, "before")?;
+                self.restore(n, "before", progress)?;
                 self.applied = n - 1;
             }
             Pending::Redo => {
                 let n = self.applied + 1;
-                self.restore(n, "after")?;
+                self.restore(n, "after", progress)?;
                 self.applied = n;
             }
         }
@@ -581,10 +695,12 @@ impl Stage {
     /// Puts the chunks of operation `n` into the state of one side. Running
     /// it again gives the same result, so a crash midway is finished by
     /// running it again.
-    fn restore(&self, n: usize, side: &str) -> Result<()> {
+    fn restore(&self, n: usize, side: &str, progress: &Progress) -> Result<()> {
         let record = &self.history[n - 1];
+        progress.begin(record.chunks.len());
         for &key in &record.chunks {
             self.put(key, read_side(&self.op_dir(n).join(side), key)?)?;
+            progress.step();
         }
         Ok(())
     }
@@ -616,7 +732,7 @@ impl Stage {
 
     /// Finishes or rolls back whatever a crash interrupted.
     fn recover(&mut self) -> Result<()> {
-        self.finish_pending()?;
+        self.finish_pending(&UNWATCHED)?;
         // An operation folder left behind without a pending mark (the crash
         // came before the mark was written) holds no changes.
         remove_dir(&self.next_dir())
@@ -706,42 +822,64 @@ pub fn staged_chunk_in(dir: &Path, dimension: Dimension, cx: i32, cz: i32) -> Re
 /// A staged chunk's position and NBT document.
 type StagedChunk = (i32, i32, Vec<u8>);
 
-/// Records the chunks one operation changes.
+/// Records the chunks one operation changes; shared by its threads.
 struct OpWriter {
     dir: PathBuf,
-    touched: BTreeSet<(Dimension, i32, i32)>,
+    touched: Mutex<BTreeSet<(Dimension, i32, i32)>>,
     /// Region files this operation is the first to stage from, with digests.
-    regions: BTreeMap<String, Digest>,
+    regions: Mutex<BTreeMap<String, Digest>>,
 }
 
-/// Region files read during one operation, each with the digest of the
-/// very bytes its chunks are read from.
+/// A chunk's x and z.
+type ChunkPos = (i32, i32);
+
+/// What the first pass of an operation did to one chunk.
+enum Outcome {
+    Ungenerated,
+    Unchanged,
+    Changed { blocks: u64, outside: Vec<[i32; 3]> },
+}
+
+/// A region file as read once for an operation: absent, or its contents and
+/// the digest of those very bytes; or why it could not be read.
+type LoadedRegion = std::result::Result<Option<(Region, Digest)>, String>;
+
+/// Region files read during one operation, each read once however many
+/// threads ask for it, with the digest of the very bytes its chunks are
+/// read from.
 #[derive(Default)]
 struct RegionCache {
-    regions: HashMap<String, Option<(Region, Digest)>>,
+    regions: Mutex<HashMap<String, Arc<OnceLock<LoadedRegion>>>>,
 }
 
 impl RegionCache {
-    fn region(&mut self, world: &Path, path: &str) -> Result<Option<&(Region, Digest)>> {
-        if !self.regions.contains_key(path) {
+    fn region(&self, world: &Path, path: &str) -> Result<Arc<OnceLock<LoadedRegion>>> {
+        let slot = Arc::clone(
+            self.regions.lock().unwrap_or_else(PoisonError::into_inner).entry(path.to_owned()).or_default(),
+        );
+        // Read outside the map's lock; a second thread asking waits for this read.
+        let loaded = slot.get_or_init(|| {
             let file = world.join(path);
-            let region = match std::fs::read(&file) {
+            match std::fs::read(&file) {
                 Ok(bytes) => {
                     let d = digest(&bytes);
-                    Some((Region::from_file_bytes(&file, bytes).map_err(|e| stage_error(e.to_string()))?, d))
+                    Region::from_file_bytes(&file, bytes).map(|r| Some((r, d))).map_err(|e| e.to_string())
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) => return Err(Error::io(&file, e)),
-            };
-            self.regions.insert(path.to_owned(), region);
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(Error::io(&file, e).to_string()),
+            }
+        });
+        match loaded {
+            Ok(_) => Ok(slot),
+            Err(e) => Err(stage_error(e.clone())),
         }
-        Ok(self.regions.get(path).and_then(Option::as_ref))
     }
 
     /// The world's stored chunk, decompressed; `None` when not generated.
-    fn world_chunk(&mut self, world: &Path, folder: &str, cx: i32, cz: i32) -> Result<Option<Vec<u8>>> {
+    fn world_chunk(&self, world: &Path, folder: &str, cx: i32, cz: i32) -> Result<Option<Vec<u8>>> {
         let path = format!("{folder}/r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32));
-        let Some((region, _)) = self.region(world, &path)? else { return Ok(None) };
+        let slot = self.region(world, &path)?;
+        let Some(Ok(Some((region, _)))) = slot.get() else { return Ok(None) };
         let Some(stored) = region.chunk(chunk_index(cx, cz)?).map_err(|e| stage_error(e.to_string()))? else {
             return Ok(None);
         };
@@ -756,9 +894,76 @@ impl RegionCache {
     }
 
     /// The digest of the region file as its chunks were read.
-    fn digest(&mut self, world: &Path, path: &str) -> Result<Digest> {
-        self.region(world, path)?.map(|(_, d)| *d).ok_or_else(|| stage_error(format!("{path} is gone")))
+    fn digest(&self, world: &Path, path: &str) -> Result<Digest> {
+        let slot = self.region(world, path)?;
+        match slot.get() {
+            Some(Ok(Some((_, d)))) => Ok(*d),
+            _ => Err(stage_error(format!("{path} is gone"))),
+        }
     }
+}
+
+/// Runs `work` on every item on all but one of the machine's cores and returns the
+/// results in the order of the items, so that what an operation does never
+/// depends on how its threads were scheduled. It stops taking items once
+/// one fails or `progress` is cancelled, and reports the failure of the
+/// earliest item, or [`Error::Cancelled`]. With `count`, each finished item
+/// is a step of `progress`.
+fn parallel<T: Sync, R: Send>(
+    items: &[T],
+    progress: &Progress,
+    count: bool,
+    work: impl Fn(&T) -> Result<R> + Sync,
+) -> Result<Vec<R>> {
+    // One core is left to the rest of the program, such as an editor drawing its view.
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let threads = cores.saturating_sub(1).max(1).min(items.len());
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let worker = || {
+        let mut out: Vec<(usize, Result<R>)> = Vec::new();
+        while !stop.load(Ordering::Relaxed) {
+            if progress.is_cancelled() {
+                stop.store(true, Ordering::Relaxed);
+                break;
+            }
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(i) else { break };
+            let result = work(item);
+            if result.is_err() {
+                stop.store(true, Ordering::Relaxed);
+            } else if count {
+                progress.step();
+            }
+            out.push((i, result));
+        }
+        out
+    };
+    let parts: Vec<Vec<(usize, Result<R>)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads).map(|_| scope.spawn(worker)).collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect()
+    });
+    let mut slots: Vec<Option<Result<R>>> = std::iter::repeat_with(|| None).take(items.len()).collect();
+    for (i, result) in parts.into_iter().flatten() {
+        slots[i] = Some(result);
+    }
+    // The earliest failure wins. Items left untaken without one mean the
+    // run was cancelled.
+    let mut out = Vec::with_capacity(items.len());
+    for slot in slots {
+        match slot {
+            Some(Ok(r)) => out.push(r),
+            Some(Err(e)) => return Err(e),
+            None => {}
+        }
+    }
+    if out.len() == items.len() {
+        return Ok(out);
+    }
+    Err(Error::Cancelled)
 }
 
 fn local(v: i32) -> usize {
@@ -839,9 +1044,12 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     std::fs::rename(&temp, path).map_err(|e| Error::io(path, e))
 }
 
+fn compress(nbt: &[u8]) -> Result<Vec<u8>> {
+    cubit_anvil::Compression::Zlib.compress(nbt).map_err(|e| stage_error(e.to_string()))
+}
+
 fn write_z(path: &Path, nbt: &[u8]) -> Result<()> {
-    let data = cubit_anvil::Compression::Zlib.compress(nbt).map_err(|e| stage_error(e.to_string()))?;
-    write_atomic(path, &data)
+    write_atomic(path, &compress(nbt)?)
 }
 
 fn read_z(path: &Path) -> Result<Vec<u8>> {

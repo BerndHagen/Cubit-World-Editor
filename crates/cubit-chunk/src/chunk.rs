@@ -473,11 +473,23 @@ impl Chunk {
             let Tag::List(entries) = item.get() else {
                 return Err(ChunkError::malformed("a PostProcessing entry is not a list"));
             };
-            let mut listed: std::collections::HashSet<i16> =
-                entries.iter().filter_map(|t| if let Tag::Short(v) = t { Some(*v) } else { None }).collect();
+            // One bit per packed position, 0 to 4095. A stored value outside
+            // that range is kept, but equals no position added here.
+            let mut listed = [0u64; 64];
+            let mut list = |v: i16| {
+                let Some(i) = usize::try_from(v).ok().filter(|&i| i < 4096) else { return true };
+                let fresh = listed[i / 64] & (1 << (i % 64)) == 0;
+                listed[i / 64] |= 1 << (i % 64);
+                fresh
+            };
+            for t in entries.iter() {
+                if let Tag::Short(v) = t {
+                    list(*v);
+                }
+            }
             let mut entries = entries.clone();
             for p in packed {
-                if listed.insert(p) {
+                if list(p) {
                     entries.push(Tag::Short(p)).map_err(|e| ChunkError::malformed(e.to_string()))?;
                     added += 1;
                 }
@@ -737,6 +749,50 @@ impl Chunk {
             return Err(ChunkError::malformed(format!("{key} is not a list")));
         };
         list.push(Tag::Compound(entity)).map_err(|e| ChunkError::malformed(e.to_string()))
+    }
+
+    /// Adds block entities in one pass, as [`Chunk::put_block_entity`] adds
+    /// each in turn: one replaces any at its position, a later one at the
+    /// same position wins, and they are listed after the others in order.
+    pub fn put_block_entities(&mut self, entities: Vec<Compound>) -> Result<(), ChunkError> {
+        if entities.is_empty() {
+            return Ok(());
+        }
+        let mut positions = Vec::with_capacity(entities.len());
+        for entity in &entities {
+            let position = BlockEntity::new(entity)
+                .position()
+                .filter(|_| BlockEntity::new(entity).id().is_some())
+                .ok_or_else(|| ChunkError::malformed("a block entity needs an id and x, y and z"))?;
+            if (position[0].div_euclid(16), position[2].div_euclid(16)) != (self.x, self.z) {
+                return Err(ChunkError::malformed(format!(
+                    "block entity at {} {} {} is outside chunk {}, {}",
+                    position[0], position[1], position[2], self.x, self.z
+                )));
+            }
+            positions.push(position);
+        }
+        let all: std::collections::HashSet<[i32; 3]> = positions.iter().copied().collect();
+        self.remove_block_entities(&all)?;
+        // Of several at one position, the last stays.
+        let mut last = std::collections::HashMap::new();
+        for (i, p) in positions.iter().enumerate() {
+            last.insert(*p, i);
+        }
+        let key = self.layout.block_entities_key();
+        let level = level_mut(&mut self.doc, self.layout)?;
+        if !matches!(level.get(key), Some(Tag::List(_))) {
+            level.insert(key, Tag::List(List::empty(TagKind::Compound)));
+        }
+        let Some(Tag::List(list)) = level.get_mut(key) else {
+            return Err(ChunkError::malformed(format!("{key} is not a list")));
+        };
+        for (i, entity) in entities.into_iter().enumerate() {
+            if last.get(&positions[i]) == Some(&i) {
+                list.push(Tag::Compound(entity)).map_err(|e| ChunkError::malformed(e.to_string()))?;
+            }
+        }
+        Ok(())
     }
 
     /// Entities stored in the chunk itself, before 1.17. Later versions keep

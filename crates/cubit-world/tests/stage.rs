@@ -275,3 +275,57 @@ fn reset_empties_the_stage_and_keeps_it_usable() {
     assert_eq!((stage.history().len(), stage.applied()), (1, 1));
     assert_eq!(stage.history()[0].summary.name, "Glass");
 }
+
+#[test]
+fn progress_counts_the_chunks_and_a_cancel_changes_nothing() {
+    use cubit_world::stage::Progress;
+    let (_dir, world, stage_dir) = setup("stage-progress");
+    let mut stage = Stage::open(&stage_dir, &world).unwrap();
+    let across = fill("Across", [-2, 64, 0], [4, 64, 0], Pattern::single(state("glass")), None);
+
+    let progress = Progress::new();
+    let applied = stage.apply_with(&across, &progress).unwrap();
+    assert_eq!((progress.done(), progress.total()), (2, 2), "both chunks of the box are counted");
+    assert_eq!(applied.blocks, 7);
+    let staged_before = stage.staged_chunk(Dimension::Overworld, 0, 0).unwrap();
+
+    let cancelled = Progress::new();
+    cancelled.cancel();
+    let op = fill("Stone", [-2, 64, 0], [4, 65, 2], Pattern::single(state("stone")), None);
+    assert!(matches!(stage.preview_with(&op, &cancelled), Err(cubit_world::Error::Cancelled)));
+    assert!(matches!(stage.apply_with(&op, &cancelled), Err(cubit_world::Error::Cancelled)));
+    assert_eq!((stage.history().len(), stage.applied()), (1, 1), "a cancelled operation is not recorded");
+    assert_eq!(stage.staged_chunk(Dimension::Overworld, 0, 0).unwrap(), staged_before);
+    assert!(!stage_dir.join("ops/next").exists());
+    // The stage goes on as before.
+    assert_eq!(stage.undo().unwrap().unwrap().name, "Across");
+    assert_eq!(stage.staged_chunk(Dimension::Overworld, 0, 0).unwrap(), None);
+}
+
+#[test]
+fn an_operation_that_fails_midway_is_rolled_back_and_the_next_one_starts_clean() {
+    let (_dir, world, stage_dir) = setup("stage-fail");
+    let mut stage = Stage::open(&stage_dir, &world).unwrap();
+    stage.apply(&fill("Across", [-2, 64, 0], [4, 64, 0], Pattern::single(state("glass")), None)).unwrap();
+    let staged_before = stage.staged_chunk(Dimension::Overworld, 0, 0).unwrap();
+    assert!(staged_before.is_some());
+    // Damage chunk -1, 0 as staged: an operation in chunk 0, 0 stages it,
+    // then fails when it asks chunk -1, 0 to fit the neighbours at x -1.
+    let damaged = stage_dir.join("chunks/overworld/c.-1.0.z");
+    assert!(damaged.is_file());
+    let good = std::fs::read(&damaged).unwrap();
+    std::fs::write(&damaged, b"not zlib").unwrap();
+    let op = stone_box();
+    let err = stage.apply(&op).unwrap_err();
+    assert!(!matches!(err, cubit_world::Error::Cancelled), "{err}");
+    assert_eq!((stage.history().len(), stage.applied()), (1, 1));
+    assert_eq!(stage.staged_chunk(Dimension::Overworld, 0, 0).unwrap(), staged_before, "rolled back");
+    assert!(!stage_dir.join("ops/next").exists());
+
+    // Repaired, the same operation applies and undoes to the state before it.
+    std::fs::write(&damaged, good).unwrap();
+    stage.apply(&op).unwrap();
+    assert_eq!(name_at(&staged(&stage, &world, 0), 0, 65, 2), "minecraft:stone");
+    stage.undo().unwrap();
+    assert_eq!(stage.staged_chunk(Dimension::Overworld, 0, 0).unwrap(), staged_before);
+}

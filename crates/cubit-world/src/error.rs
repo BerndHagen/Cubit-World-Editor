@@ -18,6 +18,8 @@ pub enum Error {
     MissingLevelData { path: PathBuf },
     /// An edit cannot be made, such as a block in a chunk not generated yet.
     Edit { reason: String },
+    /// A long operation was stopped before it finished; it changed nothing.
+    Cancelled,
 }
 
 impl Error {
@@ -36,6 +38,7 @@ impl fmt::Display for Error {
             }
             Self::MissingLevelData { path } => write!(f, "{} has no Data compound", path.display()),
             Self::Edit { reason } => f.write_str(reason),
+            Self::Cancelled => f.write_str("stopped before it finished; nothing was changed"),
         }
     }
 }

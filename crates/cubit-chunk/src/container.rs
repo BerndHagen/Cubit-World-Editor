@@ -57,14 +57,33 @@ impl<T: Clone + PartialEq> PalettedContainer<T> {
     pub fn set(&mut self, index: usize, value: T) {
         let slot = match self.palette.iter().position(|v| *v == value) {
             Some(slot) => slot,
-            None => {
-                if self.palette.len() >= self.indices.len() {
-                    self.compact();
-                }
-                self.palette.push(value);
-                self.palette.len() - 1
-            }
+            None => self.add(value),
         };
+        self.set_slot(index, slot);
+    }
+
+    /// Sets the value at a position like [`set`](Self::set), cloning the
+    /// value only when the palette does not have it yet.
+    ///
+    /// # Panics
+    /// When `index` is not below [`len`](Self::len).
+    pub fn set_ref(&mut self, index: usize, value: &T) {
+        let slot = match self.palette.iter().position(|v| v == value) {
+            Some(slot) => slot,
+            None => self.add(value.clone()),
+        };
+        self.set_slot(index, slot);
+    }
+
+    fn add(&mut self, value: T) -> usize {
+        if self.palette.len() >= self.indices.len() {
+            self.compact();
+        }
+        self.palette.push(value);
+        self.palette.len() - 1
+    }
+
+    fn set_slot(&mut self, index: usize, slot: usize) {
         // The palette never holds more entries than positions, which fit in u16.
         self.indices[index] = u16::try_from(slot).unwrap_or(u16::MAX);
         self.modified = true;

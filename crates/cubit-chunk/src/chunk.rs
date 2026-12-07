@@ -397,6 +397,73 @@ impl Chunk {
         self.heightmaps_dropped = true;
     }
 
+    /// Asks the game to fit the block at a position, in world coordinates
+    /// inside this chunk, to its neighbours when it loads the chunk: fences
+    /// and walls connect, a chest pairs with or leaves its neighbour, stairs
+    /// take their corner shape, as when the game itself places a block.
+    ///
+    /// The position joins the chunk's `PostProcessing` list, which the game
+    /// works through after loading a chunk, recomputing each listed block
+    /// from its neighbours' shapes. Listing a position twice has no effect.
+    pub fn request_shape_update(&mut self, position: [i32; 3]) -> Result<(), ChunkError> {
+        let [x, y, z] = position;
+        if (x.div_euclid(16), z.div_euclid(16)) != (self.x, self.z) {
+            return Err(ChunkError::malformed(format!(
+                "{x} {y} {z} is outside chunk {}, {}",
+                self.x, self.z
+            )));
+        }
+        let sy = y.div_euclid(16);
+        // The list has one entry per section from the world's lowest: section
+        // 0 before 1.18, the chunk's yPos since.
+        let lowest = match self.layout {
+            Layout::Level => 0,
+            Layout::Flat => match self.level().get("yPos") {
+                Some(Tag::Int(v)) => *v,
+                _ => self.sections.iter().filter(|s| s.blocks.is_some()).map(|s| s.y).min().unwrap_or(sy),
+            },
+        };
+        let index = usize::try_from(sy - lowest).map_err(|_| ChunkError::OutsideBuildHeight { y })?;
+        let sections = match self.layout {
+            Layout::Level => 16,
+            Layout::Flat => self.sections.iter().filter(|s| s.blocks.is_some()).count().max(index + 1),
+        };
+        if index >= sections {
+            return Err(ChunkError::OutsideBuildHeight { y });
+        }
+        let level = level_mut(&mut self.doc, self.layout)?;
+        if !matches!(level.get("PostProcessing"), Some(Tag::List(_))) {
+            let empty = (0..sections).map(|_| Tag::List(List::empty(TagKind::End))).collect();
+            level.insert(
+                "PostProcessing",
+                Tag::List(List::from_items(empty).map_err(|e| ChunkError::malformed(e.to_string()))?),
+            );
+        }
+        let Some(Tag::List(lists)) = level.get_mut("PostProcessing") else {
+            return Err(ChunkError::malformed("PostProcessing is not a list"));
+        };
+        while lists.len() <= index {
+            lists
+                .push(Tag::List(List::empty(TagKind::End)))
+                .map_err(|e| ChunkError::malformed(e.to_string()))?;
+        }
+        let mut item =
+            lists.get_mut(index).ok_or_else(|| ChunkError::malformed("PostProcessing is short"))?;
+        let Tag::List(entries) = item.get() else {
+            return Err(ChunkError::malformed("a PostProcessing entry is not a list"));
+        };
+        // The game packs a position within its section as x | y << 4 | z << 8.
+        let local = |v: i32| v.rem_euclid(16);
+        let packed = i16::try_from(local(x) | local(y) << 4 | local(z) << 8).unwrap_or(0);
+        if entries.iter().any(|t| *t == Tag::Short(packed)) {
+            return Ok(());
+        }
+        let mut entries = entries.clone();
+        entries.push(Tag::Short(packed)).map_err(|e| ChunkError::malformed(e.to_string()))?;
+        item.set(Tag::List(entries)).map_err(|e| ChunkError::malformed(e.to_string()))?;
+        Ok(())
+    }
+
     /// The stored document, as read.
     pub fn nbt(&self) -> &NamedTag {
         &self.doc

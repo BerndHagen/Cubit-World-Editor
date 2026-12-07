@@ -103,21 +103,39 @@ fn world(dir: &Path) -> PathBuf {
             ])),
         ),
     ]);
+    write_chunk(&world, 0, section, list((1..=3).map(|x| chest_entity(x, true)).collect()));
+    // Its western neighbour, all air, in the next region file.
+    let air = compound(vec![
+        ("Y", Tag::Byte(4)),
+        (
+            "block_states",
+            Tag::Compound(compound(vec![(
+                "palette",
+                list(vec![Tag::Compound(compound(vec![("Name", text("minecraft:air"))]))]),
+            )])),
+        ),
+    ]);
+    write_chunk(&world, -1, air, Tag::List(List::empty(cubit_nbt::TagKind::End)));
+    world
+}
+
+/// Writes chunk `cx`, 0 with one section, alone in its region file.
+fn write_chunk(world: &Path, cx: i32, section: Compound, block_entities: Tag) {
     let chunk = compound(vec![
         ("DataVersion", Tag::Int(4671)),
-        ("xPos", Tag::Int(0)),
+        ("xPos", Tag::Int(cx)),
         ("zPos", Tag::Int(0)),
         ("yPos", Tag::Int(-4)),
         ("Status", text("minecraft:full")),
         ("isLightOn", Tag::Byte(1)),
         ("sections", list(vec![Tag::Compound(section)])),
-        ("block_entities", list((1..=3).map(|x| chest_entity(x, true)).collect())),
+        ("block_entities", block_entities),
         ("Heightmaps", Tag::Compound(Compound::new())),
     ]);
     let nbt = cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(chunk)), Flavor::Java).unwrap();
     let mut builder = RegionBuilder::new();
     builder.insert(
-        ChunkIndex::new(0, 0).unwrap(),
+        ChunkIndex::new(usize::try_from(cx.rem_euclid(32)).unwrap(), 0).unwrap(),
         StoredChunk {
             compression: Compression::Zlib,
             external: false,
@@ -125,8 +143,8 @@ fn world(dir: &Path) -> PathBuf {
             timestamp: 0,
         },
     );
-    std::fs::write(world.join("region/r.0.0.mca"), builder.build().unwrap().region).unwrap();
-    world
+    let path = world.join(format!("region/r.{}.0.mca", cx.div_euclid(32)));
+    std::fs::write(path, builder.build().unwrap().region).unwrap();
 }
 
 /// Writes the changes as a session would commit them.
@@ -145,10 +163,35 @@ fn set(world: &Path, x: i32, block: &str) {
 }
 
 fn chunk(world: &Path) -> Chunk {
-    let region = Region::open(&world.join("region/r.0.0.mca")).unwrap();
-    let stored = region.chunk(ChunkIndex::new(0, 0).unwrap()).unwrap().unwrap();
+    chunk_at(world, 0)
+}
+
+fn chunk_at(world: &Path, cx: i32) -> Chunk {
+    let region = Region::open(&world.join(format!("region/r.{}.0.mca", cx.div_euclid(32)))).unwrap();
+    let index = ChunkIndex::new(usize::try_from(cx.rem_euclid(32)).unwrap(), 0).unwrap();
+    let stored = region.chunk(index).unwrap().unwrap();
     Chunk::from_nbt(cubit_nbt::from_slice_prefix(&stored.decompress().unwrap(), Flavor::Java).unwrap().0)
         .unwrap()
+}
+
+/// The positions a chunk asks the game to fit, as stored in PostProcessing,
+/// in world coordinates (the fixture's lowest section is -4).
+fn shape_updates(chunk: &Chunk) -> Vec<[i32; 3]> {
+    let root = chunk.nbt().tag.as_compound().unwrap();
+    let Some(lists) = root.get_list("PostProcessing") else { return Vec::new() };
+    let (cx, cz) = chunk.position();
+    let mut out = Vec::new();
+    for (i, entries) in lists.iter().enumerate() {
+        let Tag::List(entries) = entries else { panic!("{entries:?}") };
+        for e in entries.iter() {
+            let Tag::Short(p) = e else { panic!("{e:?}") };
+            let p = i32::from(*p);
+            let section = i32::try_from(i).unwrap() - 4;
+            out.push([cx * 16 + (p & 15), section * 16 + (p >> 4 & 15), cz * 16 + (p >> 8 & 15)]);
+        }
+    }
+    out.sort_unstable();
+    out
 }
 
 /// The block entity at x (y 64, z 0): its id and whether it holds items.
@@ -182,4 +225,33 @@ fn block_entities_follow_the_games_rule_for_placing_blocks() {
     assert_eq!(entity(&c, 6), None);
     assert_eq!(c.block_entities().count(), 3, "one per position");
     assert_eq!(c.block(3, 64, 0).unwrap().property("facing"), Some("east"));
+}
+
+#[test]
+fn the_game_is_asked_to_fit_the_block_and_its_neighbours_across_chunk_and_region_borders() {
+    let dir = TempDir::new("shapes");
+    let world = world(&dir.0);
+    // x 0 is the chunk's western edge: its western neighbour is chunk -1, in region -1.
+    let state: BlockState = "oak_fence".parse().unwrap();
+    let changes = set_block(&world, Dimension::Overworld, [0, 64, 5], &state).unwrap();
+    let mut paths: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["region/r.-1.0.mca", "region/r.0.0.mca"]);
+    apply(&world, changes);
+    assert_eq!(
+        shape_updates(&chunk(&world)),
+        [[0, 63, 5], [0, 64, 4], [0, 64, 5], [0, 64, 6], [0, 65, 5], [1, 64, 5]]
+    );
+    assert_eq!(shape_updates(&chunk_at(&world, -1)), [[-1, 64, 5]]);
+    // The neighbour's blocks are untouched; only the request was added.
+    assert_eq!(chunk_at(&world, -1).block(15, 64, 5).unwrap().name, "minecraft:air");
+
+    // Setting it again lists nothing twice.
+    apply(&world, set_block(&world, Dimension::Overworld, [0, 64, 5], &state).unwrap());
+    assert_eq!(shape_updates(&chunk(&world)).len(), 6);
+    assert_eq!(shape_updates(&chunk_at(&world, -1)).len(), 1);
+
+    // z 0 is the northern edge; chunk 0, -1 was never generated, which is no error.
+    let changes = set_block(&world, Dimension::Overworld, [8, 64, 0], &state).unwrap();
+    assert_eq!(changes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["region/r.0.0.mca"]);
 }

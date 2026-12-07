@@ -43,9 +43,10 @@ npm install
 npm run build     # builds the core, checks types and bundles the app
 npm start
 npm run dev       # hot reload while working on the interface
+npm test          # unit tests of the interface's logic, run by Node
 ```
 
-`npm run ui-check` drives the built app and checks the library, the world check and the 3D view end to end. `node scripts/view-bench.mjs <world name> [distance]` measures how long the 3D view takes to fill, its frame times standing and flying, and the app's memory. Set `CUBIT_SAVES` to a folder holding copies of worlds (the check expects BuildMuseum, BuildMuseum2, New World and the corpus world 26.3); it never touches the real saves folder.
+`npm run ui-check` drives the built app and checks the library, the world check and the 3D view end to end. `node scripts/view-bench.mjs <world name> [distance]` measures how long the 3D view takes to fill, its frame times standing and flying, and the app's memory by process, with the GPU memory the GPU process holds. Set `CUBIT_SAVES` to a folder holding copies of worlds (the check expects BuildMuseum, BuildMuseum2, New World and the corpus world 26.3); it never touches the real saves folder.
 
 Run `cubit verify` on a copy of a world while the game is closed.
 

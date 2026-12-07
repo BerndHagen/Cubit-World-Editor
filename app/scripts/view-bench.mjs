@@ -31,9 +31,14 @@ function processMemory(rootPid) {
     $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, WorkingSetSize, PrivatePageCount, CommandLine
     $ids = @(${rootPid}); $added = $true
     while ($added) { $added = $false; foreach ($p in $all) { if ($ids -contains $p.ParentProcessId -and -not ($ids -contains $p.ProcessId)) { $ids += $p.ProcessId; $added = $true } } }
+    $gpu = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory
     $all | Where-Object { $ids -contains $_.ProcessId } | ForEach-Object {
       $type = if ($_.CommandLine -match '--type=(\\S+)') { $Matches[1] } else { 'main' }
-      "{0} {1} {2}" -f $type, $_.WorkingSetSize, $_.PrivatePageCount
+      $prefix = "pid_$($_.ProcessId)_"
+      $mine = $gpu | Where-Object { $_.Name.StartsWith($prefix) }
+      $dedicated = ($mine | Measure-Object DedicatedUsage -Sum).Sum
+      $shared = ($mine | Measure-Object SharedUsage -Sum).Sum
+      "{0} {1} {2} {3} {4}" -f $type, $_.WorkingSetSize, $_.PrivatePageCount, [long]$dedicated, [long]$shared
     }`;
   const r = spawnSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8' });
   const byType = {};
@@ -41,11 +46,14 @@ function processMemory(rootPid) {
   let privateBytes = 0;
   let processes = 0;
   for (const line of r.stdout.trim().split(/\r?\n/)) {
-    const [type, ws, pb] = line.trim().split(/\s+/);
+    const [type, ws, pb, dedicated, shared] = line.trim().split(/\s+/);
     if (!type) continue;
-    const entry = (byType[type] ??= { workingSet: 0, privateBytes: 0, processes: 0 });
+    const entry = (byType[type] ??= { workingSet: 0, privateBytes: 0, processes: 0, gpuDedicated: 0, gpuShared: 0 });
     entry.workingSet += Number(ws);
     entry.privateBytes += Number(pb);
+    // What the GPU holds for the process: in its own memory, and in system memory it shares.
+    entry.gpuDedicated += Number(dedicated) || 0;
+    entry.gpuShared += Number(shared) || 0;
     entry.processes += 1;
     workingSet += Number(ws);
     privateBytes += Number(pb);
@@ -179,6 +187,8 @@ for (const key of ['memoryBefore', 'memoryStanding', 'memoryFlying']) {
   if (!m) continue;
   const parts = Object.entries(m.byType).map(([type, t]) => `${type} ${mib(t.privateBytes)}`).join(', ');
   console.log(`${key}: working set ${mib(m.workingSet)}, private ${mib(m.privateBytes)} in ${m.processes} processes (private: ${parts})`);
+  const gpu = m.byType['gpu-process'];
+  if (gpu) console.log(`${key}: GPU memory of the GPU process: dedicated ${mib(gpu.gpuDedicated)}, shared ${mib(gpu.gpuShared)}`);
 }
 if (report.consoleErrors?.length) console.log(`console errors: ${report.consoleErrors.slice(0, 3).join(' | ')}`);
 if (outFile) writeFileSync(outFile, JSON.stringify(report, null, 2));

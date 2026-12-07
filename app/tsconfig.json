@@ -14,5 +14,7 @@
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
-  "include": ["src"]
+  "include": ["src"],
+  // Tests run in Node; tsconfig.test.json checks them.
+  "exclude": ["src/**/*.test.ts"]
 }

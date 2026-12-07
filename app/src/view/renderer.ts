@@ -3,6 +3,7 @@
  * storage buffer; per frame the renderer culls columns against the view and
  * draws the opaque lists, then the translucent ones back to front.
  */
+import { type Allocation, BufferArena } from './arena';
 import { boxVisible, frustumPlanes, multiply, perspective, view } from './math';
 import { BufferUsage, ShaderStage, TextureUsage } from './gpu';
 import { OUTLINE_SHADER, SHADER } from './shaders';
@@ -11,6 +12,8 @@ const MAGIC = 0x4d425543; // "CUBM"
 const HEADER_WORDS = 7;
 const SLOT_BYTES = 256;
 const MAX_COLUMNS = 16384;
+/** Column meshes share GPU buffers of this size; see arena.ts. */
+const MESH_PAGE_BYTES = 8 * 1024 * 1024;
 /** Boxes an outline can have; block models have far fewer elements. */
 const MAX_OUTLINE_BOXES = 64;
 /** How far the outline stands off the faces, in blocks, so it is not hidden by them. */
@@ -51,10 +54,9 @@ interface Column {
   z: number;
   baseY: number;
   counts: [number, number, number, number];
-  buffer: GPUBuffer;
+  mesh: Allocation;
   bindGroup: GPUBindGroup;
   slot: number;
-  bytes: number;
 }
 
 /** A column mesh read from cubit-mesh bytes, before upload. */
@@ -111,6 +113,7 @@ export class WorldRenderer {
   private outlineColor: readonly number[] = OUTLINE_COLORS.overworld;
   private columns = new Map<string, Column>();
   private freeSlots: number[] = [];
+  private meshes!: BufferArena;
   /** Fog starts and ends at these distances in blocks. */
   private fog: [number, number] = [200, 256];
   private sky: number[] = SKIES.overworld.map((c) => c / 255);
@@ -189,6 +192,7 @@ export class WorldRenderer {
       usage: BufferUsage.UNIFORM | BufferUsage.COPY_DST,
     });
     this.freeSlots = Array.from({ length: MAX_COLUMNS }, (_, i) => MAX_COLUMNS - 1 - i);
+    this.meshes = new BufferArena(this.device, MESH_PAGE_BYTES, BufferUsage.STORAGE | BufferUsage.COPY_DST);
 
     const globalLayout = this.device.createBindGroupLayout({
       entries: [
@@ -331,8 +335,8 @@ export class WorldRenderer {
   upload(c: ColumnData): void {
     this.remove(c.x, c.z);
     if (c.words.length === 0 || this.freeSlots.length === 0) return;
-    const buffer = this.device.createBuffer({ size: Math.max(16, c.words.byteLength), usage: BufferUsage.STORAGE | BufferUsage.COPY_DST });
-    this.device.queue.writeBuffer(buffer, 0, c.words);
+    const mesh = this.meshes.allocate(c.words.byteLength);
+    this.device.queue.writeBuffer(mesh.buffer, mesh.range.offset, c.words);
     const slot = this.freeSlots.pop()!;
     const [of, oq, tf] = c.counts;
     const uniform = new Int32Array(8);
@@ -344,17 +348,18 @@ export class WorldRenderer {
       layout: this.columnLayout,
       entries: [
         { binding: 0, resource: { buffer: this.columnUniforms, offset: 0, size: 32 } },
-        { binding: 1, resource: { buffer } },
+        // The column's own words only, so the shader indexes from 0 as before.
+        { binding: 1, resource: { buffer: mesh.buffer, offset: mesh.range.offset, size: c.words.byteLength } },
       ],
     });
-    this.columns.set(`${c.x},${c.z}`, { x: c.x, z: c.z, baseY: c.baseY, counts: c.counts, buffer, bindGroup, slot, bytes: c.words.byteLength });
+    this.columns.set(`${c.x},${c.z}`, { x: c.x, z: c.z, baseY: c.baseY, counts: c.counts, mesh, bindGroup, slot });
   }
 
   remove(x: number, z: number): void {
     const key = `${x},${z}`;
     const c = this.columns.get(key);
     if (!c) return;
-    c.buffer.destroy();
+    this.meshes.free(c.mesh);
     this.freeSlots.push(c.slot);
     this.columns.delete(key);
   }
@@ -385,9 +390,9 @@ export class WorldRenderer {
 
     const planes = frustumPlanes(viewProj);
     const visible: Column[] = [];
-    let bytes = 0;
+    // What the meshes hold on the GPU: whole pages, used or not.
+    const bytes = this.meshes.pageBytes;
     for (const c of this.columns.values()) {
-      bytes += c.bytes;
       const x0 = c.x * 16 - camera.x;
       const z0 = c.z * 16 - camera.z;
       if (boxVisible(planes, [x0, c.baseY - camera.y, z0], [x0 + 16, c.baseY + 400 - camera.y, z0 + 16])) visible.push(c);
@@ -439,7 +444,7 @@ export class WorldRenderer {
   }
 
   destroy(): void {
-    for (const c of this.columns.values()) c.buffer.destroy();
+    this.meshes?.destroy();
     this.columns.clear();
     this.depth?.destroy();
     this.device?.destroy();

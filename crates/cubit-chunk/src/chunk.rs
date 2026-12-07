@@ -587,6 +587,48 @@ impl Chunk {
         compounds(self.level().get_list(self.layout.block_entities_key())).map(BlockEntity::new)
     }
 
+    /// The block entity at a block position in world coordinates.
+    pub fn block_entity_at(&self, position: [i32; 3]) -> Option<BlockEntity<'_>> {
+        self.block_entities().find(|b| b.position() == Some(position))
+    }
+
+    /// Removes the block entity at a block position in world coordinates, as
+    /// the game does when a block is replaced by another block. Returns
+    /// whether there was one.
+    pub fn remove_block_entity(&mut self, position: [i32; 3]) -> Result<bool, ChunkError> {
+        let key = self.layout.block_entities_key();
+        let level = level_mut(&mut self.doc, self.layout)?;
+        let Some(Tag::List(list)) = level.get_mut(key) else { return Ok(false) };
+        let before = list.len();
+        list.retain(|t| !t.as_compound().is_some_and(|c| BlockEntity::new(c).position() == Some(position)));
+        Ok(list.len() != before)
+    }
+
+    /// Adds a block entity, replacing the one at its position. It must have
+    /// an `id` and integer `x`, `y` and `z` inside this chunk.
+    pub fn put_block_entity(&mut self, entity: Compound) -> Result<(), ChunkError> {
+        let position = BlockEntity::new(&entity)
+            .position()
+            .filter(|_| BlockEntity::new(&entity).id().is_some())
+            .ok_or_else(|| ChunkError::malformed("a block entity needs an id and x, y and z"))?;
+        if (position[0].div_euclid(16), position[2].div_euclid(16)) != (self.x, self.z) {
+            return Err(ChunkError::malformed(format!(
+                "block entity at {} {} {} is outside chunk {}, {}",
+                position[0], position[1], position[2], self.x, self.z
+            )));
+        }
+        self.remove_block_entity(position)?;
+        let key = self.layout.block_entities_key();
+        let level = level_mut(&mut self.doc, self.layout)?;
+        if !matches!(level.get(key), Some(Tag::List(_))) {
+            level.insert(key, Tag::List(List::empty(TagKind::Compound)));
+        }
+        let Some(Tag::List(list)) = level.get_mut(key) else {
+            return Err(ChunkError::malformed(format!("{key} is not a list")));
+        };
+        list.push(Tag::Compound(entity)).map_err(|e| ChunkError::malformed(e.to_string()))
+    }
+
     /// Entities stored in the chunk itself, before 1.17. Later versions keep
     /// them in separate entity chunks; see [`crate::EntityChunk`].
     pub fn entities(&self) -> impl Iterator<Item = Entity<'_>> {

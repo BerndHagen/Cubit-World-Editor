@@ -521,3 +521,49 @@ fn new_sections_of_relit_chunks_leave_light_to_the_game() {
     let level = written.tag.as_compound().unwrap().get_compound("Level").unwrap();
     assert_eq!(level.get("isLightOn"), Some(&Tag::Byte(0)));
 }
+
+fn chest_at(x: i32, y: i32, z: i32) -> Compound {
+    compound(vec![
+        ("id", string("minecraft:chest")),
+        ("x", Tag::Int(x)),
+        ("y", Tag::Int(y)),
+        ("z", Tag::Int(z)),
+    ])
+}
+
+#[test]
+fn block_entities_are_removed_and_put_by_position() {
+    // The flat fixture holds a chest at 48 -60 -32.
+    let mut chunk = Chunk::from_nbt(flat_chunk()).unwrap();
+    assert!(chunk.block_entity_at([48, -60, -32]).is_some());
+    assert!(!chunk.remove_block_entity([48, -60, -31]).unwrap(), "nothing there");
+    assert!(chunk.remove_block_entity([48, -60, -32]).unwrap());
+    assert!(chunk.block_entity_at([48, -60, -32]).is_none());
+
+    chunk.put_block_entity(chest_at(50, -60, -30)).unwrap();
+    let mut replacement = chest_at(50, -60, -30);
+    replacement.insert("CustomName", string("\"Loot\""));
+    chunk.put_block_entity(replacement).unwrap();
+    let at: Vec<_> = chunk.block_entities().filter(|b| b.position() == Some([50, -60, -30])).collect();
+    assert_eq!(at.len(), 1, "one block entity per position");
+    assert!(at[0].nbt().contains_key("CustomName"));
+
+    // Outside the chunk, or without an id, nothing is added.
+    assert!(chunk.put_block_entity(chest_at(64, -60, -30)).is_err());
+    let mut nameless = chest_at(50, -59, -30);
+    nameless.remove("id");
+    assert!(chunk.put_block_entity(nameless).is_err());
+
+    let reread = Chunk::from_nbt(chunk.to_nbt(Encode::Changed).unwrap()).unwrap();
+    assert_eq!(reread.block_entities().count(), 1);
+}
+
+#[test]
+fn chunks_without_a_block_entity_list_get_one() {
+    let mut chunk = Chunk::from_nbt(level_chunk(2586)).unwrap();
+    chunk.put_block_entity(chest_at(-16, 70, 112)).unwrap();
+    let written = chunk.to_nbt(Encode::Changed).unwrap();
+    let level = written.tag.as_compound().unwrap().get_compound("Level").unwrap();
+    assert_eq!(level.get_list("TileEntities").map(List::len), Some(1));
+    assert_eq!(Chunk::from_nbt(written).unwrap().block_entities().count(), 1);
+}

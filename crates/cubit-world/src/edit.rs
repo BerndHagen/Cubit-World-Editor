@@ -8,7 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use cubit_anvil::{ChunkIndex, Compression, Region, RegionBuilder, StoredChunk};
 use cubit_chunk::{BlockState, Chunk, Encode};
-use cubit_nbt::Flavor;
+use cubit_nbt::{Compound, Flavor, Tag};
+use cubit_registry::PlacedBlockEntity;
 use cubit_session::hash::digest;
 use cubit_session::{Base, Change};
 
@@ -25,7 +26,8 @@ fn edit_error(reason: impl Into<String>) -> Error {
 /// keeps its compression and every field the chunk model does not change,
 /// and is marked for the game to compute its light again. Its height maps are
 /// left out, so the game computes them again when it loads the chunk; see
-/// [`Chunk::drop_heightmaps`]. Before 1.18 a section that is all air gets
+/// [`Chunk::drop_heightmaps`]. Block entities follow the game's own rule:
+/// see [`cubit_registry::placed_block_entity`]. Before 1.18 a section that is all air gets
 /// blocks first; see [`Chunk::blocks_mut`]. Properties not given take their
 /// default from 26.3 on, where the game's registry is known; see
 /// [`cubit_registry::for_storage`].
@@ -62,11 +64,32 @@ pub fn set_block(
     // Since 26.3 the game stores default states by their id alone; write as it does.
     let state = cubit_registry::for_storage(state, chunk.data_version());
 
-    let blocks = chunk.blocks_mut(y).map_err(|e| edit_error(format!("chunk {cx}, {cz}: {e}")))?;
+    let chunk_error = |e: cubit_chunk::ChunkError| edit_error(format!("chunk {cx}, {cz}: {e}"));
     let at = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
+    let previous = chunk.block(at(x), y, at(z)).map(|s| s.name.clone());
+    let name = state.name.clone();
+    let blocks = chunk.blocks_mut(y).map_err(chunk_error)?;
     blocks.set((at(y) * 16 + at(z)) * 16 + at(x), state);
     chunk.request_relight();
     chunk.drop_heightmaps();
+
+    // Block entities as the game's own setBlock leaves them: a different
+    // block loses the old one; a block the game gives one to gets a fresh
+    // one where none is stored; the same block in another state keeps it.
+    let position = [x, y, z];
+    if previous.as_deref() != Some(name.as_str()) {
+        chunk.remove_block_entity(position).map_err(chunk_error)?;
+    }
+    if let PlacedBlockEntity::Of(kind) = cubit_registry::placed_block_entity(chunk.data_version(), &name)
+        && chunk.block_entity_at(position).is_none()
+    {
+        let mut entity = Compound::new();
+        entity.insert("id", Tag::String(kind.into()));
+        entity.insert("x", Tag::Int(x));
+        entity.insert("y", Tag::Int(y));
+        entity.insert("z", Tag::Int(z));
+        chunk.put_block_entity(entity).map_err(chunk_error)?;
+    }
 
     let encoded = chunk.to_nbt(Encode::Changed).map_err(|e| edit_error(e.to_string()))?;
     let nbt = cubit_nbt::to_vec(&encoded, Flavor::Java).map_err(|e| edit_error(e.to_string()))?;

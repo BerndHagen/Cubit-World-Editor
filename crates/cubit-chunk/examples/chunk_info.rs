@@ -1,8 +1,9 @@
 //! Prints one chunk's status, its sections as stored (B: blocks, L: block
-//! light, S: sky light) and its height maps as decoded: one line per map,
-//! the 256 column values in index order (`z * 16 + x`).
+//! light, S: sky light), its block entities, and its height maps as
+//! decoded: one line per map, the 256 column values in index order
+//! (`z * 16 + x`).
 //!
-//!   cargo run -p cubit-chunk --example heightmaps -- <region.mca> <chunk x> <chunk z>
+//!   cargo run -p cubit-chunk --example chunk_info -- <region.mca> <chunk x> <chunk z>
 
 use cubit_anvil::{ChunkIndex, Region};
 use cubit_chunk::Chunk;
@@ -11,7 +12,7 @@ use cubit_nbt::Flavor;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [file, cx, cz] = args.as_slice() else {
-        return Err("usage: heightmaps <region.mca> <chunk x> <chunk z>".into());
+        return Err("usage: chunk_info <region.mca> <chunk x> <chunk z>".into());
     };
     let (cx, cz): (i32, i32) = (cx.parse()?, cz.parse()?);
     let region = Region::open(std::path::Path::new(file))?;
@@ -43,6 +44,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .unwrap_or_default();
     println!("sections {}", parts.join(" "));
+    let block_entities: Vec<String> = chunk
+        .block_entities()
+        .map(|b| {
+            let [x, y, z] = b.position().unwrap_or([i32::MIN; 3]);
+            format!("{}@{x},{y},{z}", b.id().unwrap_or("?"))
+        })
+        .collect();
+    println!("block_entities {}", block_entities.join(" "));
     if chunk.heightmaps().is_empty() {
         println!("no height maps");
     }

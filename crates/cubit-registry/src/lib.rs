@@ -1,5 +1,6 @@
 //! What reading and writing worlds needs from the game's block registry:
-//! the default state of each block.
+//! the default state of each block, and the block entity the game creates
+//! when it places a block.
 //!
 //! Since 26.3 (data version [`ID_PALETTE`]) a chunk stores a block's default
 //! state by its id alone, as `"minecraft:oak_log"` for `axis=y`. Drawing such
@@ -90,6 +91,73 @@ pub fn for_storage(state: &BlockState, data_version: i32) -> BlockState {
     BlockState { name: state.name.clone(), properties }
 }
 
+/// What the game does about a block entity when it places a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlacedBlockEntity {
+    /// It creates one of this type, such as `minecraft:chest`.
+    Of(&'static str),
+    /// It creates none.
+    None,
+    /// No table knows the block, such as one from a mod.
+    Unknown,
+}
+
+/// The block entity tables, by the data version they were taken from,
+/// oldest first: every block of the version, with the type of block entity
+/// the game creates when it places it, or `-`. Written by
+/// `tools/registry/block-entities.mjs`.
+const BLOCK_ENTITY_TABLES: &[(i32, &str)] = &[
+    (1631, include_str!("../data/1631.block-entities.txt")),
+    (1976, include_str!("../data/1976.block-entities.txt")),
+    (2230, include_str!("../data/2230.block-entities.txt")),
+    (2586, include_str!("../data/2586.block-entities.txt")),
+    (2730, include_str!("../data/2730.block-entities.txt")),
+    (2975, include_str!("../data/2975.block-entities.txt")),
+    (3337, include_str!("../data/3337.block-entities.txt")),
+    (3839, include_str!("../data/3839.block-entities.txt")),
+    (4671, include_str!("../data/4671.block-entities.txt")),
+    (4790, include_str!("../data/4790.block-entities.txt")),
+    (4903, include_str!("../data/4903.block-entities.txt")),
+    (5023, include_str!("../data/5023.block-entities.txt")),
+];
+
+type BlockEntities = HashMap<&'static str, Option<&'static str>>;
+
+fn parse_block_entities(text: &'static str) -> BlockEntities {
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .filter_map(|line| {
+            let (id, kind) = line.split_once(' ')?;
+            Some((id, (kind != "-").then_some(kind)))
+        })
+        .collect()
+}
+
+/// The block entity the game creates when it places `id` in a world at
+/// `data_version`.
+///
+/// The table of the newest version not newer than the world answers; for a
+/// block it does not list, being newer than that table, the newer tables
+/// are asked in turn, then the older ones.
+pub fn placed_block_entity(data_version: i32, id: &str) -> PlacedBlockEntity {
+    static PARSED: OnceLock<Vec<BlockEntities>> = OnceLock::new();
+    let tables = PARSED
+        .get_or_init(|| BLOCK_ENTITY_TABLES.iter().map(|(_, text)| parse_block_entities(text)).collect());
+    let start = BLOCK_ENTITY_TABLES.iter().rposition(|(v, _)| *v <= data_version).unwrap_or(0);
+    let order = (start..tables.len()).chain((0..start).rev());
+    for i in order {
+        if let Some(kind) = tables[i].get(id) {
+            return kind.map_or(PlacedBlockEntity::None, PlacedBlockEntity::Of);
+        }
+    }
+    PlacedBlockEntity::Unknown
+}
+
+/// The data versions with a block entity table, oldest first.
+pub fn block_entity_table_versions() -> impl Iterator<Item = i32> {
+    BLOCK_ENTITY_TABLES.iter().map(|(v, _)| *v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +199,24 @@ mod tests {
         // A 26.3 snapshot world uses the oldest table, a newer one the newest.
         assert!(default_properties(ID_PALETTE, "minecraft:oak_log").is_some());
         assert!(default_properties(i32::MAX, "minecraft:oak_log").is_some());
+    }
+
+    #[test]
+    fn placed_blocks_get_the_block_entity_their_version_gives_them() {
+        use PlacedBlockEntity::{None as NoEntity, Of, Unknown};
+        assert_eq!(placed_block_entity(V26_3, "minecraft:chest"), Of("minecraft:chest"));
+        assert_eq!(placed_block_entity(V26_3, "minecraft:stone"), NoEntity);
+        // Beds lost theirs in 26.2; a piston's moving block gets one only from a moving piston.
+        assert_eq!(placed_block_entity(V26_3, "minecraft:red_bed"), NoEntity);
+        assert_eq!(placed_block_entity(1631, "minecraft:red_bed"), Of("minecraft:bed"));
+        assert_eq!(placed_block_entity(V26_3, "minecraft:moving_piston"), NoEntity);
+        // A 1.20.1 world reads the 1.19.4 table, which has no hanging signs; a newer one knows them.
+        assert_eq!(placed_block_entity(3465, "minecraft:oak_hanging_sign"), Of("minecraft:hanging_sign"));
+        assert_eq!(placed_block_entity(3465, "minecraft:oak_sign"), Of("minecraft:sign"));
+        // Before the oldest table, the oldest answers.
+        assert_eq!(placed_block_entity(1519, "minecraft:chest"), Of("minecraft:chest"));
+        assert_eq!(placed_block_entity(V26_3, "mymod:crate"), Unknown);
+        let versions: Vec<i32> = block_entity_table_versions().collect();
+        assert!(versions.windows(2).all(|w| w[0] < w[1]), "oldest first: {versions:?}");
     }
 }

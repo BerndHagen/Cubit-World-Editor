@@ -1,6 +1,6 @@
 [package]
 name = "cubit-registry"
-description = "Default block states of Minecraft Java versions, for chunks that store them by id alone"
+description = "What editing Minecraft Java worlds needs from the game's block registry: default block states and the block entities placed blocks get"
 license = "MIT OR Apache-2.0"
 version.workspace = true
 edition.workspace = true

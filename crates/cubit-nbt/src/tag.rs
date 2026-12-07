@@ -241,6 +241,12 @@ impl List {
         Ok(())
     }
 
+    /// Keeps only the items `keep` accepts, in their order. The declared
+    /// kind stays, even when no item is left.
+    pub fn retain(&mut self, keep: impl FnMut(&Tag) -> bool) {
+        self.items.retain(keep);
+    }
+
     /// Mutable access to an item. Replacing it with another kind is not possible through this.
     pub fn get_mut(&mut self, index: usize) -> Option<ListItemMut<'_>> {
         let kind = self.kind;

@@ -10,7 +10,8 @@ Cubit is an independent project. It is not an official Minecraft product and is 
 
 - `cubit-nbt` reads and writes NBT for Java (big-endian, modified UTF-8) and Bedrock (little-endian, UTF-8). A document written back is byte-for-byte identical to the one read, including compound order, empty-list types, float bit patterns and strings that are not canonically encoded.
 - `cubit-anvil` reads and writes Java region files (`.mca`), including external `.mcc` chunks and chunks stored with gzip, zlib, LZ4 (a server option since 1.20.5) or no compression. Unedited chunks are stored with their original compressed bytes.
-- `cubit verify <world>` checks a whole world: every chunk, entity file, POI file, `level.dat`, player file and data file must read and write back byte for byte. It never changes the world.
+- `cubit-chunk` decodes block chunks from 1.13 on into palettes of block states and biomes, height maps, block entities and entities, in both the `Level` layout (1.13 to 1.17) and the flat layout (1.18 and later), and writes them back in place. Fields it does not model, including those of mods, are kept, and an unchanged chunk writes back byte for byte.
+- `cubit verify <world>` checks a whole world: every chunk, entity file, POI file, `level.dat`, player file and data file must read and write back byte for byte. Block chunks are also decoded with `cubit-chunk` and encoded again from the model alone, which must give the same bytes. It never changes the world.
 - `cubit info <world>` shows the world's name, version and file counts.
 - The desktop app lists the worlds in the Minecraft saves folder and any other folder you add, with their version, game mode, size and chunk count. **Check world** runs the same check as `cubit verify` in the background, with progress, and lists every warning and failure by file and world chunk coordinates. The report can be copied as text.
 
@@ -52,6 +53,7 @@ The corpus is kept in `CUBIT_CORPUS`, by default `%LOCALAPPDATA%\Cubit\corpus` o
 | --- | --- | --- |
 | `crates/cubit-nbt` | NBT codec | MIT or Apache-2.0 |
 | `crates/cubit-anvil` | Java region files | MIT or Apache-2.0 |
+| `crates/cubit-chunk` | Typed chunk model: blocks, biomes, height maps, entities | MIT or Apache-2.0 |
 | `crates/cubit-world` | World discovery, summaries and the world check | MIT or Apache-2.0 |
 | `crates/cubit-cli` | The `cubit` command | GPL-3.0-or-later |
 | `crates/cubit-node` | Node-API bindings for the desktop app | GPL-3.0-or-later |
@@ -59,4 +61,4 @@ The corpus is kept in `CUBIT_CORPUS`, by default `%LOCALAPPDATA%\Cubit\corpus` o
 
 ## Licence
 
-The Cubit application, including the command-line tool, is licensed under the [GNU General Public License v3.0 or later](LICENSE). The format libraries under `crates/cubit-nbt`, `crates/cubit-anvil` and `crates/cubit-world` are available under either the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, so other tools can use them.
+The Cubit application, including the command-line tool, is licensed under the [GNU General Public License v3.0 or later](LICENSE). The format libraries under `crates/cubit-nbt`, `crates/cubit-anvil`, `crates/cubit-chunk` and `crates/cubit-world` are available under either the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, so other tools can use them.

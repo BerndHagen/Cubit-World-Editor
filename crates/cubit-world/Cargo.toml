@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 cubit-nbt.workspace = true
 cubit-anvil.workspace = true
+cubit-chunk.workspace = true
 flate2.workspace = true
 
 [lints]

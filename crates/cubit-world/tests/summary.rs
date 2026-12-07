@@ -118,10 +118,14 @@ fn verify_checks_level_data_and_can_stop_early() {
     assert!(matches!(verify_world(&dir.0, |_| true), Err(Error::NotAWorld { .. })));
 }
 
-/// Writes a region holding one chunk whose NBT is followed by `trailing` stray bytes.
-fn write_region(world: &Path, name: &str, trailing: usize) {
+/// Writes a region holding one chunk, in local slot 30, 31, that says it is
+/// at `position` and whose NBT is followed by `trailing` stray bytes.
+fn write_region(world: &Path, name: &str, position: (i32, i32), trailing: usize) {
+    // The smallest chunk the chunk model accepts: a 1.21 chunk without sections.
     let mut root = Compound::new();
     root.insert("DataVersion", Tag::Int(4671));
+    root.insert("xPos", Tag::Int(position.0));
+    root.insert("zPos", Tag::Int(position.1));
     let mut nbt = cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(root)), Flavor::Java).unwrap();
     nbt.extend(std::iter::repeat_n(0u8, trailing));
     let chunk = cubit_anvil::StoredChunk {
@@ -142,7 +146,7 @@ fn stopping_after_the_last_data_file_skips_the_regions() {
     let dir = TempDir::new("stop");
     let world = dir.0.join("W");
     write_level(&world, modern_level());
-    write_region(&world, "r.0.0.mca", 0);
+    write_region(&world, "r.0.0.mca", (30, 31), 0);
 
     let mut calls = 0;
     let report = verify_world(&world, |_| {
@@ -160,11 +164,26 @@ fn stopping_after_the_last_data_file_skips_the_regions() {
 }
 
 #[test]
+fn a_chunk_in_the_wrong_place_is_a_warning() {
+    let dir = TempDir::new("misplaced");
+    let world = dir.0.join("W");
+    write_level(&world, modern_level());
+    // Slot 30, 31 of region -1, -1 is chunk -2, -1.
+    write_region(&world, "r.-1.-1.mca", (0, 0), 0);
+    let report = verify_world(&world, |_| true).unwrap();
+    assert!(report.passed());
+    assert_eq!(report.decoded_chunks, 1);
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(report.warnings[0].chunk, Some((-2, -1)));
+    assert_eq!(report.warnings[0].message, "the chunk says it is at 0, 0");
+}
+
+#[test]
 fn trailing_bytes_are_a_warning_at_world_chunk_coordinates() {
     let dir = TempDir::new("trailing");
     let world = dir.0.join("W");
     write_level(&world, modern_level());
-    write_region(&world, "r.-1.-1.mca", 72);
+    write_region(&world, "r.-1.-1.mca", (-2, -1), 72);
 
     let report = verify_world(&world, |_| true).unwrap();
     assert!(report.passed());

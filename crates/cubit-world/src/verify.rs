@@ -1,21 +1,25 @@
 //! Proves that a world survives a read and write unchanged.
 //!
 //! For every chunk, the stored data is decompressed, parsed and written back,
-//! and the result must equal the decompressed bytes exactly. Every region is
-//! also rebuilt from its stored chunks and read again. Nothing is written to
-//! the world.
+//! and the result must equal the decompressed bytes exactly. Block chunks are
+//! also decoded into blocks, biomes and height maps and encoded again from
+//! that model alone, which must give the same bytes; entity chunks are
+//! decoded. Every region is rebuilt from its stored chunks and read again.
+//! Nothing is written to the world.
 //!
 //! Some findings are warnings rather than failures, because the game reads
 //! the data the same way Cubit does and Cubit keeps the stored bytes
-//! unchanged: data after a chunk's root tag, and region files shorter than
-//! their header.
+//! unchanged: data after a chunk's root tag, region files shorter than their
+//! header, and chunks in formats the model does not decode, such as those
+//! saved before 1.13.
 
 use std::fmt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cubit_anvil::{ChunkIndex, Region, RegionBuilder, parse_region_name};
-use cubit_nbt::Flavor;
+use cubit_chunk::{Chunk, ChunkError, Encode, EntityChunk};
+use cubit_nbt::{Flavor, NamedTag};
 
 use crate::{Error, RegionKind, Result, data_files, read_nbt_bytes, region_files};
 
@@ -63,6 +67,9 @@ pub struct VerifyReport {
     pub failures: Vec<Finding>,
     /// True when the progress callback stopped the check before every file was read.
     pub stopped: bool,
+    /// Block and entity chunks the chunk model decoded and, for block chunks,
+    /// encoded again byte for byte.
+    pub decoded_chunks: usize,
 }
 
 impl VerifyReport {
@@ -94,6 +101,13 @@ enum Outcome {
     Trailing {
         trailing: usize,
     },
+}
+
+/// A document that read and wrote back exactly: the parsed document and its root tag's bytes.
+struct RoundTrip<'a> {
+    doc: NamedTag,
+    root: &'a [u8],
+    outcome: Outcome,
 }
 
 /// Checks every data file and chunk of the world. Reads only.
@@ -131,19 +145,87 @@ fn finding(file: &str, chunk: Option<(i32, i32)>, message: impl fmt::Display) ->
     Finding { file: file.to_owned(), chunk, message: message.to_string() }
 }
 
-fn record(
+/// Records the NBT round trip and returns the document when it was exact.
+fn record<'a>(
     report: &mut VerifyReport,
     file: &str,
     chunk: Option<(i32, i32)>,
-    outcome: Result<Outcome, String>,
-) {
-    match outcome {
-        Ok(Outcome::Exact) => {}
-        Ok(Outcome::Trailing { trailing }) => {
-            report.warnings.push(finding(file, chunk, format_args!("{trailing} bytes after the root tag")));
+    result: Result<RoundTrip<'a>, String>,
+) -> Option<RoundTrip<'a>> {
+    match result {
+        Ok(trip) => {
+            if let Outcome::Trailing { trailing } = trip.outcome {
+                report.warnings.push(finding(
+                    file,
+                    chunk,
+                    format_args!("{trailing} bytes after the root tag"),
+                ));
+            }
+            Some(trip)
         }
-        Err(reason) => report.failures.push(finding(file, chunk, reason)),
+        Err(reason) => {
+            report.failures.push(finding(file, chunk, reason));
+            None
+        }
     }
+}
+
+/// Decodes a block or entity chunk with the chunk model. A block chunk must
+/// also encode again, from the model alone, to exactly its stored bytes.
+fn check_model(
+    report: &mut VerifyReport,
+    kind: RegionKind,
+    file: &str,
+    chunk: Option<(i32, i32)>,
+    trip: RoundTrip<'_>,
+) {
+    let result = match kind {
+        RegionKind::Blocks => Chunk::from_nbt(trip.doc).and_then(|decoded| {
+            let encoded = decoded.to_nbt(Encode::All)?;
+            let bytes = cubit_nbt::to_vec(&encoded, Flavor::Java)
+                .map_err(|e| ChunkError::Malformed { reason: format!("encoding failed: {e}") })?;
+            match first_difference(&bytes, trip.root) {
+                None => Ok(decoded.position()),
+                Some(at) => Err(ChunkError::Malformed {
+                    reason: format!(
+                        "encodes differently from byte {at} ({} vs {} bytes)",
+                        bytes.len(),
+                        trip.root.len()
+                    ),
+                }),
+            }
+        }),
+        RegionKind::Entities => EntityChunk::from_nbt(trip.doc).map(|decoded| decoded.position()),
+        RegionKind::Poi => return,
+    };
+    match result {
+        Ok(stored) => {
+            report.decoded_chunks += 1;
+            // The game moves such a chunk to its stored position or ignores it.
+            if let Some(expected) = chunk.filter(|&expected| expected != stored) {
+                report.warnings.push(finding(
+                    file,
+                    Some(expected),
+                    format_args!("the chunk says it is at {}, {}", stored.0, stored.1),
+                ));
+            }
+        }
+        Err(ChunkError::Unsupported { reason }) => {
+            report.warnings.push(finding(
+                file,
+                chunk,
+                format_args!("the chunk model does not decode this chunk: {reason}"),
+            ));
+        }
+        Err(e) => report.failures.push(finding(file, chunk, format_args!("chunk model: {e}"))),
+    }
+}
+
+fn first_difference(a: &[u8], b: &[u8]) -> Option<usize> {
+    if a == b {
+        return None;
+    }
+    Some(a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len())))
 }
 
 fn verify_data_file(world: &Path, path: &Path, report: &mut VerifyReport) {
@@ -202,7 +284,9 @@ fn verify_region(world: &Path, kind: RegionKind, path: &Path, report: &mut Verif
         match stored.decompress() {
             Ok(raw) => {
                 bytes += raw.len() as u64;
-                record(report, &name, chunk, round_trip(&raw));
+                if let Some(trip) = record(report, &name, chunk, round_trip(&raw)) {
+                    check_model(report, kind, &name, chunk, trip);
+                }
             }
             Err(e) => report.failures.push(finding(&name, chunk, e)),
         }
@@ -219,27 +303,23 @@ fn verify_region(world: &Path, kind: RegionKind, path: &Path, report: &mut Verif
 }
 
 /// Parses and re-serialises NBT, requiring the root tag's bytes to come back identically.
-fn round_trip(bytes: &[u8]) -> Result<Outcome, String> {
+fn round_trip(bytes: &[u8]) -> Result<RoundTrip<'_>, String> {
     let (doc, used) =
         cubit_nbt::from_slice_prefix(bytes, Flavor::Java).map_err(|e| format!("read failed: {e}"))?;
     let original = &bytes[..used];
     let written = cubit_nbt::to_vec(&doc, Flavor::Java).map_err(|e| format!("write failed: {e}"))?;
-    if written != original {
-        let at = written
-            .iter()
-            .zip(original)
-            .position(|(a, b)| a != b)
-            .unwrap_or(written.len().min(original.len()));
+    if let Some(at) = first_difference(&written, original) {
         return Err(format!(
             "written bytes differ from the original at byte {at} ({} vs {} bytes)",
             written.len(),
             original.len()
         ));
     }
-    Ok(match bytes.len() - used {
+    let outcome = match bytes.len() - used {
         0 => Outcome::Exact,
         trailing => Outcome::Trailing { trailing },
-    })
+    };
+    Ok(RoundTrip { doc, root: original, outcome })
 }
 
 /// Rebuilds the region from its chunks and checks every chunk reads back

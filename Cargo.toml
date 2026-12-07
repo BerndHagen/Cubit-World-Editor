@@ -12,6 +12,7 @@ authors = ["Bernd Hagen"]
 [workspace.dependencies]
 cubit-nbt = { path = "crates/cubit-nbt" }
 cubit-anvil = { path = "crates/cubit-anvil" }
+cubit-chunk = { path = "crates/cubit-chunk" }
 cubit-world = { path = "crates/cubit-world" }
 flate2 = "1"
 

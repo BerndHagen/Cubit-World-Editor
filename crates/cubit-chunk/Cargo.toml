@@ -1,0 +1,18 @@
+[package]
+name = "cubit-chunk"
+description = "Typed, exact model of Minecraft Java chunks: blocks, biomes, height maps and entities"
+license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+cubit-nbt.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+cubit-anvil.workspace = true

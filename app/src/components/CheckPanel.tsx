@@ -170,6 +170,7 @@ export function CheckPanel({ folder, check, onCancel }: Props) {
         </tbody>
       </table>
       <p className="check-meta">
+        {formatQuantity(r.decodedChunks, 'chunk')} decoded into blocks, biomes and entities.
         Took {formatDuration(r.durationMs)}
         {r.emptyRegions > 0 && `. ${formatQuantity(r.emptyRegions, 'empty region file')}, as the game leaves them`}.
       </p>

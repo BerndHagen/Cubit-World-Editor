@@ -1,0 +1,536 @@
+use cubit_nbt::{Compound, List, NamedTag, Tag};
+
+use crate::packed::{Packing, bits_for, pack, unpack};
+use crate::{BlockEntity, BlockState, ChunkError, Entity, PalettedContainer};
+
+/// The first data version with named block states in palettes (17w47a, the 1.13 "flattening").
+pub const FLATTENING: i32 = 1451;
+/// Blocks in a section: 16 x 16 x 16.
+pub const SECTION_BLOCKS: usize = 4096;
+/// Biome cells in a section: 4 x 4 x 4, since 1.18.
+pub const SECTION_BIOMES: usize = 64;
+/// Columns in a chunk, each with one height map value.
+const COLUMNS: usize = 256;
+/// Height maps before 1.18 always use 9 bits.
+const LEGACY_HEIGHTMAP_BITS: u32 = 9;
+
+/// Where a chunk keeps its data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Layout {
+    /// 1.13 to 1.17: everything inside a `Level` compound, sections with
+    /// `Palette` and `BlockStates`, biomes as one integer array per chunk.
+    Level,
+    /// 1.18 and later: data at the root, sections with `block_states` and
+    /// `biomes` palettes.
+    Flat,
+}
+
+impl Layout {
+    fn sections_key(self) -> &'static str {
+        match self {
+            Self::Level => "Sections",
+            Self::Flat => "sections",
+        }
+    }
+
+    fn block_entities_key(self) -> &'static str {
+        match self {
+            Self::Level => "TileEntities",
+            Self::Flat => "block_entities",
+        }
+    }
+}
+
+/// Which parts [`Chunk::to_nbt`] encodes again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Encode {
+    /// Only containers and height maps that were changed. The rest keeps
+    /// the stored tags as they are.
+    Changed,
+    /// Every decoded part, from the model. Used to prove the model is exact.
+    All,
+}
+
+/// One 16-block-high slice of a chunk.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Section {
+    /// The section's height in sections: block y divided by 16.
+    pub y: i32,
+    /// Its position in the stored section list.
+    list_index: usize,
+    /// The section's blocks; absent in sections that only hold light.
+    pub blocks: Option<PalettedContainer<BlockState>>,
+    /// Biomes in 4 x 4 x 4 cells, since 1.18.
+    pub biomes: Option<PalettedContainer<String>>,
+    /// The block palette entries as stored, so states read from disk are
+    /// written back in their stored form. Key order differs between writers:
+    /// the game puts Properties first, some tools put Name first.
+    stored_palette: Vec<(BlockState, Tag)>,
+}
+
+/// One height map: the height of a kind of surface in each of the 256 columns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heightmap {
+    /// Such as `WORLD_SURFACE` or `MOTION_BLOCKING`.
+    pub name: String,
+    values: Vec<u16>,
+    bits: u32,
+    modified: bool,
+}
+
+impl Heightmap {
+    /// One value per column, at index `z * 16 + x`, counted from the
+    /// world's lowest block: 0 means the column is empty.
+    pub fn values(&self) -> &[u16] {
+        &self.values
+    }
+
+    /// Bits per stored value.
+    pub fn bits(&self) -> u32 {
+        self.bits
+    }
+
+    /// Changes one column's value.
+    pub fn set(&mut self, x: usize, z: usize, value: u16) {
+        self.values[z * 16 + x] = value;
+        self.modified = true;
+    }
+}
+
+/// A decoded block chunk: blocks, biomes and height maps, with every other
+/// field kept as the stored NBT.
+///
+/// The chunk keeps the document it was read from. [`Chunk::to_nbt`] writes
+/// the decoded parts back into that document in place, so fields this crate
+/// does not model, including those of mods, are preserved, and an unchanged
+/// chunk writes back byte for byte.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chunk {
+    doc: NamedTag,
+    layout: Layout,
+    data_version: i32,
+    x: i32,
+    z: i32,
+    sections: Vec<Section>,
+    heightmaps: Vec<Heightmap>,
+}
+
+fn int(compound: &Compound, key: &str) -> Result<i32, ChunkError> {
+    match compound.get(key) {
+        Some(Tag::Int(v)) => Ok(*v),
+        Some(_) => Err(ChunkError::malformed(format!("{key} is not an integer"))),
+        None => Err(ChunkError::malformed(format!("{key} is missing"))),
+    }
+}
+
+fn long_array<'a>(compound: &'a Compound, key: &str) -> Result<Option<&'a [i64]>, ChunkError> {
+    match compound.get(key) {
+        Some(Tag::LongArray(v)) => Ok(Some(v)),
+        Some(_) => Err(ChunkError::malformed(format!("{key} is not a long array"))),
+        None => Ok(None),
+    }
+}
+
+fn list<'a>(compound: &'a Compound, key: &str) -> Result<Option<&'a List>, ChunkError> {
+    match compound.get(key) {
+        Some(Tag::List(v)) => Ok(Some(v)),
+        Some(_) => Err(ChunkError::malformed(format!("{key} is not a list"))),
+        None => Ok(None),
+    }
+}
+
+/// Bits per block index: at least 4; since 1.18 none for a single-entry palette.
+fn block_bits(palette_len: usize, layout: Layout) -> u32 {
+    if layout == Layout::Flat && palette_len == 1 { 0 } else { bits_for(palette_len).max(4) }
+}
+
+/// Decodes a palette and its packed indices.
+fn decode_container<T: Clone + PartialEq>(
+    palette: Vec<T>,
+    data: Option<&[i64]>,
+    bits: u32,
+    len: usize,
+    packing: Packing,
+) -> Result<PalettedContainer<T>, ChunkError> {
+    let indices = match (bits, data) {
+        (0, None) => vec![0; len],
+        (0, Some(_)) => return Err(ChunkError::malformed("data is stored for a single-entry palette")),
+        (_, None) => return Err(ChunkError::malformed("the packed data is missing")),
+        (bits, Some(data)) => unpack(data, bits, len, packing)?,
+    };
+    PalettedContainer::from_parts(palette, indices)
+}
+
+fn decode_section(
+    tag: &Tag,
+    layout: Layout,
+    packing: Packing,
+    list_index: usize,
+) -> Result<Section, ChunkError> {
+    let s = tag.as_compound().ok_or_else(|| ChunkError::malformed("a section is not a compound"))?;
+    let y = match s.get("Y") {
+        Some(Tag::Byte(y)) => i32::from(*y),
+        Some(Tag::Int(y)) => *y,
+        _ => return Err(ChunkError::malformed("a section has no Y")),
+    };
+    let decode = || -> Result<Section, ChunkError> {
+        let mut section = Section { y, list_index, blocks: None, biomes: None, stored_palette: Vec::new() };
+        match layout {
+            Layout::Level => {
+                if let Some(palette) = list(s, "Palette")? {
+                    let palette = read_block_palette(palette, &mut section.stored_palette)?;
+                    let bits = block_bits(palette.len(), layout);
+                    section.blocks = Some(decode_container(
+                        palette,
+                        long_array(s, "BlockStates")?,
+                        bits,
+                        SECTION_BLOCKS,
+                        packing,
+                    )?);
+                }
+            }
+            Layout::Flat => {
+                if let Some(states) = s.get_compound("block_states") {
+                    let palette = list(states, "palette")?
+                        .ok_or_else(|| ChunkError::malformed("block_states has no palette"))?;
+                    let palette = read_block_palette(palette, &mut section.stored_palette)?;
+                    let bits = block_bits(palette.len(), layout);
+                    section.blocks = Some(decode_container(
+                        palette,
+                        long_array(states, "data")?,
+                        bits,
+                        SECTION_BLOCKS,
+                        packing,
+                    )?);
+                }
+                if let Some(biomes) = s.get_compound("biomes") {
+                    let palette = list(biomes, "palette")?
+                        .ok_or_else(|| ChunkError::malformed("biomes has no palette"))?;
+                    let palette = palette
+                        .iter()
+                        .map(|t| {
+                            t.as_str()
+                                .map(str::to_owned)
+                                .ok_or_else(|| ChunkError::malformed("a biome is not text"))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let bits = bits_for(palette.len());
+                    section.biomes = Some(decode_container(
+                        palette,
+                        long_array(biomes, "data")?,
+                        bits,
+                        SECTION_BIOMES,
+                        packing,
+                    )?);
+                }
+            }
+        }
+        Ok(section)
+    };
+    decode().map_err(|e| e.at(format_args!("section {y}")))
+}
+
+/// Bits of a height map stored in `len` longs since 1.18, where they depend on the world's height.
+fn flat_heightmap_bits(len: usize) -> Option<u32> {
+    (1..=16).find(|&bits| crate::packed::packed_len(COLUMNS, bits, Packing::Aligned) == len)
+}
+
+fn decode_heightmaps(
+    level: &Compound,
+    layout: Layout,
+    packing: Packing,
+) -> Result<Vec<Heightmap>, ChunkError> {
+    let Some(maps) = level.get_compound("Heightmaps") else { return Ok(Vec::new()) };
+    let mut out = Vec::with_capacity(maps.len());
+    for (name, tag) in maps.iter() {
+        let name = name.to_string_lossy().into_owned();
+        let Tag::LongArray(longs) = tag else {
+            return Err(ChunkError::malformed(format!("height map {name} is not a long array")));
+        };
+        let bits = match layout {
+            Layout::Level => Some(LEGACY_HEIGHTMAP_BITS),
+            Layout::Flat => flat_heightmap_bits(longs.len()),
+        }
+        .ok_or_else(|| ChunkError::malformed(format!("height map {name} has {} longs", longs.len())))?;
+        let values =
+            unpack(longs, bits, COLUMNS, packing).map_err(|e| e.at(format_args!("height map {name}")))?;
+        out.push(Heightmap { name, values, bits, modified: false });
+    }
+    Ok(out)
+}
+
+impl Chunk {
+    /// Decodes a block chunk as read from a region file.
+    pub fn from_nbt(doc: NamedTag) -> Result<Self, ChunkError> {
+        let root =
+            doc.tag.as_compound().ok_or_else(|| ChunkError::malformed("the chunk is not a compound"))?;
+        let data_version = match root.get("DataVersion") {
+            Some(Tag::Int(v)) => *v,
+            Some(_) => return Err(ChunkError::malformed("DataVersion is not an integer")),
+            None => {
+                return Err(ChunkError::unsupported("the chunk has no DataVersion; it was saved before 1.9"));
+            }
+        };
+        if data_version < FLATTENING {
+            return Err(ChunkError::unsupported(format!(
+                "data version {data_version} uses the numeric block ids from before 1.13"
+            )));
+        }
+        let (layout, level) = match root.get("Level") {
+            Some(Tag::Compound(level)) => (Layout::Level, level),
+            Some(_) => return Err(ChunkError::malformed("Level is not a compound")),
+            None => (Layout::Flat, root),
+        };
+        let x = int(level, "xPos")?;
+        let z = int(level, "zPos")?;
+        let packing = Packing::for_data_version(data_version);
+        let sections = match list(level, layout.sections_key())? {
+            Some(sections) => sections
+                .iter()
+                .enumerate()
+                .map(|(i, tag)| decode_section(tag, layout, packing, i))
+                .collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        };
+        let heightmaps = decode_heightmaps(level, layout, packing)?;
+        Ok(Self { doc, layout, data_version, x, z, sections, heightmaps })
+    }
+
+    /// Writes the chunk back into its document.
+    pub fn to_nbt(&self, encode: Encode) -> Result<NamedTag, ChunkError> {
+        let mut doc = self.doc.clone();
+        let packing = Packing::for_data_version(self.data_version);
+        let level = level_mut(&mut doc, self.layout)?;
+        if let Some(Tag::List(list)) = level.get_mut(self.layout.sections_key()) {
+            for section in &self.sections {
+                let mut item = list
+                    .get_mut(section.list_index)
+                    .ok_or_else(|| ChunkError::malformed(format!("section {} is gone", section.y)))?;
+                let compound = item
+                    .as_compound_mut()
+                    .ok_or_else(|| ChunkError::malformed("a section is not a compound"))?;
+                encode_section(compound, section, self.layout, packing, encode)
+                    .map_err(|e| e.at(format_args!("section {}", section.y)))?;
+            }
+        }
+        if let Some(Tag::Compound(maps)) = level.get_mut("Heightmaps") {
+            for map in &self.heightmaps {
+                if encode == Encode::All || map.modified {
+                    maps.insert(map.name.as_str(), Tag::LongArray(pack(&map.values, map.bits, packing)?));
+                }
+            }
+        }
+        Ok(doc)
+    }
+
+    /// The stored document, as read.
+    pub fn nbt(&self) -> &NamedTag {
+        &self.doc
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.layout
+    }
+
+    /// The game version that saved the chunk, as a data version.
+    pub fn data_version(&self) -> i32 {
+        self.data_version
+    }
+
+    /// The chunk's position in chunks: block coordinates divided by 16.
+    pub fn position(&self) -> (i32, i32) {
+        (self.x, self.z)
+    }
+
+    fn level(&self) -> &Compound {
+        let root = self.doc.tag.as_compound().expect("checked when decoded");
+        match self.layout {
+            Layout::Level => root.get_compound("Level").expect("checked when decoded"),
+            Layout::Flat => root,
+        }
+    }
+
+    /// How far generation got, such as `minecraft:full` or, before 1.14, `postprocessed`.
+    pub fn status(&self) -> Option<&str> {
+        self.level().get_str("Status")
+    }
+
+    /// The sections in stored order.
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+
+    /// The section at section height `y`.
+    pub fn section(&self, y: i32) -> Option<&Section> {
+        self.sections.iter().find(|s| s.y == y)
+    }
+
+    /// The section at section height `y`, mutably.
+    pub fn section_mut(&mut self, y: i32) -> Option<&mut Section> {
+        self.sections.iter_mut().find(|s| s.y == y)
+    }
+
+    /// The block at `x`, `z` within the chunk (0 to 15) and world height `y`.
+    pub fn block(&self, x: usize, y: i32, z: usize) -> Option<&BlockState> {
+        if x >= 16 || z >= 16 {
+            return None;
+        }
+        let blocks = self.section(y.div_euclid(16))?.blocks.as_ref()?;
+        Some(blocks.get(block_index(x, y, z)))
+    }
+
+    /// The biome at `x`, `z` within the chunk (0 to 15) and world height `y`, since 1.18.
+    pub fn biome(&self, x: usize, y: i32, z: usize) -> Option<&str> {
+        if x >= 16 || z >= 16 {
+            return None;
+        }
+        let biomes = self.section(y.div_euclid(16))?.biomes.as_ref()?;
+        let local_y = y.rem_euclid(16).unsigned_abs() as usize;
+        Some(biomes.get((local_y / 4 * 4 + z / 4) * 4 + x / 4))
+    }
+
+    /// Before 1.18: numeric biome ids for the whole chunk, 256 (one per
+    /// column, before 1.15) or 1024 (4 x 4 x 4 cells).
+    pub fn legacy_biomes(&self) -> Option<&[i32]> {
+        match self.level().get("Biomes") {
+            Some(Tag::IntArray(ids)) if self.layout == Layout::Level => Some(ids),
+            _ => None,
+        }
+    }
+
+    /// The height maps in stored order.
+    pub fn heightmaps(&self) -> &[Heightmap] {
+        &self.heightmaps
+    }
+
+    /// One height map by name, such as `WORLD_SURFACE`.
+    pub fn heightmap(&self, name: &str) -> Option<&Heightmap> {
+        self.heightmaps.iter().find(|h| h.name == name)
+    }
+
+    /// One height map by name, mutably.
+    pub fn heightmap_mut(&mut self, name: &str) -> Option<&mut Heightmap> {
+        self.heightmaps.iter_mut().find(|h| h.name == name)
+    }
+
+    /// Chests, signs, spawners and other blocks with data of their own.
+    pub fn block_entities(&self) -> impl Iterator<Item = BlockEntity<'_>> {
+        compounds(self.level().get_list(self.layout.block_entities_key())).map(BlockEntity::new)
+    }
+
+    /// Entities stored in the chunk itself, before 1.17. Later versions keep
+    /// them in separate entity chunks; see [`crate::EntityChunk`].
+    pub fn entities(&self) -> impl Iterator<Item = Entity<'_>> {
+        compounds(self.level().get_list("Entities")).map(Entity::new)
+    }
+}
+
+/// Index of a block in a section: y, then z, then x.
+fn block_index(x: usize, y: i32, z: usize) -> usize {
+    (y.rem_euclid(16).unsigned_abs() as usize * 16 + z) * 16 + x
+}
+
+pub(crate) fn compounds(list: Option<&List>) -> impl Iterator<Item = &Compound> {
+    list.into_iter().flat_map(List::iter).filter_map(Tag::as_compound)
+}
+
+fn level_mut(doc: &mut NamedTag, layout: Layout) -> Result<&mut Compound, ChunkError> {
+    let root =
+        doc.tag.as_compound_mut().ok_or_else(|| ChunkError::malformed("the chunk is not a compound"))?;
+    match layout {
+        Layout::Level => root
+            .get_mut("Level")
+            .and_then(Tag::as_compound_mut)
+            .ok_or_else(|| ChunkError::malformed("Level is gone")),
+        Layout::Flat => Ok(root),
+    }
+}
+
+/// Decodes a block palette, remembering each entry's stored tag.
+fn read_block_palette(
+    list: &List,
+    stored: &mut Vec<(BlockState, Tag)>,
+) -> Result<Vec<BlockState>, ChunkError> {
+    let mut palette = Vec::with_capacity(list.len());
+    for tag in list {
+        let state = BlockState::from_nbt(tag)?;
+        stored.push((state.clone(), tag.clone()));
+        palette.push(state);
+    }
+    Ok(palette)
+}
+
+/// The palette list: states read from disk in their stored form, new ones in the game's form.
+fn block_palette(
+    container: &PalettedContainer<BlockState>,
+    stored: &[(BlockState, Tag)],
+) -> Result<Tag, ChunkError> {
+    let entry = |state: &BlockState| {
+        stored.iter().find(|(s, _)| s == state).map_or_else(|| state.to_nbt(), |(_, tag)| tag.clone())
+    };
+    List::from_items(container.palette().iter().map(entry).collect())
+        .map(Tag::List)
+        .map_err(|e| ChunkError::malformed(e.to_string()))
+}
+
+fn encode_section(
+    compound: &mut Compound,
+    section: &Section,
+    layout: Layout,
+    packing: Packing,
+    encode: Encode,
+) -> Result<(), ChunkError> {
+    let wanted = |modified: bool| encode == Encode::All || modified;
+    if let Some(blocks) = section.blocks.as_ref().filter(|b| wanted(b.is_modified())) {
+        let bits = block_bits(blocks.palette().len(), layout);
+        match layout {
+            Layout::Level => {
+                compound.insert("Palette", block_palette(blocks, &section.stored_palette)?);
+                compound.insert("BlockStates", Tag::LongArray(pack(blocks.indices(), bits, packing)?));
+            }
+            Layout::Flat => {
+                let mut states = compound.get_compound("block_states").cloned().unwrap_or_default();
+                write_container(
+                    &mut states,
+                    block_palette(blocks, &section.stored_palette)?,
+                    blocks.indices(),
+                    bits,
+                    packing,
+                )?;
+                compound.insert("block_states", Tag::Compound(states));
+            }
+        }
+    }
+    if let Some(biomes) = section.biomes.as_ref().filter(|b| wanted(b.is_modified())) {
+        let palette =
+            List::from_items(biomes.palette().iter().map(|b| Tag::String(b.as_str().into())).collect())
+                .map_err(|e| ChunkError::malformed(e.to_string()))?;
+        let mut stored = compound.get_compound("biomes").cloned().unwrap_or_default();
+        write_container(
+            &mut stored,
+            Tag::List(palette),
+            biomes.indices(),
+            bits_for(biomes.palette().len()),
+            packing,
+        )?;
+        compound.insert("biomes", Tag::Compound(stored));
+    }
+    Ok(())
+}
+
+/// Writes a 1.18 container compound: `palette`, and `data` unless one entry needs no bits.
+fn write_container(
+    compound: &mut Compound,
+    palette: Tag,
+    indices: &[u16],
+    bits: u32,
+    packing: Packing,
+) -> Result<(), ChunkError> {
+    compound.insert("palette", palette);
+    if bits == 0 {
+        compound.remove("data");
+    } else {
+        compound.insert("data", Tag::LongArray(pack(indices, bits, packing)?));
+    }
+    Ok(())
+}

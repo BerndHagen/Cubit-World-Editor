@@ -10,8 +10,11 @@ Cubit, a world editor for Minecraft
 
 Usage:
   cubit info <world-folder>     Show the world's name, version and size
-  cubit verify <world-folder>   Check that every chunk and data file reads and
+  cubit verify [--all] <world-folder>
+                                Check that every chunk and data file reads and
                                 writes back byte for byte. Never changes the world.
+                                Lists the first 25 findings of each kind, or all
+                                of them with --all.
   cubit help                    Show this text";
 
 const MAX_LISTED: usize = 25;
@@ -20,7 +23,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["info", world] => info(Path::new(world)),
-        ["verify", world] => verify(Path::new(world)),
+        ["verify", world] => verify(Path::new(world), MAX_LISTED),
+        ["verify", "--all", world] => verify(Path::new(world), usize::MAX),
         [] | ["help" | "--help" | "-h"] => {
             println!("{USAGE}");
             Ok(true)
@@ -57,27 +61,27 @@ fn info(world: &Path) -> cubit_world::Result<bool> {
     Ok(true)
 }
 
-fn verify(world: &Path) -> cubit_world::Result<bool> {
+fn verify(world: &Path, listed: usize) -> cubit_world::Result<bool> {
     let report = verify_world(world, |_| true)?;
-    print_report(world, &report);
+    print_report(world, &report, listed);
     Ok(report.passed())
 }
 
-fn print_list(title: &str, items: &[Finding]) {
+fn print_list(title: &str, items: &[Finding], listed: usize) {
     if items.is_empty() {
         return;
     }
     println!("{title} ({}):", items.len());
-    for item in items.iter().take(MAX_LISTED) {
+    for item in items.iter().take(listed) {
         println!("  {item}");
     }
-    if items.len() > MAX_LISTED {
-        println!("  ... and {} more", items.len() - MAX_LISTED);
+    if items.len() > listed {
+        println!("  ... and {} more (--all lists them)", items.len() - listed);
     }
     println!();
 }
 
-fn print_report(world: &Path, report: &VerifyReport) {
+fn print_report(world: &Path, report: &VerifyReport, listed: usize) {
     println!("Verified {} in {:.2} s", world.display(), report.duration.as_secs_f64());
     println!();
     println!("{:<16}{:>8}{:>10}{:>14}", "", "Files", "Items", "NBT bytes");
@@ -87,9 +91,10 @@ fn print_report(world: &Path, report: &VerifyReport) {
     if report.empty_regions > 0 {
         println!("{} region files are empty, as the game leaves them.", report.empty_regions);
     }
+    println!("{} block and entity chunks decoded by the chunk model.", report.decoded_chunks);
     println!();
-    print_list("Warnings", &report.warnings);
-    print_list("Failures", &report.failures);
+    print_list("Warnings", &report.warnings, listed);
+    print_list("Failures", &report.failures, listed);
     if report.passed() {
         println!("Every item read and wrote back byte for byte.");
     } else {

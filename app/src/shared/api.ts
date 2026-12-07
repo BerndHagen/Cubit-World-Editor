@@ -68,6 +68,8 @@ export interface VerifyResult {
   cancelled: boolean;
   tallies: VerifyTally[];
   emptyRegions: number;
+  /** Block and entity chunks decoded into blocks, biomes and entities, and for block chunks encoded again exactly. */
+  decodedChunks: number;
   warnings: VerifyFinding[];
   failures: VerifyFinding[];
 }

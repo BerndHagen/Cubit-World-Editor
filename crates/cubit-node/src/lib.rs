@@ -165,6 +165,8 @@ pub struct VerifyResult {
     pub cancelled: bool,
     pub tallies: Vec<VerifyTally>,
     pub empty_regions: u32,
+    /// Block and entity chunks the chunk model decoded exactly.
+    pub decoded_chunks: u32,
     pub warnings: Vec<VerifyFinding>,
     pub failures: Vec<VerifyFinding>,
 }
@@ -221,6 +223,7 @@ impl Task for VerifyTask {
                 })
                 .collect(),
             empty_regions: to_u32(report.empty_regions),
+            decoded_chunks: to_u32(report.decoded_chunks),
             warnings: report.warnings.into_iter().map(Into::into).collect(),
             failures: report.failures.into_iter().map(Into::into).collect(),
         })

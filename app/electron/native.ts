@@ -40,6 +40,7 @@ export interface NativeVerifyResult {
   cancelled: boolean;
   tallies: { label: string; files: number; items: number; bytes: number }[];
   emptyRegions: number;
+  decodedChunks: number;
   warnings: NativeVerifyFinding[];
   failures: NativeVerifyFinding[];
 }

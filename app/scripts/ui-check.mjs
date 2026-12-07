@@ -155,7 +155,7 @@ try {
   );
 
   await page.getByRole('button', { name: 'Check world' }).click();
-  await page.waitForSelector('.check-bar', { timeout: 5000 }).then(
+  await page.waitForSelector('.check .progress-bar', { timeout: 5000 }).then(
     () => check('Check shows progress', true),
     () => check('Check shows progress', false),
   );

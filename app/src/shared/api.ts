@@ -179,9 +179,11 @@ export interface EditSummary {
   millis: number;
 }
 
-/** What applying, undoing or redoing did; `summary` is null when there was nothing to undo or redo. */
+/** What applying, undoing or redoing did; `summary` is null when there was nothing to undo or redo, or when it was cancelled. */
 export interface EditResult {
   summary: EditSummary | null;
+  /** Stopped by `editor.cancel` before it finished; nothing changed. */
+  cancelled: boolean;
   /** Chunks that changed, which the view draws again. */
   changed: { dimension: Dimension; x: number; z: number }[];
   /** The history afterwards. */
@@ -196,6 +198,12 @@ export interface HistoryEntry {
   millis: number;
   /** False for an operation undone and waiting to be redone. */
   applied: boolean;
+}
+
+/** How far the editor's running step has come, in chunks; `total` is 0 until it is known. */
+export interface EditProgress {
+  done: number;
+  total: number;
 }
 
 export interface ViewerProgress {
@@ -259,6 +267,10 @@ export interface CubitApi {
     save(): Promise<{ operations: number; files: number }>;
     /** Drops the staged edits. */
     discard(): Promise<void>;
+    /** Stops a running preview or apply before its next chunk; it resolves as cancelled, having changed nothing. */
+    cancel(): Promise<void>;
     close(): Promise<void>;
+    /** Progress of the running preview, apply, undo or redo, a few times a second. */
+    onProgress(listener: (progress: EditProgress) => void): () => void;
   };
 }

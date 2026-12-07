@@ -16,8 +16,10 @@ import {
 } from '../lib/edit';
 import type { EditSummary, PaletteEntry } from '../shared/api';
 import type { IconSheet } from '../view/icons';
+import { cancellable, jobShare, progressText, runningLabel, type Job } from '../lib/jobs';
 import { BlockIcon, BlockPalette } from './BlockPalette';
 import { Icon } from './Icon';
+import { ProgressBar } from './ProgressBar';
 import './EditPanel.css';
 
 interface Props {
@@ -31,9 +33,14 @@ interface Props {
   onMask(mask: string): void;
   /** An operation is running; nothing can start. */
   busy: boolean;
+  /** The job running, with its progress; null when none runs. */
+  job: Job | null;
+  onCancel(): void;
   /** The last preview of the operation as it stands, or null. */
   preview: EditSummary | null;
   error: string | null;
+  /** What the last step came to when it is neither an error nor a preview, such as a cancel. */
+  note: string | null;
   onPreview(): void;
   onApply(): void;
   /** The pattern row the palette and a middle-click in the view fill. */
@@ -83,7 +90,7 @@ function NumberField({ value, label, onCommit }: { value: number; label: string;
 
 /** The operation inspector: what to change and where, with its preview. */
 export function EditPanel(props: Props) {
-  const { mode, corners, rows, mask, busy, preview, error, activeRow } = props;
+  const { mode, corners, rows, mask, busy, job, preview, error, note, activeRow } = props;
   const box = corners ? boxOf(corners) : null;
   const problem = editProblem(mode, corners, rows, mask);
   const share = shares(rows);
@@ -112,7 +119,7 @@ export function EditPanel(props: Props) {
         <div className="edit-section-head">
           <h3 id="edit-selection">Selection</h3>
           {corners && (
-            <button className="edit-link" onClick={() => props.onCorners(null)}>
+            <button className="link-button edit-link" onClick={() => props.onCorners(null)}>
               Clear
             </button>
           )}
@@ -195,7 +202,7 @@ export function EditPanel(props: Props) {
           ))}
         </div>
         <button
-          className="edit-link"
+          className="link-button edit-link"
           disabled={rows.length >= 64}
           onClick={() => {
             props.onRows([...rows, { block: '', weight: '1' }]);
@@ -217,12 +224,31 @@ export function EditPanel(props: Props) {
         </button>
       </div>
       <div className="edit-status" aria-live="polite">
-        {busy ? (
-          <span>Working...</span>
+        {job ? (
+          <div className="edit-job">
+            <div className="edit-job-head">
+              <span>
+                {job.stopping ? 'Stopping' : runningLabel(job.kind)}
+                {job.name && <> {job.name}</>}
+                ...
+              </span>
+              {cancellable(job.kind) && (
+                <button className="link-button" disabled={job.stopping} onClick={props.onCancel}>
+                  Cancel
+                </button>
+              )}
+            </div>
+            <ProgressBar value={jobShare(job)} label={runningLabel(job.kind)} />
+            <span className="edit-muted">{progressText(job) || '\u00a0'}</span>
+          </div>
+        ) : busy ? (
+          <span className="edit-muted">Opening the world for editing...</span>
         ) : error ? (
           <span className="edit-error" role="alert">
             {error}
           </span>
+        ) : note ? (
+          <span>{note}</span>
         ) : problem ? (
           <span className="edit-muted">{problem}</span>
         ) : preview ? (

@@ -3,13 +3,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { boxOf, columnsToRedraw, operation, type Box, type Corners, type Mode, type PatternRow } from '../lib/edit';
 import { formatBytes, formatCount } from '../lib/format';
+import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
 import type { Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { parseBatch, WorldRenderer, type Camera, type FrameStats } from '../view/renderer';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditPanel, editProblem } from './EditPanel';
-import { HistoryPanel } from './HistoryPanel';
+import { ActivityPanel } from './ActivityPanel';
 import { Icon, type IconName } from './Icon';
 import './WorldView.css';
 
@@ -84,9 +85,13 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [mask, setMask] = useState('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [editorReady, setEditorReady] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const nextJob = useRef(1);
+  /** Set while a job runs, before React has drawn it. */
+  const jobRunning = useRef(false);
   const [preview, setPreview] = useState<EditSummary | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editNote, setEditNote] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [palette, setPalette] = useState<{ entries: PaletteEntry[]; sheet: IconSheet | null; version: string | null } | null>(null);
@@ -100,6 +105,10 @@ export function WorldView({ folder, world, onClose }: Props) {
   toolRef.current = tool;
   cornersRef.current = corners;
   const staged = history.filter((h) => h.applied).length;
+  const runningJob = jobs.find((j) => j.outcome === null) ?? null;
+  const busy = runningJob !== null;
+  const dimensionRef = useRef(dimension);
+  dimensionRef.current = dimension;
 
   useEffect(() => {
     distanceRef.current = distance;
@@ -140,67 +149,97 @@ export function WorldView({ folder, world, onClose }: Props) {
   useEffect(() => setCorners(null), [dimension]);
   useEffect(() => control.current?.setSelection(corners ? boxOf(corners) : null), [corners]);
   // A preview counts the operation as it stood.
-  useEffect(() => setPreview(null), [mode, corners, rows, mask, dimension]);
+  useEffect(() => {
+    setPreview(null);
+    setEditNote(null);
+  }, [mode, corners, rows, mask, dimension]);
+  useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
-  /** Runs one edit at a time and draws what it changed. */
-  const run = useCallback(
-    async (step: () => Promise<EditResult>, after?: (r: EditResult) => void) => {
-      if (busy) return;
-      setBusy(true);
-      setEditError(null);
+  /**
+   * Runs a job, one at a time, and lists it in the Jobs tab: `settle` tells
+   * what it came to. Resolves to the task's result, or undefined when it failed.
+   */
+  const track = useCallback(
+    async <T,>(kind: JobKind, name: string, task: () => Promise<T>, settle: (r: T) => { cancelled?: boolean; summary?: EditSummary | null }): Promise<T | undefined> => {
+      if (jobRunning.current) return undefined;
+      jobRunning.current = true;
+      const id = nextJob.current++;
+      setJobs((jobs) => [startJob(id, kind, name), ...jobs]);
       try {
-        const r = await step();
-        setHistory(r.history);
-        control.current?.redraw(columnsToRedraw(r.changed.filter((c) => c.dimension === dimension)));
-        after?.(r);
+        const r = await task();
+        const { cancelled = false, summary = null } = settle(r);
+        setJobs((jobs) => finishJob(jobs, id, cancelled ? 'cancelled' : 'done', { summary }));
+        return r;
       } catch (e) {
-        setEditError((e as Error).message);
+        setJobs((jobs) => finishJob(jobs, id, 'failed', { error: (e as Error).message }));
+        throw e;
       } finally {
-        setBusy(false);
+        jobRunning.current = false;
       }
     },
-    [busy, dimension],
+    [],
   );
+
+  /** Runs an edit step as a job and draws what it changed. */
+  const run = useCallback(
+    async (kind: JobKind, name: string, step: () => Promise<EditResult>, after?: (r: EditResult) => void) => {
+      setEditError(null);
+      setEditNote(null);
+      try {
+        const r = await track(kind, name, step, (r) => ({ cancelled: r.cancelled, summary: r.summary }));
+        if (!r) return;
+        setHistory(r.history);
+        control.current?.redraw(columnsToRedraw(r.changed.filter((c) => c.dimension === dimensionRef.current)));
+        if (r.cancelled) setEditNote('Cancelled; nothing changed.');
+        else after?.(r);
+      } catch (e) {
+        setEditError((e as Error).message);
+      }
+    },
+    [track],
+  );
+  const doCancel = () => {
+    if (!runningJob || !cancellable(runningJob.kind)) return;
+    setJobs((jobs) => jobs.map((j) => (j.id === runningJob.id ? { ...j, stopping: true } : j)));
+    void api.editor.cancel();
+  };
 
   const ready = editorReady && dimension !== null && !busy;
   const currentOp = () => (dimension && corners ? operation(mode, dimension, boxOf(corners), rows, mask) : null);
   const canRun = ready && editProblem(mode, corners, rows, mask) === null;
   const doPreview = () => {
     const op = currentOp();
-    if (canRun && op) void run(() => api.editor.preview(op), (r) => setPreview(r.summary));
+    if (canRun && op) void run('preview', op.name, () => api.editor.preview(op), (r) => setPreview(r.summary));
   };
   const doApply = () => {
     const op = currentOp();
-    if (canRun && op) void run(() => api.editor.apply(op), () => setPreview(null));
+    if (canRun && op) void run('apply', op.name, () => api.editor.apply(op), () => setPreview(null));
   };
-  const doUndo = () => ready && staged > 0 && void run(() => api.editor.undo());
-  const doRedo = () => ready && history.length > staged && void run(() => api.editor.redo());
+  const doUndo = () => ready && staged > 0 && void run('undo', history[staged - 1]?.name ?? '', () => api.editor.undo());
+  const doRedo = () => ready && history.length > staged && void run('redo', history[staged]?.name ?? '', () => api.editor.redo());
+  const operations = (n: number) => `${formatCount(n)} ${n === 1 ? 'operation' : 'operations'}`;
   const doSave = async () => {
     if (!ready || staged === 0) return;
-    setBusy(true);
     setNotice(null);
     try {
-      const saved = await api.editor.save();
+      const saved = await track('save', operations(staged), () => api.editor.save(), () => ({}));
+      if (!saved) return;
       setHistory([]);
-      setNotice({ text: `Saved ${saved.operations} ${saved.operations === 1 ? 'operation' : 'operations'} into the world. A backup was taken first.`, error: false });
+      setNotice({ text: `Saved ${operations(saved.operations)} into the world. A backup was taken first.`, error: false });
     } catch (e) {
       setNotice({ text: `Not saved: ${(e as Error).message}`, error: true });
-    } finally {
-      setBusy(false);
     }
   };
   const doDiscard = async () => {
     setConfirmDiscard(false);
-    setBusy(true);
     try {
-      await api.editor.discard();
+      const done = await track('discard', operations(history.length), () => api.editor.discard().then(() => true), () => ({}));
+      if (!done) return;
       setHistory([]);
       control.current?.redrawAll();
       setNotice({ text: 'Discarded the staged changes; the world is as it was.', error: false });
     } catch (e) {
       setNotice({ text: `Not discarded: ${(e as Error).message}`, error: true });
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -715,7 +754,7 @@ export function WorldView({ folder, world, onClose }: Props) {
           </div>
         )}
       </div>
-      <HistoryPanel history={history} notice={notice} />
+      <ActivityPanel history={history} jobs={jobs} notice={notice} onCancel={doCancel} />
       </div>
       <EditPanel
         mode={mode}
@@ -727,8 +766,11 @@ export function WorldView({ folder, world, onClose }: Props) {
         mask={mask}
         onMask={setMask}
         busy={busy || !editorReady}
+        job={runningJob}
+        onCancel={doCancel}
         preview={preview}
         error={editError}
+        note={editNote}
         onPreview={doPreview}
         onApply={doApply}
         activeRow={Math.min(activeRow, rows.length - 1)}

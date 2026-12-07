@@ -1,5 +1,7 @@
 //! Staged editing for the app: a world's [`Stage`] behind Node-API. Every
-//! call runs on a worker thread; one stage lock keeps them in order.
+//! call runs on a worker thread; one stage lock keeps them in order. The
+//! step running can be followed and, for an operation or a preview,
+//! stopped: see [`Editor::progress`] and [`Editor::cancel`].
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -7,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
-use cubit_world::stage::{Mask, Operation, Pattern, Selection, Stage, Summary};
+use cubit_world::stage::{Mask, Operation, Pattern, Progress, Selection, Stage, Summary};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -71,12 +73,23 @@ pub struct ChangedChunk {
 
 /// The result of applying, undoing or redoing: what it did, and the chunks
 /// that changed, which a view must draw again. `summary` is absent when
-/// there was nothing to undo or redo.
+/// there was nothing to undo or redo, and when the step was cancelled.
 #[napi(object)]
 #[derive(Clone, Debug)]
 pub struct EditResult {
     pub summary: Option<EditSummary>,
     pub changed: Vec<ChangedChunk>,
+    /// Stopped by [`Editor::cancel`] before it finished; it changed nothing.
+    pub cancelled: bool,
+}
+
+/// How far the running step has come, in chunks.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct EditProgress {
+    pub done: f64,
+    /// 0 until the step knows how many chunks it has.
+    pub total: f64,
 }
 
 /// One operation of the history.
@@ -143,12 +156,16 @@ fn changed(chunks: &[(Dimension, i32, i32)]) -> Vec<ChangedChunk> {
     chunks.iter().map(|&(d, x, z)| ChangedChunk { dimension: d.name().to_owned(), x, z }).collect()
 }
 
+/// The progress of the step running, if any.
+type Running = Arc<Mutex<Option<Arc<Progress>>>>;
+
 /// A world's stage, kept open while the world is edited.
 #[napi]
 #[derive(Debug)]
 pub struct Editor {
     world: PathBuf,
     stage: Arc<Mutex<Stage>>,
+    running: Running,
 }
 
 #[derive(Debug)]
@@ -161,7 +178,7 @@ impl Task for OpenEditorTask {
     fn compute(&mut self) -> Result<Self::Output> {
         let dir = Stage::location_for(&self.0).map_err(error)?;
         let stage = Stage::open(&dir, &self.0).map_err(error)?;
-        Ok(Editor { world: self.0.clone(), stage: Arc::new(Mutex::new(stage)) })
+        Ok(Editor { world: self.0.clone(), stage: Arc::new(Mutex::new(stage)), running: Running::default() })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -188,6 +205,24 @@ enum Step {
 pub struct EditTask {
     stage: Arc<Mutex<Stage>>,
     step: Option<Step>,
+    running: Running,
+}
+
+/// Marks a step as the one running while it lives.
+struct RunningGuard(Running);
+
+impl RunningGuard {
+    fn start(running: &Running) -> (Self, Arc<Progress>) {
+        let progress = Arc::new(Progress::new());
+        *running.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&progress));
+        (Self(Arc::clone(running)), progress)
+    }
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
 }
 
 impl Task for EditTask {
@@ -197,38 +232,49 @@ impl Task for EditTask {
     fn compute(&mut self) -> Result<Self::Output> {
         let mut stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let step = self.step.take().ok_or_else(|| error("this edit ran already"))?;
-        let none = || EditResult { summary: None, changed: Vec::new() };
-        Ok(match step {
-            Step::Preview(op) => EditResult {
-                summary: Some((&stage.preview(&op).map_err(error)?).into()),
-                changed: Vec::new(),
-            },
-            Step::Apply(op) => {
-                let before = stage.applied();
-                let summary = stage.apply(&op).map_err(error)?;
-                // An operation that changed nothing is not recorded.
-                let chunks = if stage.applied() > before {
-                    changed(&stage.history()[stage.applied() - 1].chunks)
-                } else {
-                    Vec::new()
-                };
-                EditResult { summary: Some((&summary).into()), changed: chunks }
-            }
-            Step::Undo => match stage.undo().map_err(error)? {
-                Some(s) => EditResult {
-                    summary: Some((&s).into()),
-                    changed: changed(&stage.history()[stage.applied()].chunks),
+        let (_guard, progress) = RunningGuard::start(&self.running);
+        let none = || EditResult { summary: None, changed: Vec::new(), cancelled: false };
+        let result = (|| -> cubit_world::Result<EditResult> {
+            Ok(match step {
+                Step::Preview(op) => EditResult {
+                    summary: Some((&stage.preview_with(&op, &progress)?).into()),
+                    changed: Vec::new(),
+                    cancelled: false,
                 },
-                None => none(),
-            },
-            Step::Redo => match stage.redo().map_err(error)? {
-                Some(s) => EditResult {
-                    summary: Some((&s).into()),
-                    changed: changed(&stage.history()[stage.applied() - 1].chunks),
+                Step::Apply(op) => {
+                    let before = stage.applied();
+                    let summary = stage.apply_with(&op, &progress)?;
+                    // An operation that changed nothing is not recorded.
+                    let chunks = if stage.applied() > before {
+                        changed(&stage.history()[stage.applied() - 1].chunks)
+                    } else {
+                        Vec::new()
+                    };
+                    EditResult { summary: Some((&summary).into()), changed: chunks, cancelled: false }
+                }
+                Step::Undo => match stage.undo_with(&progress)? {
+                    Some(s) => EditResult {
+                        summary: Some((&s).into()),
+                        changed: changed(&stage.history()[stage.applied()].chunks),
+                        cancelled: false,
+                    },
+                    None => none(),
                 },
-                None => none(),
-            },
-        })
+                Step::Redo => match stage.redo_with(&progress)? {
+                    Some(s) => EditResult {
+                        summary: Some((&s).into()),
+                        changed: changed(&stage.history()[stage.applied() - 1].chunks),
+                        cancelled: false,
+                    },
+                    None => none(),
+                },
+            })
+        })();
+        match result {
+            Ok(r) => Ok(r),
+            Err(cubit_world::Error::Cancelled) => Ok(EditResult { cancelled: true, ..none() }),
+            Err(e) => Err(error(e)),
+        }
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -269,28 +315,55 @@ impl Task for SaveTask {
     }
 }
 
+impl Editor {
+    fn task(&self, step: Step) -> AsyncTask<EditTask> {
+        AsyncTask::new(EditTask {
+            stage: self.stage.clone(),
+            step: Some(step),
+            running: self.running.clone(),
+        })
+    }
+}
+
 #[napi]
 impl Editor {
+    /// How far the step running has come; absent when none runs.
+    #[napi]
+    pub fn progress(&self) -> Option<EditProgress> {
+        let running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        running.as_ref().map(|p| EditProgress { done: to_f64(p.done()), total: to_f64(p.total()) })
+    }
+
+    /// Asks the operation or preview running to stop before its next chunk;
+    /// it then resolves as cancelled, having changed nothing. Undo and redo
+    /// always finish.
+    #[napi]
+    pub fn cancel(&self) {
+        if let Some(p) = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+            p.cancel();
+        }
+    }
+
     /// Counts what an operation would change, staging nothing.
     #[napi]
     pub fn preview(&self, op: EditOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(AsyncTask::new(EditTask { stage: self.stage.clone(), step: Some(Step::Preview(operation(&op)?)) }))
+        Ok(self.task(Step::Preview(operation(&op)?)))
     }
 
     /// Stages an operation and records it in the history.
     #[napi]
     pub fn apply(&self, op: EditOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(AsyncTask::new(EditTask { stage: self.stage.clone(), step: Some(Step::Apply(operation(&op)?)) }))
+        Ok(self.task(Step::Apply(operation(&op)?)))
     }
 
     #[napi]
     pub fn undo(&self) -> AsyncTask<EditTask> {
-        AsyncTask::new(EditTask { stage: self.stage.clone(), step: Some(Step::Undo) })
+        self.task(Step::Undo)
     }
 
     #[napi]
     pub fn redo(&self) -> AsyncTask<EditTask> {
-        AsyncTask::new(EditTask { stage: self.stage.clone(), step: Some(Step::Redo) })
+        self.task(Step::Redo)
     }
 
     /// The history, oldest first.

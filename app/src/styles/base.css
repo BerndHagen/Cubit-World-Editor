@@ -87,6 +87,33 @@ button:disabled {
   border-color: transparent;
 }
 
+/* A command shown as text, where a full button would be too heavy: in rows and section heads. */
+.link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.link-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--accent-strong);
+}
+
+/* Read by screen readers, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .icon-button {
   width: 28px;
   height: 28px;
@@ -158,6 +185,45 @@ button:disabled {
 .badge.warning {
   background: var(--warning-tint);
   color: var(--warning);
+}
+
+/* The progress bar (ProgressBar.tsx) */
+.progress-bar {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-active);
+  overflow: hidden;
+}
+
+.progress-bar span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width 0.12s linear;
+}
+
+/* Length unknown: a short piece travels across. */
+.progress-bar.indeterminate span {
+  width: 30%;
+  animation: progress-travel 1.2s ease-in-out infinite;
+}
+
+@keyframes progress-travel {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar.indeterminate span {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
 }
 
 /* Thin, quiet scroll bars */

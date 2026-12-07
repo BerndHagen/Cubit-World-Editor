@@ -165,6 +165,49 @@ try {
   await page.waitForTimeout(500);
   check('Ctrl+Y redoes it', (await blockAt(page, 0.5, 0.5)).startsWith('minecraft:glass at'));
 
+  // A large operation runs as a job: progress while it runs, and Cancel stops it with nothing changed.
+  const setField = async (label, value) => {
+    const field = page.getByRole('textbox', { name: label, exact: true });
+    await field.fill(String(value));
+    await field.press('Enter');
+  };
+  for (const [label, value] of [['To X', 127], ['To Y', 200], ['To Z', 127], ['From X', -128], ['From Y', -64], ['From Z', -128]]) await setField(label, value);
+  const bigMeta = await page.locator('.edit-meta').innerText();
+  check('The fields set a large box', /256 x 265 x 256/.test(bigMeta), bigMeta);
+  await blurInputs(page);
+  await page.keyboard.press('Control+Enter');
+  const started = await page
+    .waitForFunction(() => Number(document.querySelector('.edit-job .progress-bar')?.getAttribute('aria-valuenow') ?? 0) > 0, null, { timeout: 30000, polling: 50 })
+    .then(() => true, () => false);
+  const jobText = await page.locator('.edit-status').innerText().catch(() => '');
+  check('A running operation shows its progress in chunks', started && /Applying[\s\S]*\d+ of 256 chunks/.test(jobText), jobText.replace(/\s+/g, ' '));
+  await page.screenshot({ path: path.join(out, '2a-job-running.png') });
+  check('The Jobs tab counts the running job', (await page.locator('.history-tab-count').innerText().catch(() => '')) === '1');
+  check('Undo waits while a job runs', await page.getByRole('button', { name: 'Undo' }).isDisabled());
+  await page.locator('.edit-job').getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForFunction(() => /Cancelled; nothing changed/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 30000 }).then(
+    () => check('Cancel stops it and says nothing changed', true),
+    async () => check('Cancel stops it and says nothing changed', false, await page.locator('.edit-status').innerText()),
+  );
+  check('After the cancel the stage is as before: one change, one history row', /1 unsaved change/.test(await badge(page)) && (await historyRows(page).count()) === 1, await badge(page));
+  await page.waitForTimeout(500);
+  check('The view still shows the staged block', (await blockAt(page, 0.5, 0.5)).startsWith('minecraft:glass at'));
+
+  // The same box previewed to the end, then the Jobs tab tells what each job came to.
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await page.waitForFunction(() => /Would change [\d.,]+ blocks/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 120000 });
+  check('A large preview runs to the end', true, (await page.locator('.edit-status').innerText()).replace(/\s+/g, ' '));
+  await page.getByRole('tab', { name: /Jobs/ }).click();
+  const jobRows = await page.locator('.jobs-body .jobs-row').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ')));
+  check(
+    'The Jobs tab lists each job and what it came to, newest first',
+    /Preview.*Done/.test(jobRows[0] ?? '') && /Apply.*Cancelled; nothing changed/.test(jobRows[1] ?? '') && /Redo.*Done/.test(jobRows[2] ?? '') && /Undo.*Done/.test(jobRows[3] ?? ''),
+    jobRows.slice(0, 4).join(' | '),
+  );
+  await page.screenshot({ path: path.join(out, '2b-jobs.png') });
+  await page.keyboard.press('ArrowLeft');
+  check('Arrow keys move between the tabs', (await page.getByRole('tab', { name: 'History' }).getAttribute('aria-selected')) === 'true');
+  await page.getByRole('button', { name: 'Clear' }).click();
   // Discard asks first; cancelling keeps the change.
   await page.getByRole('button', { name: 'Discard' }).click();
   const dialog = page.getByRole('alertdialog');

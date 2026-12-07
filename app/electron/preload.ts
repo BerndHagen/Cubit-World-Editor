@@ -4,7 +4,7 @@
  */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
-import type { CubitApi, VerifyProgress, ViewerProgress } from '../src/shared/api';
+import type { CubitApi, EditProgress, VerifyProgress, ViewerProgress } from '../src/shared/api';
 
 const versionArg = process.argv.find((a) => a.startsWith('--cubit-version='));
 
@@ -51,7 +51,13 @@ const api: CubitApi = {
     redo: () => invoke('editor:redo'),
     save: () => invoke('editor:save'),
     discard: () => invoke('editor:discard'),
+    cancel: () => invoke('editor:cancel'),
     close: () => invoke('editor:close'),
+    onProgress: (listener) => {
+      const wrapped = (_event: IpcRendererEvent, progress: EditProgress) => listener(progress);
+      ipcRenderer.on('editor:progress', wrapped);
+      return () => ipcRenderer.off('editor:progress', wrapped);
+    },
   },
   viewer: {
     open: (folder, dimension) => invoke('viewer:open', folder, dimension),

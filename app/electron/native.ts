@@ -98,6 +98,7 @@ export interface NativeVerifyJob {
 export interface NativeEditResult {
   summary?: EditSummary | null;
   changed: { dimension: string; x: number; z: number }[];
+  cancelled: boolean;
 }
 
 /** An operation as the core takes it: no mask is `undefined`, as Node-API's optional fields refuse `null`. */
@@ -109,6 +110,10 @@ export interface NativeEditor {
   undo(): Promise<NativeEditResult>;
   redo(): Promise<NativeEditResult>;
   history(): HistoryEntry[];
+  /** How far the step running has come, in chunks; null when none runs. */
+  progress(): { done: number; total: number } | null;
+  /** Stops the operation or preview running before its next chunk. */
+  cancel(): void;
   save(): Promise<{ operations: number; files: number }>;
   discard(): Promise<{ operations: number; files: number }>;
 }

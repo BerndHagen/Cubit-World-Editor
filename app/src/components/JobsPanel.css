@@ -1,0 +1,34 @@
+.jobs-row {
+  grid-template-columns: 44px minmax(0, 1fr) minmax(160px, 1.2fr) 100px 80px 80px 64px;
+}
+
+.jobs-kind {
+  margin-right: 8px;
+  color: var(--text-muted);
+}
+
+.jobs-status {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.jobs-status .progress-bar {
+  flex: 0 0 96px;
+}
+
+.jobs-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jobs-row.failed .jobs-status-text {
+  color: var(--danger);
+}
+
+.jobs-row.running {
+  background: var(--surface-hover);
+}

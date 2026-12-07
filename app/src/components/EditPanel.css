@@ -59,23 +59,11 @@
 }
 
 .edit-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 6px;
   margin-left: -6px;
-  border-radius: var(--radius-sm);
-  color: var(--accent);
 }
 
 .edit-section-head .edit-link {
   margin: 0 -6px 0 0;
-}
-
-.edit-link:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--accent-strong);
 }
 
 .edit-coords {
@@ -210,6 +198,27 @@
   min-height: 36px;
   line-height: 18px;
   color: var(--text-soft);
+}
+
+.edit-job {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.edit-job-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.edit-job-head > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .edit-error {

@@ -261,7 +261,20 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   const result = (r: NativeEditResult, e: NativeEditor): EditResult => {
     const changed = r.changed.map((c) => ({ dimension: c.dimension as Dimension, x: c.x, z: c.z }));
     if (viewer && changed.length) viewer.forget(changed.flatMap((c) => [c.x, c.z]));
-    return { summary: r.summary ?? null, changed, history: e.history() };
+    return { summary: r.summary ?? null, cancelled: r.cancelled, changed, history: e.history() };
+  };
+  /** Runs an editor step, sending its progress to the page while it runs. */
+  const tracked = async (event: IpcMainInvokeEvent, e: NativeEditor, step: Promise<NativeEditResult>): Promise<EditResult> => {
+    const send = () => {
+      const progress = e.progress();
+      if (progress && !event.sender.isDestroyed()) event.sender.send('editor:progress', progress);
+    };
+    const timer = setInterval(send, PROGRESS_INTERVAL_MS);
+    try {
+      return result(await step, e);
+    } finally {
+      clearInterval(timer);
+    }
   };
 
   handle('editor:open', async (_e, value) => {
@@ -269,22 +282,23 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     editor = await native.openEditor(world(value));
     return editor.history();
   });
-  handle('editor:preview', async (_e, op) => {
+  handle('editor:preview', (event, op) => {
     const e = requireEditor();
-    return result(await e.preview(operation(op)), e);
+    return tracked(event, e, e.preview(operation(op)));
   });
-  handle('editor:apply', async (_e, op) => {
+  handle('editor:apply', (event, op) => {
     const e = requireEditor();
-    return result(await e.apply(operation(op)), e);
+    return tracked(event, e, e.apply(operation(op)));
   });
-  handle('editor:undo', async () => {
+  handle('editor:undo', (event) => {
     const e = requireEditor();
-    return result(await e.undo(), e);
+    return tracked(event, e, e.undo());
   });
-  handle('editor:redo', async () => {
+  handle('editor:redo', (event) => {
     const e = requireEditor();
-    return result(await e.redo(), e);
+    return tracked(event, e, e.redo());
   });
+  handle('editor:cancel', () => editor?.cancel());
   handle('editor:save', async () => {
     const saved = await requireEditor().save();
     // The world's files changed and nothing is staged now.
@@ -296,6 +310,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     viewer?.forgetAll();
   });
   handle('editor:close', () => {
+    // A step still running stops; one that cannot (undo, redo, save) finishes on its own.
+    editor?.cancel();
     editor = null;
   });
 }

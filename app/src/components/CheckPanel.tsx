@@ -5,6 +5,7 @@ import { formatBytes, formatCount, formatDuration, formatQuantity } from '../lib
 import type { VerifyFinding } from '../shared/api';
 import { api } from '../api';
 import { Icon } from './Icon';
+import { ProgressBar } from './ProgressBar';
 import './CheckPanel.css';
 
 /** Rows drawn per section; the copied report always holds every finding. */
@@ -119,9 +120,7 @@ export function CheckPanel({ folder, check, onCancel }: Props) {
             Cancel
           </button>
         </div>
-        <div className="check-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
-          <span style={{ width: `${share * 100}%` }} />
-        </div>
+        <ProgressBar value={share} label="Checking" />
       </section>
     );
   }

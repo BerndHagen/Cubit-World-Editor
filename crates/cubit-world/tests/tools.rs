@@ -148,3 +148,70 @@ fn smoothing_lowers_a_spike_and_raises_its_foot() {
     // Outside the region nothing changed.
     assert_eq!(height(0, 0), 66);
 }
+
+/// Whether the chest at a position holds the fixture's diamond.
+fn has_diamond(chunk: &Chunk, at: [i32; 3]) -> bool {
+    chunk.block_entity_at(at).is_some_and(|b| b.nbt().get("Items").is_some())
+}
+
+#[test]
+fn smoothing_moves_a_chest_with_its_contents() {
+    let (_dir, world, mut stage) = setup("tools-smooth-chest");
+    let chest = Arc::new(
+        stage
+            .copy(Dimension::Overworld, Selection::between([1, 64, 0], [1, 64, 0]), &Progress::new())
+            .unwrap(),
+    );
+    let fill = |a, b| Operation::fill("Stone", Dimension::Overworld, Selection::between(a, b), stone(), None);
+    stage.apply(&fill([0, 64, 0], [15, 66, 15])).unwrap();
+    stage.apply(&fill([8, 67, 8], [8, 75, 8])).unwrap();
+    // The chest on top of the spike.
+    stage
+        .apply(&Operation::paste("Chest", Dimension::Overworld, [8, 76, 8], chest, Transform::IDENTITY, true))
+        .unwrap();
+    assert!(has_diamond(&staged(&stage, &world, 0), [8, 76, 8]));
+    let region = Region::Box(Selection::between([2, 64, 2], [13, 79, 13]));
+    stage.apply(&Operation::smooth("Smooth", Dimension::Overworld, region, 2, None).unwrap()).unwrap();
+    let c = staged(&stage, &world, 0);
+    let top = (64..=79).rev().find(|&y| name(&c, [8, y, 8]) != "minecraft:air").unwrap();
+    assert!(top < 76, "the spike is lower: {top}");
+    assert_eq!(name(&c, [8, top, 8]), "minecraft:chest", "its top block stays on top");
+    assert!(has_diamond(&c, [8, top, 8]), "with its diamond");
+    assert!(c.block_entity_at([8, 76, 8]).is_none(), "nothing is left where it was");
+}
+
+#[test]
+fn raising_a_column_gives_a_repeated_chest_its_contents_once() {
+    let (_dir, world, mut stage) = setup("tools-smooth-raise");
+    let chest = Arc::new(
+        stage
+            .copy(Dimension::Overworld, Selection::between([1, 64, 0], [1, 64, 0]), &Progress::new())
+            .unwrap(),
+    );
+    let fill = |a, b, block: &str| {
+        Operation::fill(
+            "Fill",
+            Dimension::Overworld,
+            Selection::between(a, b),
+            Pattern::single(BlockState::new(block)),
+            None,
+        )
+    };
+    stage.apply(&fill([0, 64, 0], [15, 66, 15], "minecraft:stone")).unwrap();
+    // A dip one block deep, a chest at its bottom: raising stretches the column and repeats the chest.
+    stage.apply(&fill([8, 66, 8], [8, 66, 8], "minecraft:air")).unwrap();
+    stage
+        .apply(&Operation::paste("Chest", Dimension::Overworld, [8, 64, 8], chest, Transform::IDENTITY, true))
+        .unwrap();
+    let region = Region::Box(Selection::between([2, 64, 2], [13, 79, 13]));
+    stage.apply(&Operation::smooth("Smooth", Dimension::Overworld, region, 1, None).unwrap()).unwrap();
+    let c = staged(&stage, &world, 0);
+    assert_eq!(name(&c, [8, 66, 8]), "minecraft:stone", "the dip is filled");
+    let chests: Vec<i32> = (64..=66).filter(|&y| name(&c, [8, y, 8]) == "minecraft:chest").collect();
+    assert_eq!(chests, [64, 65], "the chest is repeated");
+    assert!(has_diamond(&c, [8, 64, 8]), "the lowest keeps the diamond");
+    assert!(
+        c.block_entity_at([8, 65, 8]).is_some() && !has_diamond(&c, [8, 65, 8]),
+        "the copy is a new, empty chest"
+    );
+}

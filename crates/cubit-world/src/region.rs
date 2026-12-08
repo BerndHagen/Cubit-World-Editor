@@ -244,6 +244,75 @@ fn closest(a: [f64; 3], b: [f64; 3], p: [f64; 3]) -> [f64; 3] {
     [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t]
 }
 
+/// The edges of the surface of a set of blocks, where it turns a corner,
+/// as segments between block corners, each the longest run along its axis:
+/// what outlines a magic wand selection. An edge is drawn where one or
+/// three of the four blocks around it are in the set, or two diagonal ones;
+/// flat surfaces and the inside draw nothing. `None` when the outline would
+/// take more than `limit` segments.
+pub fn outline(blocks: &HashSet<[i32; 3]>, limit: usize) -> Option<Vec<[[i32; 3]; 2]>> {
+    let across = |axis: usize| match axis {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    // Unit edges, by axis and their lower corner.
+    let mut edges: HashSet<(usize, [i32; 3])> = HashSet::with_capacity(blocks.len() * 3);
+    for &b in blocks {
+        for axis in 0..3 {
+            let (u, v) = across(axis);
+            for (du, dv) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let mut c = b;
+                c[u] += du;
+                c[v] += dv;
+                edges.insert((axis, c));
+            }
+        }
+    }
+    // The visible ones, gathered into lines along their axis.
+    let mut lines: std::collections::HashMap<(usize, i32, i32), Vec<i32>> = std::collections::HashMap::new();
+    for (axis, c) in edges {
+        let (u, v) = across(axis);
+        let at = |du: i32, dv: i32| {
+            let mut p = c;
+            p[u] += du;
+            p[v] += dv;
+            blocks.contains(&p)
+        };
+        let (a, b, d, e) = (at(-1, -1), at(0, -1), at(-1, 0), at(0, 0));
+        let n = usize::from(a) + usize::from(b) + usize::from(d) + usize::from(e);
+        if n == 1 || n == 3 || (n == 2 && a == e) {
+            lines.entry((axis, c[u], c[v])).or_default().push(c[axis]);
+        }
+    }
+    let mut out = Vec::new();
+    for ((axis, cu, cv), mut starts) in lines {
+        starts.sort_unstable();
+        let (u, v) = across(axis);
+        let corner = |w: i32| {
+            let mut p = [0; 3];
+            p[axis] = w;
+            p[u] = cu;
+            p[v] = cv;
+            p
+        };
+        let mut run = starts[0];
+        for i in 1..=starts.len() {
+            if i == starts.len() || starts[i] != starts[i - 1] + 1 {
+                out.push([corner(run), corner(starts[i - 1] + 1)]);
+                if out.len() > limit {
+                    return None;
+                }
+                if i < starts.len() {
+                    run = starts[i];
+                }
+            }
+        }
+    }
+    out.sort_unstable();
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,5 +373,31 @@ mod tests {
         let r = Region::Blocks(Arc::new(set));
         assert_eq!(r.bounds().unwrap(), Selection { min: [-1, 0, -7], max: [33, 5, 20] });
         assert!(r.contains([-1, 5, 20]) && !r.contains([0, 1, 0]));
+    }
+
+    #[test]
+    fn a_box_of_blocks_is_outlined_by_its_twelve_edges() {
+        let set: HashSet<[i32; 3]> =
+            (0..2).flat_map(|x| (0..3).flat_map(move |y| (0..4).map(move |z| [x, y, z]))).collect();
+        let lines = outline(&set, 100).unwrap();
+        assert_eq!(lines.len(), 12, "{lines:?}");
+        assert!(lines.contains(&[[0, 0, 0], [2, 0, 0]]));
+        assert!(lines.contains(&[[2, 0, 4], [2, 3, 4]]));
+    }
+
+    #[test]
+    fn an_l_and_two_blocks_touching_at_an_edge_show_their_corners() {
+        // An L of three blocks on the ground: six corners, each with an
+        // upright, and its six sides at the bottom and at the top.
+        let l: HashSet<[i32; 3]> = [[0, 0, 0], [1, 0, 0], [0, 0, 1]].into_iter().collect();
+        assert_eq!(outline(&l, 100).unwrap().len(), 18);
+        // Two blocks meeting along an edge: that edge is drawn once, as both blocks' corner.
+        let diagonal: HashSet<[i32; 3]> = [[0, 0, 0], [1, 1, 0]].into_iter().collect();
+        let lines = outline(&diagonal, 100).unwrap();
+        assert_eq!(lines.iter().filter(|l| **l == [[1, 1, 0], [1, 1, 1]]).count(), 1);
+        // 24 unit edges, one shared; four pairs lie on one line (along x at
+        // y 1, along y at x 1) and merge.
+        assert_eq!(lines.len(), 19, "{lines:?}");
+        assert!(outline(&diagonal, 5).is_none(), "over the limit");
     }
 }

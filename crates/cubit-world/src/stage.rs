@@ -961,12 +961,18 @@ impl Stage {
             };
             let smoothed = match &smoothing {
                 Some(plan) => smooth_targets(&chunk, plan, cx, cz, &test, sel),
-                None => Vec::new(),
+                None => Smoothed::default(),
             };
             let mut blocks: Vec<([i32; 3], &BlockState)> = Vec::new();
             let mut entities: Vec<Compound> = Vec::new();
             // Positions given block entity data where the block itself stays.
             let mut same_block: HashSet<[i32; 3]> = HashSet::new();
+            for (at, data, same) in smoothed.data {
+                entities.push(Clipboard::placed_entity(&data, at));
+                if same {
+                    same_block.insert(at);
+                }
+            }
             let x0 = sel.min[0].max(cx * 16);
             let x1 = sel.max[0].min(cx * 16 + 15);
             let z0 = sel.min[2].max(cz * 16);
@@ -1029,7 +1035,7 @@ impl Stage {
                     }
                 }
             }
-            blocks.extend(smoothed.iter().map(|(p, s)| (*p, s)));
+            blocks.extend(smoothed.blocks.iter().map(|(p, s)| (*p, s)));
             let placed = place_in_chunk(&mut chunk, blocks)?;
             // A pasted block entity's data replaces what the block has; one
             // that differs counts as a change even where the block does not.
@@ -1677,10 +1683,22 @@ fn parallel<T: Sync, R: Send>(
     Err(Error::Cancelled)
 }
 
+/// What smoothing sets in one chunk: blocks, and the block entity data
+/// that moves with them (where it goes, the data, and whether the block
+/// there is already that block).
+#[derive(Default)]
+struct Smoothed {
+    blocks: Vec<([i32; 3], BlockState)>,
+    data: Vec<([i32; 3], Compound, bool)>,
+}
+
 /// The blocks smoothing sets in one chunk: each column of the plan whose
 /// height changes is stretched (raised) or shrunk (lowered) between the
 /// region's bottom and its new height, its top block kept on top, and
-/// cleared above; only blocks in the region change.
+/// cleared above; only blocks in the region change. A block's data, such
+/// as a chest's contents, moves with it; where raising repeats a block, the
+/// lowest copy gets the data and the others are new, empty ones, so nothing
+/// is lost and nothing doubled.
 fn smooth_targets(
     chunk: &Chunk,
     plan: &HashMap<(i32, i32), (i32, i32)>,
@@ -1688,10 +1706,13 @@ fn smooth_targets(
     cz: i32,
     test: &crate::region::ChunkTest,
     sel: Selection,
-) -> Vec<([i32; 3], BlockState)> {
+) -> Smoothed {
     let air = BlockState::new("minecraft:air");
     let bottom = sel.min[1];
-    let mut out = Vec::new();
+    let data: HashMap<[i32; 3], &Compound> =
+        chunk.block_entities().filter_map(|b| Some((b.position()?, b.nbt()))).collect();
+    let mut moved: HashSet<[i32; 3]> = HashSet::new();
+    let mut out = Smoothed::default();
     for z in cz * 16..cz * 16 + 16 {
         for x in cx * 16..cx * 16 + 16 {
             let Some(&(old, new)) = plan.get(&(x, z)) else { continue };
@@ -1710,12 +1731,23 @@ fn smooth_targets(
                         .unwrap_or(0)
                 };
                 if test.contains([x, y, z]) {
-                    out.push(([x, y, z], at(source)));
+                    let state = at(source);
+                    let from = [x, source, z];
+                    if let Some(d) = data.get(&from)
+                        && moved.insert(from)
+                    {
+                        out.data.push((
+                            [x, y, z],
+                            (*d).clone(),
+                            chunk.block(local(x), y, local(z)) == Some(&state),
+                        ));
+                    }
+                    out.blocks.push(([x, y, z], state));
                 }
             }
             for y in new + 1..=old {
                 if test.contains([x, y, z]) {
-                    out.push(([x, y, z], air.clone()));
+                    out.blocks.push(([x, y, z], air.clone()));
                 }
             }
         }

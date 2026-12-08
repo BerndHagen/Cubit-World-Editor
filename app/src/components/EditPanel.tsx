@@ -220,11 +220,10 @@ export function EditPanel(props: Props) {
         <div className="edit-section-head">
           <h3 id="edit-smooth">Smoothing</h3>
         </div>
-        <div className="edit-field-row">
+        <div className="edit-field-row" title="Each pass evens out every column's ground with the columns around it: more passes, gentler slopes.">
           <span>Passes</span>
           <NumberField label="Passes" value={value} min={1} max={PASSES_MAX} onCommit={onPasses} />
         </div>
-        <p className="edit-hint">Each column's ground is evened out with the columns around it, once per pass: more passes, gentler slopes.</p>
       </section>
       {blocksField('edit-ground', 'Ground is', props.ground, props.onGround, 'every block but air')}
     </>
@@ -253,7 +252,7 @@ export function EditPanel(props: Props) {
             <span className="edit-share" aria-label={`${share[i]} percent`} title={`${share[i]}% of the blocks placed`}>
               <span style={{ width: `${share[i]}%` }} />
             </span>
-            <span className="edit-percent mono">{share[i]}%</span>
+            <span className="edit-percent">{share[i]}%</span>
             <button
               className="icon-button"
               aria-label={`Remove block ${i + 1}`}
@@ -284,9 +283,8 @@ export function EditPanel(props: Props) {
   );
 
   const selectionHint = () => {
-    if (tool === 'lasso') return <>With the <strong>Lasso</strong> <span className="kbd">O</span>, click blocks for its corners: it takes the columns inside, from the lowest block clicked to the highest.</>;
-    if (tool === 'wand') return <>With the <strong>Magic wand</strong> <span className="kbd">M</span>, click a block to select every block joined to it that is the same.</>;
-    if (tool === 'select') return <>With <strong>Box select</strong> <span className="kbd">B</span>, click a block for the first corner and Shift+click another for the second.</>;
+    // With a selection tool in hand, the hint over the view says how to use it.
+    if (tool === 'lasso' || tool === 'wand' || tool === 'select') return <span className="edit-muted">Nothing selected.</span>;
     return <>Select with <strong>Box select</strong> <span className="kbd">B</span>, the <strong>Lasso</strong> <span className="kbd">O</span> or the <strong>Magic wand</strong> <span className="kbd">M</span>.</>;
   };
 
@@ -312,15 +310,15 @@ export function EditPanel(props: Props) {
             <NumberField label="Lasso to Y" value={shape.maxY} onCommit={(v) => props.onShape({ ...shape, maxY: Math.max(v, shape.minY) })} />
             <span />
           </div>
-          <p className="edit-meta mono">
+          <p className="edit-meta">
             {shape.points.length} {shape.points.length === 1 ? 'corner' : 'corners'}, within {boxSize(bounds).join(' x ')}
             {shape.points.length < 3 && <span className="edit-note"> - click more corners</span>}
           </p>
         </>
       ) : shape?.kind === 'wand' ? (
         <p className="edit-meta">
-          <span className="mono">{formatCount(shape.blocks)}</span> {shape.blocks === 1 ? 'block' : 'blocks'} of <span className="mono">{short(shape.exact ? shape.state : shape.state.replace(/\[.*$/, ''))}</span> joined to{' '}
-          <span className="mono">{shape.start.join(' ')}</span>, within <span className="mono">{boxSize(shape.bounds).join(' x ')}</span>
+          {formatCount(shape.blocks)} {shape.blocks === 1 ? 'block' : 'blocks'} of {short(shape.exact ? shape.state : shape.state.replace(/\[.*$/, ''))} joined to{' '}
+          {shape.start.join(' ')}, within {boxSize(shape.bounds).join(' x ')}
           {!shape.complete && <span className="edit-warning">. It stopped at {formatCount(shape.blocks)} blocks; more are joined.</span>}
           {!shape.outline && <span className="edit-note">. Too many to outline; the box marks where they are.</span>}
           {shape.outline && shape.outlineStep > 1 && (
@@ -343,7 +341,7 @@ export function EditPanel(props: Props) {
               <NumberField key={`max${i}`} label={`To ${'XYZ'[i]}`} value={box.max[i]!} onCommit={(v) => setCorner('max', i, v)} />
             ))}
           </div>
-          <p className="edit-meta mono">
+          <p className="edit-meta">
             {boxSize(box).join(' x ')} = {formatCount(boxVolume(box))} blocks, {formatCount(boxChunks(box))} {boxChunks(box) === 1 ? 'chunk' : 'chunks'}
             {!corners?.b && <span className="edit-note"> - Shift+click for the second corner</span>}
           </p>
@@ -366,7 +364,7 @@ export function EditPanel(props: Props) {
         <div className="edit-section-head">
           <h3 id="edit-clipboard">Clipboard</h3>
         </div>
-        <p className="edit-meta mono">
+        <p className="edit-meta">
           {clip.size.join(' x ')} from {clip.source}: {formatCount(clip.blocks)} blocks
           {clip.blockEntities > 0 && `, ${formatCount(clip.blockEntities)} with data`}
           {clip.entities > 0 && `, ${formatCount(clip.entities)} ${clip.entities === 1 ? 'entity' : 'entities'}`}
@@ -388,11 +386,17 @@ export function EditPanel(props: Props) {
                 <NumberField key={i} label={`Paste ${'XYZ'[i]}`} value={props.pasteAt![i]!} onCommit={(v) => props.onPasteAt(props.pasteAt!.map((c, j) => (j === i ? v : c)) as Vec3)} />
               ))}
             </div>
-            <p className="edit-meta mono">{pastedSize(clip.size, props.quarters).join(' x ')} from this corner</p>
+            <p className="edit-meta">{pastedSize(clip.size, props.quarters).join(' x ')} from this corner</p>
           </>
         ) : (
           <p className="edit-hint">
-            With <strong>Box select</strong> <span className="kbd">B</span>, click a block to paste onto it.
+            {tool === 'select' ? (
+              <span className="edit-muted">Not placed yet.</span>
+            ) : (
+              <>
+                With <strong>Box select</strong> <span className="kbd">B</span>, click a block to paste onto it.
+              </>
+            )}
           </p>
         )}
       </section>
@@ -409,7 +413,7 @@ export function EditPanel(props: Props) {
               <Icon name="turn" size={16} />
             </span>
           </button>
-          <span className="edit-turn-value mono" aria-live="polite">
+          <span className="edit-turn-value" aria-live="polite">
             {props.quarters * 90}°
           </span>
           <button className="icon-button" aria-label="Turn clockwise" title="Turn a quarter clockwise  ]" onClick={() => props.onTurn(1)}>
@@ -464,7 +468,7 @@ export function EditPanel(props: Props) {
         Stack air too, clearing what is there
       </label>
       {bounds && (
-        <p className="edit-meta mono">
+        <p className="edit-meta">
           {props.stackCount} x {boxSize(bounds).join(' x ')}, the amber box
         </p>
       )}
@@ -564,31 +568,31 @@ export function EditPanel(props: Props) {
       {m ? (
         <dl className="edit-facts" aria-label="Measurement">
           <dt>From</dt>
-          <dd className="mono">{m.a.join(' ')}</dd>
+          <dd>{m.a.join(' ')}</dd>
           <dt>To</dt>
-          <dd className={m.b ? 'mono' : 'edit-muted'}>{m.b ? m.b.join(' ') : 'Click a second block'}</dd>
+          <dd className={m.b ? undefined : 'edit-muted'}>{m.b ? m.b.join(' ') : 'Click a second block'}</dd>
           {line && (
             <>
-              <dt>Distance</dt>
-              <dd className="mono">{line.distance.toFixed(2)} blocks</dd>
+              <dt title="Between the centres of the two blocks">Distance</dt>
+              <dd>{line.distance.toFixed(2)} blocks</dd>
               <dt>Along X Y Z</dt>
-              <dd className="mono">
+              <dd>
                 {line.dx} {line.dy} {line.dz}
               </dd>
-              <dt>In a line</dt>
-              <dd className="mono">{formatCount(line.blocks)} blocks</dd>
+              <dt title="A line of blocks from one to the other, counting both ends">In a line</dt>
+              <dd>{formatCount(line.blocks)} blocks</dd>
             </>
           )}
         </dl>
       ) : (
-        <p className="edit-hint">Click a block, then another: the distance is between their centres, and a line of blocks between them counts both ends.</p>
+        <p className="edit-muted">Nothing measured.</p>
       )}
     </section>
   );
 
   const idleText = painting
-    ? 'Each stroke is one operation; Ctrl+Z undoes it. Nothing is written until you save.'
-    : 'Preview counts what would change; nothing is written until you save.';
+    ? 'Each stroke is one operation. Nothing is written until you save.'
+    : 'Nothing is written until you save.';
 
   return (
     <aside className="edit-panel" aria-label="Operation">

@@ -48,8 +48,10 @@ export function ActivityPanel({ history, jobs, notice, onCancel }: Props) {
     <section className="history-panel" aria-label="Activity">
       <div className="history-tabs">
         <div role="tablist" aria-label="Activity" className="history-tablist">
-          <button {...tabProps('history')}>History</button>
-          <button {...tabProps('jobs')}>
+          <button {...tabProps('history')} title="Operations you apply. They stay staged until you save, and each can be undone.">
+            History
+          </button>
+          <button {...tabProps('jobs')} title="Previews, operations, undo, redo and saves while they run. A cancelled preview or operation changes nothing.">
             Jobs
             {running > 0 && <span className="history-tab-count">{running}</span>}
           </button>

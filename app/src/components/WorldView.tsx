@@ -1050,9 +1050,9 @@ export function WorldView({ folder, world, onClose }: Props) {
         <ToolButton icon="undo" label="Undo" keys="Ctrl+Z" disabled={!ready || staged === 0} onClick={doUndo} />
         <ToolButton icon="redo" label="Redo" keys="Ctrl+Y" disabled={!ready || history.length === staged} onClick={doRedo} />
         <span className="world-view-tools-sep" />
-        <ToolButton icon="look" label="Look" keys="L" pressed={tool === 'look'} onClick={() => setTool('look')} />
+        <ToolButton icon="look" label="Look" keys="L" detail={LOOK_DETAIL} pressed={tool === 'look'} onClick={() => setTool('look')} />
         <ToolButton icon="box" label="Box select" keys="B" pressed={tool === 'select'} onClick={() => setTool('select')} />
-        <ToolButton icon="lasso" label="Lasso" keys="O" pressed={tool === 'lasso'} onClick={() => setTool('lasso')} />
+        <ToolButton icon="lasso" label="Lasso" keys="O" detail="Takes the columns inside the corners, from the lowest block clicked to the highest." pressed={tool === 'lasso'} onClick={() => setTool('lasso')} />
         <ToolButton icon="wand" label="Magic wand" keys="M" pressed={tool === 'wand'} onClick={() => setTool('wand')} />
         <span className="world-view-tools-sep" />
         <ToolButton icon="fill" label="Fill" keys="Shift+F" pressed={!inspectsTool && mode === 'fill'} onClick={() => chooseMode('fill')} />
@@ -1101,9 +1101,9 @@ export function WorldView({ folder, world, onClose }: Props) {
         )}
         {viewing && locked && <div className="world-view-crosshair" aria-hidden="true" />}
         {viewing && !locked && tool === 'look' && (
-          <div className="world-view-hint">Click to look around. W A S D to move, Space or E and Shift or Q to rise and sink, Ctrl to hurry, scroll to change speed, Esc to let go.</div>
+          <div className="world-view-hint">Click to look around; W A S D to move, Esc to let go.</div>
         )}
-        {viewing && tool !== 'look' && <div className="world-view-hint">{toolHint(tool, mode)} Hold the right mouse button to look around; W A S D to move, E and Q to rise and sink.</div>}
+        {viewing && tool !== 'look' && <div className="world-view-hint">{toolHint(tool, mode)}</div>}
       </div>
       <ActivityPanel history={history} jobs={jobs} notice={notice} onCancel={doCancel} />
       </div>
@@ -1171,15 +1171,15 @@ export function WorldView({ folder, world, onClose }: Props) {
       <footer className="world-view-status">
         {stats ? (
           <>
-            <span className="mono">
+            <span>
               {stats.camera.x.toFixed(1)} {stats.camera.y.toFixed(1)} {stats.camera.z.toFixed(1)}
             </span>
-            <span className="mono">
+            <span>
               chunk {Math.floor(stats.camera.x / 16)} {Math.floor(stats.camera.z / 16)}
             </span>
             {hover && (
               <span className="world-view-hover" title={hover.state}>
-                <span className="mono">{hover.state}</span> at <span className="mono">{hover.block.join(' ')}</span>, {hover.face} side
+                {hover.state} at {hover.block.join(' ')}, {hover.face} side
               </span>
             )}
             <span>
@@ -1230,14 +1230,19 @@ function toolHint(tool: Tool, mode: Mode): string {
   }
 }
 
-function ToolButton(props: { icon: IconName; label: string; keys: string; pressed?: boolean; disabled?: boolean; onClick(): void }) {
+const LOOK_DETAIL =
+  'Click the view, then W A S D to move, Space or E and Shift or Q to rise and sink, Ctrl to hurry, scroll to change speed, Esc to let go. ' +
+  'In the other tools, hold the right mouse button to look around.';
+
+function ToolButton(props: { icon: IconName; label: string; keys: string; detail?: string; pressed?: boolean; disabled?: boolean; onClick(): void }) {
   // Icons only, as the row holds every tool; the name and the key are in the tooltip.
   return (
     <button
       className={`tool-button${props.pressed ? ' pressed' : ''}`}
       aria-pressed={props.pressed}
       aria-label={props.label}
-      title={`${props.label}  ${props.keys}`}
+      title={`${props.label}  ${props.keys}${props.detail ? `
+${props.detail}` : ''}`}
       disabled={props.disabled}
       onClick={props.onClick}
     >

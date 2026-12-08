@@ -1,70 +1,42 @@
-.check-intro {
-  margin: 0;
-  color: var(--text-muted);
-  line-height: 18px;
-}
-
 .check {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px;
-  border-radius: var(--radius-lg);
-  background: var(--surface-raised);
-  border: 1px solid var(--line);
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 
-.check-passed {
-  border-color: var(--accent-line);
-}
-
-.check-failed {
-  border-color: var(--danger-line);
-}
-
-.check-progress-row {
+.check-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
-.check-headline {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.check-count {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0 8px;
+.check-head h3 {
   margin: 0;
-  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 .check-verdict {
   display: flex;
-  align-items: center;
   gap: 6px;
-  font-weight: 600;
+  margin: 0;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.check-verdict svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.check-verdict.passed svg {
   color: var(--accent);
 }
 
-.check-failed .check-verdict {
-  color: var(--danger);
-}
-
-.check-number {
-  font-size: 28px;
-  line-height: 32px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
-  color: var(--accent);
-}
-
-.check-failed .check-number {
+.check-verdict.failed {
   color: var(--danger);
 }
 
@@ -91,20 +63,10 @@
   border-bottom: 1px solid var(--line);
 }
 
-.check-tallies td {
-  font-family: var(--font-mono);
-}
-
 .check-meta {
-  margin: -4px 0 0;
+  margin: 0;
   color: var(--text-muted);
   line-height: 16px;
-}
-
-.check-footer {
-  display: flex;
-  justify-content: flex-end;
-  margin: -6px 0 -4px;
 }
 
 /* Findings */

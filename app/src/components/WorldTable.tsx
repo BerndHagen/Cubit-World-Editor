@@ -112,13 +112,13 @@ export function WorldTable({ entries, selected, onSelect, sort, onSort }: Props)
                 )}
                 {w && w.name !== baseName(e.folder) && <span className="world-folder">{baseName(e.folder)}</span>}
               </span>
-              <span className="col-version mono" role="gridcell">{w?.version ?? ''}</span>
+              <span className="col-version" role="gridcell">{w?.version ?? ''}</span>
               <span className="col-mode" role="gridcell">{w?.gameMode ?? ''}</span>
               <span className="col-played" role="gridcell" title={w?.lastPlayed ? new Date(w.lastPlayed).toLocaleString() : undefined}>
                 {w?.lastPlayed ? formatRelative(w.lastPlayed) : ''}
               </span>
-              <span className="col-size mono" role="gridcell">{w ? formatBytes(w.sizeBytes) : ''}</span>
-              <span className="col-chunks mono" role="gridcell">{w ? formatCount(w.chunks) : ''}</span>
+              <span className="col-size" role="gridcell">{w ? formatBytes(w.sizeBytes) : ''}</span>
+              <span className="col-chunks" role="gridcell">{w ? formatCount(w.chunks) : ''}</span>
             </div>
           );
         })}

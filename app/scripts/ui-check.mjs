@@ -159,8 +159,8 @@ try {
     () => check('Check shows progress', true),
     () => check('Check shows progress', false),
   );
-  await page.waitForSelector('.check-headline', { timeout: 120000 });
-  const headline = await page.locator('.check-headline').innerText();
+  await page.waitForSelector('.check-verdict', { timeout: 120000 });
+  const headline = await page.locator('.check-verdict').innerText();
   check('Check reports every item exact', headline.includes('Every one comes back exactly'), headline.replace(/\s+/g, ' '));
   await page.getByRole('button', { name: /warnings/ }).click();
   const groups = await page.locator('.findings.warning .findings-group h4').allInnerTexts();

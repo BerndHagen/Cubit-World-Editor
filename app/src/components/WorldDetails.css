@@ -51,16 +51,14 @@
 
 .details-in-use,
 .details-error {
-  display: flex;
-  gap: 8px;
   margin: 0;
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: var(--warning-tint);
-  border: 1px solid var(--warning-line);
   color: var(--warning);
-  line-height: 18px;
+  line-height: 16px;
   overflow-wrap: anywhere;
+}
+
+.details-error {
+  color: var(--danger);
 }
 
 .details-facts {
@@ -105,7 +103,3 @@
   padding: 0;
 }
 
-.details-in-use svg {
-  flex: none;
-  margin-top: 1px;
-}

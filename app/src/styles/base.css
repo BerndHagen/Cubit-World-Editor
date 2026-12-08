@@ -18,6 +18,7 @@ body {
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   line-height: 16px;
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   user-select: none;
   -webkit-font-smoothing: antialiased;
@@ -202,8 +203,8 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   height: 18px;
-  padding: 0 7px;
-  border-radius: var(--radius-pill);
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   font-weight: 500;
 }

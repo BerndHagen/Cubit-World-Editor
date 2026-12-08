@@ -76,7 +76,7 @@ export function BackupsPanel({ folder, inUse }: Props) {
             <li key={b.id} title={`${formatDate(b.created)}, ${b.files} files`}>
               <span className="backups-label">{b.label}</span>
               <span className="backups-when">{formatRelative(b.created)}</span>
-              <span className="backups-size mono">{formatBytes(b.sizeBytes)}</span>
+              <span className="backups-size">{formatBytes(b.sizeBytes)}</span>
             </li>
           ))}
         </ul>

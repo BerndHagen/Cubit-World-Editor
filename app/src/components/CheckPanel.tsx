@@ -60,7 +60,7 @@ function Findings({ title, note, findings, tone }: FindingsProps) {
                           <td className="mono" title={f.file}>
                             {f.file}
                           </td>
-                          <td className="mono">{chunkLabel(f) || 'Whole file'}</td>
+                          <td>{chunkLabel(f) || 'Whole file'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -99,27 +99,21 @@ interface Props {
 
 /** What "Check world" does, its progress and its result. */
 export function CheckPanel({ folder, check, onCancel }: Props) {
-  if (!check) {
-    return (
-      <p className="check-intro">
-        Check world reads every chunk and data file and confirms that Cubit writes each one back exactly as it was.
-        The world itself is not changed.
-      </p>
-    );
-  }
+  if (!check) return null;
 
   if (check.status === 'running') {
     const share = check.total > 0 ? check.done / check.total : 0;
     return (
-      <section className="check" aria-live="polite">
-        <div className="check-progress-row">
-          <span>
-            Checking file {formatCount(check.done)} of {check.total > 0 ? formatCount(check.total) : '...'}
-          </span>
+      <section className="check" aria-labelledby="check-heading" aria-live="polite">
+        <div className="check-head">
+          <h3 id="check-heading">Check</h3>
           <button className="button quiet" onClick={onCancel}>
             Cancel
           </button>
         </div>
+        <span>
+          Checking file {formatCount(check.done)} of {check.total > 0 ? formatCount(check.total) : '...'}
+        </span>
         <ProgressBar value={share} label="Checking" />
       </section>
     );
@@ -127,27 +121,34 @@ export function CheckPanel({ folder, check, onCancel }: Props) {
 
   if (check.status === 'error') {
     return (
-      <section className="check check-failed" role="alert">
-        <strong>The check could not run.</strong>
-        <span className="selectable">{check.message}</span>
+      <section className="check" aria-labelledby="check-heading">
+        <div className="check-head">
+          <h3 id="check-heading">Check</h3>
+        </div>
+        <p className="check-verdict failed selectable" role="alert">
+          <Icon name="warning" />
+          <span>The check could not run: {check.message}</span>
+        </p>
       </section>
     );
   }
 
   const r = check.result;
   const exact = r.failures.length === 0;
+  const checked = formatCount(itemsChecked(r));
   return (
-    <section className={`check ${exact ? 'check-passed' : 'check-failed'}`} aria-live="polite">
-      <div className="check-headline">
-        <p className="check-count">
-          <span className="check-number">{formatCount(itemsChecked(r))}</span>
-          {r.cancelled ? 'checked before you stopped the check' : 'chunks and files checked'}
-        </p>
-        <strong className="check-verdict">
-          <Icon name={exact ? 'check' : 'warning'} />
-          {exact ? 'Every one comes back exactly.' : `${formatCount(r.failures.length)} can't be written back exactly.`}
-        </strong>
+    <section className="check" aria-labelledby="check-heading" aria-live="polite">
+      <div className="check-head">
+        <h3 id="check-heading">Check</h3>
+        <CopyReport text={reportText(folder, r)} />
       </div>
+      <p className={`check-verdict ${exact ? 'passed' : 'failed'}`}>
+        <Icon name={exact ? 'check' : 'warning'} />
+        <span>
+          {r.cancelled ? `${checked} checked before you stopped the check. ` : `${checked} chunks and files checked. `}
+          {exact ? 'Every one comes back exactly.' : `${formatCount(r.failures.length)} can't be written back exactly.`}
+        </span>
+      </p>
       <table className="check-tallies">
         <thead>
           <tr>
@@ -173,9 +174,6 @@ export function CheckPanel({ folder, check, onCancel }: Props) {
         Took {formatDuration(r.durationMs)}
         {r.emptyRegions > 0 && `. ${formatQuantity(r.emptyRegions, 'empty region file')}, as the game leaves them`}.
       </p>
-      <div className="check-footer">
-        <CopyReport text={reportText(folder, r)} />
-      </div>
       <Findings
         title={r.failures.length === 1 ? 'failure' : 'failures'}
         note="Cubit can't read these, or can't write them back exactly as they are stored."

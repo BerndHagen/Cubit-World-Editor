@@ -18,6 +18,8 @@ interface Props {
   onShowInFolder(): void;
 }
 
+const IN_USE = "Open in Minecraft or a server. Close it there to check or back it up.";
+
 function Fact({ label, children, mono = false }: { label: string; children: React.ReactNode; mono?: boolean }) {
   return (
     <>
@@ -48,25 +50,28 @@ export function WorldDetails({ entry, check, busy, onOpen, onCheck, onCancelChec
         </div>
       </div>
 
-      {entry.inUse && (
-        <p className="details-in-use" role="status">
-          <Icon name="warning" />
-          <span>
-            Open in Minecraft or a server. Cubit can't check or back it up while the game is writing to it; close it
-            there first.
-          </span>
+      {entry.error && (
+        <p className="details-error selectable" role="alert">
+          {entry.error}
         </p>
       )}
 
-      {entry.error && (
-        <p className="details-error selectable" role="alert">
-          <Icon name="warning" />
-          {entry.error}
+      {!w && entry.inUse && (
+        <p className="details-in-use" role="status">
+          {IN_USE}
         </p>
       )}
 
       {w && (
         <dl className="details-facts">
+          {entry.inUse && (
+            <>
+              <dt>In use</dt>
+              <dd className="details-in-use" role="status">
+                {IN_USE}
+              </dd>
+            </>
+          )}
           <Fact label="Game mode">
             {w.gameMode ?? 'Unknown'}
             {w.hardcore && <span className="badge danger">Hardcore</span>}
@@ -75,7 +80,7 @@ export function WorldDetails({ entry, check, busy, onOpen, onCheck, onCancelChec
           <Fact label="Seed" mono>
             {w.seed ?? 'Unknown'}
           </Fact>
-          <Fact label="Data version" mono>
+          <Fact label="Data version">
             {w.dataVersion ?? 'Unknown'}
           </Fact>
           <Fact label="Size">{formatBytes(w.sizeBytes)}</Fact>
@@ -99,7 +104,11 @@ export function WorldDetails({ entry, check, busy, onOpen, onCheck, onCancelChec
           className="button"
           onClick={onCheck}
           disabled={!w || running || busy || entry.inUse}
-          title={entry.inUse ? 'Close the world in Minecraft first' : undefined}
+          title={
+            entry.inUse
+              ? 'Close the world in Minecraft first'
+              : 'Read every chunk and data file and confirm that Cubit writes each one back exactly. The world is not changed.'
+          }
         >
           <Icon name="shield" />
           Check world

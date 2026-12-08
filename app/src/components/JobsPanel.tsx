@@ -57,14 +57,14 @@ export function JobsTable({ jobs, onCancel }: { jobs: Job[]; onCancel(): void })
       </div>
       <div className="history-body jobs-body">
         {jobs.length === 0 ? (
-          <p className="history-empty">Previews, operations, undo, redo and saves appear here while they run. A long preview or operation can be cancelled; it then changes nothing.</p>
+          <p className="history-empty">No jobs yet.</p>
         ) : (
           jobs.map((job) => {
             const active = job.outcome === null;
             const text = active ? (job.stopping ? 'Stopping...' : progressText(job)) : outcomeText(job);
             return (
               <div key={job.id} className={`history-row jobs-row${active ? ' running' : ''}${job.outcome === 'failed' ? ' failed' : ''}`} role="row">
-                <span role="cell" className="mono">
+                <span role="cell">
                   {job.id}
                 </span>
                 <span role="cell" className="history-name" title={job.name}>
@@ -75,13 +75,13 @@ export function JobsTable({ jobs, onCancel }: { jobs: Job[]; onCancel(): void })
                   {active && <ProgressBar value={jobShare(job)} label={`${kindLabel(job.kind)} progress`} />}
                   <span className="jobs-status-text">{text}</span>
                 </span>
-                <span role="cell" className="mono num">
+                <span role="cell" className="num">
                   {job.summary ? formatCount(job.summary.blocks) : ''}
                 </span>
-                <span role="cell" className="mono num">
+                <span role="cell" className="num">
                   {job.summary ? formatCount(job.summary.chunks) : ''}
                 </span>
-                <span role="cell" className="mono num">
+                <span role="cell" className="num">
                   {formatDuration((job.ended ?? now) - job.started)}
                 </span>
                 <span role="cell">

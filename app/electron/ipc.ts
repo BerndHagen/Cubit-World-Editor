@@ -7,10 +7,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, Palette, PasteOperation, PickHit, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
+import type { ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, Palette, PasteOperation, PickHit, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
 import { jarsFor } from './gameAssets';
 import type { WorldLibrary } from './library';
-import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativePasteOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -263,7 +263,64 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       to: v.to as [number, number, number],
       pattern: v.pattern.map((e) => ({ block: e.block.replace(/\s+/g, ''), weight: e.weight })),
       ...(v.mask ? { mask: v.mask.map((m) => m.replace(/\s+/g, '')) } : {}),
+      ...(v.region !== undefined ? { region: regionOf(v.region) } : {}),
     };
+  };
+  const dimensionOf = (d: unknown): Dimension => {
+    if (d !== 'overworld' && d !== 'nether' && d !== 'end') throw new Error('The dimension is overworld, nether or end');
+    return d;
+  };
+  const coordinate = (n: unknown) => Number.isInteger(n) && Math.abs(n as number) <= MAX_SPAN;
+  /** A region from the page, checked, as the core takes it. */
+  const regionOf = (value: unknown): NativeRegion => {
+    const r = value as Partial<RegionSpec & { kind: string }> | null;
+    const corner = (c: unknown) => Array.isArray(c) && c.length === 3 && c.every(coordinate);
+    switch (r?.kind) {
+      case 'box':
+        if (corner(r.from) && corner(r.to)) return { kind: 'box', from: r.from as number[], to: r.to as number[] };
+        break;
+      case 'prism': {
+        const points = r.points;
+        if (Array.isArray(points) && points.length >= 1 && points.length <= 4096 && points.every((p) => Array.isArray(p) && p.length === 2 && p.every(coordinate)) && coordinate(r.minY) && coordinate(r.maxY)) {
+          return { kind: 'prism', points: points.flat(), minY: r.minY as number, maxY: r.maxY as number };
+        }
+        break;
+      }
+      case 'brush': {
+        const points = r.points;
+        const shapeOk = r.shape === 'sphere' || r.shape === 'cylinder' || r.shape === 'cube';
+        if (Array.isArray(points) && points.length >= 1 && points.length <= 65536 && points.every(corner) && typeof r.radius === 'number' && r.radius >= 0.5 && r.radius <= 64 && shapeOk) {
+          return { kind: 'brush', points: points.flat(), radius: r.radius, shape: r.shape as string, ...(Number.isInteger(r.height) ? { height: r.height as number } : {}) };
+        }
+        break;
+      }
+      case 'wand':
+        return { kind: 'wand' };
+    }
+    throw new Error('That selection is not one Cubit knows: a box, a lasso, a brush stroke or a magic wand selection');
+  };
+  const maskOf = (m: unknown): string[] | undefined => {
+    if (m === null || m === undefined) return undefined;
+    if (!Array.isArray(m) || m.length > 64 || !m.every((b) => typeof b === 'string' && b.length <= 256 && BLOCK.test(b.replace(/\s+/g, '')))) {
+      throw new Error('A mask is a list of blocks');
+    }
+    return m.map((b: string) => b.replace(/\s+/g, ''));
+  };
+  const smoothOf = (value: unknown): NativeSmoothOperation => {
+    const v = value as Partial<SmoothOperation> | null;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || !Number.isInteger(v.iterations) || (v.iterations as number) < 1 || (v.iterations as number) > 20) {
+      throw new Error('Smoothing needs a name and 1 to 20 passes');
+    }
+    const mask = maskOf(v.mask);
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), iterations: v.iterations as number, ...(mask ? { mask } : {}) };
+  };
+  const stackOf = (value: unknown): NativeStackOperation => {
+    const v = value as Partial<StackOperation> | null;
+    const d = v?.direction;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || !Number.isInteger(v.count) || (v.count as number) < 1 || (v.count as number) > 256 || !Array.isArray(d) || d.length !== 3 || d.map(Math.abs).reduce((a, b) => a + b, 0) !== 1 || typeof v.includeAir !== 'boolean') {
+      throw new Error('A stack needs a name, 1 to 256 copies, a direction and whether air is included');
+    }
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), count: v.count as number, direction: d, includeAir: v.includeAir };
   };
   const requireEditor = () => {
     if (!editor) throw new Error('No world is open for editing');
@@ -321,13 +378,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   let editorFolder = '';
   const clipboardInfo = (c: NativeClipboardInfo | null | undefined): ClipboardInfo | null =>
     c ? { size: [c.size[0] ?? 0, c.size[1] ?? 0, c.size[2] ?? 0], blocks: c.blocks, positions: c.positions, blockEntities: c.blockEntities, entities: c.entities, dataVersion: c.dataVersion, source: clipboardSource } : null;
-  const box = (dimension: unknown, from: unknown, to: unknown) => {
-    const corner = (c: unknown) => Array.isArray(c) && c.length === 3 && c.every((n) => Number.isInteger(n) && Math.abs(n as number) <= MAX_SPAN);
-    if ((dimension !== 'overworld' && dimension !== 'nether' && dimension !== 'end') || !corner(from) || !corner(to)) {
-      throw new Error('A copy needs a dimension and two corners');
-    }
-    return [dimension as Dimension, from as number[], to as number[]] as const;
-  };
+
   const copied = (r: NativeCopyResult, e: NativeEditor): CopyResult => {
     if (r.clipboard) clipboardSource = path.basename(editorFolder);
     return { clipboard: clipboardInfo(r.clipboard), edit: r.edit ? result(r.edit, e) : null, cancelled: r.cancelled };
@@ -351,15 +402,35 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     }
     return { name: v.name, dimension: v.dimension, at, quarters: v.quarters as number, mirror: v.mirror as NativePasteOperation['mirror'], includeAir: v.includeAir };
   };
-  handle('editor:copy', async (event, dimension, from, to) => {
+  handle('editor:copy', async (event, dimension, region) => {
     const e = requireEditor();
-    const [d, a, b] = box(dimension, from, to);
-    return copied(await trackedCopy(event, e, e.copy(d, a, b)), e);
+    return copied(await trackedCopy(event, e, e.copy(dimensionOf(dimension), regionOf(region))), e);
   });
-  handle('editor:cut', async (event, dimension, from, to) => {
+  handle('editor:cut', async (event, dimension, region) => {
     const e = requireEditor();
-    const [d, a, b] = box(dimension, from, to);
-    return copied(await trackedCopy(event, e, e.cut(d, a, b)), e);
+    return copied(await trackedCopy(event, e, e.cut(dimensionOf(dimension), regionOf(region))), e);
+  });
+  handle('editor:select-wand', async (_e, dimension, at, exact) => {
+    const e = requireEditor();
+    if (!Array.isArray(at) || at.length !== 3 || !at.every(coordinate) || typeof exact !== 'boolean') throw new Error('The wand needs a block and whether to match its state exactly');
+    const r = await e.selectWand(dimensionOf(dimension), at, exact);
+    return { blocks: r.blocks, complete: r.complete, from: r.from as [number, number, number], to: r.to as [number, number, number], outline: r.outline ?? null };
+  });
+  handle('editor:preview-smooth', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewSmooth(smoothOf(op)));
+  });
+  handle('editor:smooth', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.smooth(smoothOf(op)));
+  });
+  handle('editor:preview-stack', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewStack(stackOf(op)));
+  });
+  handle('editor:stack', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.stack(stackOf(op)));
   });
   handle('editor:preview-paste', (event, op) => {
     const e = requireEditor();

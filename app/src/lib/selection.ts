@@ -1,0 +1,121 @@
+/**
+ * Selections other than a box, and the region an operation works on: a
+ * lasso (corners clicked on the ground, extruded between two heights) or
+ * what the magic wand selected. The box itself is `Corners` (edit.ts).
+ */
+import type { Dimension, RegionSpec, SmoothOperation, StackOperation } from '../shared/api';
+import { boxOf, maskItems, type Box, type Corners, type Vec3 } from './edit.ts';
+
+export type Shape =
+  | { kind: 'lasso'; points: [number, number][]; minY: number; maxY: number }
+  /** The blocks joined to `start` (a `state`) that are the same block, or with `exact` the same state. */
+  | { kind: 'wand'; blocks: number; complete: boolean; bounds: Box; start: Vec3; state: string; exact: boolean; outline: Vec3[] | null };
+
+/** The lasso with one more corner, at a clicked block; its heights grow to hold the block. */
+export function lassoAdd(shape: Shape | null, block: Vec3): Shape {
+  if (shape?.kind !== 'lasso') return { kind: 'lasso', points: [[block[0], block[2]]], minY: block[1], maxY: block[1] };
+  const last = shape.points[shape.points.length - 1];
+  const points: [number, number][] = last && last[0] === block[0] && last[1] === block[2] ? shape.points : [...shape.points, [block[0], block[2]]];
+  return { kind: 'lasso', points, minY: Math.min(shape.minY, block[1]), maxY: Math.max(shape.maxY, block[1]) };
+}
+
+/** The lasso without its last corner; null once none is left. */
+export function lassoUndo(shape: Shape): Shape | null {
+  if (shape.kind !== 'lasso' || shape.points.length <= 1) return null;
+  return { ...shape, points: shape.points.slice(0, -1) };
+}
+
+/** The box that holds the selection. */
+export function selectionBounds(corners: Corners | null, shape: Shape | null): Box | null {
+  if (shape?.kind === 'wand') return shape.bounds;
+  if (shape?.kind === 'lasso') {
+    const xs = shape.points.map((p) => p[0]);
+    const zs = shape.points.map((p) => p[1]);
+    return { min: [Math.min(...xs), shape.minY, Math.min(...zs)], max: [Math.max(...xs), shape.maxY, Math.max(...zs)] };
+  }
+  return corners?.b ? boxOf(corners) : null;
+}
+
+/** The region an operation on the selection works on; null without a selection. */
+export function selectionRegion(corners: Corners | null, shape: Shape | null): RegionSpec | null {
+  if (shape?.kind === 'wand') return { kind: 'wand' };
+  if (shape?.kind === 'lasso') return { kind: 'prism', points: shape.points, minY: shape.minY, maxY: shape.maxY };
+  if (!corners?.b) return null;
+  const box = boxOf(corners);
+  return { kind: 'box', from: box.min, to: box.max };
+}
+
+/** A wand selection's outline from the core's six numbers a segment, as points for the renderer; null stays null. */
+export function outlinePoints(flat: readonly number[] | null): Vec3[] | null {
+  if (!flat) return null;
+  const out: Vec3[] = [];
+  for (let i = 0; i + 5 < flat.length; i += 6) out.push([flat[i]!, flat[i + 1]!, flat[i + 2]!], [flat[i + 3]!, flat[i + 4]!, flat[i + 5]!]);
+  return out;
+}
+
+/**
+ * The lasso's outline as line segments, two points each, in block
+ * coordinates: its polygon at the bottom and top of the column range (a
+ * column's edges, so the outline encloses the blocks), and its corners'
+ * uprights. Corners lie at block centres; the outline is offset by half a
+ * block so it runs around the selected columns.
+ */
+export function lassoLines(shape: Shape & { kind: 'lasso' }): Vec3[] {
+  const out: Vec3[] = [];
+  const pts = shape.points.map(([x, z]) => [x + 0.5, z + 0.5] as const);
+  const [y0, y1] = [shape.minY, shape.maxY + 1];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % n]!;
+    if (n > 1 && !(n === 2 && i === 1)) {
+      out.push([a[0], y0, a[1]], [b[0], y0, b[1]], [a[0], y1, a[1]], [b[0], y1, b[1]]);
+    }
+    out.push([a[0], y0, a[1]], [a[0], y1, a[1]]);
+  }
+  return out;
+}
+
+/** The length of a measured line between two blocks' centres, and its steps along each axis. */
+export function measure(a: Vec3, b: Vec3): { distance: number; dx: number; dy: number; dz: number; blocks: number } {
+  const [dx, dy, dz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  return { distance: Math.hypot(dx, dy, dz), dx, dy, dz, blocks: Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) + 1 };
+}
+
+/** The six ways a stack can go. */
+export type StackDirection = 'up' | 'down' | 'north' | 'south' | 'west' | 'east';
+export const STACK_DIRECTIONS: readonly StackDirection[] = ['up', 'down', 'north', 'south', 'west', 'east'];
+const STEP: Record<StackDirection, Vec3> = { up: [0, 1, 0], down: [0, -1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] };
+export const STACK_MAX = 256;
+
+/** The box the copies of a stack cover, the selection's own box left out. */
+export function stackBox(bounds: Box, direction: StackDirection, count: number): Box {
+  const step = STEP[direction];
+  const size = [0, 1, 2].map((i) => bounds.max[i]! - bounds.min[i]! + 1);
+  const min = [...bounds.min] as Vec3;
+  const max = [...bounds.max] as Vec3;
+  for (let i = 0; i < 3; i++) {
+    const shift = step[i]! * size[i]!;
+    if (shift > 0) {
+      min[i] = bounds.max[i]! + 1;
+      max[i] = bounds.max[i]! + shift * count;
+    } else if (shift < 0) {
+      max[i] = bounds.min[i]! - 1;
+      min[i] = bounds.min[i]! + shift * count;
+    }
+  }
+  return { min, max };
+}
+
+export function stackOperation(dimension: Dimension, region: RegionSpec, direction: StackDirection, count: number, includeAir: boolean): StackOperation {
+  return { name: `Stack ${count} ${count === 1 ? 'copy' : 'copies'} ${direction === 'up' || direction === 'down' ? direction : `to the ${direction}`}`, dimension, region, count, direction: [...STEP[direction]], includeAir };
+}
+
+export const passes = (n: number) => `${n} ${n === 1 ? 'pass' : 'passes'}`;
+export const PASSES_MAX = 20;
+
+/** Smoothing: the ground of a region evened out; `ground` names the blocks that count as ground, empty for every block but air. */
+export function smoothOperation(dimension: Dimension, region: RegionSpec, iterations: number, ground: string, name = `Smooth, ${passes(iterations)}`): SmoothOperation {
+  const mask = maskItems(ground);
+  return { name, dimension, region, iterations, mask: mask.length > 0 ? mask : null };
+}

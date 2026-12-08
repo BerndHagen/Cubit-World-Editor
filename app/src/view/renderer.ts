@@ -33,11 +33,14 @@ const SKIES = {
 } as const;
 
 /** The box outlines the view draws. */
-export type BoxKind = 'selection' | 'paste';
-const BOX_KINDS: readonly BoxKind[] = ['selection', 'paste'];
+export type BoxKind = 'selection' | 'paste' | 'brush' | 'shape' | 'stroke' | 'measure';
+const BOX_KINDS: readonly BoxKind[] = ['selection', 'paste', 'brush', 'shape', 'stroke', 'measure'];
 
 interface BoxOutline {
   vertices: GPUBuffer;
+  /** Vertices the buffer holds room for, and those drawn. */
+  capacity: number;
+  count: number;
   /** Visible and hidden strength. */
   uniforms: [GPUBuffer, GPUBuffer];
   bindGroups: [GPUBindGroup, GPUBindGroup];
@@ -348,6 +351,8 @@ export class WorldRenderer {
       const uniforms: [GPUBuffer, GPUBuffer] = [uniform(), uniform()];
       this.boxes.set(kind, {
         vertices: this.device.createBuffer({ size: 24 * 12, usage: BufferUsage.VERTEX | BufferUsage.COPY_DST }),
+        capacity: 24,
+        count: 24,
         uniforms,
         bindGroups: uniforms.map((buffer) => this.device.createBindGroup({ layout: outlineLayout, entries: [{ binding: 0, resource: { buffer } }] })) as [GPUBindGroup, GPUBindGroup],
         visible: false,
@@ -365,9 +370,10 @@ export class WorldRenderer {
 
   /** Shows a box outline of this kind from `min` to `max`, both blocks included, in `color`; null hides it. */
   setBox(kind: BoxKind, selection: { min: readonly [number, number, number]; max: readonly [number, number, number] } | null, color: readonly number[]): void {
-    const box = this.boxes.get(kind)!;
-    box.visible = selection !== null;
-    if (!selection) return;
+    if (!selection) {
+      this.setLines(kind, null, [0, 0, 0], new Float32Array(0), color);
+      return;
+    }
     const size = [0, 1, 2].map((i) => selection.max[i]! - selection.min[i]! + 1);
     const pad = OUTLINE_OFFSET * 2;
     const corner = (c: number) => [0, 1, 2].map((i) => (c & (1 << i) ? size[i]! + pad : -pad));
@@ -381,10 +387,28 @@ export class WorldRenderer {
         at += 6;
       }
     }
+    this.setLines(kind, true, selection.min, lines, color);
+  }
+
+  /**
+   * Shows line segments of this kind: pairs of points, x y z each,
+   * relative to `origin` (whole blocks), in `color`; null hides them.
+   */
+  setLines(kind: BoxKind, show: true | null, origin: readonly [number, number, number], lines: Float32Array, color: readonly number[]): void {
+    const box = this.boxes.get(kind)!;
+    box.visible = show !== null && lines.length > 0;
+    if (!box.visible) return;
+    const count = lines.length / 3;
+    if (count > box.capacity) {
+      box.vertices.destroy();
+      box.capacity = Math.max(count, box.capacity * 2);
+      box.vertices = this.device.createBuffer({ size: box.capacity * 12, usage: BufferUsage.VERTEX | BufferUsage.COPY_DST });
+    }
+    box.count = count;
     this.device.queue.writeBuffer(box.vertices, 0, lines);
     [1, 0.35].forEach((strength, i) => {
       const data = new ArrayBuffer(32);
-      new Int32Array(data, 0, 4).set([...selection.min, 0]);
+      new Int32Array(data, 0, 4).set([origin[0], origin[1], origin[2], 0]);
       new Float32Array(data, 16, 4).set([color[0]!, color[1]!, color[2]!, (color[3] ?? 1) * strength]);
       this.device.queue.writeBuffer(box.uniforms[i]!, 0, data);
     });
@@ -597,10 +621,10 @@ export class WorldRenderer {
       pass.setVertexBuffer(0, box.vertices);
       pass.setPipeline(this.selectionHiddenPipeline);
       pass.setBindGroup(1, box.bindGroups[1]);
-      pass.draw(24);
+      pass.draw(box.count);
       pass.setPipeline(this.selectionPipeline);
       pass.setBindGroup(1, box.bindGroups[0]);
-      pass.draw(24);
+      pass.draw(box.count);
     }
     if (this.outlineCount > 0) {
       pass.setPipeline(this.outlinePipeline);

@@ -106,7 +106,7 @@ export interface NativeEditResult {
 }
 
 /** An operation as the core takes it: no mask is `undefined`, as Node-API's optional fields refuse `null`. */
-export type NativeEditOperation = Omit<EditOperation, 'mask'> & { mask?: string[] };
+export type NativeEditOperation = Omit<EditOperation, 'mask' | 'region'> & { mask?: string[]; region?: NativeRegion };
 
 export interface NativeClipboardInfo {
   size: number[];
@@ -132,12 +132,47 @@ export interface NativeCopyResult {
   cancelled: boolean;
 }
 
+/** A region as the core takes it: flat number lists, optional fields absent rather than null. */
+export interface NativeRegion {
+  kind: string;
+  from?: number[];
+  to?: number[];
+  points?: number[];
+  minY?: number;
+  maxY?: number;
+  radius?: number;
+  shape?: string;
+  height?: number;
+}
+
+export interface NativeSmoothOperation {
+  name: string;
+  dimension: Dimension;
+  region: NativeRegion;
+  iterations: number;
+  mask?: string[];
+}
+
+export interface NativeStackOperation {
+  name: string;
+  dimension: Dimension;
+  region: NativeRegion;
+  count: number;
+  direction: number[];
+  includeAir: boolean;
+}
+
 export interface NativeEditor {
   preview(op: NativeEditOperation): Promise<NativeEditResult>;
   previewPaste(op: NativePasteOperation): Promise<NativeEditResult>;
   paste(op: NativePasteOperation): Promise<NativeEditResult>;
-  copy(dimension: Dimension, from: number[], to: number[]): Promise<NativeCopyResult>;
-  cut(dimension: Dimension, from: number[], to: number[]): Promise<NativeCopyResult>;
+  copy(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
+  cut(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
+  selectWand(dimension: Dimension, at: number[], exact: boolean): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null }>;
+  previewSmooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
+  smooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
+  previewStack(op: NativeStackOperation): Promise<NativeEditResult>;
+  stack(op: NativeStackOperation): Promise<NativeEditResult>;
   apply(op: NativeEditOperation): Promise<NativeEditResult>;
   undo(): Promise<NativeEditResult>;
   redo(): Promise<NativeEditResult>;

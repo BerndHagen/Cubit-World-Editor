@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
-import { boxOf, columnsToRedraw, operation, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
+import { boxSize, columnsToRedraw, maskProblem, operation, patternProblem, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
+import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeLines, tipAt, tipLines, type BrushSettings } from '../lib/brush';
+import { lassoAdd, lassoLines, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
 import { formatBytes, formatCount } from '../lib/format';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
 import type { ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
-import { parseBatch, WorldRenderer, type Camera, type FrameStats } from '../view/renderer';
+import { parseBatch, WorldRenderer, type BoxKind, type Camera, type FrameStats } from '../view/renderer';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditPanel, editProblem } from './EditPanel';
 import { ActivityPanel } from './ActivityPanel';
@@ -23,8 +25,15 @@ const FOV = (70 * Math.PI) / 180;
 const SELECTION_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
 /** Where a paste lands: amber, apart from the selection's green. */
 const PASTE_COLOR = [0xf2 / 255, 0xb8 / 255, 0x4b / 255, 1];
+/** The brush's tip under the cursor, and the stroke drawn so far. */
+const TIP_COLOR = [0.92, 0.94, 0.96, 0.9];
+const STROKE_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
+/** The ruler's line: cool blue, apart from the selection and the paste. */
+const MEASURE_COLOR = [0x6c / 255, 0xb8 / 255, 0xf0 / 255, 1];
 
-type Tool = 'look' | 'select';
+/** What a click in the view does. */
+export type Tool = 'look' | 'select' | 'lasso' | 'wand' | 'pencil' | 'brush' | 'ruler';
+const PAINTING = (t: Tool) => t === 'pencil' || t === 'brush';
 
 const RECENT_KEY = 'cubit.recentBlocks';
 const RECENT_MAX = 8;
@@ -42,6 +51,8 @@ function loadRecent(): string[] {
 interface ViewControl {
   setSelection(box: Box | null): void;
   setPasteBox(box: Box | null): void;
+  /** Shows line segments of this kind (pairs of points in block coordinates), or none. */
+  setLines(kind: BoxKind, lines: readonly Vec3[] | null, color: readonly number[]): void;
   /** Shows a paste preview's meshes at a corner, or none. */
   setGhost(bytes: Uint8Array | null, at: Vec3): void;
   moveGhost(at: Vec3): void;
@@ -104,6 +115,17 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [palette, setPalette] = useState<{ entries: PaletteEntry[]; tabs: PaletteTab[]; sheet: IconSheet | null; version: string | null } | null>(null);
   const [activeRow, setActiveRow] = useState(0);
   const [recent, setRecent] = useState<string[]>(loadRecent);
+  // Selections other than a box: a lasso, or what the magic wand selected.
+  const [shape, setShape] = useState<Shape | null>(null);
+  const [wandExact, setWandExact] = useState(false);
+  // Painting, smoothing, stacking, measuring.
+  const [brush, setBrush] = useState<BrushSettings>(DEFAULT_BRUSH);
+  const [ground, setGround] = useState('');
+  const [smoothPasses, setSmoothPasses] = useState(2);
+  const [stackCount, setStackCount] = useState(1);
+  const [stackDirection, setStackDirection] = useState<StackDirection>('up');
+  const [stackAir, setStackAir] = useState(true);
+  const [measure, setMeasure] = useState<Corners | null>(null);
   // Pasting.
   const [clipboard, setClipboard] = useState<ClipboardInfo | null>(null);
   const [pasteAt, setPasteAt] = useState<Vec3 | null>(null);
@@ -113,18 +135,13 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [showGhost, setShowGhost] = useState(true);
   /** The see-through preview: loading, shown, or too large to show. */
   const [ghostState, setGhostState] = useState<'none' | 'loading' | 'shown' | 'too-large'>('none');
-  const pasteRef = useRef({ mode, clipboard, quarters });
-  pasteRef.current = { mode, clipboard, quarters };
-  /** The paste box as drawn, for a view that starts again (another dimension). */
-  const pasteDrawRef = useRef<Box | null>(null);
-  pasteDrawRef.current = mode === 'paste' && clipboard && pasteAt ? pasteBox(pasteAt, clipboard.size, quarters) : null;
   const activeRowRef = useRef(activeRow);
   activeRowRef.current = activeRow;
   const toolRef = useRef(tool);
   const control = useRef<ViewControl | null>(null);
-  const cornersRef = useRef(corners);
   toolRef.current = tool;
-  cornersRef.current = corners;
+  const brushRef = useRef(brush);
+  brushRef.current = brush;
   const staged = history.filter((h) => h.applied).length;
   const runningJob = jobs.find((j) => j.outcome === null) ?? null;
   const busy = runningJob !== null;
@@ -172,12 +189,40 @@ export function WorldView({ folder, world, onClose }: Props) {
   // Coordinates belong to a dimension.
   useEffect(() => {
     setCorners(null);
+    setShape(null);
     setPasteAt(null);
+    setMeasure(null);
   }, [dimension]);
-  useEffect(
-    () => control.current?.setPasteBox(mode === 'paste' && clipboard && pasteAt ? pasteBox(pasteAt, clipboard.size, quarters) : null),
-    [mode, clipboard, pasteAt, quarters],
-  );
+  const bounds = selectionBounds(corners, shape);
+  const region = selectionRegion(corners, shape);
+
+  /**
+   * Draws the outlines: the selection (box, lasso or the wand's bounds),
+   * where a paste or a stack goes, the ruler, and the brush's tip at the
+   * block under the cursor. Run again whenever one changes or the view
+   * starts anew.
+   */
+  const drawOverlays = () => {
+    const c = control.current;
+    if (!c) return;
+    // A lasso and an outlined wand selection draw their own shape; a box, or a wand selection too large to outline, its box.
+    const outlined = shape?.kind === 'lasso' ? lassoLines(shape) : shape?.kind === 'wand' ? shape.outline : null;
+    c.setSelection(outlined ? null : bounds);
+    c.setLines('shape', outlined, SELECTION_COLOR);
+    c.setPasteBox(
+      mode === 'paste' && clipboard && pasteAt ? pasteBox(pasteAt, clipboard.size, quarters) : mode === 'stack' && bounds && !PAINTING(tool) ? stackBox(bounds, stackDirection, stackCount) : null,
+    );
+    const ends = measure ? [measure.a, measure.b ?? measure.a] : [];
+    c.setLines(
+      'measure',
+      tool === 'ruler' && measure ? [...ends.flatMap((e) => tipLines(e, brush, true)), ...(measure.b ? strokeLines([measure.a, measure.b]) : [])] : null,
+      MEASURE_COLOR,
+    );
+    c.setLines('brush', PAINTING(tool) && hover ? tipLines(tipAt([...hover.block] as Vec3, hover.face, brush.place), brush, tool === 'pencil') : null, TIP_COLOR);
+  };
+  const overlaysRef = useRef(drawOverlays);
+  overlaysRef.current = drawOverlays;
+  useEffect(drawOverlays, [corners, shape, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -206,12 +251,11 @@ export function WorldView({ folder, world, onClose }: Props) {
   useEffect(() => {
     if (pasteAt) control.current?.moveGhost(pasteAt);
   }, [pasteAt]);
-  useEffect(() => control.current?.setSelection(corners ? boxOf(corners) : null), [corners]);
   // A preview counts the operation as it stood.
   useEffect(() => {
     setPreview(null);
     setEditNote(null);
-  }, [mode, corners, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard]);
+  }, [mode, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -239,9 +283,12 @@ export function WorldView({ folder, world, onClose }: Props) {
     [],
   );
 
-  /** Runs an edit step as a job and draws what it changed. */
+  /**
+   * Runs an edit step as a job and draws what it changed. An apply that
+   * changed nothing leaves no operation to undo; `unchanged` says why.
+   */
   const run = useCallback(
-    async (kind: JobKind, name: string, step: () => Promise<EditResult>, after?: (r: EditResult) => void) => {
+    async (kind: JobKind, name: string, step: () => Promise<EditResult>, after?: (r: EditResult) => void, unchanged = 'That changed no blocks, so the history has nothing new.') => {
       setEditError(null);
       setEditNote(null);
       try {
@@ -250,7 +297,10 @@ export function WorldView({ folder, world, onClose }: Props) {
         setHistory(r.history);
         control.current?.redraw(columnsToRedraw(r.changed.filter((c) => c.dimension === dimensionRef.current)));
         if (r.cancelled) setEditNote('Cancelled; nothing changed.');
-        else after?.(r);
+        else {
+          after?.(r);
+          if (kind === 'apply' && r.summary && r.summary.blocks === 0 && r.summary.entities === 0) setEditNote(unchanged);
+        }
       } catch (e) {
         setEditError((e as Error).message);
       }
@@ -264,35 +314,48 @@ export function WorldView({ folder, world, onClose }: Props) {
   };
 
   const ready = editorReady && dimension !== null && !busy;
-  const problem = mode === 'paste' ? pasteProblem(clipboard, pasteAt, world.dataVersion) : editProblem(mode, corners, rows, mask);
+  const problem =
+    mode === 'paste' ? pasteProblem(clipboard, pasteAt, world.dataVersion) : editProblem(mode, region !== null, rows, mask, ground);
   const canRun = ready && problem === null;
-  const currentPaste = () => (mode === 'paste' && dimension && clipboard && pasteAt ? pasteOperation(clipboard, dimension, pasteAt, quarters, mirror, includeAir) : null);
-  const currentOp = () => (mode !== 'paste' && dimension && corners ? operation(mode, dimension, boxOf(corners), rows, mask) : null);
+  /** The operation the inspector describes, as the step that previews it and the one that applies it. */
+  const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult> } | null => {
+    if (!dimension) return null;
+    if (mode === 'paste') {
+      if (!clipboard || !pasteAt) return null;
+      const op = pasteOperation(clipboard, dimension, pasteAt, quarters, mirror, includeAir);
+      return { name: op.name, preview: () => api.editor.previewPaste(op), apply: () => api.editor.paste(op) };
+    }
+    if (!region || !bounds) return null;
+    if (mode === 'smooth') {
+      const op = smoothOperation(dimension, region, smoothPasses, ground);
+      return { name: op.name, preview: () => api.editor.previewSmooth(op), apply: () => api.editor.smooth(op) };
+    }
+    if (mode === 'stack') {
+      const op = stackOperation(dimension, region, stackDirection, stackCount, stackAir);
+      return { name: op.name, preview: () => api.editor.previewStack(op), apply: () => api.editor.stack(op) };
+    }
+    const op = operation(mode, dimension, bounds, rows, mask, region);
+    return { name: op.name, preview: () => api.editor.preview(op), apply: () => api.editor.apply(op) };
+  };
   const doPreview = () => {
-    if (!canRun) return;
-    const paste = currentPaste();
-    const op = currentOp();
-    if (paste) void run('preview', paste.name, () => api.editor.previewPaste(paste), (r) => setPreview(r.summary));
-    else if (op) void run('preview', op.name, () => api.editor.preview(op), (r) => setPreview(r.summary));
+    const steps = canRun ? currentSteps() : null;
+    if (steps) void run('preview', steps.name, steps.preview, (r) => setPreview(r.summary));
   };
   const doApply = () => {
-    if (!canRun) return;
-    const paste = currentPaste();
-    const op = currentOp();
-    if (paste) void run('apply', paste.name, () => api.editor.paste(paste), () => setPreview(null));
-    else if (op) void run('apply', op.name, () => api.editor.apply(op), () => setPreview(null));
+    const steps = canRun ? currentSteps() : null;
+    if (steps) void run('apply', steps.name, steps.apply, () => setPreview(null));
   };
-  const copyBox = corners?.b ? boxOf(corners) : null;
-  const canCopy = ready && copyBox !== null;
-  /** Copies the selection, or cuts it: copies, then fills it with air as one operation. */
+  const canCopy = ready && region !== null && bounds !== null;
+  /** Copies the selection, or cuts it: copies, then clears it as one operation. */
   const doCopy = async (cut: boolean) => {
-    const selected = copyBox;
-    if (!canCopy || !dimension || !selected) return;
-    const size = [0, 1, 2].map((i) => selected.max[i]! - selected.min[i]! + 1).join(' x ');
+    const selected = bounds;
+    const copied = region;
+    if (!canCopy || !dimension || !selected || !copied) return;
+    const size = boxSize(selected).join(' x ');
     setEditError(null);
     setEditNote(null);
     try {
-      const r = await track<CopyResult>(cut ? 'cut' : 'copy', size, () => (cut ? api.editor.cut : api.editor.copy)(dimension, selected.min, selected.max), (r) => ({ cancelled: r.cancelled, summary: r.edit?.summary ?? null }));
+      const r = await track<CopyResult>(cut ? 'cut' : 'copy', size, () => (cut ? api.editor.cut : api.editor.copy)(dimension, copied), (r) => ({ cancelled: r.cancelled, summary: r.edit?.summary ?? null }));
       if (!r || r.cancelled || !r.clipboard) {
         if (r?.cancelled) setEditNote(`${cut ? 'Cut' : 'Copy'} cancelled; nothing changed.`);
         return;
@@ -313,14 +376,90 @@ export function WorldView({ folder, world, onClose }: Props) {
       setEditError((e as Error).message);
     }
   };
+  /** The painting tools and the ruler have their own inspector; the modes work on the selection. */
+  const inspectsTool = PAINTING(tool) || tool === 'ruler';
+  /** A mode for the selection, leaving a tool whose inspector would hide it. */
+  const chooseMode = (m: Mode) => {
+    setMode(m);
+    if (inspectsTool) setTool('select');
+  };
   /** Paste mode, starting beside the selection when no place is set. */
   const startPaste = () => {
     if (!clipboard) return;
-    setMode('paste');
-    if (!pasteAt) {
-      const sel = corners ? boxOf(corners) : null;
-      setPasteAt(sel ? [sel.max[0] + 1, sel.min[1], sel.min[2]] : null);
+    chooseMode('paste');
+    if (!pasteAt) setPasteAt(bounds ? [bounds.max[0] + 1, bounds.min[1], bounds.min[2]] : null);
+  };
+
+  /** A stroke of the pencil or the brush, finished: one operation. */
+  const doStroke = async (points: Vec3[]) => {
+    const pencil = toolRef.current === 'pencil';
+    const clear = () => control.current?.setLines('stroke', null, STROKE_COLOR);
+    if (!ready || !dimension || points.length === 0) {
+      clear();
+      return;
     }
+    const smoothing = !pencil && brush.action === 'smooth';
+    const why = smoothing ? (ground.trim() ? maskProblem(ground) : null) : (mask.trim() ? maskProblem(mask) : null) ?? patternProblem(rows);
+    if (why) {
+      setEditError(why);
+      clear();
+      return;
+    }
+    if (smoothing) {
+      const op = smoothStroke(dimension, points, brush, ground);
+      await run('apply', op.name, () => api.editor.smooth(op), undefined, 'The ground under the stroke is already even; nothing changed.');
+    } else {
+      const op = paintOperation(dimension, points, brush, pencil, rows, mask);
+      await run('apply', op.name, () => api.editor.apply(op));
+    }
+    clear();
+  };
+  const strokeRef = useRef(doStroke);
+  strokeRef.current = doStroke;
+  /** Whether a stroke may start now: the editor is free. */
+  const paintableRef = useRef(false);
+  paintableRef.current = ready;
+
+  /** Selects with the magic wand from a block. */
+  const doWand = async (hit: PickHit) => {
+    if (!ready || !dimension) return;
+    const at = [...hit.block] as Vec3;
+    const name = hit.state.replace(/^minecraft:/, '').replace(/\[.*$/, '');
+    setEditError(null);
+    try {
+      const r = await track('select', `${name} at ${at.join(' ')}`, () => api.editor.selectWand(dimension, at, wandExact), () => ({}));
+      if (!r) return;
+      setCorners(null);
+      setShape({ kind: 'wand', blocks: r.blocks, complete: r.complete, bounds: { min: r.from, max: r.to }, start: at, state: hit.state, exact: wandExact, outline: outlinePoints(r.outline) });
+    } catch (e) {
+      setEditError((e as Error).message);
+    }
+  };
+
+  /** What a click on a block does with the tool in hand. */
+  const onBlockClick = (hit: PickHit, shift: boolean) => {
+    const block = [...hit.block] as Vec3;
+    const t = toolRef.current;
+    if (t === 'select' && mode === 'paste' && clipboard) {
+      setPasteAt(pasteAtClick(block, hit.face, clipboard.size, quarters));
+    } else if (t === 'select') {
+      // The block clicked is a corner: the first, or with Shift the second.
+      setShape(null);
+      setCorners((c) => (shift && c ? { a: c.a, b: block } : { a: block, b: null }));
+    } else if (t === 'lasso') {
+      setCorners(null);
+      setShape((s) => lassoAdd(s, block));
+    } else if (t === 'wand') {
+      void doWand(hit);
+    } else if (t === 'ruler') {
+      setMeasure((m) => (m && !m.b ? { a: m.a, b: block } : { a: block, b: null }));
+    }
+  };
+  const clickRef = useRef(onBlockClick);
+  clickRef.current = onBlockClick;
+  const clearSelection = () => {
+    setCorners(null);
+    setShape(null);
   };
   const turn = (by: 1 | -1) => {
     const next = (((quarters + by) % 4) + 4) % 4 as Quarters;
@@ -376,13 +515,23 @@ export function WorldView({ folder, world, onClose }: Props) {
     else if (ctrl && key === 'x') void doCopy(true);
     else if (ctrl && key === 'v') startPaste();
     else if (ctrl || e.altKey) return;
+    else if (tool === 'brush' && (e.key === ']' || e.key === '[')) setBrush((b) => ({ ...b, radius: nextRadius(b.radius, e.key === ']' ? 1 : -1) }));
     else if (mode === 'paste' && e.key === ']') turn(1);
     else if (mode === 'paste' && e.key === '[') turn(-1);
     else if (key === 'b') setTool('select');
     else if (key === 'l') setTool('look');
-    else if (key === 'f' && e.shiftKey) setMode('fill');
-    else if (key === 'r' && !e.shiftKey) setMode('replace');
-    else if (e.key === 'Escape' && toolRef.current === 'select') setCorners(null);
+    else if (key === 'o') setTool('lasso');
+    else if (key === 'm') setTool('wand');
+    else if (key === 'p') setTool('pencil');
+    else if (key === 'u') setTool('brush');
+    else if (key === 'i') setTool('ruler');
+    else if (key === 'f' && e.shiftKey) chooseMode('fill');
+    else if (key === 'r' && !e.shiftKey) chooseMode('replace');
+    else if (key === 'g') chooseMode('smooth');
+    else if (key === 'k') chooseMode('stack');
+    else if (e.key === 'Backspace' && tool === 'lasso' && shape?.kind === 'lasso') setShape(lassoUndo(shape));
+    else if (e.key === 'Escape' && tool === 'ruler') setMeasure(null);
+    else if (e.key === 'Escape' && (tool === 'select' || tool === 'lasso' || tool === 'wand')) clearSelection();
     else return;
     e.preventDefault();
   };
@@ -461,15 +610,16 @@ export function WorldView({ folder, world, onClose }: Props) {
       control.current = {
         setSelection: (box) => drawn.setSelection(box, SELECTION_COLOR),
         setPasteBox: (box) => drawn.setBox('paste', box, PASTE_COLOR),
+        setLines: (kind, lines, color) => {
+          const { origin, data } = linesRelative(lines ?? []);
+          drawn.setLines(kind, lines && lines.length > 0 ? true : null, origin, data, color);
+        },
         setGhost: (bytes, at) => (bytes ? drawn.setGhost(parseBatch(bytes), at) : drawn.clearGhost()),
         moveGhost: (at) => drawn.moveGhost(at),
         redraw,
         redrawAll: () => redraw([...drawn.keys()].map((c) => [c.x, c.z])),
       };
-      const selected = cornersRef.current;
-      drawn.setSelection(selected ? boxOf(selected) : null, SELECTION_COLOR);
-      const p = pasteDrawRef.current;
-      drawn.setBox('paste', p, PASTE_COLOR);
+      overlaysRef.current();
 
       // Streaming: keep the columns within the view distance meshed, nearest first.
       // It runs only when something it depends on changed: the camera entered
@@ -661,6 +811,7 @@ export function WorldView({ folder, world, onClose }: Props) {
         camera.yaw -= e.movementX * 0.0025;
         camera.pitch = Math.max(-1.55, Math.min(1.55, camera.pitch - e.movementY * 0.0025));
       }
+      if (stroke) strokeTo(e);
       if (document.pointerLockElement !== element) {
         const rect = element.getBoundingClientRect();
         const inside = e.clientX >= rect.left && e.clientX < rect.right && e.clientY >= rect.top && e.clientY < rect.bottom;
@@ -697,36 +848,61 @@ export function WorldView({ folder, world, onClose }: Props) {
       return api.viewer.pick([camera.x, camera.y, camera.z], direction, distanceRef.current * 16, false);
     };
     const onClick = (e: MouseEvent) => {
-      const paste = pasteRef.current;
-      if (toolRef.current === 'select' && paste.mode === 'paste' && paste.clipboard) {
-        // In paste mode a click places the copy on the face clicked.
-        pickAtClick(e)
-          .then((hit) => {
-            if (disposed || !hit) return;
-            const { clipboard: c, quarters: q } = pasteRef.current;
-            if (c) setPasteAt(pasteAtClick([...hit.block] as Vec3, hit.face, c.size, q));
-          })
-          .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
-        return;
-      }
-      if (toolRef.current === 'select') {
-        // The block clicked is a corner: the first, or with Shift the second.
+      const t = toolRef.current;
+      // The pencil and the brush work on press, drag and release, not on clicks.
+      if (PAINTING(t)) return;
+      if (t !== 'look') {
         const shift = e.shiftKey;
         pickAtClick(e)
-          .then((hit) => {
-            if (disposed || !hit) return;
-            const block = [...hit.block] as [number, number, number];
-            setCorners((c) => (shift && c ? { a: c.a, b: block } : { a: block, b: null }));
-          })
+          .then((hit) => !disposed && hit && clickRef.current(hit, shift))
           .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
         return;
       }
       // Chromium refuses a lock right after one was let go; the hint stays and a later click works.
       if (document.pointerLockElement !== element) element.requestPointerLock().catch(() => {});
     };
+
+    // A stroke: the blocks the cursor passes over while the left button is
+    // held, picked one at a time (the latest move waits for the pick before
+    // it), drawn as it grows, and one operation once the button is let go.
+    let stroke: { points: Vec3[]; picking: boolean; next: MouseEvent | null; ending: boolean } | null = null;
+    const drawStroke = (points: Vec3[]) => control.current?.setLines('stroke', points.length > 1 ? strokeLines(points) : tipLines(points[0]!, DEFAULT_BRUSH, true), STROKE_COLOR);
+    const finishStroke = () => {
+      const points = stroke?.points ?? [];
+      stroke = null;
+      void strokeRef.current(points);
+    };
+    const strokeTo = (e: MouseEvent) => {
+      const s = stroke;
+      if (!s) return;
+      if (s.picking) {
+        s.next = e;
+        return;
+      }
+      s.picking = true;
+      pickAtClick(e)
+        .then((hit) => {
+          if (disposed || !hit || stroke !== s) return;
+          s.points = addPoint(s.points, tipAt([...hit.block] as Vec3, hit.face, brushRef.current.place));
+          drawStroke(s.points);
+        })
+        .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }))
+        .finally(() => {
+          s.picking = false;
+          if (stroke !== s) return;
+          const next = s.next;
+          s.next = null;
+          if (next) strokeTo(next);
+          else if (s.ending) finishStroke();
+        });
+    };
     const onDown = (e: MouseEvent) => {
       // Focus for the movement keys, without the keyboard focus ring a click does not call for.
       element.focus({ focusVisible: false } as FocusOptions);
+      if (e.button === 0 && PAINTING(toolRef.current) && document.pointerLockElement !== element && paintableRef.current && !stroke) {
+        stroke = { points: [], picking: false, next: null, ending: false };
+        strokeTo(e);
+      }
       if (e.button === 2) dragLook = true;
       // The middle button picks; it must not start scrolling.
       if (e.button === 1) e.preventDefault();
@@ -740,6 +916,10 @@ export function WorldView({ folder, world, onClose }: Props) {
     };
     const onUp = (e: MouseEvent) => {
       if (e.button === 2) dragLook = false;
+      if (e.button === 0 && stroke) {
+        stroke.ending = true;
+        if (!stroke.picking) finishStroke();
+      }
     };
     const onMenu = (e: MouseEvent) => e.preventDefault();
     const onBlur = () => {
@@ -843,13 +1023,21 @@ export function WorldView({ folder, world, onClose }: Props) {
         <span className="world-view-tools-sep" />
         <ToolButton icon="look" label="Look" keys="L" pressed={tool === 'look'} onClick={() => setTool('look')} />
         <ToolButton icon="box" label="Box select" keys="B" pressed={tool === 'select'} onClick={() => setTool('select')} />
+        <ToolButton icon="lasso" label="Lasso" keys="O" pressed={tool === 'lasso'} onClick={() => setTool('lasso')} />
+        <ToolButton icon="wand" label="Magic wand" keys="M" pressed={tool === 'wand'} onClick={() => setTool('wand')} />
         <span className="world-view-tools-sep" />
-        <ToolButton icon="fill" label="Fill" keys="Shift+F" pressed={mode === 'fill'} onClick={() => setMode('fill')} />
-        <ToolButton icon="replace" label="Replace" keys="R" pressed={mode === 'replace'} onClick={() => setMode('replace')} />
+        <ToolButton icon="fill" label="Fill" keys="Shift+F" pressed={!inspectsTool && mode === 'fill'} onClick={() => chooseMode('fill')} />
+        <ToolButton icon="replace" label="Replace" keys="R" pressed={!inspectsTool && mode === 'replace'} onClick={() => chooseMode('replace')} />
+        <ToolButton icon="smooth" label="Smooth" keys="G" pressed={!inspectsTool && mode === 'smooth'} onClick={() => chooseMode('smooth')} />
+        <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
         <span className="world-view-tools-sep" />
         <ToolButton icon="copy" label="Copy" keys="Ctrl+C" disabled={!canCopy} onClick={() => void doCopy(false)} />
         <ToolButton icon="cut" label="Cut" keys="Ctrl+X" disabled={!canCopy} onClick={() => void doCopy(true)} />
-        <ToolButton icon="paste" label="Paste" keys="Ctrl+V" pressed={mode === 'paste'} disabled={!clipboard} onClick={startPaste} />
+        <ToolButton icon="paste" label="Paste" keys="Ctrl+V" pressed={!inspectsTool && mode === 'paste'} disabled={!clipboard} onClick={startPaste} />
+        <span className="world-view-tools-sep" />
+        <ToolButton icon="pencil" label="Pencil" keys="P" pressed={tool === 'pencil'} onClick={() => setTool('pencil')} />
+        <ToolButton icon="brush" label="Brush" keys="U" pressed={tool === 'brush'} onClick={() => setTool('brush')} />
+        <ToolButton icon="ruler" label="Ruler" keys="I" pressed={tool === 'ruler'} onClick={() => setTool('ruler')} />
       </div>
       <div className="world-view-work">
       <div className="world-view-main">
@@ -886,24 +1074,38 @@ export function WorldView({ folder, world, onClose }: Props) {
         {viewing && !locked && tool === 'look' && (
           <div className="world-view-hint">Click to look around. W A S D to move, Space or E and Shift or Q to rise and sink, Ctrl to hurry, scroll to change speed, Esc to let go.</div>
         )}
-        {viewing && tool === 'select' && mode === 'paste' && (
-          <div className="world-view-hint">
-            Click a block to paste onto it; [ and ] turn the paste. Hold the right mouse button to look around; W A S D to move, E and Q to rise and sink.
-          </div>
-        )}
-        {viewing && tool === 'select' && mode !== 'paste' && (
-          <div className="world-view-hint">
-            Click a block for the first corner, Shift+click for the second; middle-click picks a block. Hold the right mouse button to look around; W A S D to move, E and Q to rise and sink.
-          </div>
-        )}
+        {viewing && tool !== 'look' && <div className="world-view-hint">{toolHint(tool, mode)} Hold the right mouse button to look around; W A S D to move, E and Q to rise and sink.</div>}
       </div>
       <ActivityPanel history={history} jobs={jobs} notice={notice} onCancel={doCancel} />
       </div>
       <EditPanel
+        tool={tool}
         mode={mode}
-        onMode={setMode}
+        onMode={chooseMode}
         corners={corners}
-        onCorners={setCorners}
+        onCorners={(c) => {
+          setShape(null);
+          setCorners(c);
+        }}
+        shape={shape}
+        onShape={setShape}
+        onClearSelection={clearSelection}
+        wandExact={wandExact}
+        onWandExact={setWandExact}
+        brush={brush}
+        onBrush={setBrush}
+        ground={ground}
+        onGround={setGround}
+        smoothPasses={smoothPasses}
+        onSmoothPasses={setSmoothPasses}
+        stackCount={stackCount}
+        onStackCount={setStackCount}
+        stackDirection={stackDirection}
+        onStackDirection={setStackDirection}
+        stackAir={stackAir}
+        onStackAir={setStackAir}
+        measure={measure}
+        onMeasure={setMeasure}
         rows={rows}
         onRows={setRows}
         mask={mask}
@@ -977,7 +1179,30 @@ export function WorldView({ folder, world, onClose }: Props) {
   );
 }
 
+/** What a click in the view does now, for the hint over the view. */
+function toolHint(tool: Tool, mode: Mode): string {
+  switch (tool) {
+    case 'select':
+      return mode === 'paste'
+        ? 'Click a block to paste onto it; [ and ] turn the paste.'
+        : 'Click a block for the first corner, Shift+click for the second; middle-click picks a block.';
+    case 'lasso':
+      return 'Click blocks for the corners of the lasso; Backspace takes the last one back, Esc clears it.';
+    case 'wand':
+      return 'Click a block to select every block joined to it that is the same.';
+    case 'pencil':
+      return 'Hold the left button and draw over blocks; each stroke is one operation.';
+    case 'brush':
+      return 'Hold the left button and paint; [ and ] change the size. Each stroke is one operation.';
+    case 'ruler':
+      return 'Click a block, then another, to measure between them; Esc clears.';
+    default:
+      return '';
+  }
+}
+
 function ToolButton(props: { icon: IconName; label: string; keys: string; pressed?: boolean; disabled?: boolean; onClick(): void }) {
+  // Icons only, as the row holds every tool; the name and the key are in the tooltip.
   return (
     <button
       className={`tool-button${props.pressed ? ' pressed' : ''}`}
@@ -988,7 +1213,6 @@ function ToolButton(props: { icon: IconName; label: string; keys: string; presse
       onClick={props.onClick}
     >
       <Icon name={props.icon} />
-      <span>{props.label}</span>
     </button>
   );
 }

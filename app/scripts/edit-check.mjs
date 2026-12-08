@@ -10,7 +10,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { launchApp, resize } from './harness.mjs';
+import { differingPixels, launchApp, resize } from './harness.mjs';
 
 const saves = process.env.CUBIT_SAVES;
 if (!saves) throw new Error('Set CUBIT_SAVES to a folder with copies of worlds');
@@ -285,23 +285,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.world-view-canvas')?.dataset.ghost === 'shown', null, { timeout: 30000 }).catch(() => {});
   await page.waitForTimeout(400);
   const again = await shot();
-  // Pixels that differ clearly between two shots of the view, compared in the page.
-  const differing = (a, b) =>
-    page.evaluate(async ([a, b]) => {
-      const load = async (s) => {
-        const img = new Image();
-        img.src = `data:image/png;base64,${s}`;
-        await img.decode();
-        const c = new OffscreenCanvas(img.width, img.height);
-        const ctx = c.getContext('2d');
-        ctx.drawImage(img, 0, 0);
-        return ctx.getImageData(0, 0, img.width, img.height).data;
-      };
-      const [x, y] = await Promise.all([load(a), load(b)]);
-      let n = 0;
-      for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 30) n++;
-      return n;
-    }, [a, b]);
+  const differing = (a, b) => differingPixels(page, a, b);
   const shown = await differing(withGhost, withoutGhost);
   const steady = await differing(withGhost, again);
   check('The preview draws in the view, and switching it off removes it', shown > 100 && steady < shown / 10, `${shown} pixels differ with and without, ${steady} between two shots with`);

@@ -251,3 +251,77 @@
 .edit-mirror {
   margin-left: auto;
 }
+
+.edit-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* A label and its control on one line. */
+.edit-field-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin-top: 6px;
+  color: var(--text-soft);
+}
+
+.edit-field-row .edit-number {
+  width: 64px;
+  justify-self: end;
+}
+
+.edit-slider-row {
+  grid-template-columns: 72px minmax(0, 1fr) 64px;
+}
+
+.edit-slider {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+/* A segmented choice across the inspector's width, its options sharing it. */
+.edit-wide {
+  display: flex;
+  width: 100%;
+}
+
+.edit-wide button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 6px;
+}
+
+.edit-place {
+  margin-top: 8px;
+}
+
+.edit-option {
+  margin-top: 8px;
+}
+
+.edit-warning {
+  color: var(--warning);
+}
+
+.edit-facts {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 0;
+}
+
+.edit-facts dt {
+  color: var(--text-muted);
+}
+
+.edit-facts dd {
+  margin: 0;
+  color: var(--text);
+  user-select: text;
+}

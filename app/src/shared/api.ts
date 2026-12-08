@@ -174,10 +174,57 @@ export interface PatternEntry {
 }
 
 /** A fill: a box's blocks set to a pattern, only where the mask matches when there is one. */
+/**
+ * The blocks an operation works on: a box; a lasso (a polygon of columns,
+ * corners as x, z, between two heights); a brush stroke (points as x, y, z,
+ * a radius and a tip shape; a pencil is radius 0.5); or the blocks the last
+ * magic wand selected.
+ */
+export type RegionSpec =
+  | { kind: 'box'; from: [number, number, number]; to: [number, number, number] }
+  | { kind: 'prism'; points: [number, number][]; minY: number; maxY: number }
+  | { kind: 'brush'; points: [number, number, number][]; radius: number; shape: BrushShape; height?: number }
+  | { kind: 'wand' };
+
+export type BrushShape = 'sphere' | 'cylinder' | 'cube';
+
+/** What a magic wand selected: the blocks joined to the one clicked that are the same block. */
+export interface WandSelection {
+  blocks: number;
+  /** False when it stopped at 2 million blocks before every joined block. */
+  complete: boolean;
+  from: [number, number, number];
+  to: [number, number, number];
+  /** Its outline as segments, six numbers each (from x y z, to x y z, block corners); null when too large to draw. */
+  outline: number[] | null;
+}
+
+/** Ground smoothing over a region: column heights evened out `iterations` times. */
+export interface SmoothOperation {
+  name: string;
+  dimension: Dimension;
+  region: RegionSpec;
+  iterations: number;
+  /** The blocks that count as ground; null for every block but air. */
+  mask: string[] | null;
+}
+
+/** A region repeated `count` times next to itself, one step along `direction` (a unit vector). */
+export interface StackOperation {
+  name: string;
+  dimension: Dimension;
+  region: RegionSpec;
+  count: number;
+  direction: [number, number, number];
+  includeAir: boolean;
+}
+
 export interface EditOperation {
   /** Shown in the history. */
   name: string;
   dimension: Dimension;
+  /** The blocks to change when not the box from `from` to `to`. */
+  region?: RegionSpec;
   /** Opposite corners, both included. */
   from: [number, number, number];
   to: [number, number, number];
@@ -325,9 +372,15 @@ export interface CubitApi {
     /** Drops the staged edits. */
     discard(): Promise<void>;
     /** Copies a box of the staged world into the clipboard. */
-    copy(dimension: Dimension, from: [number, number, number], to: [number, number, number]): Promise<CopyResult>;
-    /** Copies a box into the clipboard and fills it with air, as one operation. */
-    cut(dimension: Dimension, from: [number, number, number], to: [number, number, number]): Promise<CopyResult>;
+    copy(dimension: Dimension, region: RegionSpec): Promise<CopyResult>;
+    /** Copies a region into the clipboard and clears it (air, entities removed), as one operation. */
+    cut(dimension: Dimension, region: RegionSpec): Promise<CopyResult>;
+    /** Selects with the magic wand: the blocks joined to `at` that are the same block, or with `exact` the same state. */
+    selectWand(dimension: Dimension, at: [number, number, number], exact: boolean): Promise<WandSelection>;
+    previewSmooth(op: SmoothOperation): Promise<EditResult>;
+    smooth(op: SmoothOperation): Promise<EditResult>;
+    previewStack(op: StackOperation): Promise<EditResult>;
+    stack(op: StackOperation): Promise<EditResult>;
     /** Counts what a paste would change. */
     previewPaste(op: PasteOperation): Promise<EditResult>;
     paste(op: PasteOperation): Promise<EditResult>;

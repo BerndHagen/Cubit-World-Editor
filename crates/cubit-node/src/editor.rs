@@ -3,6 +3,7 @@
 //! step running can be followed and, for an operation or a preview,
 //! stopped: see [`Editor::progress`] and [`Editor::cancel`].
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -10,6 +11,7 @@ use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
 use cubit_world::clipboard::Clipboard;
+use cubit_world::region::{BrushShape, Region, outline};
 use cubit_world::stage::{ChunkKey, Mask, Operation, Pattern, Progress, Selection, Stage, Summary};
 use cubit_world::transform::{Mirror, Rotation, Transform};
 use napi::bindgen_prelude::*;
@@ -50,6 +52,127 @@ pub struct EditOperation {
     pub pattern: Vec<PatternEntry>,
     /// Blocks to change, such as `stone` or `oak_log[axis=y]`; every block without.
     pub mask: Option<Vec<String>>,
+    /// The blocks to fill when not the box from `from` to `to`.
+    pub region: Option<RegionSpec>,
+}
+
+/// A region as the app gives it: `box` (from, to), `prism` (points as x, z
+/// pairs, min y, max y), `brush` (points as x, y, z triples, radius, shape
+/// `sphere`, `cylinder` with height, or `cube`) or `wand` (the blocks the
+/// last magic wand selected).
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct RegionSpec {
+    pub kind: String,
+    pub from: Option<Vec<i32>>,
+    pub to: Option<Vec<i32>>,
+    pub points: Option<Vec<i32>>,
+    pub min_y: Option<i32>,
+    pub max_y: Option<i32>,
+    pub radius: Option<f64>,
+    pub shape: Option<String>,
+    pub height: Option<u32>,
+}
+
+/// What a magic wand selected.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct WandSelection {
+    pub blocks: f64,
+    /// False when it stopped at the limit before every joined block.
+    pub complete: bool,
+    pub from: Vec<i32>,
+    pub to: Vec<i32>,
+    /// The selection's outline: segments as six numbers each (from x y z,
+    /// to x y z, block corners); absent when it would take too many.
+    pub outline: Option<Vec<i32>>,
+}
+
+/// Ground smoothing over a region.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct SmoothOperation {
+    pub name: String,
+    pub dimension: String,
+    pub region: RegionSpec,
+    pub iterations: u32,
+    /// The blocks that count as ground; every block but air without.
+    pub mask: Option<Vec<String>>,
+}
+
+/// A region repeated `count` times next to itself in a direction.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct StackOperation {
+    pub name: String,
+    pub dimension: String,
+    pub region: RegionSpec,
+    pub count: u32,
+    /// A unit step: one of x, y, z is 1 or -1.
+    pub direction: Vec<i32>,
+    pub include_air: bool,
+}
+
+/// The most blocks a magic wand selects.
+const WAND_LIMIT: usize = 2_000_000;
+/// The most blocks, and segments, a wand selection is outlined with; past
+/// them the view shows its bounds.
+const OUTLINE_BLOCKS: usize = 500_000;
+const OUTLINE_SEGMENTS: usize = 200_000;
+
+/// The blocks the last magic wand selected.
+type Wand = Arc<Mutex<Option<Arc<HashSet<[i32; 3]>>>>>;
+
+fn masks(states: Option<&Vec<String>>) -> Result<Option<Mask>> {
+    match states {
+        Some(states) => Ok(Some(Mask::new(states.iter().map(|s| parse_state(s)).collect::<Result<_>>()?))),
+        None => Ok(None),
+    }
+}
+
+fn region(spec: &RegionSpec, wand: &Wand) -> Result<Region> {
+    let points = || spec.points.clone().ok_or_else(|| error("this region needs points"));
+    Ok(match spec.kind.as_str() {
+        "box" => Region::Box(Selection::between(
+            corner(spec.from.as_deref().unwrap_or(&[]), "from")?,
+            corner(spec.to.as_deref().unwrap_or(&[]), "to")?,
+        )),
+        "prism" => {
+            let p = points()?;
+            if p.len() % 2 != 0 || p.len() > 2 * 4096 {
+                return Err(error("a lasso needs up to 4096 x, z pairs"));
+            }
+            Region::Prism {
+                points: p.as_chunks::<2>().0.to_vec(),
+                min_y: spec.min_y.ok_or_else(|| error("a lasso needs its lowest height"))?,
+                max_y: spec.max_y.ok_or_else(|| error("a lasso needs its highest height"))?,
+            }
+        }
+        "brush" => {
+            let p = points()?;
+            if p.len() % 3 != 0 || p.is_empty() || p.len() > 3 * 65536 {
+                return Err(error("a brush stroke needs up to 65536 x, y, z points"));
+            }
+            let radius = spec.radius.unwrap_or(0.5);
+            if !(0.5..=64.0).contains(&radius) {
+                return Err(error("a brush's radius is 0.5 to 64"));
+            }
+            let shape = match spec.shape.as_deref().unwrap_or("sphere") {
+                "sphere" => BrushShape::Sphere,
+                "cube" => BrushShape::Cube,
+                "cylinder" => BrushShape::Cylinder { height: spec.height.unwrap_or(1).clamp(1, 384) },
+                other => return Err(error(format!("{other:?} is not sphere, cylinder or cube"))),
+            };
+            Region::Brush { points: p.as_chunks::<3>().0.to_vec(), radius, shape }
+        }
+        "wand" => Region::Blocks(
+            wand.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+                .ok_or_else(|| error("nothing is selected with the magic wand"))?,
+        ),
+        other => return Err(error(format!("{other:?} is not box, prism, brush or wand"))),
+    })
 }
 
 /// What an operation changed, or would change.
@@ -141,13 +264,21 @@ fn parse_state(text: &str) -> Result<BlockState> {
     text.trim().parse::<BlockState>().map_err(|e| error(format!("{text}: {e}")))
 }
 
-fn operation(op: &EditOperation) -> Result<Operation> {
+fn operation(op: &EditOperation, wand: &Wand) -> Result<Operation> {
     let entries =
         op.pattern.iter().map(|e| Ok((parse_state(&e.block)?, e.weight))).collect::<Result<Vec<_>>>()?;
-    let mask = match &op.mask {
-        Some(states) => Some(Mask::new(states.iter().map(|s| parse_state(s)).collect::<Result<_>>()?)),
-        None => None,
-    };
+    let mask = masks(op.mask.as_ref())?;
+    if let Some(spec) = &op.region {
+        let pattern = Pattern::weighted(entries).map_err(error)?;
+        return Operation::fill_region(
+            op.name.clone(),
+            dimension(&op.dimension)?,
+            region(spec, wand)?,
+            pattern,
+            mask,
+        )
+        .ok_or_else(|| error("the region holds no blocks"));
+    }
     Ok(Operation::fill(
         op.name.clone(),
         dimension(&op.dimension)?,
@@ -262,6 +393,7 @@ pub struct Editor {
     world: PathBuf,
     stage: Arc<Mutex<Stage>>,
     running: Running,
+    wand: Wand,
 }
 
 #[derive(Debug)]
@@ -274,7 +406,12 @@ impl Task for OpenEditorTask {
     fn compute(&mut self) -> Result<Self::Output> {
         let dir = Stage::location_for(&self.0).map_err(error)?;
         let stage = Stage::open(&dir, &self.0).map_err(error)?;
-        Ok(Editor { world: self.0.clone(), stage: Arc::new(Mutex::new(stage)), running: Running::default() })
+        Ok(Editor {
+            world: self.0.clone(),
+            stage: Arc::new(Mutex::new(stage)),
+            running: Running::default(),
+            wand: Wand::default(),
+        })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -293,8 +430,48 @@ pub fn open_editor(world: String) -> AsyncTask<OpenEditorTask> {
 enum Step {
     Preview(Operation),
     Apply(Operation),
+    /// A stack, built once its region is copied.
+    Stack {
+        spec: StackSpec,
+        apply: bool,
+    },
     Undo,
     Redo,
+}
+
+#[derive(Debug)]
+struct StackSpec {
+    name: String,
+    dimension: Dimension,
+    region: Region,
+    count: u32,
+    direction: [i32; 3],
+    include_air: bool,
+}
+
+impl StackSpec {
+    /// The stack as an operation: the region copied, then pasted after
+    /// itself `count` times, each a whole copy's size along the direction.
+    fn operation(&self, stage: &Stage, progress: &Progress) -> cubit_world::Result<Operation> {
+        let bounds = self
+            .region
+            .bounds()
+            .ok_or_else(|| cubit_world::Error::Edit { reason: "the region holds no blocks".into() })?;
+        let clipboard = Arc::new(stage.copy_region(self.dimension, &self.region, progress)?);
+        let size = [0, 1, 2].map(|i| bounds.max[i] - bounds.min[i] + 1);
+        let step = [0, 1, 2].map(|i| self.direction[i] * size[i]);
+        let first = [0, 1, 2].map(|i| bounds.min[i] + step[i]);
+        Ok(Operation::stack(
+            &self.name,
+            self.dimension,
+            first,
+            step,
+            self.count,
+            clipboard,
+            Transform::IDENTITY,
+            self.include_air,
+        ))
+    }
 }
 
 #[derive(Debug)]
@@ -331,7 +508,15 @@ impl Task for EditTask {
         let (_guard, progress) = RunningGuard::start(&self.running);
         let none = || EditResult { summary: None, changed: Vec::new(), cancelled: false };
         let result = (|| -> cubit_world::Result<EditResult> {
+            let step = match step {
+                Step::Stack { spec, apply } => {
+                    let op = spec.operation(&stage, &progress)?;
+                    if apply { Step::Apply(op) } else { Step::Preview(op) }
+                }
+                other => other,
+            };
             Ok(match step {
+                Step::Stack { .. } => none(),
                 Step::Preview(op) => EditResult {
                     summary: Some((&stage.preview_with(&op, &progress)?).into()),
                     changed: Vec::new(),
@@ -383,7 +568,7 @@ pub struct CopyTask {
     stage: Arc<Mutex<Stage>>,
     running: Running,
     dimension: Dimension,
-    selection: Selection,
+    region: Region,
     cut: bool,
 }
 
@@ -395,14 +580,15 @@ impl Task for CopyTask {
         let mut stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (_guard, progress) = RunningGuard::start(&self.running);
         let cancelled = CopyResult { clipboard: None, edit: None, cancelled: true };
-        let copy = match stage.copy(self.dimension, self.selection, &progress) {
+        let copy = match stage.copy_region(self.dimension, &self.region, &progress) {
             Ok(c) => Arc::new(c),
             Err(cubit_world::Error::Cancelled) => return Ok(cancelled),
             Err(e) => return Err(error(e)),
         };
         let mut edit = None;
         if self.cut {
-            let air = Operation::cut("Cut", self.dimension, self.selection);
+            let air = Operation::cut_region("Cut", self.dimension, self.region.clone())
+                .ok_or_else(|| error("the region holds no blocks"))?;
             let before = stage.applied();
             match stage.apply_with(&air, &progress) {
                 Ok(summary) => {
@@ -425,6 +611,43 @@ impl Task for CopyTask {
         let info = info(&copy);
         *CLIPBOARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(copy);
         Ok(CopyResult { clipboard: Some(info), edit, cancelled: false })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[derive(Debug)]
+pub struct WandTask {
+    stage: Arc<Mutex<Stage>>,
+    wand: Wand,
+    dimension: Dimension,
+    at: [i32; 3],
+    exact: bool,
+}
+
+impl Task for WandTask {
+    type Output = WandSelection;
+    type JsValue = WandSelection;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (blocks, complete) =
+            stage.flood(self.dimension, self.at, self.exact, WAND_LIMIT).map_err(error)?;
+        let set = Arc::new(blocks);
+        let bounds =
+            Region::Blocks(Arc::clone(&set)).bounds().ok_or_else(|| error("nothing was selected"))?;
+        let count = to_f64(set.len() as u64);
+        let lines = if set.len() <= OUTLINE_BLOCKS { outline(&set, OUTLINE_SEGMENTS) } else { None };
+        *self.wand.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(set);
+        Ok(WandSelection {
+            blocks: count,
+            complete,
+            from: bounds.min.to_vec(),
+            to: bounds.max.to_vec(),
+            outline: lines.map(|l| l.into_iter().flat_map(|[a, b]| a.into_iter().chain(b)).collect()),
+        })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -466,20 +689,41 @@ impl Task for SaveTask {
 }
 
 impl Editor {
-    fn copy_task(
-        &self,
-        dimension_name: String,
-        from: &[i32],
-        to: &[i32],
-        cut: bool,
-    ) -> Result<AsyncTask<CopyTask>> {
+    fn copy_task(&self, dimension_name: String, spec: &RegionSpec, cut: bool) -> Result<AsyncTask<CopyTask>> {
         Ok(AsyncTask::new(CopyTask {
             stage: self.stage.clone(),
             running: self.running.clone(),
             dimension: dimension(&dimension_name)?,
-            selection: Selection::between(corner(from, "from")?, corner(to, "to")?),
+            region: region(spec, &self.wand)?,
             cut,
         }))
+    }
+
+    fn smooth_operation(&self, op: &SmoothOperation) -> Result<Operation> {
+        let iterations = op.iterations.clamp(1, 20);
+        Operation::smooth(
+            op.name.clone(),
+            dimension(&op.dimension)?,
+            region(&op.region, &self.wand)?,
+            iterations,
+            masks(op.mask.as_ref())?,
+        )
+        .ok_or_else(|| error("the region holds no blocks"))
+    }
+
+    fn stack_spec(&self, op: &StackOperation) -> Result<StackSpec> {
+        let direction = corner(&op.direction, "direction")?;
+        if direction.iter().map(|v| v.abs()).sum::<i32>() != 1 {
+            return Err(error("a stack goes one step along x, y or z"));
+        }
+        Ok(StackSpec {
+            name: op.name.clone(),
+            dimension: dimension(&op.dimension)?,
+            region: region(&op.region, &self.wand)?,
+            count: op.count.clamp(1, 256),
+            direction,
+            include_air: op.include_air,
+        })
     }
 
     fn task(&self, step: Step) -> AsyncTask<EditTask> {
@@ -513,13 +757,56 @@ impl Editor {
     /// Counts what an operation would change, staging nothing.
     #[napi]
     pub fn preview(&self, op: EditOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(operation(&op)?)))
+        Ok(self.task(Step::Preview(operation(&op, &self.wand)?)))
     }
 
     /// Stages an operation and records it in the history.
     #[napi]
     pub fn apply(&self, op: EditOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(operation(&op)?)))
+        Ok(self.task(Step::Apply(operation(&op, &self.wand)?)))
+    }
+
+    /// Counts what smoothing would change.
+    #[napi]
+    pub fn preview_smooth(&self, op: SmoothOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Preview(self.smooth_operation(&op)?)))
+    }
+
+    /// Stages ground smoothing over a region.
+    #[napi]
+    pub fn smooth(&self, op: SmoothOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Apply(self.smooth_operation(&op)?)))
+    }
+
+    /// Counts what stacking would change.
+    #[napi]
+    pub fn preview_stack(&self, op: StackOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Stack { spec: self.stack_spec(&op)?, apply: false }))
+    }
+
+    /// Stages a stack: the region repeated next to itself.
+    #[napi]
+    pub fn stack(&self, op: StackOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Stack { spec: self.stack_spec(&op)?, apply: true }))
+    }
+
+    /// Selects with the magic wand: the blocks joined to `at` that are the
+    /// same block, or with `exact` the same state, kept for operations on
+    /// the `wand` region.
+    #[napi]
+    pub fn select_wand(
+        &self,
+        dimension_name: String,
+        at: Vec<i32>,
+        exact: bool,
+    ) -> Result<AsyncTask<WandTask>> {
+        Ok(AsyncTask::new(WandTask {
+            stage: self.stage.clone(),
+            wand: self.wand.clone(),
+            dimension: dimension(&dimension_name)?,
+            at: corner(&at, "at")?,
+            exact,
+        }))
     }
 
     /// Counts what pasting the clipboard would change, staging nothing.
@@ -534,17 +821,17 @@ impl Editor {
         Ok(self.task(Step::Apply(paste_operation(&op)?)))
     }
 
-    /// Copies a box of the staged world into the clipboard.
+    /// Copies a region of the staged world into the clipboard.
     #[napi]
-    pub fn copy(&self, dimension_name: String, from: Vec<i32>, to: Vec<i32>) -> Result<AsyncTask<CopyTask>> {
-        self.copy_task(dimension_name, &from, &to, false)
+    pub fn copy(&self, dimension_name: String, region: RegionSpec) -> Result<AsyncTask<CopyTask>> {
+        self.copy_task(dimension_name, &region, false)
     }
 
-    /// Copies a box into the clipboard, then fills it with air, as one
-    /// operation of the history.
+    /// Copies a region into the clipboard, then clears it (blocks to air,
+    /// entities removed), as one operation of the history.
     #[napi]
-    pub fn cut(&self, dimension_name: String, from: Vec<i32>, to: Vec<i32>) -> Result<AsyncTask<CopyTask>> {
-        self.copy_task(dimension_name, &from, &to, true)
+    pub fn cut(&self, dimension_name: String, region: RegionSpec) -> Result<AsyncTask<CopyTask>> {
+        self.copy_task(dimension_name, &region, true)
     }
 
     #[napi]

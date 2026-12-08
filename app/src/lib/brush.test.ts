@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeBounds, strokeLines, tipAt, tipLines, type BrushSettings } from './brush.ts';
+
+const brush: BrushSettings = { ...DEFAULT_BRUSH, radius: 2 };
+
+test('the tip sits on the block hit, or against the face hit', () => {
+  assert.deepEqual(tipAt([4, 64, 4], 'up', 'on'), [4, 64, 4]);
+  assert.deepEqual(tipAt([4, 64, 4], 'up', 'against'), [4, 65, 4]);
+  assert.deepEqual(tipAt([4, 64, 4], 'west', 'against'), [3, 64, 4]);
+});
+
+test('a stroke keeps each block once in a row', () => {
+  let points = addPoint([], [0, 0, 0]);
+  points = addPoint(points, [0, 0, 0]);
+  points = addPoint(points, [1, 0, 0]);
+  points = addPoint(points, [0, 0, 0]);
+  assert.deepEqual(points, [[0, 0, 0], [1, 0, 0], [0, 0, 0]]);
+});
+
+test('[ and ] step the radius, one block at a time up to 8, then wider', () => {
+  assert.equal(nextRadius(3, 1), 4);
+  assert.equal(nextRadius(8, 1), 10);
+  assert.equal(nextRadius(10, -1), 8);
+  assert.equal(nextRadius(1, -1), 1);
+  assert.equal(nextRadius(32, 1), 32);
+  assert.equal(nextRadius(9, 1), 10, 'a radius between steps goes to the next one up');
+  assert.equal(nextRadius(9, -1), 8);
+});
+
+test('a painting stroke is one fill over the brush region, its target the reach of the tip', () => {
+  const points: [number, number, number][] = [[0, 64, 0], [5, 64, 0]];
+  const op = paintOperation('overworld', points, brush, false, [{ block: 'stone', weight: '1' }], '');
+  assert.equal(op.name, 'Brush, sphere 2: stone');
+  assert.deepEqual([op.from, op.to], [[-2, 62, -2], [7, 66, 2]]);
+  assert.deepEqual(op.region, { kind: 'brush', points, radius: 2, shape: 'sphere' });
+  assert.equal(op.mask, null);
+  const pencil = paintOperation('overworld', points, brush, true, [{ block: 'stone', weight: '1' }], 'grass_block');
+  assert.equal(pencil.name, 'Pencil: Replace grass_block with stone');
+  assert.deepEqual(pencil.region, { kind: 'brush', points, radius: 0.5, shape: 'sphere' });
+  assert.deepEqual(pencil.mask, ['grass_block']);
+});
+
+test('a cylinder reaches half its height up and down', () => {
+  const s: BrushSettings = { ...brush, shape: 'cylinder', height: 7 };
+  assert.deepEqual(strokeBounds([[0, 64, 0]], s, false), { min: [-2, 61, -2], max: [2, 67, 2] });
+  const op = smoothStroke('overworld', [[0, 64, 0]], { ...s, passes: 3 }, 'grass_block, dirt');
+  assert.equal(op.name, 'Smooth, brush cylinder 2 x 7, 3 passes');
+  assert.deepEqual(op.region, { kind: 'brush', points: [[0, 64, 0]], radius: 2, shape: 'cylinder', height: 7 });
+  assert.deepEqual(op.mask, ['grass_block', 'dirt']);
+});
+
+test("the tip's outline encloses the blocks it covers", () => {
+  const lines = tipLines([10, 64, 10], brush, false);
+  const far = Math.max(...lines.map((p) => Math.hypot(p[0] - 10.5, p[1] - 64.5, p[2] - 10.5)));
+  assert.ok(Math.abs(far - 2.5) < 1e-9, `rings at the radius and half a block: ${far}`);
+  assert.equal(tipLines([0, 0, 0], brush, true).length, 24, "the pencil's block: 12 edges");
+});
+
+test('a stroke is drawn through its blocks, relative to a whole-block origin', () => {
+  const lines = strokeLines([[100000, 64, 0], [100001, 64, 0]]);
+  assert.deepEqual(lines, [[100000.5, 64.5, 0.5], [100001.5, 64.5, 0.5]]);
+  const { origin, data } = linesRelative(lines);
+  assert.deepEqual(origin, [100000, 64, 0]);
+  assert.deepEqual([...data], [0.5, 0.5, 0.5, 1.5, 0.5, 0.5]);
+});

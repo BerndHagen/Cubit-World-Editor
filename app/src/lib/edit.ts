@@ -2,7 +2,7 @@
  * The editing interface's logic, without React or the GPU: selections,
  * patterns and masks as the inspector holds them, turned into operations.
  */
-import type { Dimension, EditOperation, PatternEntry } from '../shared/api';
+import type { Dimension, EditOperation, PatternEntry, RegionSpec } from '../shared/api';
 
 export type Vec3 = [number, number, number];
 
@@ -107,10 +107,10 @@ export function maskProblem(text: string): string | null {
   return bad ? `"${bad}" is not a block, such as stone or oak_log[axis=y].` : null;
 }
 
-/** What the inspector does: fill or replace with a pattern, or paste the clipboard. */
-export type Mode = 'fill' | 'replace' | 'paste';
+/** What the inspector does with the selection: fill or replace with a pattern, smooth its ground, stack it, or paste the clipboard. */
+export type Mode = 'fill' | 'replace' | 'smooth' | 'stack' | 'paste';
 /** The modes that set blocks to a pattern. */
-export type FillMode = Exclude<Mode, 'paste'>;
+export type FillMode = 'fill' | 'replace';
 
 /** The history's name for an operation, short enough for one row. */
 export function operationName(mode: FillMode, rows: readonly PatternRow[], mask: string): string {
@@ -122,7 +122,8 @@ export function operationName(mode: FillMode, rows: readonly PatternRow[], mask:
   return mode === 'fill' ? `Fill with ${pattern}` : `Replace ${maskItems(mask).map(short).join(', ')} with ${pattern}`;
 }
 
-export function operation(mode: FillMode, dimension: Dimension, box: Box, rows: readonly PatternRow[], mask: string): EditOperation {
+/** A fill or replace over `box`, or over `region` within it when the selection is not a box. */
+export function operation(mode: FillMode, dimension: Dimension, box: Box, rows: readonly PatternRow[], mask: string, region?: RegionSpec | null): EditOperation {
   return {
     name: operationName(mode, rows, mask),
     dimension,
@@ -130,6 +131,7 @@ export function operation(mode: FillMode, dimension: Dimension, box: Box, rows: 
     to: box.max,
     pattern: patternEntries(rows),
     mask: mode === 'replace' ? maskItems(mask) : null,
+    ...(region && region.kind !== 'box' ? { region } : {}),
   };
 }
 

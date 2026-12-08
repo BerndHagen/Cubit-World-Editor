@@ -75,3 +75,25 @@ export async function resize(page, width, height) {
   await page.setViewportSize({ width, height });
   await page.waitForTimeout(300);
 }
+
+/** Pixels that differ clearly between two PNG screenshots (base64), compared in the page. */
+export function differingPixels(page, a, b) {
+  return page.evaluate(
+    async ([a, b]) => {
+      const load = async (s) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${s}`;
+        await img.decode();
+        const c = new OffscreenCanvas(img.width, img.height);
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        return ctx.getImageData(0, 0, img.width, img.height).data;
+      };
+      const [x, y] = await Promise.all([load(a), load(b)]);
+      let n = 0;
+      for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 30) n++;
+      return n;
+    },
+    [a, b],
+  );
+}

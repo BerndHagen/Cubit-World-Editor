@@ -100,11 +100,11 @@
 }
 
 .tool-button {
+  width: 30px;
   height: 28px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 8px;
+  justify-content: center;
   border-radius: var(--radius-sm);
   color: var(--text-soft);
 }

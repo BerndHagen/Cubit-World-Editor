@@ -12,6 +12,7 @@ mod error;
 mod files;
 mod layout;
 pub mod place;
+pub mod region;
 pub mod stage;
 mod summary;
 pub mod transform;

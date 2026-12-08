@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
-use cubit_anvil::{ChunkIndex, Region};
+use cubit_anvil::{ChunkIndex, Region as RegionFile};
 use cubit_chunk::{BlockState, Chunk, Encode, EntityChunk};
 use cubit_nbt::{Compound, Flavor, List, NamedTag, Tag, TagKind};
 use cubit_session::Change;
@@ -46,6 +46,7 @@ use crate::clipboard::{Clipboard, MAX_BLOCKS, NOTHING, is_air};
 use crate::edit::{Replacement, rewrite_region};
 use crate::entity::Placer;
 use crate::place::place_in_chunk;
+use crate::region::Region;
 use crate::transform::Transform;
 use crate::{Dimension, Error, Result, data_version};
 
@@ -269,8 +270,10 @@ pub struct Operation {
     /// Shown in the history, such as "Replace stone".
     pub name: String,
     pub dimension: Dimension,
-    /// The blocks it may change: the box filled, or the box pasted into.
+    /// The bounds of the blocks it may change: the box filled, or the box pasted into.
     pub selection: Selection,
+    /// Which blocks of the bounds it changes: all of them for a box.
+    pub region: Region,
     pub edit: Edit,
 }
 
@@ -285,6 +288,10 @@ pub enum Edit {
     /// Every block set to air and every entity in the box removed: what a
     /// cut leaves once the box is copied.
     Cut,
+    /// The ground smoothed: each column's height (its highest block, or
+    /// highest matching the mask) evened out with its neighbours'
+    /// `iterations` times, the column stretched or shrunk to it.
+    Smooth { iterations: u32, mask: Option<Mask> },
 }
 
 /// Copied blocks placed with their lowest corner at the selection's.
@@ -294,6 +301,9 @@ pub struct Paste {
     pub transform: Transform,
     /// Whether the copy's air replaces what is there; without, it leaves it.
     pub include_air: bool,
+    /// The lowest corner of each copy placed: one for a paste, several for a
+    /// stack. Where copies overlap, the later one wins.
+    pub at: Vec<[i32; 3]>,
 }
 
 impl Operation {
@@ -304,12 +314,36 @@ impl Operation {
         pattern: Pattern,
         mask: Option<Mask>,
     ) -> Self {
-        Self { name: name.into(), dimension, selection, edit: Edit::Fill { pattern, mask } }
+        Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region: Region::Box(selection),
+            edit: Edit::Fill { pattern, mask },
+        }
+    }
+
+    /// Fills the blocks of a region; `None` for a region without blocks.
+    pub fn fill_region(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        pattern: Pattern,
+        mask: Option<Mask>,
+    ) -> Option<Self> {
+        let selection = region.bounds()?;
+        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Fill { pattern, mask } })
+    }
+
+    /// Clears the blocks of a region and the entities in it; `None` for a region without blocks.
+    pub fn cut_region(name: impl Into<String>, dimension: Dimension, region: Region) -> Option<Self> {
+        let selection = region.bounds()?;
+        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Cut })
     }
 
     /// Clears a box: air for its blocks, and its entities removed.
     pub fn cut(name: impl Into<String>, dimension: Dimension, selection: Selection) -> Self {
-        Self { name: name.into(), dimension, selection, edit: Edit::Cut }
+        Self { name: name.into(), dimension, selection, region: Region::Box(selection), edit: Edit::Cut }
     }
 
     /// Pastes the clipboard, transformed, with its lowest corner at `at`.
@@ -327,8 +361,59 @@ impl Operation {
             name: name.into(),
             dimension,
             selection: Selection::between(at, far),
-            edit: Edit::Paste(Paste { clipboard, transform, include_air }),
+            region: Region::Box(Selection::between(at, far)),
+            edit: Edit::Paste(Paste { clipboard, transform, include_air, at: vec![at] }),
         }
+    }
+
+    /// Pastes the clipboard `count` times, each copy `step` from the one
+    /// before, the first at `first`: a stack.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stack(
+        name: impl Into<String>,
+        dimension: Dimension,
+        first: [i32; 3],
+        step: [i32; 3],
+        count: u32,
+        clipboard: Arc<Clipboard>,
+        transform: Transform,
+        include_air: bool,
+    ) -> Self {
+        let size = clipboard.pasted_size(transform).map(|s| i32::try_from(s).unwrap_or(i32::MAX).max(1));
+        let at: Vec<[i32; 3]> = (0..count.max(1))
+            .map(|i| {
+                let i = i32::try_from(i).unwrap_or(i32::MAX);
+                [first[0] + step[0] * i, first[1] + step[1] * i, first[2] + step[2] * i]
+            })
+            .collect();
+        let lo = |k: usize| at.iter().map(|a| a[k]).min().unwrap_or(first[k]);
+        let hi = |k: usize| at.iter().map(|a| a[k] + size[k] - 1).max().unwrap_or(first[k]);
+        let selection = Selection::between([lo(0), lo(1), lo(2)], [hi(0), hi(1), hi(2)]);
+        Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region: Region::Box(selection),
+            edit: Edit::Paste(Paste { clipboard, transform, include_air, at }),
+        }
+    }
+
+    /// Smooths the ground of a region; `None` for a region without blocks.
+    pub fn smooth(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        iterations: u32,
+        mask: Option<Mask>,
+    ) -> Option<Self> {
+        let selection = region.bounds()?;
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::Smooth { iterations, mask },
+        })
     }
 }
 
@@ -539,6 +624,19 @@ impl Stage {
     /// nothing, which a paste leaves alone. `progress` counts the chunks and
     /// can stop the copy.
     pub fn copy(&self, dimension: Dimension, selection: Selection, progress: &Progress) -> Result<Clipboard> {
+        self.copy_region(dimension, &Region::Box(selection), progress)
+    }
+
+    /// Copies the blocks of a region, with its bounds as the copy's box:
+    /// the positions of the bounds outside the region are copied as
+    /// nothing, which a paste leaves alone, as are the entities outside it.
+    pub fn copy_region(
+        &self,
+        dimension: Dimension,
+        region: &Region,
+        progress: &Progress,
+    ) -> Result<Clipboard> {
+        let selection = region.bounds().ok_or_else(|| stage_error("the selection holds no blocks"))?;
         let volume = selection.volume();
         if volume > MAX_BLOCKS {
             return Err(stage_error(format!(
@@ -557,7 +655,9 @@ impl Stage {
             let x1 = selection.max[0].min(cx * 16 + 15);
             let z0 = selection.min[2].max(cz * 16);
             let z1 = selection.max[2].min(cz * 16 + 15);
-            let Some(chunk) = self.current_chunk(dimension, cx, cz, &regions)? else {
+            let test = region.chunk_test(cx, cz);
+            let chunk = if test.is_empty() { None } else { self.current_chunk(dimension, cx, cz, &regions)? };
+            let Some(chunk) = chunk else {
                 let n = (selection.max[1] - selection.min[1] + 1) * (z1 - z0 + 1) * (x1 - x0 + 1);
                 return Ok((
                     Vec::new(),
@@ -574,7 +674,7 @@ impl Stage {
                 let inside = holds_blocks(&chunk, y);
                 for z in z0..=z1 {
                     for x in x0..=x1 {
-                        if !inside {
+                        if !inside || !test.contains([x, y, z]) {
                             cells.push(NOTHING);
                             continue;
                         }
@@ -593,7 +693,7 @@ impl Stage {
                 .block_entities()
                 .filter_map(|b| {
                     let p = b.position()?;
-                    let inside = (0..3).all(|i| (selection.min[i]..=selection.max[i]).contains(&p[i]));
+                    let inside = test.contains(p);
                     inside.then(|| {
                         (
                             [p[0] - selection.min[0], p[1] - selection.min[1], p[2] - selection.min[2]],
@@ -605,10 +705,10 @@ impl Stage {
             // Entities whose position is in the box: in the chunk itself
             // before 1.17, in its entity chunk since.
             let mut mobs: Vec<Compound> =
-                chunk.entities().filter(|e| in_box(e, selection)).map(|e| e.nbt().clone()).collect();
+                chunk.entities().filter(|e| in_region(e, region)).map(|e| e.nbt().clone()).collect();
             if let Some(entity_chunk) = self.current_entities(dimension, cx, cz, &regions)? {
                 mobs.extend(
-                    entity_chunk.entities().filter(|e| in_box(e, selection)).map(|e| e.nbt().clone()),
+                    entity_chunk.entities().filter(|e| in_region(e, region)).map(|e| e.nbt().clone()),
                 );
             }
             Ok((palette, cells, entities, mobs))
@@ -655,6 +755,51 @@ impl Stage {
             return Err(stage_error("the box holds more different block states than a copy can"));
         }
         Ok(Clipboard::new(size, palette, indices, block_entities, mobs, selection.min, self.world_version))
+    }
+
+    /// The blocks joined to `start` through their faces that are the same
+    /// block as it (any state), or with `exact` the same state: what a
+    /// magic wand selects. Stops at `limit` blocks; the flag says whether
+    /// every joined block was found. Air is never selected.
+    pub fn flood(
+        &self,
+        dimension: Dimension,
+        start: [i32; 3],
+        exact: bool,
+        limit: usize,
+    ) -> Result<(HashSet<[i32; 3]>, bool)> {
+        let regions = RegionCache::default();
+        let mut chunks: HashMap<(i32, i32), Option<Chunk>> = HashMap::new();
+        let mut block_at = |p: [i32; 3]| -> Result<Option<BlockState>> {
+            let key = (p[0].div_euclid(16), p[2].div_euclid(16));
+            if let std::collections::hash_map::Entry::Vacant(e) = chunks.entry(key) {
+                e.insert(self.current_chunk(dimension, key.0, key.1, &regions)?);
+            }
+            Ok(chunks[&key].as_ref().and_then(|c| {
+                c.block(local(p[0]), p[1], local(p[2]))
+                    .map(|b| cubit_registry::complete(b, c.data_version()).into_owned())
+            }))
+        };
+        let target = block_at(start)?
+            .filter(|b| !is_air(b))
+            .ok_or_else(|| stage_error("there is no block there to select"))?;
+        let same = |b: &BlockState| if exact { *b == target } else { b.name == target.name };
+        let mut found = HashSet::from([start]);
+        let mut queue = std::collections::VecDeque::from([start]);
+        while let Some(p) = queue.pop_front() {
+            for d in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] {
+                let n = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+                if found.contains(&n) || !block_at(n)?.is_some_and(|b| same(&b)) {
+                    continue;
+                }
+                if found.len() >= limit {
+                    return Ok((found, false));
+                }
+                found.insert(n);
+                queue.push_back(n);
+            }
+        }
+        Ok((found, true))
     }
 
     /// The staged NBT document of a chunk, when it differs from the world's;
@@ -775,7 +920,14 @@ impl Stage {
                 let states = paste.clipboard.palette().iter().map(|s| paste.transform.state(s)).collect();
                 Some((paste, states, paste.clipboard.block_entities()))
             }
-            Edit::Fill { .. } | Edit::Cut => None,
+            Edit::Fill { .. } | Edit::Cut | Edit::Smooth { .. } => None,
+        };
+        // Smoothing: each column's height before and after, worked out first.
+        let smoothing = match &op.edit {
+            Edit::Smooth { iterations, mask } => {
+                Some(self.smooth_plan(op, *iterations, mask.as_ref(), &regions, progress)?)
+            }
+            _ => None,
         };
         let air_state = BlockState::new("minecraft:air");
         let clear_entities = matches!(op.edit, Edit::Cut);
@@ -785,21 +937,31 @@ impl Stage {
         let mut placed_entities: HashMap<(i32, i32), Vec<Compound>> = HashMap::new();
         if let Some((paste, ..)) = &pasted {
             let clip = &paste.clipboard;
-            let placer = Placer::new(clip.entities(), paste.transform, clip.size(), clip.origin(), sel.min);
-            for e in clip.entities() {
-                let placed = placer.place(e);
-                if let Some(p) = compound_position(&placed) {
-                    #[allow(clippy::cast_possible_truncation)]
-                    let key = ((p[0] / 16.0).floor() as i32, (p[2] / 16.0).floor() as i32);
-                    placed_entities.entry(key).or_default().push(placed);
+            for &at in &paste.at {
+                let placer = Placer::new(clip.entities(), paste.transform, clip.size(), clip.origin(), at);
+                for e in clip.entities() {
+                    let placed = placer.place(e);
+                    if let Some(p) = compound_position(&placed) {
+                        #[allow(clippy::cast_possible_truncation)]
+                        let key = ((p[0] / 16.0).floor() as i32, (p[2] / 16.0).floor() as i32);
+                        placed_entities.entry(key).or_default().push(placed);
+                    }
                 }
             }
         }
         let chunks: Vec<(i32, i32)> = sel.chunks().collect();
         progress.begin(chunks.len());
         let outcomes = parallel(&chunks, progress, true, |&(cx, cz)| {
+            let test = op.region.chunk_test(cx, cz);
+            if test.is_empty() && !placed_entities.contains_key(&(cx, cz)) {
+                return Ok(Outcome::Unchanged);
+            }
             let Some(mut chunk) = self.current_chunk(op.dimension, cx, cz, &regions)? else {
                 return Ok(Outcome::Ungenerated);
+            };
+            let smoothed = match &smoothing {
+                Some(plan) => smooth_targets(&chunk, plan, cx, cz, &test, sel),
+                None => Vec::new(),
             };
             let mut blocks: Vec<([i32; 3], &BlockState)> = Vec::new();
             let mut entities: Vec<Compound> = Vec::new();
@@ -816,6 +978,9 @@ impl Stage {
                 }
                 for z in z0..=z1 {
                     for x in x0..=x1 {
+                        if !test.contains([x, y, z]) {
+                            continue;
+                        }
                         match (&op.edit, &pasted) {
                             (Edit::Fill { pattern, mask }, _) => {
                                 if let Some(mask) = mask {
@@ -828,7 +993,19 @@ impl Stage {
                                 blocks.push(([x, y, z], pattern.pick([x, y, z])));
                             }
                             (Edit::Paste(_), Some((paste, states, copied))) => {
-                                let target = [x - sel.min[0], y - sel.min[1], z - sel.min[2]];
+                                // The last copy that covers the block.
+                                let size = paste
+                                    .clipboard
+                                    .pasted_size(paste.transform)
+                                    .map(|s| i32::try_from(s).unwrap_or(i32::MAX));
+                                let Some(at) =
+                                    paste.at.iter().rev().find(|a| {
+                                        (0..3).all(|k| (a[k]..a[k] + size[k]).contains(&[x, y, z][k]))
+                                    })
+                                else {
+                                    continue;
+                                };
+                                let target = [x - at[0], y - at[1], z - at[2]];
                                 let source = paste.transform.inverse().in_box(target, paste.clipboard.size());
                                 let Some(i) = paste.clipboard.palette_index(source) else { continue };
                                 let state = &states[i];
@@ -846,10 +1023,13 @@ impl Stage {
                             }
                             (Edit::Paste(_), None) => {}
                             (Edit::Cut, _) => blocks.push(([x, y, z], &air_state)),
+                            // Smoothing works column by column, below.
+                            (Edit::Smooth { .. }, _) => {}
                         }
                     }
                 }
             }
+            blocks.extend(smoothed.iter().map(|(p, s)| (*p, s)));
             let placed = place_in_chunk(&mut chunk, blocks)?;
             // A pasted block entity's data replaces what the block has; one
             // that differs counts as a change even where the block does not.
@@ -875,7 +1055,8 @@ impl Stage {
             if !entity_files {
                 let error = |e: cubit_chunk::ChunkError| stage_error(e.to_string());
                 if clear_entities {
-                    entity_changes += chunk.remove_entities(|e| in_box(e, sel)).map_err(error)? as u64;
+                    entity_changes +=
+                        chunk.remove_entities(|e| in_region(e, &op.region)).map_err(error)? as u64;
                 }
                 if let Some(list) = placed_entities.get(&(cx, cz)) {
                     chunk.push_entities(list.clone()).map_err(error)?;
@@ -957,7 +1138,7 @@ impl Stage {
                 let mut entities = existing.unwrap_or_else(|| EntityChunk::empty(self.world_version, cx, cz));
                 let mut n = 0u64;
                 if clear_entities {
-                    n += entities.remove_entities(|e| in_box(e, sel)) as u64;
+                    n += entities.remove_entities(|e| in_region(e, &op.region)) as u64;
                 }
                 if let Some(list) = adding {
                     entities.push_entities(list.clone()).map_err(|e| stage_error(e.to_string()))?;
@@ -1004,6 +1185,79 @@ impl Stage {
             },
         };
         decode(&nbt, cx, cz).map(Some)
+    }
+
+    /// Each column of a smoothing's region with ground: its height now and
+    /// after smoothing. The height is the highest block in the region that
+    /// is not air (and matches the mask when there is one); each pass sets
+    /// a column to the average of the columns within two blocks, weighted
+    /// by a Gaussian of width one block, as WorldEdit's smoothing does.
+    fn smooth_plan(
+        &self,
+        op: &Operation,
+        iterations: u32,
+        mask: Option<&Mask>,
+        regions: &RegionCache,
+        progress: &Progress,
+    ) -> Result<HashMap<(i32, i32), (i32, i32)>> {
+        let sel = op.selection;
+        let chunks: Vec<(i32, i32)> = sel.chunks().collect();
+        let air = BlockState::new("minecraft:air");
+        let found = parallel(&chunks, progress, false, |&(cx, cz)| {
+            let test = op.region.chunk_test(cx, cz);
+            let mut out = Vec::new();
+            if test.is_empty() {
+                return Ok(out);
+            }
+            let Some(chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else { return Ok(out) };
+            for z in sel.min[2].max(cz * 16)..=sel.max[2].min(cz * 16 + 15) {
+                for x in sel.min[0].max(cx * 16)..=sel.max[0].min(cx * 16 + 15) {
+                    let ground = (sel.min[1]..=sel.max[1]).rev().find(|&y| {
+                        if !test.contains([x, y, z]) {
+                            return false;
+                        }
+                        let block = chunk.block(local(x), y, local(z)).unwrap_or(&air);
+                        if is_air(block) {
+                            return false;
+                        }
+                        mask.is_none_or(|m| m.matches(&cubit_registry::complete(block, chunk.data_version())))
+                    });
+                    if let Some(h) = ground {
+                        out.push(((x, z), h));
+                    }
+                }
+            }
+            Ok(out)
+        })?;
+        let old: HashMap<(i32, i32), i32> = found.into_iter().flatten().collect();
+        let mut heights: HashMap<(i32, i32), f64> = old.iter().map(|(&k, &h)| (k, f64::from(h))).collect();
+        for _ in 0..iterations {
+            let next: HashMap<(i32, i32), f64> = heights
+                .keys()
+                .map(|&(x, z)| {
+                    let (mut sum, mut weight) = (0.0, 0.0);
+                    for dz in -2..=2 {
+                        for dx in -2..=2 {
+                            if let Some(h) = heights.get(&(x + dx, z + dz)) {
+                                let w = (-f64::from(dx * dx + dz * dz) / 2.0).exp();
+                                sum += h * w;
+                                weight += w;
+                            }
+                        }
+                    }
+                    ((x, z), sum / weight)
+                })
+                .collect();
+            heights = next;
+        }
+        Ok(old
+            .into_iter()
+            .map(|(k, h)| {
+                #[allow(clippy::cast_possible_truncation)]
+                let new = (heights[&k].round() as i32).clamp(sel.min[1], sel.max[1]);
+                (k, (h, new))
+            })
+            .collect())
     }
 
     /// The entity chunk as the stage has it now: staged, else from the
@@ -1297,7 +1551,7 @@ enum Outcome {
 
 /// A region file as read once for an operation: absent, or its contents and
 /// the digest of those very bytes; or why it could not be read.
-type LoadedRegion = std::result::Result<Option<(Region, Digest)>, String>;
+type LoadedRegion = std::result::Result<Option<(RegionFile, Digest)>, String>;
 
 /// Region files read during one operation, each read once however many
 /// threads ask for it, with the digest of the very bytes its chunks are
@@ -1423,6 +1677,52 @@ fn parallel<T: Sync, R: Send>(
     Err(Error::Cancelled)
 }
 
+/// The blocks smoothing sets in one chunk: each column of the plan whose
+/// height changes is stretched (raised) or shrunk (lowered) between the
+/// region's bottom and its new height, its top block kept on top, and
+/// cleared above; only blocks in the region change.
+fn smooth_targets(
+    chunk: &Chunk,
+    plan: &HashMap<(i32, i32), (i32, i32)>,
+    cx: i32,
+    cz: i32,
+    test: &crate::region::ChunkTest,
+    sel: Selection,
+) -> Vec<([i32; 3], BlockState)> {
+    let air = BlockState::new("minecraft:air");
+    let bottom = sel.min[1];
+    let mut out = Vec::new();
+    for z in cz * 16..cz * 16 + 16 {
+        for x in cx * 16..cx * 16 + 16 {
+            let Some(&(old, new)) = plan.get(&(x, z)) else { continue };
+            if old == new {
+                continue;
+            }
+            let at = |y: i32| chunk.block(local(x), y, local(z)).cloned().unwrap_or_else(|| air.clone());
+            for y in bottom..=new {
+                let source = if y == new || new == bottom {
+                    old
+                } else {
+                    bottom
+                        + i32::try_from(
+                            i64::from(y - bottom) * i64::from(old - bottom) / i64::from(new - bottom),
+                        )
+                        .unwrap_or(0)
+                };
+                if test.contains([x, y, z]) {
+                    out.push(([x, y, z], at(source)));
+                }
+            }
+            for y in new + 1..=old {
+                if test.contains([x, y, z]) {
+                    out.push(([x, y, z], air.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// An entity's `Pos`.
 fn compound_position(c: &Compound) -> Option<[f64; 3]> {
     let list = c.get_list("Pos")?;
@@ -1440,10 +1740,10 @@ fn compound_position(c: &Compound) -> Option<[f64; 3]> {
     Some(out)
 }
 
-/// Whether an entity's position lies in the box (blocks with fractions).
-fn in_box(e: &cubit_chunk::Entity<'_>, sel: Selection) -> bool {
-    e.position()
-        .is_some_and(|p| (0..3).all(|i| p[i] >= f64::from(sel.min[i]) && p[i] < f64::from(sel.max[i]) + 1.0))
+/// Whether an entity stands in a block of the region.
+fn in_region(e: &cubit_chunk::Entity<'_>, region: &Region) -> bool {
+    #[allow(clippy::cast_possible_truncation)]
+    e.position().is_some_and(|p| region.contains(p.map(|v| v.floor() as i32)))
 }
 
 /// A block entity's x, y and z.
@@ -1464,9 +1764,9 @@ fn absent_digest() -> Digest {
 
 /// A region file's contents as a region; an empty file (the game leaves
 /// some) holds no chunks.
-fn parse_region(file: &Path, bytes: Vec<u8>) -> Result<Region> {
+fn parse_region(file: &Path, bytes: Vec<u8>) -> Result<RegionFile> {
     let bytes = if bytes.is_empty() { vec![0; 8192] } else { bytes };
-    Region::from_file_bytes(file, bytes).map_err(|e| stage_error(format!("{}: {e}", file.display())))
+    RegionFile::from_file_bytes(file, bytes).map_err(|e| stage_error(format!("{}: {e}", file.display())))
 }
 
 fn local(v: i32) -> usize {

@@ -132,4 +132,30 @@ impl EntityChunk {
         let root = self.doc.tag.as_compound().expect("checked when decoded");
         compounds(root.get_list("Entities")).map(Entity::new)
     }
+
+    /// An entity chunk with no entities, as the game writes one.
+    pub fn empty(data_version: i32, x: i32, z: i32) -> Self {
+        let mut root = Compound::new();
+        root.insert("Entities", Tag::List(cubit_nbt::List::empty(cubit_nbt::TagKind::End)));
+        root.insert("Position", Tag::IntArray(vec![x, z]));
+        root.insert("DataVersion", Tag::Int(data_version));
+        Self { doc: NamedTag::new(Tag::Compound(root)), data_version, x, z }
+    }
+
+    /// Adds entities.
+    pub fn push_entities(&mut self, entities: Vec<Compound>) -> Result<(), ChunkError> {
+        if entities.is_empty() {
+            return Ok(());
+        }
+        crate::chunk::push_compounds(self.root_mut(), "Entities", entities)
+    }
+
+    /// Removes the entities for which `remove` is true; returns how many.
+    pub fn remove_entities(&mut self, remove: impl FnMut(&Entity<'_>) -> bool) -> usize {
+        crate::chunk::remove_compounds(self.root_mut(), "Entities", remove)
+    }
+
+    fn root_mut(&mut self) -> &mut Compound {
+        self.doc.tag.as_compound_mut().expect("checked when decoded")
+    }
 }

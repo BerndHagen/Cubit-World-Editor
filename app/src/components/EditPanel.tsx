@@ -152,8 +152,8 @@ export function EditPanel(props: Props) {
             <p className="edit-meta mono">
               {clip.size.join(' x ')} from {clip.source}: {formatCount(clip.blocks)} blocks
               {clip.blockEntities > 0 && `, ${formatCount(clip.blockEntities)} with data`}
+              {clip.entities > 0 && `, ${formatCount(clip.entities)} ${clip.entities === 1 ? 'entity' : 'entities'}`}
             </p>
-            <p className="edit-hint">Entities such as item frames, paintings and mobs are not copied yet.</p>
           </section>
           <section className="edit-section" aria-labelledby="edit-paste-at">
             <div className="edit-section-head">
@@ -368,7 +368,14 @@ export function EditPanel(props: Props) {
           <span className="edit-muted">{problem}</span>
         ) : preview ? (
           <span>
-            Would change <strong>{formatCount(preview.blocks)}</strong> blocks in {formatCount(preview.chunks)} {preview.chunks === 1 ? 'chunk' : 'chunks'}
+            Would change <strong>{formatCount(preview.blocks)}</strong> blocks
+            {preview.entities > 0 && (
+              <>
+                {' '}
+                and <strong>{formatCount(preview.entities)}</strong> {preview.entities === 1 ? 'entity' : 'entities'}
+              </>
+            )}{' '}
+            in {formatCount(preview.chunks)} {preview.chunks === 1 ? 'chunk' : 'chunks'}
             {preview.ungenerated > 0 && <>; {formatCount(preview.ungenerated)} chunks not generated are left alone</>}.
           </span>
         ) : (

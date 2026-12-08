@@ -10,7 +10,7 @@ use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
 use cubit_world::clipboard::Clipboard;
-use cubit_world::stage::{Mask, Operation, Pattern, Progress, Selection, Stage, Summary};
+use cubit_world::stage::{ChunkKey, Mask, Operation, Pattern, Progress, Selection, Stage, Summary};
 use cubit_world::transform::{Mirror, Rotation, Transform};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -61,6 +61,8 @@ pub struct EditSummary {
     pub chunks: f64,
     /// Chunks of the box the game has not generated; left alone.
     pub ungenerated: f64,
+    /// Entities added or removed.
+    pub entities: f64,
     pub millis: f64,
 }
 
@@ -121,6 +123,7 @@ impl From<&Summary> for EditSummary {
             blocks: to_f64(s.blocks),
             chunks: to_f64(s.chunks),
             ungenerated: to_f64(s.ungenerated),
+            entities: to_f64(s.entities),
             millis: to_f64(s.millis),
         }
     }
@@ -181,6 +184,8 @@ pub struct ClipboardInfo {
     /// Positions the world had a block for (the rest are left alone by a paste).
     pub positions: f64,
     pub block_entities: u32,
+    /// Entities copied with the blocks: mobs, item frames, paintings, armor stands.
+    pub entities: u32,
     pub data_version: i32,
 }
 
@@ -208,6 +213,7 @@ fn info(c: &Clipboard) -> ClipboardInfo {
         blocks: to_f64(blocks),
         positions: to_f64(positions),
         block_entities: u32::try_from(c.block_entity_count()).unwrap_or(u32::MAX),
+        entities: u32::try_from(c.entity_count()).unwrap_or(u32::MAX),
         data_version: c.data_version(),
     }
 }
@@ -237,8 +243,13 @@ fn paste_operation(op: &PasteOperation) -> Result<Operation> {
     ))
 }
 
-fn changed(chunks: &[(Dimension, i32, i32)]) -> Vec<ChangedChunk> {
-    chunks.iter().map(|&(d, x, z)| ChangedChunk { dimension: d.name().to_owned(), x, z }).collect()
+/// The block chunks among those an operation changed: what a view draws again.
+fn changed(chunks: &[ChunkKey]) -> Vec<ChangedChunk> {
+    chunks
+        .iter()
+        .filter(|(area, _, _)| !area.entities)
+        .map(|&(area, x, z)| ChangedChunk { dimension: area.dimension.name().to_owned(), x, z })
+        .collect()
 }
 
 /// The progress of the step running, if any.
@@ -391,13 +402,7 @@ impl Task for CopyTask {
         };
         let mut edit = None;
         if self.cut {
-            let air = Operation::fill(
-                "Cut",
-                self.dimension,
-                self.selection,
-                Pattern::single(BlockState::new("minecraft:air")),
-                None,
-            );
+            let air = Operation::cut("Cut", self.dimension, self.selection);
             let before = stage.applied();
             match stage.apply_with(&air, &progress) {
                 Ok(summary) => {

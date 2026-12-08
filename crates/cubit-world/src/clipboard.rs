@@ -1,4 +1,5 @@
-//! Copied blocks: a box of block states with their block entities, as
+//! Copied blocks: a box of block states with their block entities and the
+//! entities in it, as
 //! [`crate::stage::Stage::copy`] reads them, for pasting elsewhere, turned
 //! or mirrored ([`crate::transform`]).
 
@@ -27,6 +28,10 @@ pub struct Clipboard {
     indices: Vec<u16>,
     /// Block entities by local position, as stored (x, y and z are set anew on paste).
     block_entities: Vec<([i32; 3], Compound)>,
+    /// Entities whose position is in the box, as stored, positions in world coordinates.
+    entities: Vec<Compound>,
+    /// The box's lowest corner in the world it was copied from.
+    origin: [i32; 3],
     data_version: i32,
 }
 
@@ -36,9 +41,24 @@ impl Clipboard {
         palette: Vec<BlockState>,
         indices: Vec<u16>,
         block_entities: Vec<([i32; 3], Compound)>,
+        entities: Vec<Compound>,
+        origin: [i32; 3],
         data_version: i32,
     ) -> Self {
-        Self { size, palette, indices, block_entities, data_version }
+        Self { size, palette, indices, block_entities, entities, origin, data_version }
+    }
+
+    /// Entities copied with the blocks.
+    pub fn entity_count(&self) -> usize {
+        self.entities.len()
+    }
+
+    pub(crate) fn entities(&self) -> &[Compound] {
+        &self.entities
+    }
+
+    pub(crate) fn origin(&self) -> [i32; 3] {
+        self.origin
     }
 
     /// The box's size in blocks along x, y and z.

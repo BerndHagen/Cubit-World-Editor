@@ -195,6 +195,8 @@ export interface ClipboardInfo {
   /** Positions the world had a block for; a paste leaves the others alone. */
   positions: number;
   blockEntities: number;
+  /** Entities copied with the blocks: mobs, item frames, paintings, armor stands. */
+  entities: number;
   /** Pastes go only into worlds of this data version. */
   dataVersion: number;
   /** The name of the world copied from. */
@@ -227,6 +229,8 @@ export interface EditSummary {
   chunks: number;
   /** Chunks of the box the game has not generated; left alone. */
   ungenerated: number;
+  /** Entities added or removed. */
+  entities: number;
   millis: number;
 }
 

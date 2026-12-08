@@ -313,7 +313,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   let clipboardSource = '';
   let editorFolder = '';
   const clipboardInfo = (c: NativeClipboardInfo | null | undefined): ClipboardInfo | null =>
-    c ? { size: [c.size[0] ?? 0, c.size[1] ?? 0, c.size[2] ?? 0], blocks: c.blocks, positions: c.positions, blockEntities: c.blockEntities, dataVersion: c.dataVersion, source: clipboardSource } : null;
+    c ? { size: [c.size[0] ?? 0, c.size[1] ?? 0, c.size[2] ?? 0], blocks: c.blocks, positions: c.positions, blockEntities: c.blockEntities, entities: c.entities, dataVersion: c.dataVersion, source: clipboardSource } : null;
   const box = (dimension: unknown, from: unknown, to: unknown) => {
     const corner = (c: unknown) => Array.isArray(c) && c.length === 3 && c.every((n) => Number.isInteger(n) && Math.abs(n as number) <= MAX_SPAN);
     if ((dimension !== 'overworld' && dimension !== 'nether' && dimension !== 'end') || !corner(from) || !corner(to)) {

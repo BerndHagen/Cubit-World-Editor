@@ -162,3 +162,49 @@ pub fn chunk_at(world: &Path, cx: i32) -> Chunk {
     Chunk::from_nbt(cubit_nbt::from_slice_prefix(&stored.decompress().unwrap(), Flavor::Java).unwrap().0)
         .unwrap()
 }
+
+/// An entity's data: its type, position, a yaw and a UUID.
+pub fn entity(id: &str, pos: [f64; 3], yaw: f32, uuid: i32) -> Compound {
+    compound(vec![
+        ("id", text(id)),
+        ("Pos", list(pos.iter().map(|&v| Tag::Double(v)).collect())),
+        ("Rotation", list(vec![Tag::Float(yaw), Tag::Float(0.0)])),
+        ("UUID", Tag::IntArray(vec![uuid, uuid, uuid, uuid])),
+    ])
+}
+
+/// Writes the entity chunk `cx`, 0 with these entities, alone in its region file in `entities/`.
+pub fn write_entities(world: &Path, cx: i32, entities: Vec<Compound>) {
+    let chunk = compound(vec![
+        ("DataVersion", Tag::Int(4671)),
+        ("Position", Tag::IntArray(vec![cx, 0])),
+        ("Entities", list(entities.into_iter().map(Tag::Compound).collect())),
+    ]);
+    let nbt = cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(chunk)), Flavor::Java).unwrap();
+    let mut builder = RegionBuilder::new();
+    builder.insert(
+        ChunkIndex::new(usize::try_from(cx.rem_euclid(32)).unwrap(), 0).unwrap(),
+        StoredChunk {
+            compression: Compression::Zlib,
+            external: false,
+            data: Cow::Owned(Compression::Zlib.compress(&nbt).unwrap()),
+            timestamp: 0,
+        },
+    );
+    std::fs::create_dir_all(world.join("entities")).unwrap();
+    std::fs::write(
+        world.join(format!("entities/r.{}.0.mca", cx.div_euclid(32))),
+        builder.build().unwrap().region,
+    )
+    .unwrap();
+}
+
+/// The entities the world's entity file has for chunk `cx`, 0, if any.
+pub fn entities_at(world: &Path, cx: i32) -> Option<Vec<Compound>> {
+    let region = Region::open(&world.join(format!("entities/r.{}.0.mca", cx.div_euclid(32)))).ok()?;
+    let index = ChunkIndex::new(usize::try_from(cx.rem_euclid(32)).unwrap(), 0).unwrap();
+    let stored = region.chunk(index).unwrap()?;
+    let doc = cubit_nbt::from_slice_prefix(&stored.decompress().unwrap(), Flavor::Java).unwrap().0;
+    let chunk = cubit_chunk::EntityChunk::from_nbt(doc).unwrap();
+    Some(chunk.entities().map(|e| e.nbt().clone()).collect())
+}

@@ -112,6 +112,7 @@ export interface NativeClipboardInfo {
   blocks: number;
   positions: number;
   blockEntities: number;
+  entities: number;
   dataVersion: number;
 }
 

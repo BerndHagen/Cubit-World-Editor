@@ -160,3 +160,78 @@ fn a_cancelled_copy_stops() {
         Err(cubit_world::Error::Cancelled)
     ));
 }
+
+fn pos(c: &cubit_nbt::Compound) -> [f64; 3] {
+    let l = c.get_list("Pos").unwrap();
+    let v: Vec<f64> = l.iter().map(|t| if let Tag::Double(d) = t { *d } else { f64::NAN }).collect();
+    [v[0], v[1], v[2]]
+}
+
+fn staged_entities(stage: &Stage, cx: i32) -> Vec<cubit_nbt::Compound> {
+    let nbt = stage.staged_entities(Dimension::Overworld, cx, 0).unwrap().expect("staged");
+    let chunk =
+        cubit_chunk::EntityChunk::from_nbt(cubit_nbt::from_slice_prefix(&nbt, Flavor::Java).unwrap().0)
+            .unwrap();
+    chunk.entities().map(|e| e.nbt().clone()).collect()
+}
+
+/// The fixture with an armor stand on the middle chest's row and a pig outside the copied box.
+fn with_entities(name: &str) -> (TempDir, std::path::PathBuf, Stage) {
+    let dir = TempDir::new(name);
+    let world = world(&dir.0);
+    common::write_entities(
+        &world,
+        0,
+        vec![
+            common::entity("minecraft:armor_stand", [2.5, 65.0, 1.5], 180.0, 7),
+            common::entity("minecraft:pig", [12.5, 64.0, 12.5], 0.0, 8),
+        ],
+    );
+    let stage = Stage::open(&dir.0.join("stage"), &world).unwrap();
+    (dir, world, stage)
+}
+
+#[test]
+fn entities_in_the_box_are_copied_pasted_turned_and_saved() {
+    let (_dir, world, mut stage) = with_entities("entities-paste");
+    let clip = chests(&stage);
+    assert_eq!(clip.entity_count(), 1, "the armor stand; the pig is outside the box");
+    let turn = Transform::new(Rotation::Clockwise90, Mirror::None);
+    let op = Operation::paste("Paste", Dimension::Overworld, [-16, 64, 4], clip, turn, true);
+    let preview = stage.preview(&op).unwrap();
+    let applied = stage.apply(&op).unwrap();
+    assert_eq!((preview.entities, applied.entities), (1, 1));
+    let placed = staged_entities(&stage, -1);
+    assert_eq!(placed.len(), 1);
+    let stand = &placed[0];
+    // In the 5 x 2 x 3 box at local (2.5, 1, 1.5); turned clockwise into a 3 x 2 x 5 box: (3 - 1.5, 1, 2.5).
+    assert_eq!(pos(stand), [-16.0 + 1.5, 65.0, 4.0 + 2.5]);
+    assert_ne!(stand.get("UUID"), Some(&Tag::IntArray(vec![7, 7, 7, 7])), "a copy is a new entity");
+    let Some(Tag::List(r)) = stand.get("Rotation") else { panic!() };
+    assert_eq!(r.iter().next(), Some(&Tag::Float(-90.0)), "facing north, turned to face east");
+    // Chunk -1, 0 had no entity file: saving creates one.
+    assert!(common::entities_at(&world, -1).is_none());
+    common::apply(&world, stage.changes().unwrap());
+    assert_eq!(common::entities_at(&world, -1).unwrap().len(), 1);
+    assert_eq!(common::entities_at(&world, 0).unwrap().len(), 2, "the original stays");
+}
+
+#[test]
+fn a_cut_removes_the_entities_in_the_box_and_undoes() {
+    let (_dir, world, mut stage) = with_entities("entities-cut");
+    let s = stage
+        .apply(&Operation::cut("Cut", Dimension::Overworld, Selection::between([0, 64, 0], [4, 65, 2])))
+        .unwrap();
+    assert_eq!(s.entities, 1);
+    let left = staged_entities(&stage, 0);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].get_str("id"), Some("minecraft:pig"));
+    assert_eq!(block(&staged(&stage, &world, 0), [1, 64, 0]), "minecraft:air");
+    stage.undo().unwrap();
+    assert_eq!(stage.staged_entities(Dimension::Overworld, 0, 0).unwrap(), None);
+    // Redone and saved: the world's file keeps only the pig.
+    stage.redo().unwrap();
+    common::apply(&world, stage.changes().unwrap());
+    let saved = common::entities_at(&world, 0).unwrap();
+    assert_eq!(saved.iter().map(|e| e.get_str("id").unwrap()).collect::<Vec<_>>(), ["minecraft:pig"]);
+}

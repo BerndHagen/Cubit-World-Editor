@@ -267,8 +267,13 @@ fn print_summary(verb: &str, s: &Summary) {
     } else {
         String::new()
     };
+    let entities = match s.entities {
+        0 => String::new(),
+        1 => " and 1 entity".to_owned(),
+        n => format!(" and {n} entities"),
+    };
     println!(
-        "{verb}: {} - {} blocks in {} chunks{ungenerated} ({} ms).",
+        "{verb}: {} - {} blocks{entities} in {} chunks{ungenerated} ({} ms).",
         s.name, s.blocks, s.chunks, s.millis
     );
 }

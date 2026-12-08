@@ -37,13 +37,14 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 use cubit_anvil::{ChunkIndex, Region};
-use cubit_chunk::{BlockState, Chunk, Encode};
+use cubit_chunk::{BlockState, Chunk, Encode, EntityChunk};
 use cubit_nbt::{Compound, Flavor, List, NamedTag, Tag, TagKind};
 use cubit_session::Change;
 use cubit_session::hash::{Digest, digest};
 
 use crate::clipboard::{Clipboard, MAX_BLOCKS, NOTHING, is_air};
 use crate::edit::{Replacement, rewrite_region};
+use crate::entity::Placer;
 use crate::place::place_in_chunk;
 use crate::transform::Transform;
 use crate::{Dimension, Error, Result, data_version};
@@ -201,6 +202,67 @@ impl Progress {
 static UNWATCHED: Progress =
     Progress { done: AtomicU64::new(0), total: AtomicU64::new(0), cancelled: AtomicBool::new(false) };
 
+/// The first data version that keeps entities in their own files
+/// (`entities/` beside `region/`): 20w45a, before 1.17.
+pub const ENTITY_FILES: i32 = 2681;
+
+/// Where a staged chunk belongs: a dimension's block chunks, or its entity
+/// chunks (kept in their own region files since 1.17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Area {
+    pub dimension: Dimension,
+    pub entities: bool,
+}
+
+impl Area {
+    pub const ALL: [Self; 6] = [
+        Self::blocks(Dimension::Overworld),
+        Self::blocks(Dimension::Nether),
+        Self::blocks(Dimension::End),
+        Self::entities(Dimension::Overworld),
+        Self::entities(Dimension::Nether),
+        Self::entities(Dimension::End),
+    ];
+
+    pub const fn blocks(dimension: Dimension) -> Self {
+        Self { dimension, entities: false }
+    }
+
+    pub const fn entities(dimension: Dimension) -> Self {
+        Self { dimension, entities: true }
+    }
+
+    /// `overworld`, or `overworld.entities`: the stage's folder name.
+    pub fn name(self) -> String {
+        if self.entities {
+            format!("{}.entities", self.dimension.name())
+        } else {
+            self.dimension.name().to_owned()
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.strip_suffix(".entities") {
+            Some(d) => Dimension::from_name(d).map(Self::entities),
+            None => Dimension::from_name(name).map(Self::blocks),
+        }
+    }
+
+    /// The folder of its region files in a world saved at `data_version`.
+    pub fn region_folder(self, data_version: i32) -> String {
+        if !self.entities {
+            return self.dimension.region_folder(data_version);
+        }
+        match self.dimension.folder(data_version) {
+            "" => "entities".to_owned(),
+            folder => format!("{folder}/entities"),
+        }
+    }
+}
+
+/// A staged chunk: its area and position.
+pub type ChunkKey = (Area, i32, i32);
+
 /// What an operation does to the blocks of a selection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Operation {
@@ -218,8 +280,11 @@ pub enum Edit {
     /// Every block set to the pattern, only where the mask matches when
     /// there is one.
     Fill { pattern: Pattern, mask: Option<Mask> },
-    /// Copied blocks, turned and mirrored, with their block entities.
+    /// Copied blocks, turned and mirrored, with their block entities and entities.
     Paste(Paste),
+    /// Every block set to air and every entity in the box removed: what a
+    /// cut leaves once the box is copied.
+    Cut,
 }
 
 /// Copied blocks placed with their lowest corner at the selection's.
@@ -240,6 +305,11 @@ impl Operation {
         mask: Option<Mask>,
     ) -> Self {
         Self { name: name.into(), dimension, selection, edit: Edit::Fill { pattern, mask } }
+    }
+
+    /// Clears a box: air for its blocks, and its entities removed.
+    pub fn cut(name: impl Into<String>, dimension: Dimension, selection: Selection) -> Self {
+        Self { name: name.into(), dimension, selection, edit: Edit::Cut }
     }
 
     /// Pastes the clipboard, transformed, with its lowest corner at `at`.
@@ -272,6 +342,8 @@ pub struct Summary {
     pub chunks: u64,
     /// Chunks in the selection the game has not generated; they are left alone.
     pub ungenerated: u64,
+    /// Entities added or removed.
+    pub entities: u64,
     pub millis: u64,
 }
 
@@ -279,8 +351,8 @@ pub struct Summary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub summary: Summary,
-    /// The chunks it changed.
-    pub chunks: Vec<(Dimension, i32, i32)>,
+    /// The chunks it changed, block and entity chunks.
+    pub chunks: Vec<ChunkKey>,
     /// Region files it was the first operation to stage chunks from, with
     /// their digest when read: what the commit checks them against.
     regions: BTreeMap<String, Digest>,
@@ -479,7 +551,7 @@ impl Stage {
         let chunks: Vec<(i32, i32)> = selection.chunks().collect();
         progress.begin(chunks.len());
         // Each chunk's part of the box, y then z then x, with its own palette.
-        type Part = (Vec<BlockState>, Vec<u16>, Vec<([i32; 3], Compound)>);
+        type Part = (Vec<BlockState>, Vec<u16>, Vec<([i32; 3], Compound)>, Vec<Compound>);
         let parts: Vec<Part> = parallel(&chunks, progress, true, |&(cx, cz)| {
             let x0 = selection.min[0].max(cx * 16);
             let x1 = selection.max[0].min(cx * 16 + 15);
@@ -487,7 +559,12 @@ impl Stage {
             let z1 = selection.max[2].min(cz * 16 + 15);
             let Some(chunk) = self.current_chunk(dimension, cx, cz, &regions)? else {
                 let n = (selection.max[1] - selection.min[1] + 1) * (z1 - z0 + 1) * (x1 - x0 + 1);
-                return Ok((Vec::new(), vec![NOTHING; usize::try_from(n).unwrap_or(0)], Vec::new()));
+                return Ok((
+                    Vec::new(),
+                    vec![NOTHING; usize::try_from(n).unwrap_or(0)],
+                    Vec::new(),
+                    Vec::new(),
+                ));
             };
             let air = BlockState::new("minecraft:air");
             let mut palette: Vec<BlockState> = Vec::new();
@@ -525,7 +602,16 @@ impl Stage {
                     })
                 })
                 .collect();
-            Ok((palette, cells, entities))
+            // Entities whose position is in the box: in the chunk itself
+            // before 1.17, in its entity chunk since.
+            let mut mobs: Vec<Compound> =
+                chunk.entities().filter(|e| in_box(e, selection)).map(|e| e.nbt().clone()).collect();
+            if let Some(entity_chunk) = self.current_entities(dimension, cx, cz, &regions)? {
+                mobs.extend(
+                    entity_chunk.entities().filter(|e| in_box(e, selection)).map(|e| e.nbt().clone()),
+                );
+            }
+            Ok((palette, cells, entities, mobs))
         })?;
         // One palette for the whole box, in the order of the chunks.
         let mut palette: Vec<BlockState> = Vec::new();
@@ -533,8 +619,10 @@ impl Stage {
         let total = usize::try_from(volume).map_err(|_| stage_error("the box is too large"))?;
         let mut indices = vec![NOTHING; total];
         let mut block_entities = Vec::new();
+        let mut mobs = Vec::new();
         let [sx, _, sz] = size.map(|s| s as usize);
-        for (&(cx, cz), (part_palette, cells, entities)) in chunks.iter().zip(parts) {
+        for (&(cx, cz), (part_palette, cells, entities, part_mobs)) in chunks.iter().zip(parts) {
+            mobs.extend(part_mobs);
             let map: Vec<u16> = part_palette
                 .into_iter()
                 .map(|state| {
@@ -566,7 +654,7 @@ impl Stage {
         if palette.len() >= usize::from(NOTHING) {
             return Err(stage_error("the box holds more different block states than a copy can"));
         }
-        Ok(Clipboard::new(size, palette, indices, block_entities, self.world_version))
+        Ok(Clipboard::new(size, palette, indices, block_entities, mobs, selection.min, self.world_version))
     }
 
     /// The staged NBT document of a chunk, when it differs from the world's;
@@ -575,32 +663,43 @@ impl Stage {
         staged_chunk_in(&self.dir, dimension, cx, cz)
     }
 
+    /// The staged NBT document of an entity chunk, when it differs from the world's.
+    pub fn staged_entities(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Vec<u8>>> {
+        let path = self.chunk_path(Area::entities(dimension), cx, cz);
+        if path.is_file() { read_z(&path).map(Some) } else { Ok(None) }
+    }
+
     /// The changes that write every staged chunk into the world, for a
     /// [`cubit_session::Session`] to commit. Fails when a region file the
     /// game changed since its chunks were staged would be overwritten.
     pub fn changes(&self) -> Result<Vec<Change>> {
-        let mut by_region: BTreeMap<(Dimension, i32, i32), Vec<StagedChunk>> = BTreeMap::new();
-        for dimension in Dimension::ALL {
-            let dir = self.dir.join("chunks").join(dimension.name());
+        let mut by_region: BTreeMap<(Area, i32, i32), Vec<StagedChunk>> = BTreeMap::new();
+        for area in Area::ALL {
+            let dir = self.dir.join("chunks").join(area.name());
             let Ok(entries) = std::fs::read_dir(&dir) else { continue };
             for entry in entries {
                 let path = entry.map_err(|e| Error::io(&dir, e))?.path();
                 let Some((cx, cz)) = parse_chunk_name(&path) else { continue };
-                by_region.entry((dimension, cx.div_euclid(32), cz.div_euclid(32))).or_default().push((
+                by_region.entry((area, cx.div_euclid(32), cz.div_euclid(32))).or_default().push((
                     cx,
                     cz,
                     read_z(&path)?,
                 ));
             }
         }
+        let regions = self.regions();
         let mut changes = Vec::new();
-        for ((dimension, rx, rz), chunks) in by_region {
-            let folder = dimension.region_folder(self.world_version);
+        for ((area, rx, rz), chunks) in by_region {
+            let folder = area.region_folder(self.world_version);
             let path = format!("{folder}/r.{rx}.{rz}.mca");
             let file = self.world.join(&path);
-            let bytes = std::fs::read(&file).map_err(|e| Error::io(&file, e))?;
-            let read_digest = digest(&bytes);
-            let regions = self.regions();
+            // An entity region a paste puts the first entities into may not exist yet.
+            let bytes = match std::fs::read(&file) {
+                Ok(bytes) => Some(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(Error::io(&file, e)),
+            };
+            let read_digest = bytes.as_deref().map_or_else(absent_digest, digest);
             let staged_from = regions
                 .get(&path)
                 .ok_or_else(|| stage_error(format!("{path} has staged chunks but no recorded digest")))?;
@@ -609,28 +708,30 @@ impl Stage {
                     "{path} changed since its chunks were staged, perhaps in the game; saving would overwrite that"
                 )));
             }
-            // The same bytes the digest was taken of.
-            let region = Region::from_file_bytes(&file, bytes).map_err(|e| stage_error(e.to_string()))?;
+            let base = if bytes.is_some() {
+                cubit_session::Base::Is(*staged_from)
+            } else {
+                cubit_session::Base::Absent
+            };
+            // The same bytes the digest was taken of; an empty or absent file holds no chunks.
+            let region = parse_region(&file, bytes.unwrap_or_default())?;
             let mut replaced = BTreeMap::new();
             for (cx, cz, nbt) in chunks {
                 let index = chunk_index(cx, cz)?;
-                let stored = region
-                    .chunk(index)
-                    .map_err(|e| stage_error(e.to_string()))?
-                    .ok_or_else(|| stage_error(format!("chunk {cx}, {cz} is gone from {path}")))?;
-                replaced.insert(
-                    index,
-                    Replacement { nbt, compression: stored.compression, was_external: stored.external },
-                );
+                let stored = region.chunk(index).map_err(|e| stage_error(e.to_string()))?;
+                let replacement = match stored {
+                    Some(stored) => {
+                        Replacement { nbt, compression: stored.compression, was_external: stored.external }
+                    }
+                    // Only entity chunks are new to a region; the game writes them with zlib.
+                    None if area.entities => {
+                        Replacement { nbt, compression: cubit_anvil::Compression::Zlib, was_external: false }
+                    }
+                    None => return Err(stage_error(format!("chunk {cx}, {cz} is gone from {path}"))),
+                };
+                replaced.insert(index, replacement);
             }
-            changes.extend(rewrite_region(
-                &self.world,
-                &folder,
-                path,
-                cubit_session::Base::Is(*staged_from),
-                &region,
-                &replaced,
-            )?);
+            changes.extend(rewrite_region(&self.world, &folder, path, base, &region, &replaced)?);
         }
         Ok(changes)
     }
@@ -674,8 +775,26 @@ impl Stage {
                 let states = paste.clipboard.palette().iter().map(|s| paste.transform.state(s)).collect();
                 Some((paste, states, paste.clipboard.block_entities()))
             }
-            Edit::Fill { .. } => None,
+            Edit::Fill { .. } | Edit::Cut => None,
         };
+        let air_state = BlockState::new("minecraft:air");
+        let clear_entities = matches!(op.edit, Edit::Cut);
+        // Before 1.17 entities are kept in the block chunks; since, in their own.
+        let entity_files = self.world_version >= ENTITY_FILES;
+        // A paste's entities, placed, by the chunk their new position is in.
+        let mut placed_entities: HashMap<(i32, i32), Vec<Compound>> = HashMap::new();
+        if let Some((paste, ..)) = &pasted {
+            let clip = &paste.clipboard;
+            let placer = Placer::new(clip.entities(), paste.transform, clip.size(), clip.origin(), sel.min);
+            for e in clip.entities() {
+                let placed = placer.place(e);
+                if let Some(p) = compound_position(&placed) {
+                    #[allow(clippy::cast_possible_truncation)]
+                    let key = ((p[0] / 16.0).floor() as i32, (p[2] / 16.0).floor() as i32);
+                    placed_entities.entry(key).or_default().push(placed);
+                }
+            }
+        }
         let chunks: Vec<(i32, i32)> = sel.chunks().collect();
         progress.begin(chunks.len());
         let outcomes = parallel(&chunks, progress, true, |&(cx, cz)| {
@@ -726,6 +845,7 @@ impl Stage {
                                 }
                             }
                             (Edit::Paste(_), None) => {}
+                            (Edit::Cut, _) => blocks.push(([x, y, z], &air_state)),
                         }
                     }
                 }
@@ -751,22 +871,42 @@ impl Stage {
             if !fresh.is_empty() {
                 chunk.put_block_entities(fresh).map_err(|e| stage_error(e.to_string()))?;
             }
-            if placed.changed == 0 && data_changed == 0 {
+            let mut entity_changes = 0u64;
+            if !entity_files {
+                let error = |e: cubit_chunk::ChunkError| stage_error(e.to_string());
+                if clear_entities {
+                    entity_changes += chunk.remove_entities(|e| in_box(e, sel)).map_err(error)? as u64;
+                }
+                if let Some(list) = placed_entities.get(&(cx, cz)) {
+                    chunk.push_entities(list.clone()).map_err(error)?;
+                    entity_changes += list.len() as u64;
+                }
+            }
+            if placed.changed == 0 && data_changed == 0 && entity_changes == 0 {
                 return Ok(Outcome::Unchanged);
             }
             if let Some(writer) = writer {
                 self.stage_chunk(writer, op.dimension, &chunk, &regions, &staged_regions)?;
             }
-            Ok(Outcome::Changed { blocks: placed.changed as u64 + data_changed, outside: placed.outside })
+            Ok(Outcome::Changed {
+                blocks: placed.changed as u64 + data_changed,
+                entities: entity_changes,
+                outside: placed.outside,
+            })
         })?;
         let mut changed: BTreeSet<(i32, i32)> = BTreeSet::new();
+        let mut generated: HashSet<(i32, i32)> = HashSet::new();
         let mut neighbours: BTreeMap<(i32, i32), Vec<[i32; 3]>> = BTreeMap::new();
         for (&(cx, cz), outcome) in chunks.iter().zip(outcomes) {
+            if !matches!(outcome, Outcome::Ungenerated) {
+                generated.insert((cx, cz));
+            }
             match outcome {
                 Outcome::Ungenerated => summary.ungenerated += 1,
                 Outcome::Unchanged => {}
-                Outcome::Changed { blocks, outside } => {
+                Outcome::Changed { blocks, entities, outside } => {
                     summary.blocks += blocks;
+                    summary.entities += entities;
                     changed.insert((cx, cz));
                     for p in outside {
                         neighbours.entry((p[0].div_euclid(16), p[2].div_euclid(16))).or_default().push(p);
@@ -800,6 +940,43 @@ impl Stage {
                 changed.insert(*key);
             }
         }
+        // Since 1.17 entities change in their own chunks, after the blocks;
+        // only where the game has generated the block chunk.
+        if entity_files && (clear_entities || !placed_entities.is_empty()) {
+            let mut keys: BTreeSet<(i32, i32)> = placed_entities.keys().copied().collect();
+            if clear_entities {
+                keys.extend(chunks.iter().copied());
+            }
+            let keys: Vec<(i32, i32)> = keys.into_iter().filter(|k| generated.contains(k)).collect();
+            let counts = parallel(&keys, progress, false, |&(cx, cz)| {
+                let adding = placed_entities.get(&(cx, cz));
+                let existing = self.current_entities(op.dimension, cx, cz, &regions)?;
+                if existing.is_none() && adding.is_none() {
+                    return Ok(0u64);
+                }
+                let mut entities = existing.unwrap_or_else(|| EntityChunk::empty(self.world_version, cx, cz));
+                let mut n = 0u64;
+                if clear_entities {
+                    n += entities.remove_entities(|e| in_box(e, sel)) as u64;
+                }
+                if let Some(list) = adding {
+                    entities.push_entities(list.clone()).map_err(|e| stage_error(e.to_string()))?;
+                    n += list.len() as u64;
+                }
+                if n > 0
+                    && let Some(writer) = writer
+                {
+                    self.stage_entities(writer, op.dimension, &entities, &regions, &staged_regions)?;
+                }
+                Ok(n)
+            })?;
+            for (key, n) in keys.iter().zip(counts) {
+                if n > 0 {
+                    summary.entities += n;
+                    changed.insert(*key);
+                }
+            }
+        }
         summary.chunks = changed.len() as u64;
         summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         Ok(summary)
@@ -829,6 +1006,35 @@ impl Stage {
         decode(&nbt, cx, cz).map(Some)
     }
 
+    /// The entity chunk as the stage has it now: staged, else from the
+    /// world's entity files; `None` where there is none, and before 1.17,
+    /// when entities are kept in the block chunks.
+    fn current_entities(
+        &self,
+        dimension: Dimension,
+        cx: i32,
+        cz: i32,
+        regions: &RegionCache,
+    ) -> Result<Option<EntityChunk>> {
+        if self.world_version < ENTITY_FILES {
+            return Ok(None);
+        }
+        let nbt = match self.staged_entities(dimension, cx, cz)? {
+            Some(nbt) => nbt,
+            None => match regions.world_chunk(
+                &self.world,
+                &Area::entities(dimension).region_folder(self.world_version),
+                cx,
+                cz,
+            )? {
+                Some(nbt) => nbt,
+                None => return Ok(None),
+            },
+        };
+        let doc = cubit_nbt::from_slice_prefix(&nbt, Flavor::Java).map_err(|e| stage_error(e.to_string()))?.0;
+        EntityChunk::from_nbt(doc).map(Some).map_err(|e| stage_error(format!("entity chunk {cx}, {cz}: {e}")))
+    }
+
     /// Writes a chunk's new state into the stage, recording its state before
     /// the operation first. `staged_regions` are the region files operations
     /// in effect staged from already, as [`Stage::regions`] gives them.
@@ -841,25 +1047,52 @@ impl Stage {
         staged_regions: &BTreeMap<String, Digest>,
     ) -> Result<()> {
         let (cx, cz) = chunk.position();
-        let key = (dimension, cx, cz);
-        let current = self.chunk_path(dimension, cx, cz);
+        let encoded = chunk.to_nbt(Encode::Changed).map_err(|e| stage_error(e.to_string()))?;
+        let nbt = cubit_nbt::to_vec(&encoded, Flavor::Java).map_err(|e| stage_error(e.to_string()))?;
+        self.stage_document(writer, (Area::blocks(dimension), cx, cz), &nbt, regions, staged_regions)
+    }
+
+    /// Writes an entity chunk's new state into the stage, as [`Stage::stage_chunk`] does a block chunk.
+    fn stage_entities(
+        &self,
+        writer: &OpWriter,
+        dimension: Dimension,
+        chunk: &EntityChunk,
+        regions: &RegionCache,
+        staged_regions: &BTreeMap<String, Digest>,
+    ) -> Result<()> {
+        let (cx, cz) = chunk.position();
+        let nbt = cubit_nbt::to_vec(chunk.nbt(), Flavor::Java).map_err(|e| stage_error(e.to_string()))?;
+        self.stage_document(writer, (Area::entities(dimension), cx, cz), &nbt, regions, staged_regions)
+    }
+
+    /// Writes a chunk's NBT document into the stage, recording its state
+    /// before the operation first, with the digest of its region file.
+    fn stage_document(
+        &self,
+        writer: &OpWriter,
+        key: ChunkKey,
+        nbt: &[u8],
+        regions: &RegionCache,
+        staged_regions: &BTreeMap<String, Digest>,
+    ) -> Result<()> {
+        let (area, cx, cz) = key;
+        let current = self.chunk_path(area, cx, cz);
         let first = writer.touched.lock().unwrap_or_else(PoisonError::into_inner).insert(key);
         if first {
             let before = if current.is_file() { Side::Staged(read_z(&current)?) } else { Side::Disk };
             write_side(&writer.dir.join("before"), key, &before)?;
             // The digest the commit will check: the region as it is now, read
             // by the first operation in effect to stage from it.
-            let folder = dimension.region_folder(self.world_version);
+            let folder = area.region_folder(self.world_version);
             let path = format!("{folder}/r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32));
             if !staged_regions.contains_key(&path) {
                 let digest = regions.digest(&self.world, &path)?;
                 writer.regions.lock().unwrap_or_else(PoisonError::into_inner).entry(path).or_insert(digest);
             }
         }
-        let encoded = chunk.to_nbt(Encode::Changed).map_err(|e| stage_error(e.to_string()))?;
-        let nbt = cubit_nbt::to_vec(&encoded, Flavor::Java).map_err(|e| stage_error(e.to_string()))?;
         // The same bytes twice: the operation's "after" and the chunk as staged now.
-        let data = compress(&nbt)?;
+        let data = compress(nbt)?;
         write_atomic(&side_path(&writer.dir.join("after"), key, false), &data)?;
         write_atomic(&current, &data)
     }
@@ -924,8 +1157,8 @@ impl Stage {
     }
 
     /// Sets a chunk's staged state: a staged document, or none (as the world has it).
-    fn put(&self, (dimension, cx, cz): (Dimension, i32, i32), side: Side) -> Result<()> {
-        let path = self.chunk_path(dimension, cx, cz);
+    fn put(&self, (area, cx, cz): ChunkKey, side: Side) -> Result<()> {
+        let path = self.chunk_path(area, cx, cz);
         match side {
             Side::Disk => match std::fs::remove_file(&path) {
                 Ok(()) => Ok(()),
@@ -966,8 +1199,8 @@ impl Stage {
         self.dir.join("ops").join("next")
     }
 
-    fn chunk_path(&self, dimension: Dimension, cx: i32, cz: i32) -> PathBuf {
-        chunk_path_in(&self.dir, dimension, cx, cz)
+    fn chunk_path(&self, area: Area, cx: i32, cz: i32) -> PathBuf {
+        chunk_path_in(&self.dir, area, cx, cz)
     }
 
     fn write_meta(&self) -> Result<()> {
@@ -1017,8 +1250,8 @@ impl Stage {
     }
 }
 
-fn chunk_path_in(dir: &Path, dimension: Dimension, cx: i32, cz: i32) -> PathBuf {
-    dir.join("chunks").join(dimension.name()).join(format!("c.{cx}.{cz}.z"))
+fn chunk_path_in(dir: &Path, area: Area, cx: i32, cz: i32) -> PathBuf {
+    dir.join("chunks").join(area.name()).join(format!("c.{cx}.{cz}.z"))
 }
 
 /// A chunk's staged NBT document in the stage folder `dir`, without opening
@@ -1026,7 +1259,7 @@ fn chunk_path_in(dir: &Path, dimension: Dimension, cx: i32, cz: i32) -> PathBuf 
 /// used elsewhere. Staged files are replaced whole, so a read sees the chunk
 /// before or after an edit, never half of one.
 pub fn staged_chunk_in(dir: &Path, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Vec<u8>>> {
-    let path = chunk_path_in(dir, dimension, cx, cz);
+    let path = chunk_path_in(dir, Area::blocks(dimension), cx, cz);
     match std::fs::read(&path) {
         Ok(data) => cubit_anvil::Compression::Zlib
             .decompress(&data)
@@ -1043,7 +1276,7 @@ type StagedChunk = (i32, i32, Vec<u8>);
 /// Records the chunks one operation changes; shared by its threads.
 struct OpWriter {
     dir: PathBuf,
-    touched: Mutex<BTreeSet<(Dimension, i32, i32)>>,
+    touched: Mutex<BTreeSet<ChunkKey>>,
     /// Region files this operation is the first to stage from, with digests.
     regions: Mutex<BTreeMap<String, Digest>>,
 }
@@ -1059,7 +1292,7 @@ type Pasted<'a> = (&'a Paste, Vec<BlockState>, HashMap<[i32; 3], &'a Compound>);
 enum Outcome {
     Ungenerated,
     Unchanged,
-    Changed { blocks: u64, outside: Vec<[i32; 3]> },
+    Changed { blocks: u64, entities: u64, outside: Vec<[i32; 3]> },
 }
 
 /// A region file as read once for an operation: absent, or its contents and
@@ -1085,7 +1318,7 @@ impl RegionCache {
             match std::fs::read(&file) {
                 Ok(bytes) => {
                     let d = digest(&bytes);
-                    Region::from_file_bytes(&file, bytes).map(|r| Some((r, d))).map_err(|e| e.to_string())
+                    parse_region(&file, bytes).map(|r| Some((r, d))).map_err(|e| e.to_string())
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(Error::io(&file, e).to_string()),
@@ -1115,12 +1348,14 @@ impl RegionCache {
         stored.decompress().map(Some).map_err(|e| stage_error(e.to_string()))
     }
 
-    /// The digest of the region file as its chunks were read.
+    /// The digest of the region file as its chunks were read; for a file
+    /// that does not exist, [`absent_digest`].
     fn digest(&self, world: &Path, path: &str) -> Result<Digest> {
         let slot = self.region(world, path)?;
         match slot.get() {
             Some(Ok(Some((_, d)))) => Ok(*d),
-            _ => Err(stage_error(format!("{path} is gone"))),
+            Some(Ok(None)) => Ok(absent_digest()),
+            _ => Err(stage_error(format!("{path} could not be read"))),
         }
     }
 }
@@ -1188,6 +1423,29 @@ fn parallel<T: Sync, R: Send>(
     Err(Error::Cancelled)
 }
 
+/// An entity's `Pos`.
+fn compound_position(c: &Compound) -> Option<[f64; 3]> {
+    let list = c.get_list("Pos")?;
+    let mut out = [0.0; 3];
+    if list.len() != 3 {
+        return None;
+    }
+    for (slot, t) in out.iter_mut().zip(list.iter()) {
+        *slot = match t {
+            Tag::Double(v) => *v,
+            Tag::Float(v) => f64::from(*v),
+            _ => return None,
+        };
+    }
+    Some(out)
+}
+
+/// Whether an entity's position lies in the box (blocks with fractions).
+fn in_box(e: &cubit_chunk::Entity<'_>, sel: Selection) -> bool {
+    e.position()
+        .is_some_and(|p| (0..3).all(|i| p[i] >= f64::from(sel.min[i]) && p[i] < f64::from(sel.max[i]) + 1.0))
+}
+
 /// A block entity's x, y and z.
 fn entity_position(c: &Compound) -> Option<[i32; 3]> {
     let int = |k: &str| match c.get(k) {
@@ -1195,6 +1453,20 @@ fn entity_position(c: &Compound) -> Option<[i32; 3]> {
         _ => None,
     };
     Some([int("x")?, int("y")?, int("z")?])
+}
+
+/// What a stage records for a region file that does not exist: the
+/// digest of a text no region file starts with. Saving then requires the
+/// file still not to exist.
+fn absent_digest() -> Digest {
+    digest(b"cubit: no such region file")
+}
+
+/// A region file's contents as a region; an empty file (the game leaves
+/// some) holds no chunks.
+fn parse_region(file: &Path, bytes: Vec<u8>) -> Result<Region> {
+    let bytes = if bytes.is_empty() { vec![0; 8192] } else { bytes };
+    Region::from_file_bytes(file, bytes).map_err(|e| stage_error(format!("{}: {e}", file.display())))
 }
 
 fn local(v: i32) -> usize {
@@ -1234,31 +1506,31 @@ fn parse_chunk_name(path: &Path) -> Option<(i32, i32)> {
     Some((x.parse().ok()?, z.parse().ok()?))
 }
 
-fn side_path(dir: &Path, (dimension, cx, cz): (Dimension, i32, i32), disk: bool) -> PathBuf {
-    dir.join(dimension.name()).join(format!("c.{cx}.{cz}.{}", if disk { "disk" } else { "z" }))
+fn side_path(dir: &Path, (area, cx, cz): ChunkKey, disk: bool) -> PathBuf {
+    dir.join(area.name()).join(format!("c.{cx}.{cz}.{}", if disk { "disk" } else { "z" }))
 }
 
-fn write_side(dir: &Path, key: (Dimension, i32, i32), side: &Side) -> Result<()> {
+fn write_side(dir: &Path, key: ChunkKey, side: &Side) -> Result<()> {
     match side {
         Side::Disk => write_atomic(&side_path(dir, key, true), &[]),
         Side::Staged(nbt) => write_z(&side_path(dir, key, false), nbt),
     }
 }
 
-fn read_side(dir: &Path, key: (Dimension, i32, i32)) -> Result<Side> {
+fn read_side(dir: &Path, key: ChunkKey) -> Result<Side> {
     if side_path(dir, key, true).is_file() {
         return Ok(Side::Disk);
     }
     read_z(&side_path(dir, key, false)).map(Side::Staged)
 }
 
-fn list_sides(dir: &Path) -> Result<Vec<(Dimension, i32, i32)>> {
+fn list_sides(dir: &Path) -> Result<Vec<ChunkKey>> {
     let mut out = Vec::new();
-    for dimension in Dimension::ALL {
-        let Ok(entries) = std::fs::read_dir(dir.join(dimension.name())) else { continue };
+    for area in Area::ALL {
+        let Ok(entries) = std::fs::read_dir(dir.join(area.name())) else { continue };
         for entry in entries.flatten() {
             if let Some((cx, cz)) = parse_chunk_name(&entry.path()) {
-                out.push((dimension, cx, cz));
+                out.push((area, cx, cz));
             }
         }
     }
@@ -1317,11 +1589,13 @@ fn record_to_nbt(r: &Record) -> Compound {
     c.insert("Blocks", long(r.summary.blocks));
     c.insert("Chunks", long(r.summary.chunks));
     c.insert("Ungenerated", long(r.summary.ungenerated));
+    c.insert("Entities", long(r.summary.entities));
     c.insert("Millis", long(r.summary.millis));
     let mut list = List::empty(TagKind::Compound);
-    for (dimension, cx, cz) in &r.chunks {
+    for (area, cx, cz) in &r.chunks {
         let mut e = Compound::new();
-        e.insert("D", Tag::String(dimension.name().into()));
+        // A block chunk keeps the dimension's name alone, as stages written before entities read.
+        e.insert("D", Tag::String(area.name().as_str().into()));
         e.insert("X", Tag::Int(*cx));
         e.insert("Z", Tag::Int(*cz));
         let _ = list.push(Tag::Compound(e));
@@ -1342,6 +1616,8 @@ fn record_from_nbt(c: &Compound) -> Option<Record> {
         blocks: long("Blocks")?,
         chunks: long("Chunks")?,
         ungenerated: long("Ungenerated")?,
+        // Absent from stages written before entities were edited.
+        entities: long("Entities").unwrap_or(0),
         millis: long("Millis")?,
     };
     let mut chunks = Vec::new();
@@ -1349,7 +1625,7 @@ fn record_from_nbt(c: &Compound) -> Option<Record> {
         let e = e.as_compound()?;
         let x = i32::try_from(e.get_i64("X")?).ok()?;
         let z = i32::try_from(e.get_i64("Z")?).ok()?;
-        chunks.push((Dimension::from_name(e.get_str("D")?)?, x, z));
+        chunks.push((Area::from_name(e.get_str("D")?)?, x, z));
     }
     let mut regions = BTreeMap::new();
     for (path, d) in c.get_compound("Regions")?.iter() {

@@ -156,6 +156,44 @@ impl Transform {
         [a[0].min(b[0]), 0, a[2].min(b[2])]
     }
 
+    /// A position, in blocks with fractions, within a box of `size` (0 to
+    /// the size on each axis), after the transform, within the transformed
+    /// box: where an entity lands. A block's cell lands on the cell
+    /// [`Transform::in_box`] gives.
+    pub fn point_in_box(self, [x, y, z]: [f64; 3], size: [u32; 3]) -> [f64; 3] {
+        let turn = |x: f64, z: f64| -> (f64, f64) {
+            let (x, z) = match self.mirror {
+                Mirror::None => (x, z),
+                Mirror::NorthSouth => (x, -z),
+                Mirror::EastWest => (-x, z),
+            };
+            match self.rotation {
+                Rotation::None => (x, z),
+                Rotation::Clockwise90 => (-z, x),
+                Rotation::Clockwise180 => (-x, -z),
+                Rotation::Counterclockwise90 => (z, -x),
+            }
+        };
+        let (px, pz) = turn(x, z);
+        let (ax, az) = turn(0.0, 0.0);
+        let (bx, bz) = turn(f64::from(size[0]), f64::from(size[2]));
+        [px - ax.min(bx), y, pz - az.min(bz)]
+    }
+
+    /// An entity's yaw (degrees; 0 faces south, 90 west) after the
+    /// transform, as the game turns and mirrors entities.
+    pub fn yaw(self, yaw: f32) -> f32 {
+        let mirrored = match self.mirror {
+            Mirror::None => yaw,
+            Mirror::NorthSouth => 180.0 - yaw,
+            Mirror::EastWest => -yaw,
+        };
+        let turned = mirrored + 90.0 * f32::from(self.rotation.quarters());
+        // Within -180 to 180, as the game keeps it.
+        let wrapped = (turned + 180.0).rem_euclid(360.0) - 180.0;
+        if wrapped == -180.0 { 180.0 } else { wrapped }
+    }
+
     /// The block state after the transform. Blocks without properties that
     /// depend on direction come back as they are.
     pub fn state(self, state: &BlockState) -> BlockState {
@@ -277,6 +315,7 @@ impl Inverse {
 }
 
 #[cfg(test)]
+#[allow(clippy::cast_possible_truncation, reason = "test positions are small")]
 mod tests {
     use super::*;
 
@@ -316,6 +355,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn points_land_with_their_cells_and_yaw_turns_with_the_entity() {
+        let size = [3, 2, 5];
+        for t in ALL {
+            for (x, z) in [(0, 0), (2, 4), (1, 3)] {
+                let cell = t.in_box([x, 0, z], size);
+                let p = t.point_in_box([f64::from(x) + 0.5, 0.0, f64::from(z) + 0.5], size);
+                assert_eq!([p[0].floor() as i32, p[2].floor() as i32], [cell[0], cell[2]], "{t:?}");
+            }
+        }
+        let cw = Transform::new(Rotation::Clockwise90, Mirror::None);
+        // Facing north (180) turns to east (-90).
+        assert_eq!(cw.yaw(180.0), -90.0);
+        assert_eq!(Transform::new(Rotation::None, Mirror::NorthSouth).yaw(0.0), 180.0);
+        assert_eq!(Transform::new(Rotation::None, Mirror::EastWest).yaw(90.0), -90.0);
     }
 
     #[test]

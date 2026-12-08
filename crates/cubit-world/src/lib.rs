@@ -7,6 +7,7 @@
 
 pub mod clipboard;
 pub mod edit;
+mod entity;
 mod error;
 mod files;
 mod layout;

@@ -272,7 +272,9 @@ export function WorldView({ folder, world, onClose }: Props) {
       setPasteAt(cut ? [...selected.min] : [selected.max[0] + 1, selected.min[1], selected.min[2]]);
       setQuarters(0);
       setMirror('none');
-      setNotice({ text: `${cut ? 'Cut' : 'Copied'} ${size}: ${formatCount(r.clipboard.blocks)} blocks. Paste with Ctrl+V.`, error: false });
+      const mobs = r.clipboard.entities;
+      const withEntities = mobs > 0 ? ` and ${formatCount(mobs)} ${mobs === 1 ? 'entity' : 'entities'}` : '';
+      setNotice({ text: `${cut ? 'Cut' : 'Copied'} ${size}: ${formatCount(r.clipboard.blocks)} blocks${withEntities}. Paste with Ctrl+V.`, error: false });
     } catch (e) {
       setEditError((e as Error).message);
     }

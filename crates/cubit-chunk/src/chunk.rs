@@ -800,6 +800,50 @@ impl Chunk {
     pub fn entities(&self) -> impl Iterator<Item = Entity<'_>> {
         compounds(self.level().get_list("Entities")).map(Entity::new)
     }
+
+    /// Adds entities to those stored in the chunk itself (before 1.17).
+    pub fn push_entities(&mut self, entities: Vec<Compound>) -> Result<(), ChunkError> {
+        if entities.is_empty() {
+            return Ok(());
+        }
+        push_compounds(level_mut(&mut self.doc, self.layout)?, "Entities", entities)
+    }
+
+    /// Removes the entities stored in the chunk itself (before 1.17) for
+    /// which `remove` is true; returns how many.
+    pub fn remove_entities(&mut self, remove: impl FnMut(&Entity<'_>) -> bool) -> Result<usize, ChunkError> {
+        Ok(remove_compounds(level_mut(&mut self.doc, self.layout)?, "Entities", remove))
+    }
+}
+
+/// Appends compounds to the list `key` of `parent`, creating it.
+pub(crate) fn push_compounds(
+    parent: &mut Compound,
+    key: &str,
+    items: Vec<Compound>,
+) -> Result<(), ChunkError> {
+    if !matches!(parent.get(key), Some(Tag::List(_))) {
+        parent.insert(key, Tag::List(List::empty(TagKind::Compound)));
+    }
+    let Some(Tag::List(list)) = parent.get_mut(key) else {
+        return Err(ChunkError::malformed(format!("{key} is not a list")));
+    };
+    for item in items {
+        list.push(Tag::Compound(item)).map_err(|e| ChunkError::malformed(e.to_string()))?;
+    }
+    Ok(())
+}
+
+/// Removes the compounds of the list `key` of `parent` that `remove` picks, as entities.
+pub(crate) fn remove_compounds(
+    parent: &mut Compound,
+    key: &str,
+    mut remove: impl FnMut(&Entity<'_>) -> bool,
+) -> usize {
+    let Some(Tag::List(list)) = parent.get_mut(key) else { return 0 };
+    let before = list.len();
+    list.retain(|t| !t.as_compound().is_some_and(|c| remove(&Entity::new(c))));
+    before - list.len()
 }
 
 /// Index of a block in a section: y, then z, then x.

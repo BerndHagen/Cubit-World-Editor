@@ -2,20 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
 import type { WorldPreview as Preview } from '../shared/api';
-import { cameraAt, fit, type Framing } from '../view/orbit';
 import { parseBatch, WorldRenderer } from '../view/renderer';
 import { Icon } from './Icon';
 import { WorldIcon } from './WorldIcon';
 import './WorldPreview.css';
 
-const FOV = (40 * Math.PI) / 180;
-const PITCH = -0.42;
-/** One turn takes this long. */
-const TURN_MS = 48_000;
+/** The game's own default field of view, 70 degrees. */
+const FOV = (70 * Math.PI) / 180;
+/** Looking a little below the horizon, as the game's title screen does. */
+const PITCH = -0.1;
+/** One turn takes this long: slow enough to look at, as the title screen turns. */
+const TURN_MS = 90_000;
 /** The turning view redraws at most this often. */
 const FRAME_MS = 1000 / 30;
-/** Where a still preview looks from: south-east, as an isometric view would. */
-const STILL_YAW = Math.PI / 4;
+/** Where a still preview looks: north-east, along the sun's path. */
+const STILL_YAW = -Math.PI / 4;
 const TURNING_KEY = 'cubit.previewTurning';
 
 type State = { kind: 'loading' } | { kind: 'ready' } | { kind: 'unavailable'; reason: string };
@@ -32,22 +33,22 @@ interface Gpu {
 }
 
 /**
- * The selected world turning slowly: its chunks around the spawn as a
- * cut-out, drawn by the 3D view's renderer. Drag to turn it by hand; the
- * button stops and starts the turning, and with reduced motion it stands
- * still. Without game files or chunks it shows the world's icon and why.
+ * The selected world as a player standing at its spawn sees it, turning
+ * slowly as the game's title screen does: the chunks around the spawn,
+ * drawn by the 3D view's renderer. Drag to look around by hand; the button
+ * stops and starts the turning, and with reduced motion it stands still.
+ * Without game files or chunks it shows the world's icon and why.
  */
-export function WorldPreview({ folder, hasIcon, onReadyChange }: { folder: string; hasIcon: boolean; onReadyChange?(ready: boolean): void }) {
+export function WorldPreview({ folder, hasIcon }: { folder: string; hasIcon: boolean }) {
   const holder = useRef<HTMLDivElement>(null);
   const gpu = useRef<Gpu | null>(null);
-  const scene = useRef<{ preview: Preview; framing: Framing } | null>(null);
+  const scene = useRef<Preview | null>(null);
   const yaw = useRef(STILL_YAW);
   const drag = useRef<{ x: number; yaw: number } | null>(null);
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [turning, setTurning] = useState(() => localStorage.getItem(TURNING_KEY) !== 'false');
   const [still] = useState(reducedMotion);
   const moving = turning && !still;
-  useEffect(() => onReadyChange?.(state.kind === 'ready'), [state.kind, onReadyChange]);
   const movingRef = useRef(moving);
   movingRef.current = moving;
 
@@ -55,8 +56,7 @@ export function WorldPreview({ folder, hasIcon, onReadyChange }: { folder: strin
     const g = gpu.current;
     const s = scene.current;
     if (!g || !s) return;
-    const camera = cameraAt(s.preview, s.framing, yaw.current, PITCH);
-    g.renderer.render(camera, FOV);
+    g.renderer.render({ x: s.eye[0], y: s.eye[1], z: s.eye[2], yaw: yaw.current, pitch: PITCH }, FOV);
   };
 
   // The canvas follows its box, in device pixels.
@@ -69,15 +69,13 @@ export function WorldPreview({ folder, hasIcon, onReadyChange }: { folder: strin
       const ratio = window.devicePixelRatio || 1;
       g.canvas.width = Math.max(1, Math.round(box.clientWidth * ratio));
       g.canvas.height = Math.max(1, Math.round(box.clientHeight * ratio));
-      const s = scene.current;
-      if (s) s.framing = fit(s.preview, PITCH, FOV, g.canvas.width / g.canvas.height);
       draw();
     });
     observer.observe(box);
     return () => observer.disconnect();
   }, []);
 
-  // The world's cut-out: textures only when the version changed.
+  // The world around the spawn: textures only when the version changed.
   useEffect(() => {
     let stale = false;
     setState({ kind: 'loading' });
@@ -117,7 +115,8 @@ export function WorldPreview({ folder, hasIcon, onReadyChange }: { folder: strin
         }
         g.renderer.removeAll();
         for (const column of parseBatch(p.mesh)) g.renderer.upload(column);
-        scene.current = { preview: p, framing: fit(p, PITCH, FOV, g.canvas.width / g.canvas.height) };
+        g.renderer.setViewDistance(p.radius);
+        scene.current = p;
         if (!movingRef.current && !drag.current) yaw.current = STILL_YAW;
         draw();
         setState({ kind: 'ready' });
@@ -175,8 +174,8 @@ export function WorldPreview({ folder, hasIcon, onReadyChange }: { folder: strin
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d || !holder.current) return;
-    // Dragging the width of the view turns it half way round.
-    yaw.current = d.yaw - ((e.clientX - d.x) / holder.current.clientWidth) * Math.PI;
+    // Dragging across the view turns it as far as the view is wide, as looking around does.
+    yaw.current = d.yaw + ((e.clientX - d.x) / holder.current.clientWidth) * FOV * (holder.current.clientWidth / holder.current.clientHeight);
     if (!movingRef.current) draw();
   };
   const onPointerUp = () => {
@@ -189,7 +188,7 @@ export function WorldPreview({ folder, hasIcon, onReadyChange }: { folder: strin
       className={`world-preview ${state.kind}`}
       aria-busy={state.kind === 'loading'}
       role="img"
-      aria-label={state.kind === 'ready' ? 'The world around its spawn' : state.kind === 'unavailable' ? state.reason : 'Loading the world around its spawn'}
+      aria-label={state.kind === 'ready' ? 'The world seen from its spawn' : state.kind === 'unavailable' ? state.reason : 'Loading the world around its spawn'}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -203,7 +202,7 @@ export function WorldPreview({ folder, hasIcon, onReadyChange }: { folder: strin
       )}
       {state.kind === 'ready' && (
         <>
-          <span className="world-preview-caption">Around the spawn. Drag to turn.</span>
+          <span className="world-preview-caption">From the spawn. Drag to look around.</span>
           {!still && (
             <button
               className="world-preview-toggle"

@@ -19,6 +19,7 @@
 
 .titlebar-wordmark {
   font-family: var(--font-pixel);
+  font-kerning: none;
   font-weight: 700;
   font-size: 17px;
   color: #eaf3e6;

@@ -30,6 +30,8 @@ const api: CubitApi = {
     removeSource: (path) => invoke('library:remove-source', path),
   },
   copyText: (text) => invoke('clipboard:write-text', text),
+  reportError: (report) => ipcRenderer.send('diagnostics:report', report),
+  logFile: () => invoke('diagnostics:log-file'),
   world: {
     icon: (folder) => invoke('world:icon', folder),
     showInFolder: (folder) => invoke('world:show-in-folder', folder),

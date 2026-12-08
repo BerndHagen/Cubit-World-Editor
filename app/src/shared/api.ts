@@ -113,7 +113,7 @@ export interface ViewerInfo {
   assets: string[];
 }
 
-/** A turning cut-out of a world around its spawn, for the library. */
+/** The world around its spawn as a player standing there sees it, turning slowly, for the library. */
 export interface WorldPreview {
   /** Names the game files the meshes were made with; textures come only when the page lacks them. */
   texturesKey: string;
@@ -123,12 +123,10 @@ export interface WorldPreview {
   textures: Uint8Array[] | null;
   /** Columns in the `viewer.mesh` batch format. */
   mesh: Uint8Array;
-  /** The block x, z the cut-out turns about, and the heights it spans. */
-  center: [number, number];
-  floor: number;
-  top: number;
-  /** Half its width in blocks. */
-  reach: number;
+  /** Where the camera stands: a player's eyes at the spawn. */
+  eye: [number, number, number];
+  /** How far the loaded chunks reach, in chunks. */
+  radius: number;
 }
 
 /** A world preview, or why there is none. */
@@ -148,6 +146,16 @@ export interface PlayerInfo {
   dimension: string | null;
   /** Milliseconds since the Unix epoch. */
   lastSeen: number | null;
+}
+
+/** How to show a player: their face and, from their account, their name. */
+export interface PlayerFace {
+  /** 8 x 8 RGBA, or null where neither a skin nor the game's files are at hand. */
+  face: Uint8Array | null;
+  /** True for the player's own skin; false for the game's default face for them. */
+  own: boolean;
+  /** The account's name, where Mojang was asked. */
+  name: string | null;
 }
 
 export interface PlayerList {
@@ -385,6 +393,10 @@ export interface CubitApi {
   };
   /** Puts text on the system clipboard. */
   copyText(text: string): Promise<void>;
+  /** Writes an error the page met into Cubit's log file, so a failure can be traced afterwards. */
+  reportError(report: { kind: string; message: string; stack?: string }): void;
+  /** Where the log file is, for showing to the user. */
+  logFile(): Promise<string>;
   world: {
     /** The world's icon as a data URL, or null when it has none. */
     icon(folder: string): Promise<string | null>;
@@ -397,12 +409,12 @@ export interface CubitApi {
     /** Backs the world up now; resolves to its backups, newest first. */
     backUp(folder: string): Promise<BackupInfo[]>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;
-    /** A cut-out around the spawn to turn in the library, from game files already on this computer; never downloads. */
+    /** The world around its spawn as a player sees it, to turn in the library, from game files already on this computer; never downloads. */
     preview(folder: string, texturesKey: string | null): Promise<WorldPreviewResult>;
     /** The players the world has saved, most recently seen first. */
     players(folder: string): Promise<PlayerList>;
-    /** The face the game shows for each UUID without the player's own skin: 8 x 8 RGBA, or null. */
-    faces(folder: string, uuids: string[]): Promise<(Uint8Array | null)[]>;
+    /** Each player's face: their own skin from Mojang where they have an account, else the game's default face for them; with the account's name. */
+    faces(folder: string, uuids: string[]): Promise<PlayerFace[]>;
   };
   viewer: {
     /** Opens a world's dimension for viewing, read-only. */

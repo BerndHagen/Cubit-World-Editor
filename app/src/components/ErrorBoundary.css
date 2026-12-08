@@ -1,0 +1,49 @@
+.crash {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px;
+  text-align: center;
+}
+
+.crash h1 {
+  margin: 0;
+  font-family: var(--font-pixel);
+  font-kerning: none;
+  font-size: 24px;
+}
+
+.crash p {
+  max-width: 520px;
+  margin: 0;
+  color: var(--text-soft);
+  line-height: 18px;
+}
+
+.crash-details {
+  max-width: 640px;
+  max-height: 160px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  text-align: left;
+}
+
+.crash-log {
+  font-size: var(--text-xs);
+}
+
+.crash-actions {
+  display: flex;
+  gap: 8px;
+}

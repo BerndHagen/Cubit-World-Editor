@@ -61,22 +61,69 @@ try {
   const before = await blockAt(page, 0.5, 0.5);
   check('The block under the cursor is named', /^minecraft:\S+ at /.test(before), before);
 
-  // Box select: a click for the first corner, Shift+click for the second.
+  // Box select: a click for each corner.
   await blurInputs(page);
   await page.keyboard.press('b');
   check('B chooses Box select', (await page.getByRole('button', { name: 'Box select' }).getAttribute('aria-pressed')) === 'true');
   const canvas = await page.locator('.world-view-canvas').boundingBox();
   await page.mouse.click(canvas.x + canvas.width * 0.5, canvas.y + canvas.height * 0.5);
   await page.mouse.move(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
-  // page.mouse.click takes no modifiers; Shift is held on the keyboard, as a person does.
-  await page.keyboard.down('Shift');
   await page.mouse.click(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
-  await page.keyboard.up('Shift');
   // Each click picks along its own ray, which takes a moment to answer.
-  await page.waitForFunction(() => !(document.querySelector('.edit-meta')?.textContent ?? 'Shift+click').includes('Shift+click'), null, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => !(document.querySelector('.edit-meta')?.textContent ?? 'second corner').includes('second corner'), null, { timeout: 5000 }).catch(() => {});
   const meta = await page.locator('.edit-meta').innerText().catch(() => '');
-  check('Two clicks select a box, with its size and blocks', /\d+ x \d+ x \d+ = [\d.,]+ blocks/.test(meta) && !meta.includes('Shift+click'), meta);
+  check('Two clicks select a box, with its size and blocks', /\d+ x \d+ x \d+ = [\d.,]+ blocks/.test(meta) && !meta.includes('second corner'), meta);
   await page.screenshot({ path: path.join(out, '1-selection.png') });
+
+  // The box's faces are handles: hovering one marks it; dragging it moves that face, with Ctrl the whole box.
+  const corner = async () => Promise.all(['From X', 'From Y', 'From Z', 'To X', 'To Y', 'To Z'].map(async (n) => Number(await page.getByRole('textbox', { name: n, exact: true }).inputValue())));
+  const startBox = await corner();
+  let grabAt = null;
+  for (const [fx, fy] of [[0.53, 0.53], [0.52, 0.52], [0.54, 0.54], [0.55, 0.55], [0.51, 0.51]]) {
+    await page.mouse.move(canvas.x + canvas.width * fx, canvas.y + canvas.height * fy);
+    const g = await page.waitForFunction(() => document.querySelector('.world-view-canvas')?.dataset.grab ?? null, null, { timeout: 500 }).then((h) => h.jsonValue(), () => null);
+    if (g) {
+      grabAt = { x: canvas.x + canvas.width * fx, y: canvas.y + canvas.height * fy, face: g };
+      break;
+    }
+  }
+  check('Hovering the selection marks the face under the pointer', grabAt !== null, grabAt?.face ?? 'no face found');
+  if (grabAt) {
+    await page.mouse.down();
+    await page.mouse.move(grabAt.x, grabAt.y - 90, { steps: 8 });
+    await page.mouse.up();
+    const dragged = await corner();
+    const changed = dragged.map((v, i) => v !== startBox[i]);
+    const sizeOf = (b) => [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
+    check('Dragging a face resizes the box on that face only', changed.filter(Boolean).length === 1 && JSON.stringify(sizeOf(dragged)) !== JSON.stringify(sizeOf(startBox)), `${startBox.join(' ')} -> ${dragged.join(' ')} (${grabAt.face})`);
+    const metaAfter = await page.locator('.edit-meta').innerText().catch(() => '');
+    check('A drag is not a click: the box keeps both corners', /\d+ x \d+ x \d+ = /.test(metaAfter), metaAfter);
+    // Put the box back for the steps that follow, through the inspector's fields.
+    const names = ['From X', 'From Y', 'From Z', 'To X', 'To Y', 'To Z'];
+    for (let i = 0; i < 6; i++) {
+      const field = page.getByRole('textbox', { name: names[i], exact: true });
+      await field.fill(String(startBox[i]));
+      await field.press('Enter');
+    }
+    check('The fields put the box back', JSON.stringify(await corner()) === JSON.stringify(startBox), (await corner()).join(' '));
+  }
+  // Arrow keys: move a block, Ctrl grows, Alt shrinks; the inspector's corners follow.
+  await page.locator('.world-view-canvas').focus();
+  const beforeKeys = await corner();
+  await page.keyboard.press('PageUp');
+  const movedUp = await corner();
+  await page.keyboard.press('Control+PageUp');
+  const grown = await corner();
+  await page.keyboard.press('Alt+PageUp');
+  const shrunk = await corner();
+  await page.keyboard.press('PageDown');
+  const back = await corner();
+  check(
+    'Page Up moves the box a block, Ctrl grows it and Alt shrinks it back',
+    movedUp[1] === beforeKeys[1] + 1 && movedUp[4] === beforeKeys[4] + 1 && grown[4] === movedUp[4] + 1 && grown[1] === movedUp[1] && shrunk[4] === movedUp[4] && JSON.stringify(back) === JSON.stringify(beforeKeys),
+    [beforeKeys, movedUp, grown, shrunk, back].map((b) => `${b[1]}..${b[4]}`).join(' -> '),
+  );
+
 
   // The palette: the world's blocks with icons drawn from the game's textures.
   await page.waitForFunction(() => !!document.querySelector('.palette-grid .block-icon:not(.empty)'), null, { timeout: 30000 });
@@ -282,10 +329,8 @@ try {
   await page.getByRole('button', { name: 'Clear' }).click();
   // Copy, paste turned, cut, as jobs; then both undone so that one change is left to save.
   await page.mouse.click(canvas.x + canvas.width * 0.5, canvas.y + canvas.height * 0.5);
-  await page.keyboard.down('Shift');
   await page.mouse.click(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
-  await page.keyboard.up('Shift');
-  await page.waitForFunction(() => !(document.querySelector('.edit-meta')?.textContent ?? 'Shift+click').includes('Shift+click'), null, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => !(document.querySelector('.edit-meta')?.textContent ?? 'second corner').includes('second corner'), null, { timeout: 5000 }).catch(() => {});
   // Down into the solid floor, so that the copy is not only the glass staged above.
   const fromY = page.getByRole('textbox', { name: 'From Y', exact: true });
   await fromY.fill(String(Number(await fromY.inputValue()) - 4));

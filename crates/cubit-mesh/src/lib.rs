@@ -55,7 +55,7 @@ use cubit_chunk::BlockState;
 
 pub use pick::{Hit, PickOptions};
 pub use source::{CacheStats, Overlay, WorldSource};
-pub use view::{ViewBlocks, ViewChunk, ViewSection};
+pub use view::{ViewBlocks, ViewChunk, ViewSection, is_air};
 
 const MAGIC: u32 = u32::from_le_bytes(*b"CUBM");
 pub const FORMAT_VERSION: u32 = 1;

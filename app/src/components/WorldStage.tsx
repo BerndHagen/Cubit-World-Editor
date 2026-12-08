@@ -1,5 +1,3 @@
-import { useState } from 'react';
-
 import { DIMENSIONS } from '../lib/dimensions';
 import { formatCount, formatRelative } from '../lib/format';
 import type { LibraryEntry } from '../shared/api';
@@ -14,16 +12,15 @@ import './WorldStage.css';
  * it was played and the dimensions that have chunks.
  */
 export function WorldStage({ entry }: { entry: LibraryEntry | null }) {
-  const [onSky, setOnSky] = useState(false);
   const w = entry?.world ?? null;
   const facts = w
     ? [`Java Edition ${w.version ?? '(version unknown)'}`, w.gameMode, w.lastPlayed ? `played ${formatRelative(w.lastPlayed)}` : null].filter(Boolean).join(', ')
     : '';
 
   return (
-    <section className={`world-stage${w && onSky ? ' on-sky' : ''}`} aria-label="The selected world">
+    <section className="world-stage" aria-label="The selected world">
       {entry && w ? (
-        <WorldPreview folder={entry.folder} hasIcon={Boolean(w.icon)} onReadyChange={setOnSky} />
+        <WorldPreview folder={entry.folder} hasIcon={Boolean(w.icon)} />
       ) : (
         <div className="world-stage-empty">
           {entry ? (

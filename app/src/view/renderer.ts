@@ -35,8 +35,8 @@ const SKIES = {
 } as const;
 
 /** The box outlines the view draws. */
-export type BoxKind = 'selection' | 'paste' | 'brush' | 'shape' | 'reach' | 'stroke' | 'measure';
-const BOX_KINDS: readonly BoxKind[] = ['selection', 'paste', 'brush', 'shape', 'reach', 'stroke', 'measure'];
+export type BoxKind = 'selection' | 'paste' | 'brush' | 'shape' | 'reach' | 'stroke' | 'measure' | 'handle';
+const BOX_KINDS: readonly BoxKind[] = ['selection', 'paste', 'brush', 'shape', 'reach', 'stroke', 'measure', 'handle'];
 
 interface BoxOutline {
   vertices: GPUBuffer;

@@ -310,6 +310,42 @@ try {
   const left = await until(hoverText, (t) => t === '');
   check('Leaving the canvas clears the pick', left.ok, left.value);
 
+  // Flight as in the game: the keys work with the pointer over the view, wherever the keyboard focus is;
+  // Shift sinks, Ctrl flies faster, and letting go glides to a stop.
+  const cam = async () => (await page.locator('.world-view-status span').first().innerText()).split(/\s+/).map(Number);
+  await page.locator('.world-view-back').focus();
+  await page.mouse.move(canvasBox.x + canvasBox.width * 0.5, canvasBox.y + canvasBox.height * 0.2);
+  const hold = async (key, ms) => {
+    await page.keyboard.down(key);
+    await page.waitForTimeout(ms);
+    await page.keyboard.up(key);
+  };
+  const flown = async (key, ms) => {
+    const a = await cam();
+    await hold(key, ms);
+    await page.waitForTimeout(700);
+    const b = await cam();
+    return { a, b, d: Math.hypot(b[0] - a[0], b[2] - a[2]), dy: b[1] - a[1] };
+  };
+  const w = await flown('KeyW', 800);
+  check('W flies forward with the pointer over the view, the focus elsewhere', w.d > 3, `${w.a.join(' ')} -> ${w.b.join(' ')}`);
+  const down = await flown('ShiftLeft', 800);
+  check('Shift sinks', down.dy < -3, `${down.dy.toFixed(1)} blocks`);
+  const up = await flown('Space', 800);
+  check('Space rises', up.dy > 3, `${up.dy.toFixed(1)} blocks`);
+  await page.keyboard.down('ControlLeft');
+  // Sprinting is forwards, as in the game; Ctrl+S stays Save while the pointer is free.
+  const fast = await flown('KeyW', 800);
+  await page.keyboard.up('ControlLeft');
+  check('Ctrl flies faster', fast.d > w.d * 1.5, `${fast.d.toFixed(1)} against ${w.d.toFixed(1)} blocks`);
+  // Gliding: a short tap still carries on after the key is let go.
+  const tapA = await cam();
+  await hold('KeyW', 150);
+  const tapB = await cam();
+  await page.waitForTimeout(600);
+  const tapC = await cam();
+  check('Letting go glides to a stop', Math.hypot(tapC[0] - tapB[0], tapC[2] - tapB[2]) > 0.2 && Math.hypot(tapC[0] - tapA[0], tapC[2] - tapA[2]) < 6, `${tapA.join(' ')} / ${tapB.join(' ')} / ${tapC.join(' ')}`);
+
   const empty = [];
   for (const name of ['Nether', 'End']) {
     const radio = page.getByRole('radio', { name });
@@ -388,7 +424,8 @@ try {
   if (!hadUserCache) check("The game's user cache names the player", playerText.startsWith(`${TEST_NAME} (host)`), playerText);
   const faceShown = await page.waitForSelector('.players-list img.players-face', { timeout: 20000 }).then(() => true, () => false);
   const faceColours = faceShown ? decodePng(await page.locator('.players-list img.players-face').screenshot()).distinct : 0;
-  check('The host has the face the game gives them', faceShown && faceColours >= 4, `${faceColours} colours`);
+  const ownSkin = faceShown && (await page.locator('.players-list img.players-face').getAttribute('data-own')) === 'true';
+  check("The host has a face: their own skin from Mojang, or the game's default when Mojang cannot be reached", faceShown && faceColours >= 4, `${faceColours} colours, ${ownSkin ? 'their own skin' : 'the default face'}`);
   await page.screenshot({ path: path.join(out, '8-players.png') });
   const stood = playerText.match(/(-?\d+) (-?\d+) (-?\d+)/)?.slice(1).map(Number);
   if (stood) {

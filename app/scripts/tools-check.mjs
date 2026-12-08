@@ -274,10 +274,8 @@ try {
   // Stack a box twice upwards.
   await press('b');
   await page.mouse.click(...at(0.48, 0.52));
-  await page.keyboard.down('Shift');
   await page.mouse.click(...at(0.52, 0.56));
-  await page.keyboard.up('Shift');
-  await page.waitForFunction(() => !(document.querySelector('.edit-meta')?.textContent ?? 'Shift+click').includes('Shift+click'), null, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => !(document.querySelector('.edit-meta')?.textContent ?? 'second corner').includes('second corner'), null, { timeout: 5000 }).catch(() => {});
   await press('k');
   await page.getByRole('textbox', { name: 'Copies', exact: true }).fill('2');
   await page.getByRole('textbox', { name: 'Copies', exact: true }).press('Enter');

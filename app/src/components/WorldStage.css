@@ -37,12 +37,15 @@
 }
 
 .world-stage-title {
-  left: 16px;
-  right: 300px;
+  left: 14px;
+  max-width: calc(100% - 330px);
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  padding: 6px 12px 8px;
+  border-radius: var(--radius);
+  background: rgb(21 23 25 / 82%);
 }
 
 .world-stage-title h2 {
@@ -52,23 +55,16 @@
   white-space: nowrap;
   font-family: var(--font-pixel);
   font-weight: 700;
-  font-size: 26px;
+  font-size: 24px;
   line-height: 32px;
+  font-kerning: none;
+  letter-spacing: 0.04em;
   color: var(--text);
 }
 
 .world-stage-title span {
   color: var(--text-soft);
   font-weight: 500;
-}
-
-/* Over the turning world's sky the title is dark, as on a bright day. */
-.world-stage.on-sky .world-stage-title h2 {
-  color: #10190f;
-}
-
-.world-stage.on-sky .world-stage-title span {
-  color: #1d2b1c;
 }
 
 .world-stage-dims {

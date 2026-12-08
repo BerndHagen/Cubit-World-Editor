@@ -73,6 +73,7 @@
 .app-empty h2 {
   margin: 0;
   font-family: var(--font-pixel);
+  font-kerning: none;
   font-size: 22px;
   color: var(--text);
 }

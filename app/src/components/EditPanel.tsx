@@ -343,7 +343,7 @@ export function EditPanel(props: Props) {
           </div>
           <p className="edit-meta">
             {boxSize(box).join(' x ')} = {formatCount(boxVolume(box))} blocks, {formatCount(boxChunks(box))} {boxChunks(box) === 1 ? 'chunk' : 'chunks'}
-            {!corners?.b && <span className="edit-note"> - Shift+click for the second corner</span>}
+            {!corners?.b && <span className="edit-note"> - click a block for the second corner</span>}
           </p>
         </>
       ) : (

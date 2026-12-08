@@ -7,8 +7,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, Palette, PasteOperation, PickHit, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPreviewResult } from '../src/shared/api';
+import type { ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
+import { logError, logPath } from './log';
+import { Skins } from './skins';
 import type { WorldLibrary } from './library';
 import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
@@ -43,6 +45,16 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   };
 
   handle('library:load', () => library.load());
+
+  // Errors the page met, written to the log file. Sent without a reply, so a
+  // failing page still gets them out.
+  ipcMain.on('diagnostics:report', (event, value) => {
+    if (event.senderFrame !== win.webContents.mainFrame || !isTrustedUrl(event.senderFrame.url)) return;
+    const r = value as { kind?: unknown; message?: unknown; stack?: unknown } | null;
+    const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+    logError(`page ${text(r?.kind, 40) || 'error'}`, text(r?.message, 4000), text(r?.stack, 16000) || undefined);
+  });
+  handle('diagnostics:log-file', () => logPath());
 
   // The renderer has no clipboard permission; text is copied here instead.
   handle('clipboard:write-text', (_e, value) => {
@@ -239,7 +251,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   // The latest preview's viewer is held, so its loaded game files stay
   // shared with a 3D view of the same version (see mesher_for in the core).
   const held: { preview: NativeViewer | null } = { preview: null };
-  const PREVIEW_RADIUS = 2;
+  /** As far as the game's own default view reaches would be 12; 8 loads quickly and still shows the land around. */
+  const PREVIEW_RADIUS = 8;
+  /** A standing player's eyes above the block they stand on. */
+  const EYE = 1.62;
   handle('world:preview', async (_e, value, key): Promise<WorldPreviewResult> => {
     const folder = world(value);
     const info = library.entry(folder)?.world;
@@ -250,9 +265,9 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       return { unavailable: `The game files for ${info.version ?? 'this version'} are not on this computer yet. Opening the world downloads them.` };
     }
     const opened = await native.openViewer(folder, 'overworld', jars.map((j) => j.jar));
-    let center: [number, number];
+    let spawn: [number, number, number];
     if (info.spawn) {
-      center = [info.spawn[0], info.spawn[2]];
+      spawn = [info.spawn[0], info.spawn[1], info.spawn[2]];
     } else {
       const positions = opened.chunkPositions();
       if (positions.length === 0) return { unavailable: 'The Overworld has no chunks yet.' };
@@ -262,12 +277,15 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
         sx += positions[i]!;
         sz += positions[i + 1]!;
       }
-      center = [Math.round((sx / (positions.length / 2)) * 16 + 8), Math.round((sz / (positions.length / 2)) * 16 + 8)];
+      spawn = [Math.round((sx / (positions.length / 2)) * 16 + 8), 320, Math.round((sz / (positions.length / 2)) * 16 + 8)];
     }
-    const cx = Math.floor(center[0] / 16);
-    const cz = Math.floor(center[1] / 16);
-    const cut = await opened.diorama(cx, cz, PREVIEW_RADIUS);
-    if (cut.columns === 0) return { unavailable: 'There are no chunks around the spawn.' };
+    // Stand on the surface at the spawn, as the game puts a player there: the stored
+    // height can lie below the surface, which would stand the camera in a cave.
+    const around = await opened.panorama(spawn[0], 4096, spawn[2], PREVIEW_RADIUS);
+    if (around.columns === 0) return { unavailable: 'There are no chunks around the spawn.' };
+    // In a pit the land around is hidden: then the eyes go just above the highest ground nearby.
+    const ground = around.ground ?? spawn[1] - 1;
+    const eyeY = Math.max(ground + 1 + EYE, (around.nearby ?? ground) + 2);
     held.preview = opened;
     const texturesKey = jars.map((j) => j.jar).join('|');
     const t = key === texturesKey ? null : opened.textures();
@@ -277,11 +295,9 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
         textureSize: t?.size ?? 0,
         textureLayers: t?.layers ?? 0,
         textures: t ? t.levels : null,
-        mesh: cut.mesh,
-        center: [cx * 16 + 8, cz * 16 + 8],
-        floor: cut.floor,
-        top: cut.top,
-        reach: (PREVIEW_RADIUS * 2 + 1) * 8,
+        mesh: around.mesh,
+        eye: [spawn[0] + 0.5, eyeY, spawn[2] + 0.5],
+        radius: PREVIEW_RADIUS,
       },
     };
   });
@@ -321,15 +337,22 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     };
   });
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-  handle('world:faces', async (_e, value, uuids): Promise<(Uint8Array | null)[]> => {
+  const skins = new Skins(native);
+  handle('world:faces', async (_e, value, uuids): Promise<PlayerFace[]> => {
     const folder = world(value);
     if (!Array.isArray(uuids) || uuids.length > 1000 || !uuids.every((u) => typeof u === 'string' && UUID.test(u))) {
       throw new Error('faces takes up to 1000 UUIDs');
     }
+    const list = uuids as string[];
+    // Their own skins first; the game's default face where an account has none or cannot be reached.
+    const own = await Promise.all(list.map((u) => skins.lookup(u)));
     const jars = await localJarsFor(library.entry(folder)?.world?.version);
-    if (jars.length === 0) return uuids.map(() => null);
-    const faces = await native.defaultFaces(jars.map((j) => j.jar), uuids as string[]);
-    return faces.map((f) => (f.length === 8 * 8 * 4 ? f : null));
+    const defaults = jars.length > 0 ? await native.defaultFaces(jars.map((j) => j.jar), list) : list.map(() => Buffer.alloc(0));
+    return list.map((_u, i) => {
+      const mine = own[i]?.face;
+      const fallback = defaults[i]?.length === 8 * 8 * 4 ? defaults[i]! : null;
+      return { face: mine ?? fallback, own: Boolean(mine), name: own[i]?.name ?? null };
+    });
   });
 
   // Staged editing of the world in view.

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, session } from 'electron';
 
 import { registerIpc } from './ipc';
+import { logError } from './log';
 import { WorldLibrary } from './library';
 import { loadNative } from './native';
 import { Settings } from './settings';
@@ -46,12 +47,12 @@ async function createWindow(): Promise<void> {
     minHeight: 680,
     show: false,
     title: 'Cubit',
-    backgroundColor: '#0d1110',
+    backgroundColor: '#151719',
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin'
       ? { trafficLightPosition: { x: 12, y: 11 } }
       : // One pixel short of the bar, so its bottom line runs under the buttons too.
-        { titleBarOverlay: { color: '#101614', symbolColor: '#c6d0cb', height: 35 } }),
+        { titleBarOverlay: { color: '#1d2022', symbolColor: '#c9cfca', height: 35 } }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -71,8 +72,11 @@ async function createWindow(): Promise<void> {
   // it rests on the desktop, must not hover or click in it meanwhile.
   if (process.env['CUBIT_IGNORE_OS_MOUSE'] === '1') win.setIgnoreMouseEvents(true);
   win.webContents.on('render-process-gone', (_event, details) => {
-    console.error(`Window process gone: ${details.reason} (exit code ${details.exitCode})`);
+    logError('window process gone', `${details.reason} (exit code ${details.exitCode})`);
+    // The page's state is gone with it; staged edits are kept on disk and come back.
+    if (details.reason !== 'clean-exit' && !win.isDestroyed()) void win.webContents.reload();
   });
+  win.webContents.on('unresponsive', () => logError('window unresponsive', 'the page stopped answering'));
 
   registerIpc(win, native, library, isTrustedUrl);
 
@@ -93,7 +97,9 @@ app.whenReady().then(() => {
 });
 
 app.on('child-process-gone', (_event, details) => {
-  console.error(`${details.type} process gone: ${details.reason} (exit code ${details.exitCode})`);
+  logError(`${details.type} process gone`, `${details.reason} (exit code ${details.exitCode})`);
 });
+process.on('uncaughtException', (error) => logError('main process error', error.message, error.stack));
+process.on('unhandledRejection', (reason) => logError('main process rejection', String((reason as Error)?.message ?? reason), (reason as Error)?.stack));
 
 app.on('window-all-closed', () => app.quit());

@@ -90,8 +90,8 @@ export interface NativeViewer {
   pick(origin: number[], direction: number[], maxDistance: number, fluids: boolean): Promise<NativePickHit | null>;
   mesh(columns: number[]): Promise<Buffer>;
   pastePreview(quarters: number, mirror: string): Promise<Buffer | null>;
-  /** A cut-out of the chunks within `radius` of chunk x, z, closed at its sides and underside. */
-  diorama(x: number, z: number, radius: number): Promise<{ mesh: Buffer; floor: number; top: number; columns: number }>;
+  /** The world around block x, y, z as a player standing there sees it: columns within `radius` chunks, and the ground below the point. */
+  panorama(x: number, y: number, z: number, radius: number): Promise<{ mesh: Buffer; ground?: number | null; nearby?: number | null; columns: number }>;
   chunkPositions(): number[];
 }
 
@@ -208,6 +208,8 @@ export interface Native {
   openViewer(world: string, dimension: Dimension, jars: string[]): Promise<NativeViewer>;
   /** The players a world has saved, most recently seen first. */
   readPlayers(folder: string): Promise<{ players: NativePlayer[]; unreadable: string[] }>;
+  /** The face of a skin image, 8 x 8 RGBA, or null for a file that is not a skin. */
+  skinFace(png: Buffer): Buffer | null;
   /** Each UUID's default face from the jars, 8 x 8 RGBA, or empty. */
   defaultFaces(jars: string[], uuids: string[]): Promise<Buffer[]>;
   /** Opens a world's stage for editing. */

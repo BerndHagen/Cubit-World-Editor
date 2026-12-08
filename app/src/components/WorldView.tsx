@@ -6,6 +6,7 @@ import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type Mi
 import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeLines, tipAt, tipLines, type BrushSettings } from '../lib/brush';
 import { lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
+import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as resizeBox, type Face } from '../lib/handles';
 import { formatBytes, formatCount } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
@@ -28,6 +29,16 @@ const FOV = (70 * Math.PI) / 180;
 const SELECTION_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
 /** The lines a click with the lasso would add: the selection's green, fainter. */
 const REACH_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 0.7];
+/** The face of the selection under the pointer, ready to drag. */
+const HANDLE_COLOR = [1, 1, 1, 0.9];
+/** Minecraft's creative flight: about 11 blocks a second, twice that sprinting. */
+const FLY_SPEED = 11;
+const SPRINT = 2;
+/** How quickly flight reaches its speed, and how quickly it glides to a stop (per second). */
+const ACCELERATE = 10;
+const GLIDE = 5;
+/** Keys that fly; the rest of the keyboard is left to the shortcuts. */
+const FLY_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight']);
 /** Where a paste lands: amber, apart from the selection's green. */
 const PASTE_COLOR = [0xf2 / 255, 0xb8 / 255, 0x4b / 255, 1];
 /** The brush's tip under the cursor, and the stroke drawn so far. */
@@ -225,6 +236,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setMeasure(null);
   }, [dimension]);
   const bounds = selectionBounds(corners, shape);
+  /** A finished box selection whose faces can be dragged, with Box select in hand. */
+  const handleBox = tool === 'select' && mode !== 'paste' && !shape && corners?.b ? bounds : null;
+  const handleBoxRef = useRef(handleBox);
+  handleBoxRef.current = handleBox;
+  /** The face under the pointer, ready to drag. */
+  const [grab, setGrab] = useState<Face | null>(null);
+  const yawRef = useRef(0);
   const region = selectionRegion(corners, shape);
   // The core's outline of the lasso, around exactly the columns it selects;
   // `points` null past the size it outlines. The last one stays drawn until
@@ -272,10 +290,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       MEASURE_COLOR,
     );
     c.setLines('brush', PAINTING(tool) && hover ? tipLines(tipAt([...hover.block] as Vec3, hover.face, brush.place), brush, tool === 'pencil') : null, TIP_COLOR);
+    c.setLines('handle', grab && handleBox ? faceLines(handleBox, grab, OUTLINE_PAD * 2) : null, HANDLE_COLOR);
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush]);
+  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -497,15 +516,15 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
 
   /** What a click on a block does with the tool in hand. */
-  const onBlockClick = (hit: PickHit, shift: boolean) => {
+  const onBlockClick = (hit: PickHit) => {
     const block = [...hit.block] as Vec3;
     const t = toolRef.current;
     if (t === 'select' && mode === 'paste' && clipboard) {
       setPasteAt(pasteAtClick(block, hit.face, clipboard.size, quarters));
     } else if (t === 'select') {
-      // The block clicked is a corner: the first, or with Shift the second.
+      // Two clicks pick the corners; a third starts a new box.
       setShape(null);
-      setCorners((c) => (shift && c ? { a: c.a, b: block } : { a: block, b: null }));
+      setCorners((c) => (c && !c.b ? { a: c.a, b: block } : { a: block, b: null }));
     } else if (t === 'lasso') {
       setCorners(null);
       setShape((s) => lassoAdd(s, block));
@@ -582,7 +601,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (ctrl && key === 'c') void doCopy(false);
     else if (ctrl && key === 'x') void doCopy(true);
     else if (ctrl && key === 'v') startPaste();
-    else if (ctrl || e.altKey) return;
+    else if (handleBox && !e.shiftKey && (target === canvas.current || target === document.body) && keyDirection(e.key, yawRef.current)) {
+      // Arrows move the box a block; with Ctrl its face that way grows, with Alt it shrinks.
+      // (Not Shift: on its own it sinks the camera.) Only for the view: lists and grids keep their arrows.
+      const d = keyDirection(e.key, yawRef.current)!;
+      const next = ctrl ? resizeBox(handleBox, { axis: d.axis, side: d.sign }, 1) : e.altKey ? resizeBox(handleBox, { axis: d.axis, side: d.sign }, -1) : moveBox(handleBox, d.axis, d.sign);
+      setCorners({ a: next.min, b: next.max });
+    } else if (ctrl || e.altKey) return;
     else if (tool === 'brush' && (e.key === ']' || e.key === '[')) setBrush((b) => ({ ...b, radius: nextRadius(b.radius, e.key === ']' ? 1 : -1) }));
     else if (mode === 'paste' && e.key === ']') turn(1);
     else if (mode === 'paste' && e.key === '[') turn(-1);
@@ -624,7 +649,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     let frame = 0;
     const keys = new Set<string>();
     const camera: Camera = { x: 0, y: 100, z: 0, yaw: 0, pitch: -0.3 };
-    let speed = 24;
+    let speed = FLY_SPEED;
+    const velocity: [number, number, number] = [0, 0, 0];
+    let overCanvas = false;
     // The cursor over the canvas in normalised device coordinates, while the pointer is free.
     let cursor: [number, number] | null = null;
 
@@ -815,19 +842,28 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         if (disposed || !renderer) return;
         const dt = Math.min(0.1, (now - last) / 1000);
         last = now;
-        const boost = keys.has('ControlLeft') || keys.has('ControlRight') ? 4 : 1;
-        const step = speed * boost * dt;
+        // Flight as in the game's creative mode: it speeds up to the wanted
+        // velocity and glides to a stop when the keys are let go.
+        const boost = keys.has('ControlLeft') || keys.has('ControlRight') ? SPRINT : 1;
         const [fx, , fz] = forward(camera.yaw, 0);
-        const move = (ax: number, az: number) => {
-          camera.x += ax * step;
-          camera.z += az * step;
-        };
-        if (keys.has('KeyW')) move(fx, fz);
-        if (keys.has('KeyS')) move(-fx, -fz);
-        if (keys.has('KeyA')) move(fz, -fx);
-        if (keys.has('KeyD')) move(-fz, fx);
-        if (keys.has('Space') || keys.has('KeyE')) camera.y += step;
-        if (keys.has('KeyQ') || keys.has('ShiftLeft') || keys.has('ShiftRight')) camera.y -= step;
+        let wx = 0;
+        let wz = 0;
+        if (keys.has('KeyW')) [wx, wz] = [wx + fx, wz + fz];
+        if (keys.has('KeyS')) [wx, wz] = [wx - fx, wz - fz];
+        if (keys.has('KeyA')) [wx, wz] = [wx + fz, wz - fx];
+        if (keys.has('KeyD')) [wx, wz] = [wx - fz, wz + fx];
+        const flat = Math.hypot(wx, wz) || 1;
+        const up = (keys.has('Space') ? 1 : 0) - (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0);
+        const wanted = [(wx / flat) * speed * boost, up * speed * boost, (wz / flat) * speed * boost];
+        for (let i = 0; i < 3; i++) {
+          const rate = wanted[i] !== 0 ? ACCELERATE : GLIDE;
+          velocity[i]! += (wanted[i]! - velocity[i]!) * (1 - Math.exp(-rate * dt));
+          if (wanted[i] === 0 && Math.abs(velocity[i]!) < 0.01) velocity[i] = 0;
+        }
+        camera.x += velocity[0] * dt;
+        camera.y += velocity[1] * dt;
+        camera.z += velocity[2] * dt;
+        yawRef.current = camera.yaw;
 
         const rect = element.getBoundingClientRect();
         const ratio = window.devicePixelRatio || 1;
@@ -852,36 +888,65 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       frame = requestAnimationFrame(tick);
     };
 
-    // Movement keys while looking around, or while the view has the focus.
+    // Flying keys work whenever the view is in use: looking around, the
+    // pointer over it, or the view focused; never while typing in a field.
     const onKey = (down: boolean) => (e: KeyboardEvent) => {
-      const focused = document.activeElement === element;
-      if (document.pointerLockElement !== element && !(focused && !e.ctrlKey && !e.metaKey && !e.altKey)) {
-        if (!down) keys.delete(e.code);
-        return;
-      }
-      if (document.pointerLockElement !== element) {
-        // Shift is left out here: it picks the second corner.
-        if (!['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space'].includes(e.code)) return;
-        if (down) keys.add(e.code);
-        else keys.delete(e.code);
-        e.preventDefault();
-        return;
-      }
+      const locked = document.pointerLockElement === element;
       // The hint promises Esc lets go; do not depend on the host doing it.
-      if (down && e.code === 'Escape') {
+      if (locked && down && e.code === 'Escape') {
         e.preventDefault();
         document.exitPointerLock();
         return;
       }
-      if (down) keys.add(e.code);
-      else keys.delete(e.code);
-      e.preventDefault();
+      if (!down) {
+        keys.delete(e.code);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
+      const active = locked || dragLook || overCanvas || document.activeElement === element;
+      // Shift with another key is a shortcut, such as Shift+F: it stops sinking.
+      if (!FLY_KEYS.has(e.code)) {
+        keys.delete('ShiftLeft');
+        keys.delete('ShiftRight');
+      }
+      if (!active || typing || !FLY_KEYS.has(e.code) || e.altKey) return;
+      // Ctrl+S saves while the pointer is free; flying backwards fast waits for the look-around.
+      if (!locked && (e.ctrlKey || e.metaKey) && e.code === 'KeyS') return;
+      keys.add(e.code);
+      if (e.code !== 'ShiftLeft' && e.code !== 'ShiftRight' && e.code !== 'ControlLeft' && e.code !== 'ControlRight') e.preventDefault();
     };
     const keyDown = onKey(true);
     const keyUp = onKey(false);
     // Holding the right button looks around without capturing the pointer.
     let dragLook = false;
+    // Dragging a face of the selection: which face, where the drag began, the box then, and whether it moves the whole box.
+    let faceDrag: { face: Face; start: Vec3; box: Box; whole: boolean; x: number; y: number; moved: boolean } | null = null;
+    let swallowClick = false;
+    let grabbed: Face | null = null;
+    const pointerRay = (e: MouseEvent): [number, number, number] => {
+      const rect = element.getBoundingClientRect();
+      const aspect = element.width / Math.max(1, element.height);
+      return rayThrough(camera.yaw, camera.pitch, FOV, aspect, ((e.clientX - rect.left) / rect.width) * 2 - 1, 1 - ((e.clientY - rect.top) / rect.height) * 2);
+    };
+    const setGrabbed = (face: Face | null) => {
+      if (face?.axis === grabbed?.axis && face?.side === grabbed?.side) return;
+      grabbed = face;
+      setGrab(face);
+    };
     const onMouse = (e: MouseEvent) => {
+      if (faceDrag) {
+        const d = faceDrag;
+        if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 3) d.moved = true;
+        const blocks = Math.round(dragAlong(d.face.axis, d.start, [camera.x, camera.y, camera.z], pointerRay(e)));
+        const next = d.whole ? moveBox(d.box, d.face.axis, blocks) : resizeBox(d.box, d.face, blocks);
+        if (d.moved) setCorners({ a: next.min, b: next.max });
+        return;
+      }
+      if (!dragLook && document.pointerLockElement !== element) {
+        const hb = handleBoxRef.current;
+        setGrabbed(hb ? (rayBox([camera.x, camera.y, camera.z], pointerRay(e), hb)?.face ?? null) : null);
+      }
       if (dragLook) {
         camera.yaw -= e.movementX * 0.0025;
         camera.pitch = Math.max(-1.55, Math.min(1.55, camera.pitch - e.movementY * 0.0025));
@@ -891,6 +956,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         const rect = element.getBoundingClientRect();
         const inside = e.clientX >= rect.left && e.clientX < rect.right && e.clientY >= rect.top && e.clientY < rect.bottom;
         cursor = inside ? [((e.clientX - rect.left) / rect.width) * 2 - 1, 1 - ((e.clientY - rect.top) / rect.height) * 2] : null;
+        overCanvas = inside;
         return;
       }
       camera.yaw -= e.movementX * 0.0025;
@@ -902,6 +968,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     };
     const onLeave = () => {
       cursor = null;
+      overCanvas = false;
+      if (!faceDrag) setGrabbed(null);
     };
     const onLock = () => {
       const isLocked = document.pointerLockElement === element;
@@ -923,13 +991,16 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return api.viewer.pick([camera.x, camera.y, camera.z], direction, distanceRef.current * 16, false);
     };
     const onClick = (e: MouseEvent) => {
+      if (swallowClick) {
+        swallowClick = false;
+        return;
+      }
       const t = toolRef.current;
       // The pencil and the brush work on press, drag and release, not on clicks.
       if (PAINTING(t)) return;
       if (t !== 'look') {
-        const shift = e.shiftKey;
         pickAtClick(e)
-          .then((hit) => !disposed && hit && clickRef.current(hit, shift))
+          .then((hit) => !disposed && hit && clickRef.current(hit))
           .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
         return;
       }
@@ -974,6 +1045,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const onDown = (e: MouseEvent) => {
       // Focus for the movement keys, without the keyboard focus ring a click does not call for.
       element.focus({ focusVisible: false } as FocusOptions);
+      const hb = handleBoxRef.current;
+      if (e.button === 0 && hb && document.pointerLockElement !== element) {
+        const hit = rayBox([camera.x, camera.y, camera.z], pointerRay(e), hb);
+        if (hit) {
+          faceDrag = { face: hit.face, start: hit.point, box: hb, whole: e.ctrlKey || e.metaKey, x: e.clientX, y: e.clientY, moved: false };
+          return;
+        }
+      }
       if (e.button === 0 && PAINTING(toolRef.current) && document.pointerLockElement !== element && paintableRef.current && !stroke) {
         stroke = { points: [], picking: false, next: null, ending: false };
         strokeTo(e);
@@ -990,6 +1069,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
     };
     const onUp = (e: MouseEvent) => {
+      if (e.button === 0 && faceDrag) {
+        // A drag is not a click: the box keeps its corners.
+        swallowClick = faceDrag.moved;
+        faceDrag = null;
+      }
       if (e.button === 2) dragLook = false;
       if (e.button === 0 && stroke) {
         stroke.ending = true;
@@ -1117,7 +1201,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       <div className="world-view-work">
       <div className="world-view-main">
       <div className={`world-view-stage${viewing && usesBlocks ? ' has-hotbar' : ''}`}>
-        <canvas ref={canvas} className="world-view-canvas" data-ghost={ghostState} tabIndex={0} aria-label={`3D view of ${name}`} />
+        <canvas ref={canvas} className="world-view-canvas" data-ghost={ghostState} data-grab={grab ? `${'xyz'[grab.axis]}${grab.side > 0 ? '+' : '-'}` : undefined} tabIndex={0} aria-label={`3D view of ${name}`} />
         {phase.kind === 'loading' && (
           <div className="world-view-overlay" role="status">
             <strong>{phase.message}</strong>
@@ -1147,7 +1231,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         )}
         {viewing && locked && <div className="world-view-crosshair" aria-hidden="true" />}
         {viewing && !locked && tool === 'look' && (
-          <div className="world-view-hint">Click to look around; W A S D to move, Esc to let go.</div>
+          <div className="world-view-hint">Click to look around; W A S D to fly, Space and Shift to rise and sink, Esc to let go.</div>
         )}
         {viewing && tool !== 'look' && <div className="world-view-hint">{toolHint(tool, mode)}</div>}
         {viewing && usesBlocks && <Hotbar hotbar={hotbar} current={rows[activeRow]?.block ?? ''} sheet={palette?.sheet ?? null} onSelect={selectSlot} />}
@@ -1261,7 +1345,7 @@ function toolHint(tool: Tool, mode: Mode): string {
     case 'select':
       return mode === 'paste'
         ? 'Click a block to paste onto it; [ and ] turn the paste.'
-        : 'Click a block for the first corner, Shift+click for the second; middle-click picks a block.';
+        : 'Click a block for each corner; drag a face to resize, Ctrl+drag to move, or use the arrow keys (Ctrl grows, Alt shrinks).';
     case 'lasso':
       return 'Click blocks for the corners of the lasso; Backspace takes the last one back, Esc clears it.';
     case 'wand':
@@ -1278,7 +1362,7 @@ function toolHint(tool: Tool, mode: Mode): string {
 }
 
 const LOOK_DETAIL =
-  'Click the view, then W A S D to move, Space or E and Shift or Q to rise and sink, Ctrl to hurry, scroll to change speed, Esc to let go. ' +
+  'Click the view, then W A S D to fly, Space and Shift to rise and sink, Ctrl to fly faster, scroll to change speed, Esc to let go. ' +
   'In the other tools, hold the right mouse button to look around.';
 
 function ToolButton(props: { icon: IconName; label: string; keys: string; detail?: string; pressed?: boolean; disabled?: boolean; onClick(): void }) {

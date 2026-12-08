@@ -27,7 +27,7 @@ function faceUrl(rgba: Uint8Array): string {
  */
 export function PlayersPanel({ folder, canOpen, onOpenAt }: { folder: string; canOpen: boolean; onOpenAt(start: ViewStart): void }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
-  const [faces, setFaces] = useState<Map<string, string>>(new Map());
+  const [faces, setFaces] = useState<Map<string, { url: string | null; own: boolean; name: string | null }>>(new Map());
   const [all, setAll] = useState(false);
 
   useEffect(() => {
@@ -44,8 +44,8 @@ export function PlayersPanel({ folder, canOpen, onOpenAt }: { folder: string; ca
         if (uuids.length === 0) return;
         const drawn = await api.world.faces(folder, uuids.slice(0, 1000));
         if (stale) return;
-        const next = new Map<string, string>();
-        drawn.forEach((rgba, i) => rgba && next.set(uuids[i]!, faceUrl(rgba)));
+        const next = new Map<string, { url: string | null; own: boolean; name: string | null }>();
+        drawn.forEach((f, i) => next.set(uuids[i]!, { url: f.face ? faceUrl(f.face) : null, own: f.own, name: f.name }));
         setFaces(next);
       })
       .catch((e: Error) => !stale && setState({ kind: 'error', message: e.message }));
@@ -75,15 +75,17 @@ export function PlayersPanel({ folder, canOpen, onOpenAt }: { folder: string; ca
         <ul className="players-list">
           {shown.map((p, i) => {
             const start = viewStartFor(p);
-            const face = p.uuid ? faces.get(p.uuid) : undefined;
-            const name = p.name ?? 'Unknown name';
+            const shown = p.uuid ? faces.get(p.uuid) : undefined;
+            const face = shown?.url ?? undefined;
+            const known = p.name ?? shown?.name ?? null;
+            const name = known ?? 'Unknown name';
             const where = whereLabel(p);
             const seen = p.lastSeen !== null ? formatRelative(p.lastSeen) : null;
             return (
-              <li key={p.uuid ?? `host-${i}`} title={p.uuid ? `${p.name ?? 'Name not saved with the world'}\n${p.uuid}` : undefined}>
-                {face ? <img className="players-face" src={face} alt="" width={24} height={24} /> : <span className="players-face" aria-hidden="true" />}
+              <li key={p.uuid ?? `host-${i}`} title={p.uuid ? `${known ?? 'Name unknown'}\n${p.uuid}\n${shown?.own ? 'Their own skin' : 'The game\u2019s default skin for them'}` : undefined}>
+                {face ? <img className="players-face" src={face} alt="" width={24} height={24} data-own={shown?.own ? 'true' : 'false'} /> : <span className="players-face" aria-hidden="true" />}
                 <div className="players-text">
-                  <span className={`players-name selectable${p.name ? '' : ' unknown'}`}>
+                  <span className={`players-name selectable${known ? '' : ' unknown'}`}>
                     {name}
                     {p.host && <span className="players-host"> (host)</span>}
                   </span>

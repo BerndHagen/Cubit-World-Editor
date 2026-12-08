@@ -281,96 +281,97 @@ fn mesher_for(jars: &[PathBuf]) -> Result<Arc<Mesher>> {
     Ok(mesher)
 }
 
-/// The most chunks a diorama reaches from its middle chunk.
-const DIORAMA_RADIUS_MAX: u32 = 4;
-/// The deepest a diorama reaches below its highest block.
-const DIORAMA_DEPTH_MAX: i32 = 96;
-/// Blocks of ground a diorama keeps below its lowest surface.
-const DIORAMA_GROUND: i32 = 6;
+/// The most chunks a panorama reaches from where it stands.
+const PANORAMA_RADIUS_MAX: u32 = 12;
+/// How far around its point a panorama looks for higher ground, in blocks.
+const NEARBY: i32 = 5;
 
-/// A cut-out of the world around a chunk: its meshes and the heights it spans.
+/// The world around a point as the player would see it standing there: the
+/// meshes of the columns within a radius, and the ground to stand on.
 #[napi(object)]
 #[allow(missing_debug_implementations)] // napi's Buffer has no Debug.
-pub struct Diorama {
+pub struct Panorama {
     /// The same batch format as `Viewer.mesh`.
     pub mesh: Buffer,
-    /// The height of the cut-out's underside, and one above its highest block.
-    pub floor: i32,
-    pub top: i32,
+    /// The highest block at or below the asked height at the point, which
+    /// has air above it; none where the point's column has no chunk.
+    pub ground: Option<i32>,
+    /// The highest ground (leaves left out) within a few blocks of the point:
+    /// standing in a pit, a camera rises above it to see the land.
+    pub nearby: Option<i32>,
     /// Columns that have blocks; 0 when the area has no chunks.
     pub columns: u32,
 }
 
 #[derive(Debug, Default)]
-pub struct DioramaParts {
+pub struct PanoramaParts {
     mesh: Vec<u8>,
-    floor: i32,
-    top: i32,
+    ground: Option<i32>,
+    nearby: Option<i32>,
     columns: u32,
 }
 
 #[derive(Debug)]
-pub struct DioramaTask {
+pub struct PanoramaTask {
     mesher: Arc<Mesher>,
     source: Arc<WorldSource>,
-    center: (i32, i32),
+    at: (i32, i32, i32),
     radius: i32,
 }
 
-impl Task for DioramaTask {
-    type Output = DioramaParts;
-    type JsValue = Diorama;
+impl Task for PanoramaTask {
+    type Output = PanoramaParts;
+    type JsValue = Panorama;
 
-    /// The chunks within `radius` of the middle, cut a little below their
-    /// lowest surface and closed at the sides: a neighbour outside the area
-    /// counts as air, so the cut faces are drawn.
     fn compute(&mut self) -> Result<Self::Output> {
-        let (cx, cz) = self.center;
+        let (x, y, z) = self.at;
+        let ground = ground_at(&self.source, x, y, z);
+        let nearby = (-NEARBY..=NEARBY)
+            .flat_map(|dz| (-NEARBY..=NEARBY).map(move |dx| (dx, dz)))
+            .filter_map(|(dx, dz)| ground_at(&self.source, x + dx, y, z + dz))
+            .max();
+        let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
         let r = self.radius;
-        let positions: Vec<(i32, i32)> =
-            (-r..=r).flat_map(|dz| (-r..=r).map(move |dx| (cx + dx, cz + dz))).collect();
-        let chunks: Vec<Option<Arc<ViewChunk>>> = parallel_map(&positions, |&(x, z)| self.source.chunk(x, z));
-        let tops: Vec<i32> = chunks
-            .iter()
-            .flatten()
-            .flat_map(|c| (0..256).filter_map(move |i| c.top(i % 16, i / 16)))
+        // A round area, as the game loads one, nearest columns first.
+        let mut positions: Vec<(i32, i32)> = (-r..=r)
+            .flat_map(|dz| (-r..=r).map(move |dx| (dx, dz)))
+            .filter(|&(dx, dz)| dx * dx + dz * dz <= r * r + r)
             .collect();
-        let (Some(&low), Some(&high)) = (tops.iter().min(), tops.iter().max()) else {
-            return Ok(DioramaParts::default());
-        };
-        let floor = (low - DIORAMA_GROUND).max(high - DIORAMA_DEPTH_MAX);
-        let clipped: Vec<Option<Arc<ViewChunk>>> =
-            chunks.iter().map(|c| c.as_ref().map(|c| Arc::new(c.clipped(floor)))).collect();
-        let side = 2 * r + 1;
-        let at = |x: i32, z: i32| -> Option<Arc<ViewChunk>> {
-            let (dx, dz) = (x - cx + r, z - cz + r);
-            if dx < 0 || dz < 0 || dx >= side || dz >= side {
-                return None;
-            }
-            clipped.get(usize::try_from(dz * side + dx).ok()?).cloned().flatten()
-        };
-        let meshes: Vec<Vec<u8>> = parallel_map(&positions, |&(x, z)| {
-            let around: [Option<Arc<ViewChunk>>; 9] = std::array::from_fn(|i| {
-                let i = i32::try_from(i).unwrap_or(0);
-                at(x + i % 3 - 1, z + i / 3 - 1)
-            });
-            self.mesher.mesh(&around, x, z).to_bytes()
-        });
+        positions.sort_by_key(|&(dx, dz)| dx * dx + dz * dz);
+        let positions: Vec<(i32, i32)> = positions.into_iter().map(|(dx, dz)| (cx + dx, cz + dz)).collect();
+        let meshes: Vec<Vec<u8>> =
+            parallel_map(&positions, |&(px, pz)| self.mesher.mesh_column(&self.source, px, pz).to_bytes());
         let mut bytes = Vec::new();
         let mut columns = 0;
-        for ((x, z), mesh) in positions.iter().zip(meshes) {
+        for ((px, pz), mesh) in positions.iter().zip(meshes) {
             columns += u32::from(!mesh.is_empty());
-            bytes.extend_from_slice(&x.to_le_bytes());
-            bytes.extend_from_slice(&z.to_le_bytes());
+            bytes.extend_from_slice(&px.to_le_bytes());
+            bytes.extend_from_slice(&pz.to_le_bytes());
             bytes.extend_from_slice(&u32::try_from(mesh.len()).unwrap_or(0).to_le_bytes());
             bytes.extend_from_slice(&mesh);
         }
-        Ok(DioramaParts { mesh: bytes, floor, top: high + 1, columns })
+        Ok(PanoramaParts { mesh: bytes, ground, nearby, columns })
     }
 
     fn resolve(&mut self, _env: Env, p: Self::Output) -> Result<Self::JsValue> {
-        Ok(Diorama { mesh: p.mesh.into(), floor: p.floor, top: p.top, columns: p.columns })
+        Ok(Panorama { mesh: p.mesh.into(), ground: p.ground, nearby: p.nearby, columns: p.columns })
     }
+}
+
+/// The highest block at or below `y` in the column at `x`, `z` that has two
+/// blocks of room above it: where a player stands. Leaves count as room, as
+/// the game's own spawn rule leaves them out (its `MOTION_BLOCKING_NO_LEAVES`
+/// height map), so a player stands under a tree, not on it.
+fn ground_at(source: &WorldSource, x: i32, y: i32, z: i32) -> Option<i32> {
+    let chunk = source.chunk(x.div_euclid(16), z.div_euclid(16))?;
+    let (lx, lz) = (x.rem_euclid(16).unsigned_abs() as usize, z.rem_euclid(16).unsigned_abs() as usize);
+    let top = chunk.top(lx, lz)?;
+    let solid = |h: i32| {
+        chunk.block(lx, h, lz).is_some_and(|b| !cubit_mesh::is_air(b) && !b.name.ends_with("_leaves"))
+    };
+    let start = y.min(top);
+    let bottom = chunk.sections().first().map_or(start, |s| s.y * 16);
+    (bottom..=start).rev().find(|&h| solid(h) && !solid(h + 1) && !solid(h + 2))
 }
 
 #[derive(Debug)]
@@ -399,6 +400,15 @@ impl Task for FacesTask {
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output.into_iter().map(Buffer::from).collect())
     }
+}
+
+/// The front of the head of a skin image (a PNG of 64 x 64 or 64 x 32 as
+/// Mojang serves it), with the hat over it: 8 x 8 RGBA; none for a file that
+/// is not such a skin.
+#[napi]
+pub fn skin_face(png: Buffer) -> Option<Buffer> {
+    let image = cubit_assets::decode_png(&png).ok()?;
+    cubit_assets::skins::head_front(&image).map(|face| face.rgba.into())
 }
 
 /// The face the game shows for each player UUID when it has none of the
@@ -644,15 +654,16 @@ impl Viewer {
         }))
     }
 
-    /// A cut-out of the chunks within `radius` (at most 4) of chunk `x`, `z`,
-    /// closed at its sides and underside, for a turning preview.
+    /// The world around block `x`, `y`, `z` as the player would see it
+    /// standing there: the columns within `radius` chunks (at most 12), and
+    /// the ground below the point to stand on.
     #[napi]
-    pub fn diorama(&self, x: i32, z: i32, radius: u32) -> AsyncTask<DioramaTask> {
-        AsyncTask::new(DioramaTask {
+    pub fn panorama(&self, x: i32, y: i32, z: i32, radius: u32) -> AsyncTask<PanoramaTask> {
+        AsyncTask::new(PanoramaTask {
             mesher: self.mesher.clone(),
             source: self.source.clone(),
-            center: (x, z),
-            radius: i32::try_from(radius.min(DIORAMA_RADIUS_MAX)).unwrap_or(0),
+            at: (x, y, z),
+            radius: i32::try_from(radius.min(PANORAMA_RADIUS_MAX)).unwrap_or(0),
         })
     }
 

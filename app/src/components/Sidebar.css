@@ -11,11 +11,13 @@
 }
 
 .sidebar-heading {
-  height: 32px;
+  height: 28px;
+  margin-top: 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 6px 0 8px;
+  /* The reload icon ends where the counts below end: 4 px + the 6 px a 28 px icon button leaves. */
+  padding: 0 4px 0 10px;
   color: var(--text-muted);
   font-weight: 600;
 }

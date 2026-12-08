@@ -31,6 +31,19 @@ const SKIES = {
   nether: [0x33, 0x08, 0x08],
   end: [0x18, 0x13, 0x18],
 } as const;
+
+/** The box outlines the view draws. */
+export type BoxKind = 'selection' | 'paste';
+const BOX_KINDS: readonly BoxKind[] = ['selection', 'paste'];
+
+interface BoxOutline {
+  vertices: GPUBuffer;
+  /** Visible and hidden strength. */
+  uniforms: [GPUBuffer, GPUBuffer];
+  bindGroups: [GPUBindGroup, GPUBindGroup];
+  visible: boolean;
+}
+
 export type Sky = keyof typeof SKIES;
 
 export interface Camera {
@@ -110,13 +123,10 @@ export class WorldRenderer {
   private outlineUniform!: GPUBuffer;
   private outlineBindGroup!: GPUBindGroup;
   private outlineCount = 0;
-  /** The selection box: drawn where visible, and faintly through what hides it. */
+  /** Box outlines (the selection, a paste's target): drawn where visible, and faintly through what hides them. */
   private selectionPipeline!: GPURenderPipeline;
   private selectionHiddenPipeline!: GPURenderPipeline;
-  private selectionVertices!: GPUBuffer;
-  private selectionUniforms!: [GPUBuffer, GPUBuffer];
-  private selectionBindGroups!: [GPUBindGroup, GPUBindGroup];
-  private hasSelection = false;
+  private boxes = new Map<BoxKind, BoxOutline>();
   private outlineColor: readonly number[] = OUTLINE_COLORS.overworld;
   private columns = new Map<string, Column>();
   private freeSlots: number[] = [];
@@ -295,12 +305,16 @@ export class WorldRenderer {
     this.outlinePipeline = linePipeline('greater-equal');
     this.selectionPipeline = this.outlinePipeline;
     this.selectionHiddenPipeline = linePipeline('less');
-    this.selectionVertices = this.device.createBuffer({ size: 24 * 12, usage: BufferUsage.VERTEX | BufferUsage.COPY_DST });
     const uniform = () => this.device.createBuffer({ size: 32, usage: BufferUsage.UNIFORM | BufferUsage.COPY_DST });
-    this.selectionUniforms = [uniform(), uniform()];
-    this.selectionBindGroups = [0, 1].map((i) =>
-      this.device.createBindGroup({ layout: outlineLayout, entries: [{ binding: 0, resource: { buffer: this.selectionUniforms[i]! } }] }),
-    ) as [GPUBindGroup, GPUBindGroup];
+    for (const kind of BOX_KINDS) {
+      const uniforms: [GPUBuffer, GPUBuffer] = [uniform(), uniform()];
+      this.boxes.set(kind, {
+        vertices: this.device.createBuffer({ size: 24 * 12, usage: BufferUsage.VERTEX | BufferUsage.COPY_DST }),
+        uniforms,
+        bindGroups: uniforms.map((buffer) => this.device.createBindGroup({ layout: outlineLayout, entries: [{ binding: 0, resource: { buffer } }] })) as [GPUBindGroup, GPUBindGroup],
+        visible: false,
+      });
+    }
   }
 
   /**
@@ -308,7 +322,13 @@ export class WorldRenderer {
    * `color` (RGBA, 0 to 1); null hides it.
    */
   setSelection(selection: { min: readonly [number, number, number]; max: readonly [number, number, number] } | null, color: readonly number[]): void {
-    this.hasSelection = selection !== null;
+    this.setBox('selection', selection, color);
+  }
+
+  /** Shows a box outline of this kind from `min` to `max`, both blocks included, in `color`; null hides it. */
+  setBox(kind: BoxKind, selection: { min: readonly [number, number, number]; max: readonly [number, number, number] } | null, color: readonly number[]): void {
+    const box = this.boxes.get(kind)!;
+    box.visible = selection !== null;
     if (!selection) return;
     const size = [0, 1, 2].map((i) => selection.max[i]! - selection.min[i]! + 1);
     const pad = OUTLINE_OFFSET * 2;
@@ -323,12 +343,12 @@ export class WorldRenderer {
         at += 6;
       }
     }
-    this.device.queue.writeBuffer(this.selectionVertices, 0, lines);
+    this.device.queue.writeBuffer(box.vertices, 0, lines);
     [1, 0.35].forEach((strength, i) => {
       const data = new ArrayBuffer(32);
       new Int32Array(data, 0, 4).set([...selection.min, 0]);
       new Float32Array(data, 16, 4).set([color[0]!, color[1]!, color[2]!, (color[3] ?? 1) * strength]);
-      this.device.queue.writeBuffer(this.selectionUniforms[i]!, 0, data);
+      this.device.queue.writeBuffer(box.uniforms[i]!, 0, data);
     });
   }
 
@@ -478,13 +498,14 @@ export class WorldRenderer {
     const backToFront = [...visible].reverse();
     draw(2, backToFront);
     draw(3, backToFront);
-    if (this.hasSelection) {
-      pass.setVertexBuffer(0, this.selectionVertices);
+    for (const box of this.boxes.values()) {
+      if (!box.visible) continue;
+      pass.setVertexBuffer(0, box.vertices);
       pass.setPipeline(this.selectionHiddenPipeline);
-      pass.setBindGroup(1, this.selectionBindGroups[1]);
+      pass.setBindGroup(1, box.bindGroups[1]);
       pass.draw(24);
       pass.setPipeline(this.selectionPipeline);
-      pass.setBindGroup(1, this.selectionBindGroups[0]);
+      pass.setBindGroup(1, box.bindGroups[0]);
       pass.draw(24);
     }
     if (this.outlineCount > 0) {

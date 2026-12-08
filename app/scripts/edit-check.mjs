@@ -238,6 +238,56 @@ try {
   await page.keyboard.press('ArrowLeft');
   check('Arrow keys move between the tabs', (await page.getByRole('tab', { name: 'History' }).getAttribute('aria-selected')) === 'true');
   await page.getByRole('button', { name: 'Clear' }).click();
+  // Copy, paste turned, cut, as jobs; then both undone so that one change is left to save.
+  await page.mouse.click(canvas.x + canvas.width * 0.5, canvas.y + canvas.height * 0.5);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
+  await page.keyboard.up('Shift');
+  await page.waitForFunction(() => !(document.querySelector('.edit-meta')?.textContent ?? 'Shift+click').includes('Shift+click'), null, { timeout: 5000 }).catch(() => {});
+  const copyMeta = await page.locator('.edit-meta').first().innerText();
+  const copySize = /(\d+ x \d+ x \d+)/.exec(copyMeta)?.[1] ?? '';
+  await blurInputs(page);
+  await page.keyboard.press('Control+c');
+  await page.waitForFunction(() => /Copied/.test(document.querySelector('.history-notice')?.textContent ?? ''), null, { timeout: 30000 }).then(
+    async () => check('Ctrl+C copies the selection', true, await page.locator('.history-notice').innerText()),
+    async () => check('Ctrl+C copies the selection', false, await page.locator('.edit-status').innerText()),
+  );
+  await page.keyboard.press('Control+v');
+  const clipText = await page.locator('.edit-panel').innerText();
+  check('Ctrl+V shows the clipboard and where it pastes', clipText.includes(`${copySize} from`) && (await page.getByRole('textbox', { name: 'Paste X' }).count()) === 1, clipText.split(/\r?\n/).slice(0, 6).join(' | '));
+  const xBefore = Number(await page.getByRole('textbox', { name: 'Paste X' }).inputValue());
+  await page.keyboard.press(']');
+  const turned = await page.locator('.edit-turn-value').innerText();
+  const xAfter = Number(await page.getByRole('textbox', { name: 'Paste X' }).inputValue());
+  check('] turns the paste a quarter, about its centre', turned === '90°' && Number.isInteger(xAfter), `${turned}, x ${xBefore} -> ${xAfter}`);
+  await page.screenshot({ path: path.join(out, '2c-paste.png') });
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await page.waitForFunction(() => /Would change|\S/.test(document.querySelector('.edit-error')?.textContent ?? '') || /Would change/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 30000 }).catch(() => {});
+  const pastePreview = await page.locator('.edit-status').innerText();
+  check('A paste previews what it would change', /Would change [\d.,]+ blocks/.test(pastePreview), pastePreview);
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => /2 unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 30000 }).catch(() => {});
+  const pasteRow = (await historyRows(page).first().innerText()).replace(/\s+/g, ' ');
+  check('Apply stages the paste, named with its turn', /Paste \d+ x \d+ x \d+, turned 90°/.test(pasteRow) && /2 unsaved changes/.test(await badge(page)), pasteRow);
+  await page.keyboard.press('Shift+F');
+  await blurInputs(page);
+  await page.keyboard.press('Control+x');
+  await page.waitForFunction(() => /3 unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 30000 }).catch(() => {});
+  const cutRow = (await historyRows(page).first().innerText()).replace(/\s+/g, ' ');
+  check('Ctrl+X copies and clears the box as one operation', /^3 Cut /.test(cutRow) && /Cut/.test(await page.locator('.history-notice').innerText()), cutRow);
+  await page.getByRole('tab', { name: /Jobs/ }).click();
+  const copyJobs = await page.locator('.jobs-body .jobs-row').evaluateAll((rows) => rows.slice(0, 4).map((r) => r.textContent.replace(/\s+/g, ' ')));
+  check('The Jobs tab lists the copy, the paste and the cut', /Cut/.test(copyJobs[0] ?? '') && /Apply.*Paste/.test(copyJobs[1] ?? '') && copyJobs.some((r) => /Copy/.test(r)), copyJobs.join(' | '));
+  await page.getByRole('tab', { name: 'History' }).click();
+  await blurInputs(page);
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => /2 unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 30000 });
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => /1 unsaved change/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 30000 });
+  await page.waitForTimeout(500);
+  check('Undoing the cut and the paste leaves the view as before', (await blockAt(page, 0.5, 0.5)).startsWith('minecraft:glass at'));
+  await page.getByRole('button', { name: 'Clear' }).click();
+
   // Discard asks first; cancelling keeps the change.
   await page.getByRole('button', { name: 'Discard' }).click();
   const dialog = page.getByRole('alertdialog');

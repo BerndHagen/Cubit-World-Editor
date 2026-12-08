@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
-import { boxOf, columnsToRedraw, operation, type Box, type Corners, type Mode, type PatternRow } from '../lib/edit';
+import { boxOf, columnsToRedraw, operation, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
+import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
 import { formatBytes, formatCount } from '../lib/format';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
+import type { ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { parseBatch, WorldRenderer, type Camera, type FrameStats } from '../view/renderer';
@@ -20,6 +21,8 @@ const IN_FLIGHT = 2;
 const FOV = (70 * Math.PI) / 180;
 /** The selection box's colour: the accent, as RGBA from 0 to 1. */
 const SELECTION_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
+/** Where a paste lands: amber, apart from the selection's green. */
+const PASTE_COLOR = [0xf2 / 255, 0xb8 / 255, 0x4b / 255, 1];
 
 type Tool = 'look' | 'select';
 
@@ -38,6 +41,7 @@ function loadRecent(): string[] {
 /** What the view's loop offers the editing interface. */
 interface ViewControl {
   setSelection(box: Box | null): void;
+  setPasteBox(box: Box | null): void;
   /** Draws columns again, given as x, z, where they are loaded. */
   redraw(columns: [number, number][]): void;
   redrawAll(): void;
@@ -97,6 +101,17 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [palette, setPalette] = useState<{ entries: PaletteEntry[]; tabs: PaletteTab[]; sheet: IconSheet | null; version: string | null } | null>(null);
   const [activeRow, setActiveRow] = useState(0);
   const [recent, setRecent] = useState<string[]>(loadRecent);
+  // Pasting.
+  const [clipboard, setClipboard] = useState<ClipboardInfo | null>(null);
+  const [pasteAt, setPasteAt] = useState<Vec3 | null>(null);
+  const [quarters, setQuarters] = useState<Quarters>(0);
+  const [mirror, setMirror] = useState<MirrorChoice>('none');
+  const [includeAir, setIncludeAir] = useState(true);
+  const pasteRef = useRef({ mode, clipboard, quarters });
+  pasteRef.current = { mode, clipboard, quarters };
+  /** The paste box as drawn, for a view that starts again (another dimension). */
+  const pasteDrawRef = useRef<Box | null>(null);
+  pasteDrawRef.current = mode === 'paste' && clipboard && pasteAt ? pasteBox(pasteAt, clipboard.size, quarters) : null;
   const activeRowRef = useRef(activeRow);
   activeRowRef.current = activeRow;
   const toolRef = useRef(tool);
@@ -119,10 +134,13 @@ export function WorldView({ folder, world, onClose }: Props) {
     let closed = false;
     api.editor
       .open(folder)
-      .then((h) => {
+      .then(async (h) => {
         if (closed) return;
         setHistory(h);
         setEditorReady(true);
+        // The clipboard outlives a world: a copy from another one may be pasted here.
+        const c = await api.editor.clipboard();
+        if (!closed) setClipboard(c);
       })
       .catch((e: Error) => !closed && setNotice({ text: `Editing is not available: ${e.message}`, error: true }));
     return () => {
@@ -146,13 +164,20 @@ export function WorldView({ folder, world, onClose }: Props) {
   pickRef.current = pickBlock;
 
   // Coordinates belong to a dimension.
-  useEffect(() => setCorners(null), [dimension]);
+  useEffect(() => {
+    setCorners(null);
+    setPasteAt(null);
+  }, [dimension]);
+  useEffect(
+    () => control.current?.setPasteBox(mode === 'paste' && clipboard && pasteAt ? pasteBox(pasteAt, clipboard.size, quarters) : null),
+    [mode, clipboard, pasteAt, quarters],
+  );
   useEffect(() => control.current?.setSelection(corners ? boxOf(corners) : null), [corners]);
   // A preview counts the operation as it stood.
   useEffect(() => {
     setPreview(null);
     setEditNote(null);
-  }, [mode, corners, rows, mask, dimension]);
+  }, [mode, corners, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -205,15 +230,66 @@ export function WorldView({ folder, world, onClose }: Props) {
   };
 
   const ready = editorReady && dimension !== null && !busy;
-  const currentOp = () => (dimension && corners ? operation(mode, dimension, boxOf(corners), rows, mask) : null);
-  const canRun = ready && editProblem(mode, corners, rows, mask) === null;
+  const problem = mode === 'paste' ? pasteProblem(clipboard, pasteAt, world.dataVersion) : editProblem(mode, corners, rows, mask);
+  const canRun = ready && problem === null;
+  const currentPaste = () => (mode === 'paste' && dimension && clipboard && pasteAt ? pasteOperation(clipboard, dimension, pasteAt, quarters, mirror, includeAir) : null);
+  const currentOp = () => (mode !== 'paste' && dimension && corners ? operation(mode, dimension, boxOf(corners), rows, mask) : null);
   const doPreview = () => {
+    if (!canRun) return;
+    const paste = currentPaste();
     const op = currentOp();
-    if (canRun && op) void run('preview', op.name, () => api.editor.preview(op), (r) => setPreview(r.summary));
+    if (paste) void run('preview', paste.name, () => api.editor.previewPaste(paste), (r) => setPreview(r.summary));
+    else if (op) void run('preview', op.name, () => api.editor.preview(op), (r) => setPreview(r.summary));
   };
   const doApply = () => {
+    if (!canRun) return;
+    const paste = currentPaste();
     const op = currentOp();
-    if (canRun && op) void run('apply', op.name, () => api.editor.apply(op), () => setPreview(null));
+    if (paste) void run('apply', paste.name, () => api.editor.paste(paste), () => setPreview(null));
+    else if (op) void run('apply', op.name, () => api.editor.apply(op), () => setPreview(null));
+  };
+  const copyBox = corners?.b ? boxOf(corners) : null;
+  const canCopy = ready && copyBox !== null;
+  /** Copies the selection, or cuts it: copies, then fills it with air as one operation. */
+  const doCopy = async (cut: boolean) => {
+    const selected = copyBox;
+    if (!canCopy || !dimension || !selected) return;
+    const size = [0, 1, 2].map((i) => selected.max[i]! - selected.min[i]! + 1).join(' x ');
+    setEditError(null);
+    setEditNote(null);
+    try {
+      const r = await track<CopyResult>(cut ? 'cut' : 'copy', size, () => (cut ? api.editor.cut : api.editor.copy)(dimension, selected.min, selected.max), (r) => ({ cancelled: r.cancelled, summary: r.edit?.summary ?? null }));
+      if (!r || r.cancelled || !r.clipboard) {
+        if (r?.cancelled) setEditNote(`${cut ? 'Cut' : 'Copy'} cancelled; nothing changed.`);
+        return;
+      }
+      setClipboard(r.clipboard);
+      if (r.edit) {
+        setHistory(r.edit.history);
+        control.current?.redraw(columnsToRedraw(r.edit.changed.filter((c) => c.dimension === dimensionRef.current)));
+      }
+      // A cut is pasted back where it was until it is moved; a copy beside it.
+      setPasteAt(cut ? [...selected.min] : [selected.max[0] + 1, selected.min[1], selected.min[2]]);
+      setQuarters(0);
+      setMirror('none');
+      setNotice({ text: `${cut ? 'Cut' : 'Copied'} ${size}: ${formatCount(r.clipboard.blocks)} blocks. Paste with Ctrl+V.`, error: false });
+    } catch (e) {
+      setEditError((e as Error).message);
+    }
+  };
+  /** Paste mode, starting beside the selection when no place is set. */
+  const startPaste = () => {
+    if (!clipboard) return;
+    setMode('paste');
+    if (!pasteAt) {
+      const sel = corners ? boxOf(corners) : null;
+      setPasteAt(sel ? [sel.max[0] + 1, sel.min[1], sel.min[2]] : null);
+    }
+  };
+  const turn = (by: 1 | -1) => {
+    const next = (((quarters + by) % 4) + 4) % 4 as Quarters;
+    if (clipboard && pasteAt) setPasteAt(turnedAt(pasteAt, clipboard.size, quarters, next));
+    setQuarters(next);
   };
   const doUndo = () => ready && staged > 0 && void run('undo', history[staged - 1]?.name ?? '', () => api.editor.undo());
   const doRedo = () => ready && history.length > staged && void run('redo', history[staged]?.name ?? '', () => api.editor.redo());
@@ -260,7 +336,12 @@ export function WorldView({ folder, world, onClose }: Props) {
     if (ctrl && key === 'z' && !e.shiftKey) doUndo();
     else if (ctrl && (key === 'y' || (key === 'z' && e.shiftKey))) doRedo();
     else if (ctrl && key === 's') void doSave();
+    else if (ctrl && key === 'c') void doCopy(false);
+    else if (ctrl && key === 'x') void doCopy(true);
+    else if (ctrl && key === 'v') startPaste();
     else if (ctrl || e.altKey) return;
+    else if (mode === 'paste' && e.key === ']') turn(1);
+    else if (mode === 'paste' && e.key === '[') turn(-1);
     else if (key === 'b') setTool('select');
     else if (key === 'l') setTool('look');
     else if (key === 'f' && e.shiftKey) setMode('fill');
@@ -343,11 +424,14 @@ export function WorldView({ folder, world, onClose }: Props) {
       };
       control.current = {
         setSelection: (box) => drawn.setSelection(box, SELECTION_COLOR),
+        setPasteBox: (box) => drawn.setBox('paste', box, PASTE_COLOR),
         redraw,
         redrawAll: () => redraw([...drawn.keys()].map((c) => [c.x, c.z])),
       };
       const selected = cornersRef.current;
       drawn.setSelection(selected ? boxOf(selected) : null, SELECTION_COLOR);
+      const p = pasteDrawRef.current;
+      drawn.setBox('paste', p, PASTE_COLOR);
 
       // Streaming: keep the columns within the view distance meshed, nearest first.
       // It runs only when something it depends on changed: the camera entered
@@ -575,6 +659,18 @@ export function WorldView({ folder, world, onClose }: Props) {
       return api.viewer.pick([camera.x, camera.y, camera.z], direction, distanceRef.current * 16, false);
     };
     const onClick = (e: MouseEvent) => {
+      const paste = pasteRef.current;
+      if (toolRef.current === 'select' && paste.mode === 'paste' && paste.clipboard) {
+        // In paste mode a click places the copy on the face clicked.
+        pickAtClick(e)
+          .then((hit) => {
+            if (disposed || !hit) return;
+            const { clipboard: c, quarters: q } = pasteRef.current;
+            if (c) setPasteAt(pasteAtClick([...hit.block] as Vec3, hit.face, c.size, q));
+          })
+          .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
+        return;
+      }
       if (toolRef.current === 'select') {
         // The block clicked is a corner: the first, or with Shift the second.
         const shift = e.shiftKey;
@@ -712,6 +808,10 @@ export function WorldView({ folder, world, onClose }: Props) {
         <span className="world-view-tools-sep" />
         <ToolButton icon="fill" label="Fill" keys="Shift+F" pressed={mode === 'fill'} onClick={() => setMode('fill')} />
         <ToolButton icon="replace" label="Replace" keys="R" pressed={mode === 'replace'} onClick={() => setMode('replace')} />
+        <span className="world-view-tools-sep" />
+        <ToolButton icon="copy" label="Copy" keys="Ctrl+C" disabled={!canCopy} onClick={() => void doCopy(false)} />
+        <ToolButton icon="cut" label="Cut" keys="Ctrl+X" disabled={!canCopy} onClick={() => void doCopy(true)} />
+        <ToolButton icon="paste" label="Paste" keys="Ctrl+V" pressed={mode === 'paste'} disabled={!clipboard} onClick={startPaste} />
       </div>
       <div className="world-view-work">
       <div className="world-view-main">
@@ -748,7 +848,12 @@ export function WorldView({ folder, world, onClose }: Props) {
         {viewing && !locked && tool === 'look' && (
           <div className="world-view-hint">Click to look around. W A S D to move, Space or E and Shift or Q to rise and sink, Ctrl to hurry, scroll to change speed, Esc to let go.</div>
         )}
-        {viewing && tool === 'select' && (
+        {viewing && tool === 'select' && mode === 'paste' && (
+          <div className="world-view-hint">
+            Click a block to paste onto it; [ and ] turn the paste. Hold the right mouse button to look around; W A S D to move, E and Q to rise and sink.
+          </div>
+        )}
+        {viewing && tool === 'select' && mode !== 'paste' && (
           <div className="world-view-hint">
             Click a block for the first corner, Shift+click for the second; middle-click picks a block. Hold the right mouse button to look around; W A S D to move, E and Q to rise and sink.
           </div>
@@ -766,6 +871,17 @@ export function WorldView({ folder, world, onClose }: Props) {
         mask={mask}
         onMask={setMask}
         busy={busy || !editorReady}
+        problem={problem}
+        clipboard={clipboard}
+        pasteAt={pasteAt}
+        onPasteAt={setPasteAt}
+        quarters={quarters}
+        onTurn={turn}
+        mirror={mirror}
+        onMirror={setMirror}
+        includeAir={includeAir}
+        onIncludeAir={setIncludeAir}
+        onPasteMode={startPaste}
         job={runningJob}
         onCancel={doCancel}
         preview={preview}

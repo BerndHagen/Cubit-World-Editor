@@ -107,10 +107,13 @@ export function maskProblem(text: string): string | null {
   return bad ? `"${bad}" is not a block, such as stone or oak_log[axis=y].` : null;
 }
 
-export type Mode = 'fill' | 'replace';
+/** What the inspector does: fill or replace with a pattern, or paste the clipboard. */
+export type Mode = 'fill' | 'replace' | 'paste';
+/** The modes that set blocks to a pattern. */
+export type FillMode = Exclude<Mode, 'paste'>;
 
 /** The history's name for an operation, short enough for one row. */
-export function operationName(mode: Mode, rows: readonly PatternRow[], mask: string): string {
+export function operationName(mode: FillMode, rows: readonly PatternRow[], mask: string): string {
   const entries = patternEntries(rows);
   const short = (b: string) => b.replace(/^minecraft:/, '');
   const p = shares(rows.filter((r) => r.block.trim() !== ''));
@@ -119,7 +122,7 @@ export function operationName(mode: Mode, rows: readonly PatternRow[], mask: str
   return mode === 'fill' ? `Fill with ${pattern}` : `Replace ${maskItems(mask).map(short).join(', ')} with ${pattern}`;
 }
 
-export function operation(mode: Mode, dimension: Dimension, box: Box, rows: readonly PatternRow[], mask: string): EditOperation {
+export function operation(mode: FillMode, dimension: Dimension, box: Box, rows: readonly PatternRow[], mask: string): EditOperation {
   return {
     name: operationName(mode, rows, mask),
     dimension,

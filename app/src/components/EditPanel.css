@@ -225,3 +225,29 @@
   color: var(--danger);
   user-select: text;
 }
+
+.edit-coords-one {
+  grid-template-rows: auto auto;
+}
+
+.edit-turn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.edit-turn-value {
+  min-width: 36px;
+  text-align: center;
+}
+
+/* The counterclockwise button shows the clockwise arrow mirrored. */
+.edit-flip {
+  display: inline-grid;
+  transform: scaleX(-1);
+}
+
+.edit-mirror {
+  margin-left: auto;
+}

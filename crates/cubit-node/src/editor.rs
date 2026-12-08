@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
+use cubit_world::clipboard::Clipboard;
 use cubit_world::stage::{Mask, Operation, Pattern, Progress, Selection, Stage, Summary};
+use cubit_world::transform::{Mirror, Rotation, Transform};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -143,13 +145,96 @@ fn operation(op: &EditOperation) -> Result<Operation> {
         Some(states) => Some(Mask::new(states.iter().map(|s| parse_state(s)).collect::<Result<_>>()?)),
         None => None,
     };
-    Ok(Operation {
-        name: op.name.clone(),
-        dimension: dimension(&op.dimension)?,
-        selection: Selection::between(corner(&op.from, "from")?, corner(&op.to, "to")?),
-        pattern: Pattern::weighted(entries).map_err(error)?,
+    Ok(Operation::fill(
+        op.name.clone(),
+        dimension(&op.dimension)?,
+        Selection::between(corner(&op.from, "from")?, corner(&op.to, "to")?),
+        Pattern::weighted(entries).map_err(error)?,
         mask,
-    })
+    ))
+}
+
+/// A paste of the clipboard: its lowest corner at `at`, turned clockwise by
+/// `quarters` quarter turns after the mirror.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct PasteOperation {
+    pub name: String,
+    pub dimension: String,
+    pub at: Vec<i32>,
+    /// 0 to 3 quarter turns clockwise, seen from above.
+    pub quarters: i32,
+    /// `none`, `north_south` or `east_west`.
+    pub mirror: String,
+    /// Whether the copy's air replaces what is there.
+    pub include_air: bool,
+}
+
+/// What the clipboard holds.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct ClipboardInfo {
+    /// Along x, y and z, as copied.
+    pub size: Vec<u32>,
+    /// Blocks other than air.
+    pub blocks: f64,
+    /// Positions the world had a block for (the rest are left alone by a paste).
+    pub positions: f64,
+    pub block_entities: u32,
+    pub data_version: i32,
+}
+
+/// What a copy or cut did: the clipboard afterwards, and for a cut the edit.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct CopyResult {
+    /// Absent when the copy was cancelled.
+    pub clipboard: Option<ClipboardInfo>,
+    pub edit: Option<EditResult>,
+    pub cancelled: bool,
+}
+
+/// The copy, shared by every world open in this session.
+static CLIPBOARD: Mutex<Option<Arc<Clipboard>>> = Mutex::new(None);
+
+fn clipboard_now() -> Option<Arc<Clipboard>> {
+    CLIPBOARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+fn info(c: &Clipboard) -> ClipboardInfo {
+    let (blocks, positions) = c.counts();
+    ClipboardInfo {
+        size: c.size().to_vec(),
+        blocks: to_f64(blocks),
+        positions: to_f64(positions),
+        block_entities: u32::try_from(c.block_entity_count()).unwrap_or(u32::MAX),
+        data_version: c.data_version(),
+    }
+}
+
+/// What the clipboard holds now; absent before the first copy.
+#[napi]
+pub fn clipboard() -> Option<ClipboardInfo> {
+    clipboard_now().as_deref().map(info)
+}
+
+fn paste_operation(op: &PasteOperation) -> Result<Operation> {
+    let clipboard = clipboard_now().ok_or_else(|| error("nothing has been copied yet"))?;
+    let mirror = match op.mirror.as_str() {
+        "none" => Mirror::None,
+        "north_south" => Mirror::NorthSouth,
+        "east_west" => Mirror::EastWest,
+        other => return Err(error(format!("{other:?} is not none, north_south or east_west"))),
+    };
+    let transform = Transform::new(Rotation::from_quarters(op.quarters), mirror);
+    Ok(Operation::paste(
+        op.name.clone(),
+        dimension(&op.dimension)?,
+        corner(&op.at, "at")?,
+        clipboard,
+        transform,
+        op.include_air,
+    ))
 }
 
 fn changed(chunks: &[(Dimension, i32, i32)]) -> Vec<ChangedChunk> {
@@ -283,6 +368,66 @@ impl Task for EditTask {
 }
 
 #[derive(Debug)]
+pub struct CopyTask {
+    stage: Arc<Mutex<Stage>>,
+    running: Running,
+    dimension: Dimension,
+    selection: Selection,
+    cut: bool,
+}
+
+impl Task for CopyTask {
+    type Output = CopyResult;
+    type JsValue = CopyResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_guard, progress) = RunningGuard::start(&self.running);
+        let cancelled = CopyResult { clipboard: None, edit: None, cancelled: true };
+        let copy = match stage.copy(self.dimension, self.selection, &progress) {
+            Ok(c) => Arc::new(c),
+            Err(cubit_world::Error::Cancelled) => return Ok(cancelled),
+            Err(e) => return Err(error(e)),
+        };
+        let mut edit = None;
+        if self.cut {
+            let air = Operation::fill(
+                "Cut",
+                self.dimension,
+                self.selection,
+                Pattern::single(BlockState::new("minecraft:air")),
+                None,
+            );
+            let before = stage.applied();
+            match stage.apply_with(&air, &progress) {
+                Ok(summary) => {
+                    let chunks = if stage.applied() > before {
+                        changed(&stage.history()[stage.applied() - 1].chunks)
+                    } else {
+                        Vec::new()
+                    };
+                    edit = Some(EditResult {
+                        summary: Some((&summary).into()),
+                        changed: chunks,
+                        cancelled: false,
+                    });
+                }
+                // A cut stopped while clearing keeps nothing: neither the copy nor the change.
+                Err(cubit_world::Error::Cancelled) => return Ok(cancelled),
+                Err(e) => return Err(error(e)),
+            }
+        }
+        let info = info(&copy);
+        *CLIPBOARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(copy);
+        Ok(CopyResult { clipboard: Some(info), edit, cancelled: false })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[derive(Debug)]
 pub struct SaveTask {
     world: PathBuf,
     stage: Arc<Mutex<Stage>>,
@@ -316,6 +461,22 @@ impl Task for SaveTask {
 }
 
 impl Editor {
+    fn copy_task(
+        &self,
+        dimension_name: String,
+        from: &[i32],
+        to: &[i32],
+        cut: bool,
+    ) -> Result<AsyncTask<CopyTask>> {
+        Ok(AsyncTask::new(CopyTask {
+            stage: self.stage.clone(),
+            running: self.running.clone(),
+            dimension: dimension(&dimension_name)?,
+            selection: Selection::between(corner(from, "from")?, corner(to, "to")?),
+            cut,
+        }))
+    }
+
     fn task(&self, step: Step) -> AsyncTask<EditTask> {
         AsyncTask::new(EditTask {
             stage: self.stage.clone(),
@@ -354,6 +515,31 @@ impl Editor {
     #[napi]
     pub fn apply(&self, op: EditOperation) -> Result<AsyncTask<EditTask>> {
         Ok(self.task(Step::Apply(operation(&op)?)))
+    }
+
+    /// Counts what pasting the clipboard would change, staging nothing.
+    #[napi]
+    pub fn preview_paste(&self, op: PasteOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Preview(paste_operation(&op)?)))
+    }
+
+    /// Stages a paste of the clipboard and records it in the history.
+    #[napi]
+    pub fn paste(&self, op: PasteOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Apply(paste_operation(&op)?)))
+    }
+
+    /// Copies a box of the staged world into the clipboard.
+    #[napi]
+    pub fn copy(&self, dimension_name: String, from: Vec<i32>, to: Vec<i32>) -> Result<AsyncTask<CopyTask>> {
+        self.copy_task(dimension_name, &from, &to, false)
+    }
+
+    /// Copies a box into the clipboard, then fills it with air, as one
+    /// operation of the history.
+    #[napi]
+    pub fn cut(&self, dimension_name: String, from: Vec<i32>, to: Vec<i32>) -> Result<AsyncTask<CopyTask>> {
+        self.copy_task(dimension_name, &from, &to, true)
     }
 
     #[napi]

@@ -103,6 +103,21 @@ button:disabled {
   border-color: var(--accent-line);
 }
 
+/* The one check box: native, in the accent colour */
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.checkbox input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 /* A command shown as text, where a full button would be too heavy: in rows and section heads. */
 .link-button {
   display: inline-flex;

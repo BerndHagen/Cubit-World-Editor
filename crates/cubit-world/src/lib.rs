@@ -5,6 +5,7 @@
 //! writes back exactly. It never writes to a world itself: [`edit`] turns
 //! edits into journal changes for a `cubit_session::Session` to commit.
 
+pub mod clipboard;
 pub mod edit;
 mod error;
 mod files;
@@ -12,6 +13,7 @@ mod layout;
 pub mod place;
 pub mod stage;
 mod summary;
+pub mod transform;
 mod verify;
 
 pub use error::{Error, Result};

@@ -8,6 +8,7 @@ use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
 use cubit_world::edit::set_block;
 use cubit_world::stage::{Mask, Operation, Pattern, Selection, Stage, Summary};
+use cubit_world::transform::{Mirror, Rotation, Transform};
 use cubit_world::{Finding, VerifyReport, read_summary, verify_world};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -34,7 +35,13 @@ Usage:
                                 only by save. Commands:
       fill <x1> <y1> <z1> <x2> <y2> <z2> <pattern> [nether|end]
       replace <x1> <y1> <z1> <x2> <y2> <z2> <mask> <pattern> [nether|end]
-      preview fill|replace ...  count what fill or replace would change
+      paste <x1> <y1> <z1> <x2> <y2> <z2> <x> <y> <z> [turn] [mirror] [noair] [nether|end]
+                                copy the box and paste it with its lowest
+                                corner at x y z: turned 0 to 3 quarters
+                                clockwise, mirrored none, north_south or
+                                east_west; noair leaves what is there where
+                                the copy has air
+      preview fill|replace|paste ...  count what it would change
       history | undo | redo
       save                      write the staged changes into the world
       discard                   drop them
@@ -224,13 +231,13 @@ fn parse_operation(kind: &str, args: &[&str]) -> Result<Operation> {
     match (kind, args) {
         ("fill", _) if args.len() == 7 || args.len() == 8 => {
             let (coords, rest) = args.split_at(6);
-            Ok(Operation {
-                name: format!("Fill {}", rest[0]),
-                dimension: parse_dimension(rest.get(1))?,
-                selection: corners(coords)?,
-                pattern: parse_pattern(rest[0])?,
-                mask: None,
-            })
+            Ok(Operation::fill(
+                format!("Fill {}", rest[0]),
+                parse_dimension(rest.get(1))?,
+                corners(coords)?,
+                parse_pattern(rest[0])?,
+                None,
+            ))
         }
         ("replace", _) if args.len() == 8 || args.len() == 9 => {
             let (coords, rest) = args.split_at(6);
@@ -238,13 +245,13 @@ fn parse_operation(kind: &str, args: &[&str]) -> Result<Operation> {
                 .into_iter()
                 .map(str::parse)
                 .collect::<std::result::Result<Vec<BlockState>, _>>()?;
-            Ok(Operation {
-                name: format!("Replace {} with {}", rest[0], rest[1]),
-                dimension: parse_dimension(rest.get(2))?,
-                selection: corners(coords)?,
-                pattern: parse_pattern(rest[1])?,
-                mask: Some(Mask::new(mask)),
-            })
+            Ok(Operation::fill(
+                format!("Replace {} with {}", rest[0], rest[1]),
+                parse_dimension(rest.get(2))?,
+                corners(coords)?,
+                parse_pattern(rest[1])?,
+                Some(Mask::new(mask)),
+            ))
         }
         _ => Err(format!(
             "{kind} needs two corners and {}; see cubit help",
@@ -276,6 +283,14 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
         ["preview", kind @ ("fill" | "replace"), rest @ ..] => {
             print_summary("Would change", &stage.preview(&parse_operation(kind, rest)?)?);
+        }
+        ["paste", rest @ ..] => {
+            let op = parse_paste(&stage, rest)?;
+            print_summary("Staged", &stage.apply(&op)?);
+        }
+        ["preview", "paste", rest @ ..] => {
+            let op = parse_paste(&stage, rest)?;
+            print_summary("Would change", &stage.preview(&op)?);
         }
         ["undo"] => match stage.undo()? {
             Some(s) => print_summary("Undone", &s),
@@ -324,6 +339,43 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+/// `x1 y1 z1 x2 y2 z2 x y z [turn] [mirror] [noair] [nether|end]`: the box
+/// copied from the stage as it is, and the paste of it.
+fn parse_paste(stage: &Stage, args: &[&str]) -> Result<Operation> {
+    if args.len() < 9 {
+        return Err("paste needs a box (two corners) and where to paste it; see cubit help".into());
+    }
+    let mut v = [0i32; 9];
+    for (slot, text) in v.iter_mut().zip(&args[..9]) {
+        *slot = text.parse().map_err(|_| format!("{text} is not a whole number"))?;
+    }
+    let (mut quarters, mut mirror, mut include_air, mut dimension) = (0, Mirror::None, true, None);
+    for &word in &args[9..] {
+        match word {
+            "0" | "1" | "2" | "3" => quarters = word.parse().unwrap_or(0),
+            "none" => mirror = Mirror::None,
+            "north_south" => mirror = Mirror::NorthSouth,
+            "east_west" => mirror = Mirror::EastWest,
+            "noair" => include_air = false,
+            "nether" | "end" | "overworld" => dimension = Some(word),
+            other => return Err(format!("{other} is not a turn, mirror, noair or dimension").into()),
+        }
+    }
+    let dimension = parse_dimension(dimension.as_ref())?;
+    let selection = Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
+    let clipboard =
+        stage.copy(dimension, selection, &cubit_world::stage::Progress::new()).map_err(|e| e.to_string())?;
+    let transform = Transform::new(Rotation::from_quarters(quarters), mirror);
+    Ok(Operation::paste(
+        format!("Paste {}x{}x{}", clipboard.size()[0], clipboard.size()[1], clipboard.size()[2]),
+        dimension,
+        [v[6], v[7], v[8]],
+        std::sync::Arc::new(clipboard),
+        transform,
+        include_air,
+    ))
 }
 
 fn report_recovery(session: &Session) {

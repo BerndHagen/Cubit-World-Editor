@@ -107,8 +107,35 @@ export interface NativeEditResult {
 /** An operation as the core takes it: no mask is `undefined`, as Node-API's optional fields refuse `null`. */
 export type NativeEditOperation = Omit<EditOperation, 'mask'> & { mask?: string[] };
 
+export interface NativeClipboardInfo {
+  size: number[];
+  blocks: number;
+  positions: number;
+  blockEntities: number;
+  dataVersion: number;
+}
+
+export interface NativePasteOperation {
+  name: string;
+  dimension: Dimension;
+  at: number[];
+  quarters: number;
+  mirror: 'none' | 'north_south' | 'east_west';
+  includeAir: boolean;
+}
+
+export interface NativeCopyResult {
+  clipboard?: NativeClipboardInfo | null;
+  edit?: NativeEditResult | null;
+  cancelled: boolean;
+}
+
 export interface NativeEditor {
   preview(op: NativeEditOperation): Promise<NativeEditResult>;
+  previewPaste(op: NativePasteOperation): Promise<NativeEditResult>;
+  paste(op: NativePasteOperation): Promise<NativeEditResult>;
+  copy(dimension: Dimension, from: number[], to: number[]): Promise<NativeCopyResult>;
+  cut(dimension: Dimension, from: number[], to: number[]): Promise<NativeCopyResult>;
   apply(op: NativeEditOperation): Promise<NativeEditResult>;
   undo(): Promise<NativeEditResult>;
   redo(): Promise<NativeEditResult>;
@@ -132,6 +159,8 @@ export interface Native {
   openViewer(world: string, dimension: Dimension, jars: string[]): Promise<NativeViewer>;
   /** Opens a world's stage for editing. */
   openEditor(world: string): Promise<NativeEditor>;
+  /** What the clipboard, shared by every world of the session, holds. */
+  clipboard(): NativeClipboardInfo | null;
 }
 
 export function loadNative(): Native {

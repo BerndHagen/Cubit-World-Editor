@@ -52,6 +52,11 @@ const api: CubitApi = {
     save: () => invoke('editor:save'),
     discard: () => invoke('editor:discard'),
     cancel: () => invoke('editor:cancel'),
+    copy: (dimension, from, to) => invoke('editor:copy', dimension, from, to),
+    cut: (dimension, from, to) => invoke('editor:cut', dimension, from, to),
+    previewPaste: (op) => invoke('editor:preview-paste', op),
+    paste: (op) => invoke('editor:paste', op),
+    clipboard: () => invoke('editor:clipboard'),
     close: () => invoke('editor:close'),
     onProgress: (listener) => {
       const wrapped = (_event: IpcRendererEvent, progress: EditProgress) => listener(progress);

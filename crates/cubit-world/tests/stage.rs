@@ -17,13 +17,7 @@ fn state(s: &str) -> BlockState {
 }
 
 fn fill(name: &str, a: [i32; 3], b: [i32; 3], pattern: Pattern, mask: Option<Mask>) -> Operation {
-    Operation {
-        name: name.into(),
-        dimension: Dimension::Overworld,
-        selection: Selection::between(a, b),
-        pattern,
-        mask,
-    }
+    Operation::fill(name, Dimension::Overworld, Selection::between(a, b), pattern, mask)
 }
 
 fn stone_box() -> Operation {

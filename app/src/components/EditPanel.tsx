@@ -14,7 +14,8 @@ import {
   type PatternRow,
   type Vec3,
 } from '../lib/edit';
-import type { EditSummary, PaletteEntry, PaletteTab } from '../shared/api';
+import { pastedSize, type MirrorChoice, type Quarters } from '../lib/paste';
+import type { ClipboardInfo, EditSummary, PaletteEntry, PaletteTab } from '../shared/api';
 import type { IconSheet } from '../view/icons';
 import { cancellable, jobShare, progressText, runningLabel, type Job } from '../lib/jobs';
 import { BlockIcon, BlockPalette } from './BlockPalette';
@@ -33,6 +34,20 @@ interface Props {
   onMask(mask: string): void;
   /** An operation is running; nothing can start. */
   busy: boolean;
+  /** Why the operation cannot run yet, or null. */
+  problem: string | null;
+  clipboard: ClipboardInfo | null;
+  /** The pasted box's lowest corner. */
+  pasteAt: Vec3 | null;
+  onPasteAt(at: Vec3): void;
+  quarters: Quarters;
+  onTurn(by: 1 | -1): void;
+  mirror: MirrorChoice;
+  onMirror(mirror: MirrorChoice): void;
+  includeAir: boolean;
+  onIncludeAir(include: boolean): void;
+  /** Paste mode, which needs a clipboard. */
+  onPasteMode(): void;
   /** The job running, with its progress; null when none runs. */
   job: Job | null;
   onCancel(): void;
@@ -92,7 +107,8 @@ function NumberField({ value, label, onCommit }: { value: number; label: string;
 export function EditPanel(props: Props) {
   const { mode, corners, rows, mask, busy, job, preview, error, note, activeRow } = props;
   const box = corners ? boxOf(corners) : null;
-  const problem = editProblem(mode, corners, rows, mask);
+  const problem = props.problem;
+  const clip = props.clipboard;
   const share = shares(rows);
   const setCorner = (which: 'min' | 'max', axis: number, v: number) => {
     if (!box) return;
@@ -106,16 +122,112 @@ export function EditPanel(props: Props) {
     <aside className="edit-panel" aria-label="Operation">
       <div className="edit-head">
         <div className="segmented" role="radiogroup" aria-label="Operation">
-          {(['fill', 'replace'] as const).map((m) => (
-            <button key={m} role="radio" aria-checked={mode === m} className={mode === m ? 'active' : ''} onClick={() => props.onMode(m)}>
-              {m === 'fill' ? 'Fill' : 'Replace'}
-            </button>
-          ))}
+          {(['fill', 'replace', 'paste'] as const).map((m) => {
+            // aria-disabled rather than disabled, so the tooltip says why.
+            const empty = m === 'paste' && !clip;
+            return (
+              <button
+                key={m}
+                role="radio"
+                aria-checked={mode === m}
+                aria-disabled={empty}
+                title={empty ? 'Copy a box first: select it, then Copy (Ctrl+C)' : undefined}
+                className={mode === m ? 'active' : ''}
+                onClick={() => (m === 'paste' ? props.onPasteMode() : props.onMode(m))}
+              >
+                {m === 'fill' ? 'Fill' : m === 'replace' ? 'Replace' : 'Paste'}
+              </button>
+            );
+          })}
         </div>
-        <span className="kbd">{mode === 'fill' ? 'Shift F' : 'R'}</span>
+        <span className="kbd">{mode === 'fill' ? 'Shift F' : mode === 'replace' ? 'R' : 'Ctrl V'}</span>
       </div>
 
-      <section className="edit-section" aria-labelledby="edit-selection">
+      {mode === 'paste' && clip ? (
+        <>
+          <section className="edit-section" aria-labelledby="edit-clipboard">
+            <div className="edit-section-head">
+              <h3 id="edit-clipboard">Clipboard</h3>
+            </div>
+            <p className="edit-meta mono">
+              {clip.size.join(' x ')} from {clip.source}: {formatCount(clip.blocks)} blocks
+              {clip.blockEntities > 0 && `, ${formatCount(clip.blockEntities)} with data`}
+            </p>
+            <p className="edit-hint">Entities such as item frames, paintings and mobs are not copied yet.</p>
+          </section>
+          <section className="edit-section" aria-labelledby="edit-paste-at">
+            <div className="edit-section-head">
+              <h3 id="edit-paste-at">Paste at</h3>
+            </div>
+            {props.pasteAt ? (
+              <>
+                <div className="edit-coords edit-coords-one" role="group" aria-label="Paste position">
+                  <span />
+                  <span className="edit-axis">X</span>
+                  <span className="edit-axis">Y</span>
+                  <span className="edit-axis">Z</span>
+                  <span className="edit-coord-label">Corner</span>
+                  {[0, 1, 2].map((i) => (
+                    <NumberField
+                      key={i}
+                      label={`Paste ${'XYZ'[i]}`}
+                      value={props.pasteAt![i]!}
+                      onCommit={(v) => props.onPasteAt(props.pasteAt!.map((c, j) => (j === i ? v : c)) as Vec3)}
+                    />
+                  ))}
+                </div>
+                <p className="edit-meta mono">
+                  {pastedSize(clip.size, props.quarters).join(' x ')} from this corner
+                </p>
+              </>
+            ) : (
+              <p className="edit-hint">
+                With <strong>Box select</strong> <span className="kbd">B</span>, click a block to paste onto it.
+              </p>
+            )}
+          </section>
+          <section className="edit-section" aria-labelledby="edit-turn">
+            <div className="edit-section-head">
+              <h3 id="edit-turn">Turn and mirror</h3>
+              <span className="edit-head-note">
+                <span className="kbd">[</span> <span className="kbd">]</span>
+              </span>
+            </div>
+            <div className="edit-turn">
+              <button className="icon-button" aria-label="Turn counterclockwise" title="Turn a quarter counterclockwise  [" onClick={() => props.onTurn(-1)}>
+                <span className="edit-flip">
+                  <Icon name="turn" size={16} />
+                </span>
+              </button>
+              <span className="edit-turn-value mono" aria-live="polite">
+                {props.quarters * 90}°
+              </span>
+              <button className="icon-button" aria-label="Turn clockwise" title="Turn a quarter clockwise  ]" onClick={() => props.onTurn(1)}>
+                <Icon name="turn" size={16} />
+              </button>
+              <div className="segmented edit-mirror" role="radiogroup" aria-label="Mirror">
+                {(
+                  [
+                    ['none', 'No mirror', 'Not mirrored'],
+                    ['north_south', 'N-S', 'Mirrored: north and south swap'],
+                    ['east_west', 'E-W', 'Mirrored: east and west swap'],
+                  ] as const
+                ).map(([value, label, title]) => (
+                  <button key={value} role="radio" aria-checked={props.mirror === value} className={props.mirror === value ? 'active' : ''} title={title} onClick={() => props.onMirror(value)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="checkbox">
+              <input type="checkbox" checked={props.includeAir} onChange={(e) => props.onIncludeAir(e.target.checked)} />
+              Paste air too, clearing what is there
+            </label>
+          </section>
+        </>
+      ) : (
+        <>
+  <section className="edit-section" aria-labelledby="edit-selection">
         <div className="edit-section-head">
           <h3 id="edit-selection">Selection</h3>
           {corners && (
@@ -150,7 +262,7 @@ export function EditPanel(props: Props) {
             With <strong>Box select</strong> <span className="kbd">B</span>, click a block for the first corner and Shift+click another for the second.
           </p>
         )}
-      </section>
+        </section>
 
       {mode === 'replace' && (
         <section className="edit-section" aria-labelledby="edit-mask">
@@ -163,7 +275,7 @@ export function EditPanel(props: Props) {
         </section>
       )}
 
-      <section className="edit-section" aria-labelledby="edit-pattern">
+        <section className="edit-section" aria-labelledby="edit-pattern">
         <div className="edit-row edit-section-head">
           <h3 id="edit-pattern">{mode === 'fill' ? 'Fill with' : 'Replace with'}</h3>
           <span className="edit-head-note">Weight</span>
@@ -212,7 +324,10 @@ export function EditPanel(props: Props) {
           <Icon name="plus" size={14} />
           Add block
         </button>
-      </section>
+        </section>
+
+        </>
+      )}
 
       <div className="edit-actions">
         <button className="button" disabled={busy || problem !== null} onClick={props.onPreview}>
@@ -260,7 +375,7 @@ export function EditPanel(props: Props) {
           <span className="edit-muted">Preview counts what would change; nothing is written until you save.</span>
         )}
       </div>
-      {props.palette && (
+      {props.palette && mode !== 'paste' && (
         <BlockPalette
           entries={props.palette.entries}
           tabs={props.palette.tabs}

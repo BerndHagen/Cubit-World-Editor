@@ -7,10 +7,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { Dimension, EditOperation, EditResult, Palette, PickHit, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
+import type { ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, Palette, PasteOperation, PickHit, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
 import { jarsFor } from './gameAssets';
 import type { WorldLibrary } from './library';
-import type { Native, NativeEditOperation, NativeEditor, NativeEditResult, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativePasteOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -268,23 +268,26 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (viewer && changed.length) viewer.forget(changed.flatMap((c) => [c.x, c.z]));
     return { summary: r.summary ?? null, cancelled: r.cancelled, changed, history: e.history() };
   };
-  /** Runs an editor step, sending its progress to the page while it runs. */
-  const tracked = async (event: IpcMainInvokeEvent, e: NativeEditor, step: Promise<NativeEditResult>): Promise<EditResult> => {
+  /** Waits for an editor step, sending its progress to the page while it runs. */
+  const withProgress = async <T>(event: IpcMainInvokeEvent, e: NativeEditor, step: Promise<T>): Promise<T> => {
     const send = () => {
       const progress = e.progress();
       if (progress && !event.sender.isDestroyed()) event.sender.send('editor:progress', progress);
     };
     const timer = setInterval(send, PROGRESS_INTERVAL_MS);
     try {
-      return result(await step, e);
+      return await step;
     } finally {
       clearInterval(timer);
     }
   };
+  const tracked = async (event: IpcMainInvokeEvent, e: NativeEditor, step: Promise<NativeEditResult>): Promise<EditResult> => result(await withProgress(event, e, step), e);
+  const trackedCopy = (event: IpcMainInvokeEvent, e: NativeEditor, step: Promise<NativeCopyResult>) => withProgress(event, e, step);
 
   handle('editor:open', async (_e, value) => {
     editor = null;
-    editor = await native.openEditor(world(value));
+    editorFolder = world(value);
+    editor = await native.openEditor(editorFolder);
     return editor.history();
   });
   handle('editor:preview', (event, op) => {
@@ -304,6 +307,62 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return tracked(event, e, e.redo());
   });
   handle('editor:cancel', () => editor?.cancel());
+
+  // The clipboard is the core's, shared by every world; the main process
+  // remembers which world it came from.
+  let clipboardSource = '';
+  let editorFolder = '';
+  const clipboardInfo = (c: NativeClipboardInfo | null | undefined): ClipboardInfo | null =>
+    c ? { size: [c.size[0] ?? 0, c.size[1] ?? 0, c.size[2] ?? 0], blocks: c.blocks, positions: c.positions, blockEntities: c.blockEntities, dataVersion: c.dataVersion, source: clipboardSource } : null;
+  const box = (dimension: unknown, from: unknown, to: unknown) => {
+    const corner = (c: unknown) => Array.isArray(c) && c.length === 3 && c.every((n) => Number.isInteger(n) && Math.abs(n as number) <= MAX_SPAN);
+    if ((dimension !== 'overworld' && dimension !== 'nether' && dimension !== 'end') || !corner(from) || !corner(to)) {
+      throw new Error('A copy needs a dimension and two corners');
+    }
+    return [dimension as Dimension, from as number[], to as number[]] as const;
+  };
+  const copied = (r: NativeCopyResult, e: NativeEditor): CopyResult => {
+    if (r.clipboard) clipboardSource = path.basename(editorFolder);
+    return { clipboard: clipboardInfo(r.clipboard), edit: r.edit ? result(r.edit, e) : null, cancelled: r.cancelled };
+  };
+  const pasteOperation = (value: unknown): NativePasteOperation => {
+    const v = value as Partial<PasteOperation> | null;
+    const at = v?.at;
+    if (
+      !v ||
+      typeof v.name !== 'string' ||
+      v.name.length > 200 ||
+      (v.dimension !== 'overworld' && v.dimension !== 'nether' && v.dimension !== 'end') ||
+      !Array.isArray(at) ||
+      at.length !== 3 ||
+      !at.every((n) => Number.isInteger(n) && Math.abs(n) <= MAX_SPAN) ||
+      ![0, 1, 2, 3].includes(v.quarters as number) ||
+      !['none', 'north_south', 'east_west'].includes(v.mirror as string) ||
+      typeof v.includeAir !== 'boolean'
+    ) {
+      throw new Error('That paste is not complete: it needs a dimension, a position, a turn and a mirror');
+    }
+    return { name: v.name, dimension: v.dimension, at, quarters: v.quarters as number, mirror: v.mirror as NativePasteOperation['mirror'], includeAir: v.includeAir };
+  };
+  handle('editor:copy', async (event, dimension, from, to) => {
+    const e = requireEditor();
+    const [d, a, b] = box(dimension, from, to);
+    return copied(await trackedCopy(event, e, e.copy(d, a, b)), e);
+  });
+  handle('editor:cut', async (event, dimension, from, to) => {
+    const e = requireEditor();
+    const [d, a, b] = box(dimension, from, to);
+    return copied(await trackedCopy(event, e, e.cut(d, a, b)), e);
+  });
+  handle('editor:preview-paste', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewPaste(pasteOperation(op)));
+  });
+  handle('editor:paste', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.paste(pasteOperation(op)));
+  });
+  handle('editor:clipboard', () => clipboardInfo(native.clipboard()));
   handle('editor:save', async () => {
     const saved = await requireEditor().save();
     // The world's files changed and nothing is staged now.

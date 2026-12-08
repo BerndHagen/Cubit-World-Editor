@@ -6,7 +6,7 @@
 //
 // Which tab holds which item, and in what order, is decided by the game's
 // code (CreativeModeTabs since 1.19.3, each item's tab before), not by any
-// file or data report. So this runs that code: CreativeTabs.java, compiled
+// file or data report. So this runs that code: java/cubit/tools/CreativeTabs.java, compiled
 // with a JDK, calls it by reflection on the version's client jar, with the
 // libraries of the version's corpus server. Obfuscated versions (before
 // 26.1) are called through Mojang's official client mappings, downloaded
@@ -104,8 +104,10 @@ function jarEntry(bin, jar, entry) {
 const bin = await jdk();
 const classes = mkdtempSync(path.join(os.tmpdir(), 'cubit-creative-tabs-'));
 try {
-  const compile = spawnSync(path.join(bin, exe('javac')), ['--release', '8', '-nowarn', '-d', classes, path.join(here, 'creative-tabs', 'CreativeTabs.java')], { encoding: 'utf8' });
-  if (compile.status !== 0) throw new Error(`CreativeTabs.java does not compile:\n${compile.stdout}${compile.stderr}`);
+  const sources = path.join(here, 'java', 'cubit', 'tools');
+  const files = readdirSync(sources).filter((f) => f.endsWith('.java')).map((f) => path.join(sources, f));
+  const compile = spawnSync(path.join(bin, exe('javac')), ['--release', '8', '-nowarn', '-d', classes, ...files], { encoding: 'utf8' });
+  if (compile.status !== 0) throw new Error(`the tools do not compile:\n${compile.stdout}${compile.stderr}`);
 
   for (const version of versions) {
     const info = await versionInfo(version);

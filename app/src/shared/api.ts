@@ -186,6 +186,40 @@ export interface EditOperation {
   mask: string[] | null;
 }
 
+/** What the clipboard holds: copied blocks, shared by every world of the session. */
+export interface ClipboardInfo {
+  /** Along x, y and z, as copied. */
+  size: [number, number, number];
+  /** Blocks other than air. */
+  blocks: number;
+  /** Positions the world had a block for; a paste leaves the others alone. */
+  positions: number;
+  blockEntities: number;
+  /** Pastes go only into worlds of this data version. */
+  dataVersion: number;
+  /** The name of the world copied from. */
+  source: string;
+}
+
+/** A paste of the clipboard with its lowest corner at `at`: mirrored, then turned clockwise by `quarters` quarter turns, seen from above. */
+export interface PasteOperation {
+  name: string;
+  dimension: Dimension;
+  at: [number, number, number];
+  quarters: 0 | 1 | 2 | 3;
+  /** `north_south` swaps north and south (flips z), `east_west` east and west (flips x). */
+  mirror: 'none' | 'north_south' | 'east_west';
+  /** Whether the copy's air replaces what is there. */
+  includeAir: boolean;
+}
+
+/** What a copy or cut did: the clipboard afterwards (null when cancelled), and for a cut the edit. */
+export interface CopyResult {
+  clipboard: ClipboardInfo | null;
+  edit: EditResult | null;
+  cancelled: boolean;
+}
+
 /** What an operation changed, or would change. */
 export interface EditSummary {
   name: string;
@@ -284,6 +318,15 @@ export interface CubitApi {
     save(): Promise<{ operations: number; files: number }>;
     /** Drops the staged edits. */
     discard(): Promise<void>;
+    /** Copies a box of the staged world into the clipboard. */
+    copy(dimension: Dimension, from: [number, number, number], to: [number, number, number]): Promise<CopyResult>;
+    /** Copies a box into the clipboard and fills it with air, as one operation. */
+    cut(dimension: Dimension, from: [number, number, number], to: [number, number, number]): Promise<CopyResult>;
+    /** Counts what a paste would change. */
+    previewPaste(op: PasteOperation): Promise<EditResult>;
+    paste(op: PasteOperation): Promise<EditResult>;
+    /** What the clipboard holds; null before the first copy. */
+    clipboard(): Promise<ClipboardInfo | null>;
     /** Stops a running preview or apply before its next chunk; it resolves as cancelled, having changed nothing. */
     cancel(): Promise<void>;
     close(): Promise<void>;

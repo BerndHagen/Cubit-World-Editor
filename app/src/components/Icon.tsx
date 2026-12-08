@@ -22,6 +22,9 @@ const paths = {
   replace: 'M3 5.5h9l-2.5-2.5M13 10.5H4l2.5 2.5',
   save: 'M3 2.5h8l2.5 2.5v8.5H3zM5.5 2.5v3h4v-3M5 13.5v-4h6v4',
   trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 9h5.6l.7-9',
+  cut: 'M4.5 13.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM11.5 13.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 10 12 2.5M10 10 4 2.5',
+  paste: 'M5.5 3H3.5v11h9V3h-2M6 2h4v2.5H6zM6 8h4M6 10.5h4',
+  turn: 'M12.5 6A5 5 0 1 0 13 9.5M12.5 2.5V6H9',
 } as const;
 
 export type IconName = keyof typeof paths;

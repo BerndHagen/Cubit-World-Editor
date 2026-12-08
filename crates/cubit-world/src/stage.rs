@@ -30,7 +30,7 @@
 //! it from another thread and can stop it: a stopped operation is rolled
 //! back as a failed one is, and leaves the stage as it was.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -42,8 +42,10 @@ use cubit_nbt::{Compound, Flavor, List, NamedTag, Tag, TagKind};
 use cubit_session::Change;
 use cubit_session::hash::{Digest, digest};
 
+use crate::clipboard::{Clipboard, MAX_BLOCKS, NOTHING, is_air};
 use crate::edit::{Replacement, rewrite_region};
 use crate::place::place_in_chunk;
+use crate::transform::Transform;
 use crate::{Dimension, Error, Result, data_version};
 
 fn stage_error(reason: impl Into<String>) -> Error {
@@ -205,10 +207,59 @@ pub struct Operation {
     /// Shown in the history, such as "Replace stone".
     pub name: String,
     pub dimension: Dimension,
+    /// The blocks it may change: the box filled, or the box pasted into.
     pub selection: Selection,
-    pub pattern: Pattern,
-    /// Only blocks matching this change; all blocks without one.
-    pub mask: Option<Mask>,
+    pub edit: Edit,
+}
+
+/// How an operation changes its selection.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    /// Every block set to the pattern, only where the mask matches when
+    /// there is one.
+    Fill { pattern: Pattern, mask: Option<Mask> },
+    /// Copied blocks, turned and mirrored, with their block entities.
+    Paste(Paste),
+}
+
+/// Copied blocks placed with their lowest corner at the selection's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paste {
+    pub clipboard: Arc<Clipboard>,
+    pub transform: Transform,
+    /// Whether the copy's air replaces what is there; without, it leaves it.
+    pub include_air: bool,
+}
+
+impl Operation {
+    pub fn fill(
+        name: impl Into<String>,
+        dimension: Dimension,
+        selection: Selection,
+        pattern: Pattern,
+        mask: Option<Mask>,
+    ) -> Self {
+        Self { name: name.into(), dimension, selection, edit: Edit::Fill { pattern, mask } }
+    }
+
+    /// Pastes the clipboard, transformed, with its lowest corner at `at`.
+    pub fn paste(
+        name: impl Into<String>,
+        dimension: Dimension,
+        at: [i32; 3],
+        clipboard: Arc<Clipboard>,
+        transform: Transform,
+        include_air: bool,
+    ) -> Self {
+        let size = clipboard.pasted_size(transform).map(|s| i32::try_from(s).unwrap_or(i32::MAX).max(1));
+        let far = [at[0] + size[0] - 1, at[1] + size[1] - 1, at[2] + size[2] - 1];
+        Self {
+            name: name.into(),
+            dimension,
+            selection: Selection::between(at, far),
+            edit: Edit::Paste(Paste { clipboard, transform, include_air }),
+        }
+    }
 }
 
 /// What an operation changed, or would change.
@@ -410,6 +461,114 @@ impl Stage {
         Ok(Some(self.history[self.applied - 1].summary.clone()))
     }
 
+    /// Copies the blocks of `selection` as the stage has them now, staged
+    /// edits included, with their block entities. Positions in chunks the
+    /// game has not generated, or outside the world's height, are copied as
+    /// nothing, which a paste leaves alone. `progress` counts the chunks and
+    /// can stop the copy.
+    pub fn copy(&self, dimension: Dimension, selection: Selection, progress: &Progress) -> Result<Clipboard> {
+        let volume = selection.volume();
+        if volume > MAX_BLOCKS {
+            return Err(stage_error(format!(
+                "the box holds {volume} blocks; Cubit copies at most {MAX_BLOCKS} at once"
+            )));
+        }
+        let span = |i: usize| u32::try_from(selection.max[i] - selection.min[i] + 1).unwrap_or(0);
+        let size = [span(0), span(1), span(2)];
+        let regions = RegionCache::default();
+        let chunks: Vec<(i32, i32)> = selection.chunks().collect();
+        progress.begin(chunks.len());
+        // Each chunk's part of the box, y then z then x, with its own palette.
+        type Part = (Vec<BlockState>, Vec<u16>, Vec<([i32; 3], Compound)>);
+        let parts: Vec<Part> = parallel(&chunks, progress, true, |&(cx, cz)| {
+            let x0 = selection.min[0].max(cx * 16);
+            let x1 = selection.max[0].min(cx * 16 + 15);
+            let z0 = selection.min[2].max(cz * 16);
+            let z1 = selection.max[2].min(cz * 16 + 15);
+            let Some(chunk) = self.current_chunk(dimension, cx, cz, &regions)? else {
+                let n = (selection.max[1] - selection.min[1] + 1) * (z1 - z0 + 1) * (x1 - x0 + 1);
+                return Ok((Vec::new(), vec![NOTHING; usize::try_from(n).unwrap_or(0)], Vec::new()));
+            };
+            let air = BlockState::new("minecraft:air");
+            let mut palette: Vec<BlockState> = Vec::new();
+            let mut lookup: HashMap<BlockState, u16> = HashMap::new();
+            let mut cells = Vec::new();
+            for y in selection.min[1]..=selection.max[1] {
+                let inside = holds_blocks(&chunk, y);
+                for z in z0..=z1 {
+                    for x in x0..=x1 {
+                        if !inside {
+                            cells.push(NOTHING);
+                            continue;
+                        }
+                        let state = chunk.block(local(x), y, local(z)).unwrap_or(&air);
+                        let state = cubit_registry::complete(state, chunk.data_version()).into_owned();
+                        let next = u16::try_from(palette.len()).unwrap_or(NOTHING);
+                        let i = *lookup.entry(state.clone()).or_insert_with(|| {
+                            palette.push(state);
+                            next
+                        });
+                        cells.push(i);
+                    }
+                }
+            }
+            let entities = chunk
+                .block_entities()
+                .filter_map(|b| {
+                    let p = b.position()?;
+                    let inside = (0..3).all(|i| (selection.min[i]..=selection.max[i]).contains(&p[i]));
+                    inside.then(|| {
+                        (
+                            [p[0] - selection.min[0], p[1] - selection.min[1], p[2] - selection.min[2]],
+                            b.nbt().clone(),
+                        )
+                    })
+                })
+                .collect();
+            Ok((palette, cells, entities))
+        })?;
+        // One palette for the whole box, in the order of the chunks.
+        let mut palette: Vec<BlockState> = Vec::new();
+        let mut lookup: HashMap<BlockState, u16> = HashMap::new();
+        let total = usize::try_from(volume).map_err(|_| stage_error("the box is too large"))?;
+        let mut indices = vec![NOTHING; total];
+        let mut block_entities = Vec::new();
+        let [sx, _, sz] = size.map(|s| s as usize);
+        for (&(cx, cz), (part_palette, cells, entities)) in chunks.iter().zip(parts) {
+            let map: Vec<u16> = part_palette
+                .into_iter()
+                .map(|state| {
+                    let next = palette.len();
+                    *lookup.entry(state.clone()).or_insert_with(|| {
+                        palette.push(state);
+                        u16::try_from(next).unwrap_or(NOTHING)
+                    })
+                })
+                .collect();
+            let x0 = selection.min[0].max(cx * 16);
+            let x1 = selection.max[0].min(cx * 16 + 15);
+            let z0 = selection.min[2].max(cz * 16);
+            let z1 = selection.max[2].min(cz * 16 + 15);
+            let mut cell = cells.into_iter();
+            for y in 0..size[1] as usize {
+                for z in z0..=z1 {
+                    for x in x0..=x1 {
+                        let value = cell.next().unwrap_or(NOTHING);
+                        let lx = usize::try_from(x - selection.min[0]).unwrap_or(0);
+                        let lz = usize::try_from(z - selection.min[2]).unwrap_or(0);
+                        indices[(y * sz + lz) * sx + lx] =
+                            if value == NOTHING { NOTHING } else { map[usize::from(value)] };
+                    }
+                }
+            }
+            block_entities.extend(entities);
+        }
+        if palette.len() >= usize::from(NOTHING) {
+            return Err(stage_error("the box holds more different block states than a copy can"));
+        }
+        Ok(Clipboard::new(size, palette, indices, block_entities, self.world_version))
+    }
+
     /// The staged NBT document of a chunk, when it differs from the world's;
     /// what a viewer of the staged world shows.
     pub fn staged_chunk(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Vec<u8>>> {
@@ -502,6 +661,21 @@ impl Stage {
         let regions = RegionCache::default();
         let staged_regions = self.regions();
         let sel = op.selection;
+        // A paste turns each state of the copy once.
+        let pasted: Option<Pasted<'_>> = match &op.edit {
+            Edit::Paste(paste) => {
+                if paste.clipboard.data_version() != self.world_version {
+                    return Err(stage_error(format!(
+                        "the copy comes from a world of data version {}, this world is {}; Cubit pastes between worlds of one game version",
+                        paste.clipboard.data_version(),
+                        self.world_version
+                    )));
+                }
+                let states = paste.clipboard.palette().iter().map(|s| paste.transform.state(s)).collect();
+                Some((paste, states, paste.clipboard.block_entities()))
+            }
+            Edit::Fill { .. } => None,
+        };
         let chunks: Vec<(i32, i32)> = sel.chunks().collect();
         progress.begin(chunks.len());
         let outcomes = parallel(&chunks, progress, true, |&(cx, cz)| {
@@ -509,6 +683,9 @@ impl Stage {
                 return Ok(Outcome::Ungenerated);
             };
             let mut blocks: Vec<([i32; 3], &BlockState)> = Vec::new();
+            let mut entities: Vec<Compound> = Vec::new();
+            // Positions given block entity data where the block itself stays.
+            let mut same_block: HashSet<[i32; 3]> = HashSet::new();
             let x0 = sel.min[0].max(cx * 16);
             let x1 = sel.max[0].min(cx * 16 + 15);
             let z0 = sel.min[2].max(cz * 16);
@@ -520,26 +697,67 @@ impl Stage {
                 }
                 for z in z0..=z1 {
                     for x in x0..=x1 {
-                        let current = chunk.block(local(x), y, local(z));
-                        if let Some(mask) = &op.mask {
-                            let current = current.unwrap_or(&air);
-                            let current = cubit_registry::complete(current, chunk.data_version());
-                            if !mask.matches(&current) {
-                                continue;
+                        match (&op.edit, &pasted) {
+                            (Edit::Fill { pattern, mask }, _) => {
+                                if let Some(mask) = mask {
+                                    let current = chunk.block(local(x), y, local(z)).unwrap_or(&air);
+                                    let current = cubit_registry::complete(current, chunk.data_version());
+                                    if !mask.matches(&current) {
+                                        continue;
+                                    }
+                                }
+                                blocks.push(([x, y, z], pattern.pick([x, y, z])));
                             }
+                            (Edit::Paste(_), Some((paste, states, copied))) => {
+                                let target = [x - sel.min[0], y - sel.min[1], z - sel.min[2]];
+                                let source = paste.transform.inverse().in_box(target, paste.clipboard.size());
+                                let Some(i) = paste.clipboard.palette_index(source) else { continue };
+                                let state = &states[i];
+                                if !paste.include_air && is_air(state) {
+                                    continue;
+                                }
+                                blocks.push(([x, y, z], state));
+                                if let Some(data) = copied.get(&source) {
+                                    entities.push(Clipboard::placed_entity(data, [x, y, z]));
+                                    let stored = cubit_registry::for_storage(state, chunk.data_version());
+                                    if chunk.block(local(x), y, local(z)) == Some(&stored) {
+                                        same_block.insert([x, y, z]);
+                                    }
+                                }
+                            }
+                            (Edit::Paste(_), None) => {}
                         }
-                        blocks.push(([x, y, z], op.pattern.pick([x, y, z])));
                     }
                 }
             }
             let placed = place_in_chunk(&mut chunk, blocks)?;
-            if placed.changed == 0 {
+            // A pasted block entity's data replaces what the block has; one
+            // that differs counts as a change even where the block does not.
+            let mut data_changed = 0u64;
+            let current: HashMap<[i32; 3], &Compound> =
+                chunk.block_entities().filter_map(|b| Some((b.position()?, b.nbt()))).collect();
+            let fresh: Vec<Compound> = entities
+                .into_iter()
+                .filter(|e| {
+                    let position = entity_position(e);
+                    let same = position.and_then(|p| current.get(&p)).is_some_and(|c| *c == e);
+                    if !same && position.is_some_and(|p| same_block.contains(&p)) {
+                        data_changed += 1;
+                    }
+                    !same
+                })
+                .collect();
+            drop(current);
+            if !fresh.is_empty() {
+                chunk.put_block_entities(fresh).map_err(|e| stage_error(e.to_string()))?;
+            }
+            if placed.changed == 0 && data_changed == 0 {
                 return Ok(Outcome::Unchanged);
             }
             if let Some(writer) = writer {
                 self.stage_chunk(writer, op.dimension, &chunk, &regions, &staged_regions)?;
             }
-            Ok(Outcome::Changed { blocks: placed.changed as u64, outside: placed.outside })
+            Ok(Outcome::Changed { blocks: placed.changed as u64 + data_changed, outside: placed.outside })
         })?;
         let mut changed: BTreeSet<(i32, i32)> = BTreeSet::new();
         let mut neighbours: BTreeMap<(i32, i32), Vec<[i32; 3]>> = BTreeMap::new();
@@ -833,6 +1051,10 @@ struct OpWriter {
 /// A chunk's x and z.
 type ChunkPos = (i32, i32);
 
+/// A paste being run: the paste, its states turned, and the copied block
+/// entities by position.
+type Pasted<'a> = (&'a Paste, Vec<BlockState>, HashMap<[i32; 3], &'a Compound>);
+
 /// What the first pass of an operation did to one chunk.
 enum Outcome {
     Ungenerated,
@@ -964,6 +1186,15 @@ fn parallel<T: Sync, R: Send>(
         return Ok(out);
     }
     Err(Error::Cancelled)
+}
+
+/// A block entity's x, y and z.
+fn entity_position(c: &Compound) -> Option<[i32; 3]> {
+    let int = |k: &str| match c.get(k) {
+        Some(Tag::Int(v)) => Some(*v),
+        _ => None,
+    };
+    Some([int("x")?, int("y")?, int("z")?])
 }
 
 fn local(v: i32) -> usize {

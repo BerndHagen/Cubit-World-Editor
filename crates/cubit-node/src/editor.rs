@@ -11,7 +11,7 @@ use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
 use cubit_world::clipboard::Clipboard;
-use cubit_world::region::{BrushShape, Region, outline};
+use cubit_world::region::{BrushShape, Region, fitted_outline};
 use cubit_world::stage::{ChunkKey, Mask, Operation, Pattern, Progress, Selection, Stage, Summary};
 use cubit_world::transform::{Mirror, Rotation, Transform};
 use napi::bindgen_prelude::*;
@@ -86,6 +86,10 @@ pub struct WandSelection {
     /// The selection's outline: segments as six numbers each (from x y z,
     /// to x y z, block corners); absent when it would take too many.
     pub outline: Option<Vec<i32>>,
+    /// 1 when the outline is the blocks'; else the side of the cells it is
+    /// drawn in (2, 4 ... 64), because the blocks' own would take too many
+    /// segments.
+    pub outline_step: u32,
 }
 
 /// Ground smoothing over a region.
@@ -115,9 +119,8 @@ pub struct StackOperation {
 
 /// The most blocks a magic wand selects.
 const WAND_LIMIT: usize = 2_000_000;
-/// The most blocks, and segments, a wand selection is outlined with; past
-/// them the view shows its bounds.
-const OUTLINE_BLOCKS: usize = 500_000;
+/// The most segments a wand selection is outlined with; past them it is
+/// outlined in coarser cells.
 const OUTLINE_SEGMENTS: usize = 200_000;
 
 /// The blocks the last magic wand selected.
@@ -186,7 +189,19 @@ pub struct EditSummary {
     pub ungenerated: f64,
     /// Entities added or removed.
     pub entities: f64,
+    /// Block entities whose data it removes, such as chests with their
+    /// contents, by type; data moved to another block is not counted.
+    pub removed: Vec<RemovedData>,
     pub millis: f64,
+}
+
+/// How many block entities of one type an operation removes.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct RemovedData {
+    /// Such as `minecraft:chest`.
+    pub id: String,
+    pub count: f64,
 }
 
 /// A chunk an edit changed.
@@ -247,6 +262,11 @@ impl From<&Summary> for EditSummary {
             chunks: to_f64(s.chunks),
             ungenerated: to_f64(s.ungenerated),
             entities: to_f64(s.entities),
+            removed: s
+                .removed
+                .iter()
+                .map(|(id, &n)| RemovedData { id: id.clone(), count: to_f64(n) })
+                .collect(),
             millis: to_f64(s.millis),
         }
     }
@@ -639,14 +659,15 @@ impl Task for WandTask {
         let bounds =
             Region::Blocks(Arc::clone(&set)).bounds().ok_or_else(|| error("nothing was selected"))?;
         let count = to_f64(set.len() as u64);
-        let lines = if set.len() <= OUTLINE_BLOCKS { outline(&set, OUTLINE_SEGMENTS) } else { None };
+        let lines = fitted_outline(&set, OUTLINE_SEGMENTS);
         *self.wand.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(set);
         Ok(WandSelection {
             blocks: count,
             complete,
             from: bounds.min.to_vec(),
             to: bounds.max.to_vec(),
-            outline: lines.map(|l| l.into_iter().flat_map(|[a, b]| a.into_iter().chain(b)).collect()),
+            outline_step: lines.as_ref().map_or(0, |(_, step)| step.unsigned_abs()),
+            outline: lines.map(|(l, _)| l.into_iter().flat_map(|[a, b]| a.into_iter().chain(b)).collect()),
         })
     }
 

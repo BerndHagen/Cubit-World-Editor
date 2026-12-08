@@ -215,3 +215,38 @@ fn raising_a_column_gives_a_repeated_chest_its_contents_once() {
         "the copy is a new, empty chest"
     );
 }
+
+#[test]
+fn lowering_keeps_a_buried_chest_and_fills_count_the_chests_they_remove() {
+    let (_dir, world, mut stage) = setup("tools-smooth-buried");
+    let chest = Arc::new(
+        stage
+            .copy(Dimension::Overworld, Selection::between([1, 64, 0], [1, 64, 0]), &Progress::new())
+            .unwrap(),
+    );
+    let fill = |a, b| Operation::fill("Stone", Dimension::Overworld, Selection::between(a, b), stone(), None);
+    // Stone over the fixture's three chests: the summary names them.
+    let s = stage.apply(&fill([0, 64, 0], [15, 66, 15])).unwrap();
+    assert_eq!(s.removed.into_iter().collect::<Vec<_>>(), [("minecraft:chest".to_owned(), 3)]);
+    stage.apply(&fill([8, 67, 8], [8, 76, 8])).unwrap();
+    // A chest inside the spike, at a row an even spread of the lowered column skips.
+    let s = stage
+        .apply(&Operation::paste("Chest", Dimension::Overworld, [8, 71, 8], chest, Transform::IDENTITY, true))
+        .unwrap();
+    assert!(s.removed.is_empty(), "stone has no data to remove");
+    let region = Region::Box(Selection::between([2, 64, 2], [13, 79, 13]));
+    let op = Operation::smooth("Smooth", Dimension::Overworld, region, 2, None).unwrap();
+    let preview = stage.preview(&op).unwrap();
+    let s = stage.apply(&op).unwrap();
+    assert_eq!(preview.removed, s.removed);
+    assert!(s.removed.is_empty(), "nothing removed: {:?}", s.removed);
+    let c = staged(&stage, &world, 0);
+    let top = (64..=79).rev().find(|&y| name(&c, [8, y, 8]) != "minecraft:air").unwrap();
+    assert!(top < 76, "the spike is lower: {top}");
+    let chests: Vec<i32> = (64..=top).filter(|&y| name(&c, [8, y, 8]) == "minecraft:chest").collect();
+    assert_eq!(chests.len(), 1, "one chest in the column: {chests:?}");
+    assert!(has_diamond(&c, [8, chests[0], 8]), "with its diamond");
+    // Undo brings the column back, chest in place.
+    stage.undo().unwrap();
+    assert!(has_diamond(&staged(&stage, &world, 0), [8, 71, 8]));
+}

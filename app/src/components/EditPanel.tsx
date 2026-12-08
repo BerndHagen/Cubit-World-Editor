@@ -8,6 +8,7 @@ import {
   boxVolume,
   maskProblem,
   patternProblem,
+  removedText,
   shares,
   type Corners,
   type Mode,
@@ -322,6 +323,9 @@ export function EditPanel(props: Props) {
           <span className="mono">{shape.start.join(' ')}</span>, within <span className="mono">{boxSize(shape.bounds).join(' x ')}</span>
           {!shape.complete && <span className="edit-warning">. It stopped at {formatCount(shape.blocks)} blocks; more are joined.</span>}
           {!shape.outline && <span className="edit-note">. Too many to outline; the box marks where they are.</span>}
+          {shape.outline && shape.outlineStep > 1 && (
+            <span className="edit-note">. Outlined in {shape.outlineStep}-block cells; every block's edges would take too many lines.</span>
+          )}
         </p>
       ) : box ? (
         <>
@@ -660,6 +664,12 @@ export function EditPanel(props: Props) {
               )}{' '}
               in {formatCount(preview.chunks)} {preview.chunks === 1 ? 'chunk' : 'chunks'}
               {preview.ungenerated > 0 && <>; {formatCount(preview.ungenerated)} chunks not generated are left alone</>}.
+              {preview.removed.length > 0 && (
+                <span className="edit-warning">
+                  {' '}
+                  Removes {removedText(preview.removed)}, with what they hold.
+                </span>
+              )}
             </span>
           ) : (
             <span className="edit-muted">{idleText}</span>

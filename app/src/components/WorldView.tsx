@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
-import { boxSize, columnsToRedraw, maskProblem, operation, patternProblem, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
+import { boxSize, columnsToRedraw, maskProblem, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
 import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeLines, tipAt, tipLines, type BrushSettings } from '../lib/brush';
-import { lassoAdd, lassoLines, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
+import { lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
 import { formatBytes, formatCount } from '../lib/format';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
 import type { ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
@@ -23,6 +23,8 @@ const IN_FLIGHT = 2;
 const FOV = (70 * Math.PI) / 180;
 /** The selection box's colour: the accent, as RGBA from 0 to 1. */
 const SELECTION_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
+/** The lines a click with the lasso would add: the selection's green, fainter. */
+const REACH_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 0.7];
 /** Where a paste lands: amber, apart from the selection's green. */
 const PASTE_COLOR = [0xf2 / 255, 0xb8 / 255, 0x4b / 255, 1];
 /** The brush's tip under the cursor, and the stroke drawn so far. */
@@ -205,10 +207,13 @@ export function WorldView({ folder, world, onClose }: Props) {
   const drawOverlays = () => {
     const c = control.current;
     if (!c) return;
-    // A lasso and an outlined wand selection draw their own shape; a box, or a wand selection too large to outline, its box.
-    const outlined = shape?.kind === 'lasso' ? lassoLines(shape) : shape?.kind === 'wand' ? shape.outline : null;
+    // A lasso and an outlined wand selection draw their own shape; a box, or a wand selection without an outline, its box.
+    // While corners are placed, the lasso is open and reaches to the block under the cursor.
+    const reach = tool === 'lasso' && shape?.kind === 'lasso' && hover ? lassoReach(shape, [...hover.block] as Vec3) : null;
+    const outlined = shape?.kind === 'lasso' ? (reach?.outline ?? lassoLines(shape)) : shape?.kind === 'wand' ? shape.outline : null;
     c.setSelection(outlined ? null : bounds);
     c.setLines('shape', outlined, SELECTION_COLOR);
+    c.setLines('reach', reach?.reach ?? null, REACH_COLOR);
     c.setPasteBox(
       mode === 'paste' && clipboard && pasteAt ? pasteBox(pasteAt, clipboard.size, quarters) : mode === 'stack' && bounds && !PAINTING(tool) ? stackBox(bounds, stackDirection, stackCount) : null,
     );
@@ -300,6 +305,7 @@ export function WorldView({ folder, world, onClose }: Props) {
         else {
           after?.(r);
           if (kind === 'apply' && r.summary && r.summary.blocks === 0 && r.summary.entities === 0) setEditNote(unchanged);
+          else if (kind === 'apply' && r.summary && r.summary.removed.length > 0) setEditNote(`Removed ${removedText(r.summary.removed)}, with what they held. Undo brings them back.`);
         }
       } catch (e) {
         setEditError((e as Error).message);
@@ -430,7 +436,7 @@ export function WorldView({ folder, world, onClose }: Props) {
       const r = await track('select', `${name} at ${at.join(' ')}`, () => api.editor.selectWand(dimension, at, wandExact), () => ({}));
       if (!r) return;
       setCorners(null);
-      setShape({ kind: 'wand', blocks: r.blocks, complete: r.complete, bounds: { min: r.from, max: r.to }, start: at, state: hit.state, exact: wandExact, outline: outlinePoints(r.outline) });
+      setShape({ kind: 'wand', blocks: r.blocks, complete: r.complete, bounds: { min: r.from, max: r.to }, start: at, state: hit.state, exact: wandExact, outline: outlinePoints(r.outline), outlineStep: r.outlineStep });
     } catch (e) {
       setEditError((e as Error).message);
     }

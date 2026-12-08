@@ -414,7 +414,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const e = requireEditor();
     if (!Array.isArray(at) || at.length !== 3 || !at.every(coordinate) || typeof exact !== 'boolean') throw new Error('The wand needs a block and whether to match its state exactly');
     const r = await e.selectWand(dimensionOf(dimension), at, exact);
-    return { blocks: r.blocks, complete: r.complete, from: r.from as [number, number, number], to: r.to as [number, number, number], outline: r.outline ?? null };
+    return { blocks: r.blocks, complete: r.complete, from: r.from as [number, number, number], to: r.to as [number, number, number], outline: r.outline ?? null, outlineStep: r.outlineStep };
   });
   handle('editor:preview-smooth', (event, op) => {
     const e = requireEditor();

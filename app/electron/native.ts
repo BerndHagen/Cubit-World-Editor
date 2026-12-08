@@ -168,7 +168,7 @@ export interface NativeEditor {
   paste(op: NativePasteOperation): Promise<NativeEditResult>;
   copy(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
   cut(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
-  selectWand(dimension: Dimension, at: number[], exact: boolean): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null }>;
+  selectWand(dimension: Dimension, at: number[], exact: boolean): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null; outlineStep: number }>;
   previewSmooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
   smooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
   previewStack(op: NativeStackOperation): Promise<NativeEditResult>;

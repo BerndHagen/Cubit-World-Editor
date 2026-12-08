@@ -174,7 +174,28 @@ try {
   await page.screenshot({ path: path.join(out, '5-lasso.png') });
   await press('Backspace');
   check('Backspace takes the last corner back', /^2 corners/.test(await page.locator('.edit-meta').first().innerText()));
+  // With the cursor on a third block, lines run from the last corner to it and on to the first:
+  // the strips between them and the cursor change when the cursor leaves the view, the lasso kept.
+  await page.mouse.move(...at(0.5, 0.7));
+  await page.waitForFunction(() => !!document.querySelector('.world-view-hover'), null, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  const strips = [[0.54, 0.625], [0.46, 0.625]].map(([fx, fy]) => ({ x: canvas.x + canvas.width * (fx - 0.025), y: canvas.y + canvas.height * (fy - 0.035), width: canvas.width * 0.05, height: canvas.height * 0.07 }));
+  const stripShots = async () => Promise.all(strips.map(async (clip) => (await page.screenshot({ clip })).toString('base64')));
+  const reaching = await stripShots();
+  const reachingAgain = await stripShots();
+  await page.screenshot({ path: path.join(out, '5-lasso-reach.png') });
+  await page.mouse.move(5, 5);
+  await page.waitForFunction(() => !document.querySelector('.world-view-hover'), null, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  const unreached = await stripShots();
   await press('Escape');
+  const reachDrawn = await Promise.all(strips.map((_, i) => differingPixels(page, reaching[i], unreached[i])));
+  const reachSteady = await Promise.all(strips.map((_, i) => differingPixels(page, reaching[i], reachingAgain[i])));
+  check(
+    'The lasso reaches from its last corner to the cursor and back to its first',
+    reachDrawn.every((d, i) => d > 5 && reachSteady[i] < d / 10),
+    `${reachDrawn.join(' and ')} pixels differ with the cursor on a block and off the view, ${reachSteady.join(' and ')} between two shots on it`,
+  );
 
   // The magic wand, and a fill over exactly the blocks it selected.
   await press('m');

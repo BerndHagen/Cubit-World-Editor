@@ -276,6 +276,10 @@ fn print_summary(verb: &str, s: &Summary) {
         "{verb}: {} - {} blocks{entities} in {} chunks{ungenerated} ({} ms).",
         s.name, s.blocks, s.chunks, s.millis
     );
+    if !s.removed.is_empty() {
+        let list: Vec<String> = s.removed.iter().map(|(id, n)| format!("{n} {id}")).collect();
+        println!("  Removes block data: {}.", list.join(", "));
+    }
 }
 
 fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {

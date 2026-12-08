@@ -244,70 +244,163 @@ fn closest(a: [f64; 3], b: [f64; 3], p: [f64; 3]) -> [f64; 3] {
     [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t]
 }
 
+/// One segment of an outline: from one block corner to another.
+pub type Segment = [[i32; 3]; 2];
+
 /// The edges of the surface of a set of blocks, where it turns a corner,
 /// as segments between block corners, each the longest run along its axis:
 /// what outlines a magic wand selection. An edge is drawn where one or
 /// three of the four blocks around it are in the set, or two diagonal ones;
 /// flat surfaces and the inside draw nothing. `None` when the outline would
 /// take more than `limit` segments.
-pub fn outline(blocks: &HashSet<[i32; 3]>, limit: usize) -> Option<Vec<[[i32; 3]; 2]>> {
-    let across = |axis: usize| match axis {
-        0 => (1, 2),
-        1 => (0, 2),
-        _ => (0, 1),
-    };
-    // Unit edges, by axis and their lower corner.
-    let mut edges: HashSet<(usize, [i32; 3])> = HashSet::with_capacity(blocks.len() * 3);
-    for &b in blocks {
-        for axis in 0..3 {
-            let (u, v) = across(axis);
+pub fn outline(blocks: &HashSet<[i32; 3]>, limit: usize) -> Option<Vec<Segment>> {
+    let occupancy = Occupancy::new(blocks);
+    edges(blocks.iter().copied(), &occupancy, limit)
+}
+
+/// The finest outline of a set of blocks that takes at most `limit`
+/// segments, and its step: the outline of the set itself (step 1), or else
+/// of the cells of 2, 4, 8 ... up to 64 blocks a side that hold a block of
+/// it, which encloses every block with fewer edges. `None` for an empty
+/// set, and when even 64-block cells take too many.
+pub fn fitted_outline(blocks: &HashSet<[i32; 3]>, limit: usize) -> Option<(Vec<Segment>, i32)> {
+    if blocks.is_empty() {
+        return None;
+    }
+    if let Some(lines) = outline(blocks, limit) {
+        return Some((lines, 1));
+    }
+    let mut step = 2;
+    while step <= 64 {
+        let cells: HashSet<[i32; 3]> = blocks.iter().map(|b| b.map(|v| v.div_euclid(step))).collect();
+        if let Some(lines) = outline(&cells, limit) {
+            return Some((lines.into_iter().map(|s| s.map(|c| c.map(|v| v * step))).collect(), step));
+        }
+        step *= 2;
+    }
+    None
+}
+
+/// Which blocks are in a set: one bit per block of its bounds when they
+/// are small enough (a lookup then costs a shift), else the set itself.
+enum Occupancy<'a> {
+    Bits { min: [i32; 3], size: [i64; 3], bits: Vec<u64> },
+    Set(&'a HashSet<[i32; 3]>),
+}
+
+/// The most bits a set's bounds are mapped with: 32 MiB.
+const OCCUPANCY_BITS: i64 = 1 << 28;
+
+impl<'a> Occupancy<'a> {
+    fn new(blocks: &'a HashSet<[i32; 3]>) -> Self {
+        let Some(first) = blocks.iter().next() else { return Self::Set(blocks) };
+        let (mut min, mut max) = (*first, *first);
+        for b in blocks {
+            for k in 0..3 {
+                min[k] = min[k].min(b[k]);
+                max[k] = max[k].max(b[k]);
+            }
+        }
+        let size = [0, 1, 2].map(|k| i64::from(max[k]) - i64::from(min[k]) + 1);
+        let volume = size[0].checked_mul(size[1]).and_then(|v| v.checked_mul(size[2]));
+        if volume.is_none_or(|v| v > OCCUPANCY_BITS) {
+            return Self::Set(blocks);
+        }
+        let mut occupancy =
+            Self::Bits { min, size, bits: vec![0; (volume.unwrap_or(0) as u64).div_ceil(64) as usize] };
+        if let Self::Bits { bits, .. } = &mut occupancy {
+            for b in blocks {
+                let i = Self::index(min, size, *b).unwrap_or(0);
+                bits[(i / 64) as usize] |= 1 << (i % 64);
+            }
+        }
+        occupancy
+    }
+
+    fn index(min: [i32; 3], size: [i64; 3], p: [i32; 3]) -> Option<i64> {
+        let d = [0, 1, 2].map(|k| i64::from(p[k]) - i64::from(min[k]));
+        if (0..3).any(|k| d[k] < 0 || d[k] >= size[k]) {
+            return None;
+        }
+        Some((d[1] * size[2] + d[2]) * size[0] + d[0])
+    }
+
+    fn contains(&self, p: [i32; 3]) -> bool {
+        match self {
+            Self::Bits { min, size, bits } => {
+                Self::index(*min, *size, p).is_some_and(|i| bits[(i / 64) as usize] & (1 << (i % 64)) != 0)
+            }
+            Self::Set(set) => set.contains(&p),
+        }
+    }
+}
+
+/// The outline of `blocks`, each of which `occupancy` holds. Each unit
+/// edge is looked at by one block only, the first of the four around it in
+/// the set, so no edge is gathered twice and nothing but the blocks is
+/// visited.
+fn edges(
+    blocks: impl Iterator<Item = [i32; 3]>,
+    occupancy: &Occupancy<'_>,
+    limit: usize,
+) -> Option<Vec<Segment>> {
+    // The two axes across an edge along `axis`.
+    const ACROSS: [(usize, usize); 3] = [(1, 2), (0, 2), (0, 1)];
+    // The four blocks around an edge, as offsets across it from its corner.
+    const AROUND: [(i32, i32); 4] = [(-1, -1), (0, -1), (-1, 0), (0, 0)];
+    // Visible unit edges: axis, the corner across it, and where along it the edge starts.
+    let mut unit: Vec<(u8, i32, i32, i32)> = Vec::new();
+    // Past this many unit edges the segments they merge into exceed any
+    // sensible limit too; stop early rather than gather them all.
+    let cap = limit.saturating_mul(64);
+    for b in blocks {
+        for (axis, &(u, v)) in ACROSS.iter().enumerate() {
             for (du, dv) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                let mut c = b;
-                c[u] += du;
-                c[v] += dv;
-                edges.insert((axis, c));
-            }
-        }
-    }
-    // The visible ones, gathered into lines along their axis.
-    let mut lines: std::collections::HashMap<(usize, i32, i32), Vec<i32>> = std::collections::HashMap::new();
-    for (axis, c) in edges {
-        let (u, v) = across(axis);
-        let at = |du: i32, dv: i32| {
-            let mut p = c;
-            p[u] += du;
-            p[v] += dv;
-            blocks.contains(&p)
-        };
-        let (a, b, d, e) = (at(-1, -1), at(0, -1), at(-1, 0), at(0, 0));
-        let n = usize::from(a) + usize::from(b) + usize::from(d) + usize::from(e);
-        if n == 1 || n == 3 || (n == 2 && a == e) {
-            lines.entry((axis, c[u], c[v])).or_default().push(c[axis]);
-        }
-    }
-    let mut out = Vec::new();
-    for ((axis, cu, cv), mut starts) in lines {
-        starts.sort_unstable();
-        let (u, v) = across(axis);
-        let corner = |w: i32| {
-            let mut p = [0; 3];
-            p[axis] = w;
-            p[u] = cu;
-            p[v] = cv;
-            p
-        };
-        let mut run = starts[0];
-        for i in 1..=starts.len() {
-            if i == starts.len() || starts[i] != starts[i - 1] + 1 {
-                out.push([corner(run), corner(starts[i - 1] + 1)]);
-                if out.len() > limit {
-                    return None;
+                // The edge's corner, and which of the four around it this block is.
+                let (cu, cv) = (b[u] + du, b[v] + dv);
+                let own = AROUND.iter().position(|&o| o == (-du, -dv)).unwrap_or(0);
+                let at = |(ou, ov): (i32, i32)| {
+                    let mut p = b;
+                    p[u] = cu + ou;
+                    p[v] = cv + ov;
+                    occupancy.contains(p)
+                };
+                if AROUND[..own].iter().any(|&o| at(o)) {
+                    continue;
                 }
-                if i < starts.len() {
-                    run = starts[i];
+                let [a, bb, d, e] = AROUND.map(|o| o == AROUND[own] || at(o));
+                let n = usize::from(a) + usize::from(bb) + usize::from(d) + usize::from(e);
+                if n == 1 || n == 3 || (n == 2 && a == e) {
+                    unit.push((axis as u8, cu, cv, b[axis]));
+                    if unit.len() > cap {
+                        return None;
+                    }
                 }
             }
         }
+    }
+    unit.sort_unstable();
+    let mut out: Vec<Segment> = Vec::new();
+    let corner = |axis: u8, cu: i32, cv: i32, w: i32| {
+        let (u, v) = ACROSS[axis as usize];
+        let mut p = [0; 3];
+        p[axis as usize] = w;
+        p[u] = cu;
+        p[v] = cv;
+        p
+    };
+    let mut i = 0;
+    while i < unit.len() {
+        let (axis, cu, cv, w) = unit[i];
+        let mut j = i + 1;
+        while j < unit.len() && unit[j] == (axis, cu, cv, w + (j - i) as i32) {
+            j += 1;
+        }
+        out.push([corner(axis, cu, cv, w), corner(axis, cu, cv, w + (j - i) as i32)]);
+        if out.len() > limit {
+            return None;
+        }
+        i = j;
     }
     out.sort_unstable();
     Some(out)
@@ -399,5 +492,112 @@ mod tests {
         // y 1, along y at x 1) and merge.
         assert_eq!(lines.len(), 19, "{lines:?}");
         assert!(outline(&diagonal, 5).is_none(), "over the limit");
+    }
+
+    /// The outline as the plain rule gives it, every unit edge from a set of
+    /// them: what the faster gathering must match.
+    fn reference(blocks: &HashSet<[i32; 3]>) -> Vec<Segment> {
+        let across = |axis: usize| [(1, 2), (0, 2), (0, 1)][axis];
+        let mut corners: HashSet<(usize, [i32; 3])> = HashSet::new();
+        for &b in blocks {
+            for axis in 0..3 {
+                let (u, v) = across(axis);
+                for (du, dv) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let mut c = b;
+                    c[u] += du;
+                    c[v] += dv;
+                    corners.insert((axis, c));
+                }
+            }
+        }
+        let mut lines: std::collections::BTreeMap<(usize, i32, i32), Vec<i32>> =
+            std::collections::BTreeMap::new();
+        for (axis, c) in corners {
+            let (u, v) = across(axis);
+            let at = |du: i32, dv: i32| {
+                let mut p = c;
+                p[u] += du;
+                p[v] += dv;
+                blocks.contains(&p)
+            };
+            let (a, b, d, e) = (at(-1, -1), at(0, -1), at(-1, 0), at(0, 0));
+            let n = usize::from(a) + usize::from(b) + usize::from(d) + usize::from(e);
+            if n == 1 || n == 3 || (n == 2 && a == e) {
+                lines.entry((axis, c[u], c[v])).or_default().push(c[axis]);
+            }
+        }
+        let mut out = Vec::new();
+        for ((axis, cu, cv), mut w) in lines {
+            w.sort_unstable();
+            let (u, v) = across(axis);
+            let corner = |t: i32| {
+                let mut p = [0; 3];
+                p[axis] = t;
+                p[u] = cu;
+                p[v] = cv;
+                p
+            };
+            let mut run = w[0];
+            for i in 1..=w.len() {
+                if i == w.len() || w[i] != w[i - 1] + 1 {
+                    out.push([corner(run), corner(w[i - 1] + 1)]);
+                    if i < w.len() {
+                        run = w[i];
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn the_outline_matches_the_plain_rule_on_rough_shapes_in_both_lookups() {
+        // Rough ground with overhangs and holes, around negative coordinates,
+        // from a fixed pseudo-random sequence.
+        let mut seed = 0x2545_f491_u32;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        let mut set = HashSet::new();
+        for x in -20..20 {
+            for z in -20..20 {
+                for y in -3..(next() % 6) as i32 {
+                    if next() % 7 != 0 {
+                        set.insert([x, y, z]);
+                    }
+                }
+            }
+        }
+        let want = reference(&set);
+        assert!(want.len() > 1000, "a rough shape: {}", want.len());
+        assert_eq!(outline(&set, usize::MAX).unwrap(), want, "with bits");
+        // Far apart, the bounds are too large for bits and the set is asked.
+        let mut spread = set.clone();
+        spread.insert([3_000_000, 0, 3_000_000]);
+        assert!(matches!(Occupancy::new(&spread), Occupancy::Set(_)));
+        let mut want = want;
+        want.extend(reference(&HashSet::from([[3_000_000, 0, 3_000_000]])));
+        want.sort_unstable();
+        assert_eq!(outline(&spread, usize::MAX).unwrap(), want, "with the set");
+    }
+
+    #[test]
+    fn too_many_edges_outline_coarser_cells_that_enclose_the_blocks() {
+        // A checkerboard floor: every block a corner, so its own outline is huge.
+        let set: HashSet<[i32; 3]> = (0..32)
+            .flat_map(|x| (0..32).map(move |z| [x, 0, z]))
+            .filter(|p| (p[0] + p[2]) % 2 == 0)
+            .collect();
+        let fine = outline(&set, usize::MAX).unwrap().len();
+        let (lines, step) = fitted_outline(&set, 100).unwrap();
+        assert!(step > 1 && lines.len() <= 100, "step {step}, {} segments, {fine} at step 1", lines.len());
+        // The cells cover the floor: 32 x 32 blocks, one cell tall.
+        assert!(lines.contains(&[[0, 0, 0], [32, 0, 0]]), "{lines:?}");
+        assert!(lines.contains(&[[0, step, 32], [32, step, 32]]), "{lines:?}");
+        assert_eq!(fitted_outline(&set, usize::MAX).unwrap().1, 1, "with room, the blocks themselves");
     }
 }

@@ -197,6 +197,8 @@ export interface WandSelection {
   to: [number, number, number];
   /** Its outline as segments, six numbers each (from x y z, to x y z, block corners); null when too large to draw. */
   outline: number[] | null;
+  /** 1 when the outline is the blocks' own; else the side of the cells it is drawn in (2, 4 ... 64), as the blocks' would take too many lines. */
+  outlineStep: number;
 }
 
 /** Ground smoothing over a region: column heights evened out `iterations` times. */
@@ -278,6 +280,8 @@ export interface EditSummary {
   ungenerated: number;
   /** Entities added or removed. */
   entities: number;
+  /** Block entities whose data it removes (a chest with its contents, a sign with its text), by type; data moved to another block is not counted. */
+  removed: { id: string; count: number }[];
   millis: number;
 }
 

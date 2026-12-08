@@ -12,6 +12,7 @@ import {
   operation,
   operationName,
   patternProblem,
+  removedText,
   shares,
 } from './edit.ts';
 
@@ -69,4 +70,18 @@ test('a changed chunk redraws itself and its eight neighbours, each once', () =>
   ]);
   assert.equal(cols.length, 12);
   assert.ok(cols.some(([x, z]) => x === 2 && z === 1));
+});
+
+test('removed block data reads as a list, most first, with plurals', () => {
+  assert.equal(removedText([]), '');
+  assert.equal(removedText([{ id: 'minecraft:chest', count: 1 }]), '1 chest');
+  assert.equal(
+    removedText([
+      { id: 'minecraft:sign', count: 1 },
+      { id: 'minecraft:chest', count: 3 },
+      { id: 'minecraft:chiseled_bookshelf', count: 2 },
+      { id: 'minecraft:shulker_box', count: 2 },
+    ]),
+    '3 chests, 2 chiseled bookshelves, 2 shulker boxes and 1 sign',
+  );
 });

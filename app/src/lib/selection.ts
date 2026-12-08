@@ -9,7 +9,7 @@ import { boxOf, maskItems, type Box, type Corners, type Vec3 } from './edit.ts';
 export type Shape =
   | { kind: 'lasso'; points: [number, number][]; minY: number; maxY: number }
   /** The blocks joined to `start` (a `state`) that are the same block, or with `exact` the same state. */
-  | { kind: 'wand'; blocks: number; complete: boolean; bounds: Box; start: Vec3; state: string; exact: boolean; outline: Vec3[] | null };
+  | { kind: 'wand'; blocks: number; complete: boolean; bounds: Box; start: Vec3; state: string; exact: boolean; outline: Vec3[] | null; outlineStep: number };
 
 /** The lasso with one more corner, at a clicked block; its heights grow to hold the block. */
 export function lassoAdd(shape: Shape | null, block: Vec3): Shape {
@@ -60,7 +60,7 @@ export function outlinePoints(flat: readonly number[] | null): Vec3[] | null {
  * uprights. Corners lie at block centres; the outline is offset by half a
  * block so it runs around the selected columns.
  */
-export function lassoLines(shape: Shape & { kind: 'lasso' }): Vec3[] {
+export function lassoLines(shape: Shape & { kind: 'lasso' }, closed = true): Vec3[] {
   const out: Vec3[] = [];
   const pts = shape.points.map(([x, z]) => [x + 0.5, z + 0.5] as const);
   const [y0, y1] = [shape.minY, shape.maxY + 1];
@@ -68,12 +68,33 @@ export function lassoLines(shape: Shape & { kind: 'lasso' }): Vec3[] {
   for (let i = 0; i < n; i++) {
     const a = pts[i]!;
     const b = pts[(i + 1) % n]!;
-    if (n > 1 && !(n === 2 && i === 1)) {
+    const closing = i === n - 1;
+    if (n > 1 && !(closing && (n === 2 || !closed))) {
       out.push([a[0], y0, a[1]], [b[0], y0, b[1]], [a[0], y1, a[1]], [b[0], y1, b[1]]);
     }
     out.push([a[0], y0, a[1]], [a[0], y1, a[1]]);
   }
   return out;
+}
+
+/**
+ * While corners are placed, with the cursor on `block`: the lasso as it
+ * stands, open (the edge back to the first corner left out) and at the
+ * heights a click on `block` would give it; and the lines that click adds,
+ * from the last corner to `block`, from there back to the first, and its
+ * upright. Null when `block` is the last corner, where a click adds none.
+ */
+export function lassoReach(shape: Shape & { kind: 'lasso' }, block: Vec3): { outline: Vec3[]; reach: Vec3[] } | null {
+  const grown = lassoAdd(shape, block) as Shape & { kind: 'lasso' };
+  if (grown.points.length === shape.points.length) return null;
+  const [y0, y1] = [grown.minY, grown.maxY + 1];
+  const centre = ([x, z]: readonly [number, number]) => [x + 0.5, z + 0.5] as const;
+  const c = centre([block[0], block[2]]);
+  const ends = [centre(shape.points[shape.points.length - 1]!), ...(shape.points.length > 1 ? [centre(shape.points[0]!)] : [])];
+  const reach: Vec3[] = [];
+  for (const e of ends) reach.push([e[0], y0, e[1]], [c[0], y0, c[1]], [e[0], y1, e[1]], [c[0], y1, c[1]]);
+  reach.push([c[0], y0, c[1]], [c[0], y1, c[1]]);
+  return { outline: lassoLines({ ...shape, minY: grown.minY, maxY: grown.maxY }, false), reach };
 }
 
 /** The length of a measured line between two blocks' centres, and its steps along each axis. */

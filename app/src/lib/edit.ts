@@ -3,6 +3,7 @@
  * patterns and masks as the inspector holds them, turned into operations.
  */
 import type { Dimension, EditOperation, PatternEntry, RegionSpec } from '../shared/api';
+import { formatCount } from './format.ts';
 
 export type Vec3 = [number, number, number];
 
@@ -151,4 +152,19 @@ export function columnsToRedraw(changed: readonly { x: number; z: number }[]): [
     }
   }
   return out;
+}
+
+/** A block entity type as a plural noun: `minecraft:chest` "chests", `minecraft:chiseled_bookshelf` "chiseled bookshelves". */
+function pluralBlock(id: string, n: number): string {
+  const name = id.replace(/^[a-z0-9_.-]+:/, '').replace(/_/g, ' ');
+  if (n === 1) return name;
+  if (name.endsWith('shelf')) return `${name.slice(0, -1)}ves`;
+  return /(s|x|ch|sh)$/.test(name) ? `${name}es` : `${name}s`;
+}
+
+/** The block entities an operation removes, in words, most first: "2 chests and 1 sign"; empty for none. */
+export function removedText(removed: readonly { id: string; count: number }[]): string {
+  const parts = [...removed].sort((a, b) => b.count - a.count || a.id.localeCompare(b.id)).map((r) => `${formatCount(r.count)} ${pluralBlock(r.id, r.count)}`);
+  if (parts.length <= 1) return parts.join('');
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }

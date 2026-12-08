@@ -429,6 +429,10 @@ pub struct Summary {
     pub ungenerated: u64,
     /// Entities added or removed.
     pub entities: u64,
+    /// Block entities whose data the operation removes, such as a chest
+    /// with its contents or a sign with its text, by type
+    /// (`minecraft:chest`). Data moved to another block is not counted.
+    pub removed: BTreeMap<String, u64>,
     pub millis: u64,
 }
 
@@ -1036,6 +1040,7 @@ impl Stage {
                 }
             }
             blocks.extend(smoothed.blocks.iter().map(|(p, s)| (*p, s)));
+            let before: Vec<Compound> = chunk.block_entities().map(|b| b.nbt().clone()).collect();
             let placed = place_in_chunk(&mut chunk, blocks)?;
             // A pasted block entity's data replaces what the block has; one
             // that differs counts as a change even where the block does not.
@@ -1072,12 +1077,14 @@ impl Stage {
             if placed.changed == 0 && data_changed == 0 && entity_changes == 0 {
                 return Ok(Outcome::Unchanged);
             }
+            let removed = removed_data(before, &chunk);
             if let Some(writer) = writer {
                 self.stage_chunk(writer, op.dimension, &chunk, &regions, &staged_regions)?;
             }
             Ok(Outcome::Changed {
                 blocks: placed.changed as u64 + data_changed,
                 entities: entity_changes,
+                removed,
                 outside: placed.outside,
             })
         })?;
@@ -1091,9 +1098,12 @@ impl Stage {
             match outcome {
                 Outcome::Ungenerated => summary.ungenerated += 1,
                 Outcome::Unchanged => {}
-                Outcome::Changed { blocks, entities, outside } => {
+                Outcome::Changed { blocks, entities, removed, outside } => {
                     summary.blocks += blocks;
                     summary.entities += entities;
+                    for id in removed {
+                        *summary.removed.entry(id).or_default() += 1;
+                    }
                     changed.insert((cx, cz));
                     for p in outside {
                         neighbours.entry((p[0].div_euclid(16), p[2].div_euclid(16))).or_default().push(p);
@@ -1552,7 +1562,7 @@ type Pasted<'a> = (&'a Paste, Vec<BlockState>, HashMap<[i32; 3], &'a Compound>);
 enum Outcome {
     Ungenerated,
     Unchanged,
-    Changed { blocks: u64, entities: u64, outside: Vec<[i32; 3]> },
+    Changed { blocks: u64, entities: u64, removed: Vec<String>, outside: Vec<[i32; 3]> },
 }
 
 /// A region file as read once for an operation: absent, or its contents and
@@ -1698,7 +1708,7 @@ struct Smoothed {
 /// cleared above; only blocks in the region change. A block's data, such
 /// as a chest's contents, moves with it; where raising repeats a block, the
 /// lowest copy gets the data and the others are new, empty ones, so nothing
-/// is lost and nothing doubled.
+/// is doubled; where lowering merges blocks, one with data is the one kept.
 fn smooth_targets(
     chunk: &Chunk,
     plan: &HashMap<(i32, i32), (i32, i32)>,
@@ -1720,8 +1730,10 @@ fn smooth_targets(
                 continue;
             }
             let at = |y: i32| chunk.block(local(x), y, local(z)).cloned().unwrap_or_else(|| air.clone());
-            for y in bottom..=new {
-                let source = if y == new || new == bottom {
+            // The row of the old column that block `y` of the new one shows:
+            // the top stays on top, the rest are spread evenly below it.
+            let sample = |y: i32| {
+                if y == new || new == bottom {
                     old
                 } else {
                     bottom
@@ -1729,7 +1741,17 @@ fn smooth_targets(
                             i64::from(y - bottom) * i64::from(old - bottom) / i64::from(new - bottom),
                         )
                         .unwrap_or(0)
-                };
+                }
+            };
+            for y in bottom..=new {
+                // Lowering, each new block stands for a run of old ones; a
+                // block with data in the run, such as a chest, is the one
+                // kept, so only runs with two of them lose one.
+                let first = sample(y);
+                let end = if y == new { first + 1 } else { sample(y + 1) };
+                let source = (first..end)
+                    .find(|&s| data.contains_key(&[x, s, z]) && !moved.contains(&[x, s, z]))
+                    .unwrap_or(first);
                 if test.contains([x, y, z]) {
                     let state = at(source);
                     let from = [x, source, z];
@@ -1750,6 +1772,34 @@ fn smooth_targets(
                     out.blocks.push(([x, y, z], air.clone()));
                 }
             }
+        }
+    }
+    out
+}
+
+/// The types of the block entities of `before` whose data `chunk` no
+/// longer holds anywhere, by their data apart from position: what an
+/// operation removed rather than changed nothing or moved.
+fn removed_data(before: Vec<Compound>, chunk: &Chunk) -> Vec<String> {
+    if before.is_empty() {
+        return Vec::new();
+    }
+    let unplaced = |c: &Compound| {
+        let mut c = c.clone();
+        for k in ["x", "y", "z", "keepPacked"] {
+            c.remove(k);
+        }
+        c
+    };
+    let mut after: Vec<Compound> = chunk.block_entities().map(|b| unplaced(b.nbt())).collect();
+    let mut out = Vec::new();
+    for c in &before {
+        let key = unplaced(c);
+        match after.iter().position(|a| *a == key) {
+            Some(i) => {
+                after.swap_remove(i);
+            }
+            None => out.push(c.get_str("id").unwrap_or("unknown").to_owned()),
         }
     }
     out
@@ -1922,6 +1972,13 @@ fn record_to_nbt(r: &Record) -> Compound {
     c.insert("Chunks", long(r.summary.chunks));
     c.insert("Ungenerated", long(r.summary.ungenerated));
     c.insert("Entities", long(r.summary.entities));
+    if !r.summary.removed.is_empty() {
+        let mut removed = Compound::new();
+        for (id, n) in &r.summary.removed {
+            removed.insert(id.as_str(), long(*n));
+        }
+        c.insert("Removed", Tag::Compound(removed));
+    }
     c.insert("Millis", long(r.summary.millis));
     let mut list = List::empty(TagKind::Compound);
     for (area, cx, cz) in &r.chunks {
@@ -1950,6 +2007,16 @@ fn record_from_nbt(c: &Compound) -> Option<Record> {
         ungenerated: long("Ungenerated")?,
         // Absent from stages written before entities were edited.
         entities: long("Entities").unwrap_or(0),
+        // Absent from stages written before removed data was counted, and when none was.
+        removed: c
+            .get("Removed")
+            .and_then(Tag::as_compound)
+            .map(|r| {
+                r.iter()
+                    .filter_map(|(k, v)| Some((k.to_string(), u64::try_from(v.as_i64()?).ok()?)))
+                    .collect()
+            })
+            .unwrap_or_default(),
         millis: long("Millis")?,
     };
     let mut chunks = Vec::new();

@@ -1,11 +1,10 @@
-/* The library's turning preview of a world: the inspector's full width. */
+/* The library's turning preview of a world: it fills the stage it sits on. */
 .world-preview {
-  position: relative;
-  flex: none;
-  height: 200px;
+  position: absolute;
+  inset: 0;
   overflow: hidden;
-  border-radius: var(--radius);
-  background: var(--surface-raised);
+  border-radius: inherit;
+  background: var(--surface);
   touch-action: none;
 }
 
@@ -51,7 +50,7 @@
 .world-preview-toggle {
   position: absolute;
   bottom: 8px;
-  background: rgb(13 17 16 / 78%);
+  background: rgb(21 23 25 / 78%);
   border-radius: var(--radius-sm);
 }
 
@@ -73,5 +72,5 @@
 }
 
 .world-preview-toggle:hover {
-  background: rgb(13 17 16 / 92%);
+  background: rgb(21 23 25 / 92%);
 }

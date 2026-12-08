@@ -33,7 +33,7 @@ async function openWorld(page) {
   await resize(page, 1440, 900);
   const rows = page.locator('.world-body .world-row');
   await rows.first().click();
-  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.locator('.details-open').click();
   await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
   await page.waitForFunction(() => document.querySelector('.world-view-canvas')?.dataset.pending === '0', null, { timeout: 180000, polling: 'raf' });
 }

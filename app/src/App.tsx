@@ -7,6 +7,8 @@ import { TitleBar } from './components/TitleBar';
 import { WorldDetails } from './components/WorldDetails';
 import { clearIconCache } from './components/WorldIcon';
 import { WorldTable } from './components/WorldTable';
+import { CubitIsland } from './components/CubitIsland';
+import { WorldStage } from './components/WorldStage';
 import { WorldView } from './components/WorldView';
 import type { CheckState } from './lib/check';
 import { formatCount, formatQuantity } from './lib/format';
@@ -121,40 +123,44 @@ export function App() {
           />
         )}
         <main className="app-main">
-          <div className="app-toolbar">
-            <label className="field app-filter">
-              <Icon name="search" />
-              <input
-                ref={filterInput}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter by name, folder or version"
-                aria-label="Filter worlds"
-                spellCheck={false}
-              />
-              <span className="kbd">Ctrl F</span>
-            </label>
-            <span className="app-count">
-              {library ? `${formatCount(entries.length)} of ${formatQuantity(library.entries.length, 'world')}` : 'Loading worlds...'}
-            </span>
-          </div>
-          {loadError && (
-            <p className="app-message" role="alert">
-              The library could not be loaded: {loadError}
-            </p>
-          )}
-          {library && library.entries.length === 0 ? (
-            <div className="app-empty">
-              <h2>No worlds yet</h2>
-              <p>Cubit lists the worlds in your Minecraft saves folder. Add any other folder that holds worlds, such as a server or a backup.</p>
-              <button className="button primary" onClick={addSource}>
-                <Icon name="plus" />
-                Add folder
-              </button>
+          {library && library.entries.length > 0 && <WorldStage entry={entry} />}
+          <section className="app-shelf" aria-label="Worlds">
+            <div className="app-toolbar">
+              <label className="field app-filter">
+                <Icon name="search" />
+                <input
+                  ref={filterInput}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Filter by name, folder or version"
+                  aria-label="Filter worlds"
+                  spellCheck={false}
+                />
+                <span className="kbd">Ctrl F</span>
+              </label>
+              <span className="app-count">
+                {library ? `${formatCount(entries.length)} of ${formatQuantity(library.entries.length, 'world')}` : 'Loading worlds...'}
+              </span>
             </div>
-          ) : (
-            <WorldTable entries={entries} selected={selected} onSelect={setSelected} sort={sort} onSort={onSort} />
-          )}
+            {loadError && (
+              <p className="app-message" role="alert">
+                The library could not be loaded: {loadError}
+              </p>
+            )}
+            {library && library.entries.length === 0 ? (
+              <div className="app-empty">
+                <CubitIsland width={200} />
+                <h2>No worlds yet</h2>
+                <p>Cubit lists the worlds in your Minecraft saves folder. Add any other folder that holds worlds, such as a server or a backup.</p>
+                <button className="button primary" onClick={addSource}>
+                  <Icon name="plus" />
+                  Add folder
+                </button>
+              </div>
+            ) : (
+              <WorldTable entries={entries} selected={selected} onSelect={setSelected} sort={sort} onSort={onSort} />
+            )}
+          </section>
         </main>
         <WorldDetails
           entry={entry}

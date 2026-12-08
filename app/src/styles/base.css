@@ -74,14 +74,15 @@ button:disabled {
 }
 
 .button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
   font-weight: 600;
 }
 
 .button.primary:hover:not(:disabled) {
-  background: var(--accent-strong);
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 .button.quiet {

@@ -82,6 +82,11 @@
   font-weight: 500;
 }
 
+.col-name .badge {
+  flex: none;
+  white-space: nowrap;
+}
+
 .world-folder {
   flex: 1 1 0;
   min-width: 0;
@@ -117,7 +122,15 @@
   }
 
   .col-mode,
-  .col-chunks {
+  .col-chunks,
+  .world-head .col-chunks {
     display: none;
+  }
+}
+
+/* The narrowest list, at the smallest window: tighter columns leave the name its room. */
+@container world-table (max-width: 560px) {
+  .world-row {
+    grid-template-columns: 32px minmax(150px, 1fr) 56px 92px 64px;
   }
 }

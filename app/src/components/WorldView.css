@@ -11,9 +11,15 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 12px;
+  /* The same left edge as the tool row below, so the back arrow stands over Undo. */
+  padding: 0 12px 0 8px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+}
+
+/* Its arrow in the column of the tool row's icons: 1 px border + 5 px = the 6 px a 28 px tool button leaves. */
+.world-view-back {
+  padding: 0 10px 0 5px;
 }
 
 .world-view-name {
@@ -179,7 +185,7 @@
   transform: translateX(-50%);
   padding: 8px 14px;
   border-radius: var(--radius);
-  background: rgb(13 17 16 / 80%);
+  background: rgb(21 23 25 / 80%);
   color: var(--text-soft);
   max-width: calc(100% - 32px);
   width: max-content;

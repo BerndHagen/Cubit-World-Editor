@@ -78,6 +78,21 @@
   line-height: 18px;
 }
 
+.sidebar-art {
+  margin-top: auto;
+  display: flex;
+  justify-content: center;
+  padding: 12px 0 4px;
+  pointer-events: none;
+}
+
+/* A short window keeps its height for the folders. */
+@media (max-height: 820px) {
+  .sidebar-art {
+    display: none;
+  }
+}
+
 .sidebar-add {
   margin-top: 4px;
   justify-content: flex-start;

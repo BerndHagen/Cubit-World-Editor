@@ -37,7 +37,7 @@ interface Gpu {
  * button stops and starts the turning, and with reduced motion it stands
  * still. Without game files or chunks it shows the world's icon and why.
  */
-export function WorldPreview({ folder, hasIcon }: { folder: string; hasIcon: boolean }) {
+export function WorldPreview({ folder, hasIcon, onReadyChange }: { folder: string; hasIcon: boolean; onReadyChange?(ready: boolean): void }) {
   const holder = useRef<HTMLDivElement>(null);
   const gpu = useRef<Gpu | null>(null);
   const scene = useRef<{ preview: Preview; framing: Framing } | null>(null);
@@ -47,6 +47,7 @@ export function WorldPreview({ folder, hasIcon }: { folder: string; hasIcon: boo
   const [turning, setTurning] = useState(() => localStorage.getItem(TURNING_KEY) !== 'false');
   const [still] = useState(reducedMotion);
   const moving = turning && !still;
+  useEffect(() => onReadyChange?.(state.kind === 'ready'), [state.kind, onReadyChange]);
   const movingRef = useRef(moving);
   movingRef.current = moving;
 
@@ -202,7 +203,7 @@ export function WorldPreview({ folder, hasIcon }: { folder: string; hasIcon: boo
       )}
       {state.kind === 'ready' && (
         <>
-          <span className="world-preview-caption">Around the spawn</span>
+          <span className="world-preview-caption">Around the spawn. Drag to turn.</span>
           {!still && (
             <button
               className="world-preview-toggle"

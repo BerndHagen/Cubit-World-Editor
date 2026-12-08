@@ -95,7 +95,7 @@ try {
   report.memoryBefore = processMemory(app.pid);
 
   await page.locator('.world-row', { has: page.locator('.world-name', { hasText: new RegExp(`^${worldName}$`) }) }).first().click();
-  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.locator('.details-open').click();
   await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
   report.canvas = await page.evaluate(() => {
     const c = document.querySelector('.world-view-canvas');

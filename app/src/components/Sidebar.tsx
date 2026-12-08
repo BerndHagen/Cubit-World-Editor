@@ -1,5 +1,6 @@
 import type { Library } from '../shared/api';
 import { baseName, formatCount } from '../lib/format';
+import { CubitIsland } from './CubitIsland';
 import { Icon } from './Icon';
 import './Sidebar.css';
 
@@ -67,6 +68,10 @@ export function Sidebar({ library, source, onSource, onAddSource, onRemoveSource
         <Icon name="plus" />
         Add folder
       </button>
+
+      <div className="sidebar-art">
+        <CubitIsland width={176} />
+      </div>
     </nav>
   );
 }

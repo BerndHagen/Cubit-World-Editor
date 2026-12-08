@@ -88,9 +88,41 @@
   text-align: left;
 }
 
+.details-open {
+  flex: none;
+  height: 40px;
+  font-size: var(--text-md);
+}
+
+.details-open span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.details-commands {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .details-actions {
   display: flex;
   gap: 8px;
+}
+
+.details-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.details-section h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 .details-actions .button {

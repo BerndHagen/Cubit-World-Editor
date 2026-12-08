@@ -1,37 +1,42 @@
 /* Design tokens. Every colour, size and radius in the app comes from here. */
 :root {
-  /* Surfaces, darkest to lightest */
-  --bg: #0d1110;
-  --surface: #101614;
-  --surface-raised: #151d1a;
-  --surface-hover: #1a2420;
-  --surface-active: #22302a;
-  --input: #0d1110;
+  /* Surfaces, darkest to lightest: charcoal with the faintest green */
+  --bg: #151719;
+  --surface: #1d2022;
+  --surface-raised: #25292b;
+  --surface-hover: #2b3032;
+  --surface-active: #33393b;
+  --input: #151719;
 
   /* Lines */
-  --line: #24302b;
-  --line-strong: #2f3e37;
+  --line: #33383a;
+  --line-strong: #3f4547;
 
   /* Text */
-  --text: #e6ece8;
-  --text-soft: #c6d0cb;
-  --text-muted: #8fa098;
+  --text: #edf0e9;
+  --text-soft: #c9cfca;
+  --text-muted: #a0a8a3;
 
-  /* Accent: grass green */
-  --accent: #7fcf68;
-  --accent-strong: #9fe08a;
-  --accent-tint: #22382a;
-  --accent-line: #3d6b3a;
-  --on-accent: #0d1110;
+  /* Accent: a light leaf green for links, focus, progress and what is chosen */
+  --accent: #a4d46c;
+  --accent-strong: #c3e39a;
+  --accent-tint: #31422b;
+  --accent-line: #56733f;
+  --on-accent: #151719;
+
+  /* Primary: the olive of the one main button on a screen */
+  --primary: #587d36;
+  --primary-hover: #638c3d;
+  --on-primary: #f4f6f1;
 
   /* States */
-  --warning: #f0cf7a;
-  --warning-tint: #2a2312;
-  --warning-line: #6b5a2c;
-  --danger: #f0938a;
-  --danger-tint: #2c1715;
-  --danger-line: #7a3a33;
-  --danger-hover: #3a1d1a;
+  --warning: #d8bd76;
+  --warning-tint: #2e2a1c;
+  --warning-line: #6b5d34;
+  --danger: #e98a80;
+  --danger-tint: #33201e;
+  --danger-line: #7a3f38;
+  --danger-hover: #3f2522;
 
   /* Type */
   /* Mono is for what is typed or copied verbatim: block ids, coordinates

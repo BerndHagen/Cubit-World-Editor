@@ -15,6 +15,20 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+
+/* The list of worlds, as a panel under the stage. */
+.app-shelf {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
 }
 
 .app-toolbar {
@@ -60,7 +74,7 @@
   margin: 0;
   font-family: var(--font-pixel);
   font-size: 22px;
-  color: var(--accent);
+  color: var(--text);
 }
 
 .app-empty p {

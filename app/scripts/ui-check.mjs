@@ -225,7 +225,7 @@ try {
   await resize(1440, 900);
   // Both BuildMuseum copies carry the level name BuildMuseum and only overworld chunks.
   await rows.filter({ has: page.locator('.world-name', { hasText: /^BuildMuseum$/ }) }).first().click();
-  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.locator('.details-open').click();
   const status = page.locator('.world-view-status');
   const drawn = await page
     .waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 })
@@ -326,7 +326,7 @@ try {
   const modernCount = await modern.count();
   check('A 26.3 world is listed', modernCount === 1, modernCount === 1 ? '' : 'copy the corpus world 26.3 into CUBIT_SAVES');
   await modern.click();
-  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.locator('.details-open').click();
   const nether = page.getByRole('radio', { name: 'Nether' });
   await nether.waitFor();
   check('The Nether of a 26.3 world has chunks', (await nether.getAttribute('aria-disabled')) !== 'true', await nether.getAttribute('title'));

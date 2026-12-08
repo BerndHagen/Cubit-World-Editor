@@ -5,6 +5,7 @@ import { boxSize, columnsToRedraw, maskProblem, operation, patternProblem, remov
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
 import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeLines, tipAt, tipLines, type BrushSettings } from '../lib/brush';
 import { lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
+import { DIMENSIONS } from '../lib/dimensions';
 import { formatBytes, formatCount } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
@@ -66,11 +67,6 @@ interface ViewControl {
   redraw(columns: [number, number][]): void;
   redrawAll(): void;
 }
-const DIMENSIONS: { id: Dimension; label: string; chunks: (w: WorldInfo) => number }[] = [
-  { id: 'overworld', label: 'Overworld', chunks: (w) => w.overworldChunks },
-  { id: 'nether', label: 'Nether', chunks: (w) => w.netherChunks },
-  { id: 'end', label: 'End', chunks: (w) => w.endChunks },
-];
 
 type Phase =
   | { kind: 'loading'; message: string; progress?: ViewerProgress }
@@ -1048,7 +1044,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   return (
     <div className="world-view">
       <div className="world-view-toolbar">
-        <button className="button quiet" onClick={onClose}>
+        <button className="button quiet world-view-back" onClick={onClose}>
           <Icon name="arrowLeft" />
           Library
         </button>

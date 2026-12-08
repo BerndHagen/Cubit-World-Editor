@@ -6,7 +6,6 @@ import { CheckPanel } from './CheckPanel';
 import { Icon } from './Icon';
 import { PlayersPanel } from './PlayersPanel';
 import { WorldIcon } from './WorldIcon';
-import { WorldPreview } from './WorldPreview';
 import './WorldDetails.css';
 
 interface Props {
@@ -46,14 +45,15 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
 
   return (
     <aside className="details" aria-label="World details">
-      {w && <WorldPreview folder={entry.folder} hasIcon={Boolean(w.icon)} />}
-      <div className="details-head">
-        {!w && <WorldIcon folder={entry.folder} hasIcon={false} size={64} />}
-        <div className="details-title">
-          <h2>{w?.name ?? baseName(entry.folder)}</h2>
-          <span>{w ? `Java Edition ${w.version ?? '(version unknown)'}` : "This world can't be read"}</span>
+      {!w && (
+        <div className="details-head">
+          <WorldIcon folder={entry.folder} hasIcon={false} size={48} />
+          <div className="details-title">
+            <h2>{baseName(entry.folder)}</h2>
+            <span>This world can't be read</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {entry.error && (
         <p className="details-error selectable" role="alert">
@@ -67,61 +67,64 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
         </p>
       )}
 
-      {w && (
-        <dl className="details-facts">
-          {entry.inUse && (
-            <>
-              <dt>In use</dt>
-              <dd className="details-in-use" role="status">
-                {IN_USE}
-              </dd>
-            </>
-          )}
-          <Fact label="Game mode">
-            {w.gameMode ?? 'Unknown'}
-            {w.hardcore && <span className="badge danger">Hardcore</span>}
-          </Fact>
-          <Fact label="Last played">{w.lastPlayed ? formatDate(w.lastPlayed) : 'Never'}</Fact>
-          <Fact label="Seed" mono>
-            {w.seed ?? 'Unknown'}
-          </Fact>
-          <Fact label="Data version">
-            {w.dataVersion ?? 'Unknown'}
-          </Fact>
-          <Fact label="Size">{formatBytes(w.sizeBytes)}</Fact>
-          <Fact label="Chunks">
-            {formatCount(w.chunks)} in {formatQuantity(w.blockFiles, 'region file')}
-          </Fact>
-          <Fact label="Folder" mono>
-            <span className="details-path" title={entry.folder}>
-              {entry.folder}
-            </span>
-          </Fact>
-        </dl>
-      )}
-
-      <div className="details-actions">
-        <button className="button primary" onClick={onOpen} disabled={!w} title="Fly through the world in 3D. Nothing is changed.">
+      <div className="details-commands">
+        <button className="button primary details-open" onClick={onOpen} disabled={!w} title="Open the world in 3D to look around and edit it">
           <Icon name="cube" />
-          Open
+          <span>{w ? `Open ${w.name}` : 'Open'}</span>
         </button>
-        <button
-          className="button"
-          onClick={onCheck}
-          disabled={!w || running || busy || entry.inUse}
-          title={
-            entry.inUse
-              ? 'Close the world in Minecraft first'
-              : 'Read every chunk and data file and confirm that Cubit writes each one back exactly. The world is not changed.'
-          }
-        >
-          <Icon name="shield" />
-          Check world
-        </button>
-        <button className="button" onClick={onShowInFolder} title="Show in folder" aria-label="Show in folder">
-          <Icon name="folder" />
-        </button>
+        <div className="details-actions">
+          <button
+            className="button"
+            onClick={onCheck}
+            disabled={!w || running || busy || entry.inUse}
+            title={
+              entry.inUse
+                ? 'Close the world in Minecraft first'
+                : 'Read every chunk and data file and confirm that Cubit writes each one back exactly. The world is not changed.'
+            }
+          >
+            <Icon name="shield" />
+            Check world
+          </button>
+          <button className="button" onClick={onShowInFolder} title="Show in folder" aria-label="Show in folder">
+            <Icon name="folder" />
+          </button>
+        </div>
       </div>
+
+      {w && (
+        <section className="details-section" aria-labelledby="details-heading">
+          <h3 id="details-heading">Details</h3>
+          <dl className="details-facts">
+            {entry.inUse && (
+              <>
+                <dt>In use</dt>
+                <dd className="details-in-use" role="status">
+                  {IN_USE}
+                </dd>
+              </>
+            )}
+            <Fact label="Game mode">
+              {w.gameMode ?? 'Unknown'}
+              {w.hardcore && <span className="badge danger">Hardcore</span>}
+            </Fact>
+            <Fact label="Last played">{w.lastPlayed ? formatDate(w.lastPlayed) : 'Never'}</Fact>
+            <Fact label="Seed" mono>
+              {w.seed ?? 'Unknown'}
+            </Fact>
+            <Fact label="Data version">{w.dataVersion ?? 'Unknown'}</Fact>
+            <Fact label="Size">{formatBytes(w.sizeBytes)}</Fact>
+            <Fact label="Chunks">
+              {formatCount(w.chunks)} in {formatQuantity(w.blockFiles, 'region file')}
+            </Fact>
+            <Fact label="Folder" mono>
+              <span className="details-path" title={entry.folder}>
+                {entry.folder}
+              </span>
+            </Fact>
+          </dl>
+        </section>
+      )}
 
       {w && <PlayersPanel folder={entry.folder} canOpen onOpenAt={onOpenAt} />}
 

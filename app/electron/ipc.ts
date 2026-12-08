@@ -410,11 +410,23 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const e = requireEditor();
     return copied(await trackedCopy(event, e, e.cut(dimensionOf(dimension), regionOf(region))), e);
   });
-  handle('editor:select-wand', async (_e, dimension, at, exact) => {
+  handle('editor:select-wand', async (event, dimension, at, exact) => {
     const e = requireEditor();
     if (!Array.isArray(at) || at.length !== 3 || !at.every(coordinate) || typeof exact !== 'boolean') throw new Error('The wand needs a block and whether to match its state exactly');
-    const r = await e.selectWand(dimensionOf(dimension), at, exact);
-    return { blocks: r.blocks, complete: r.complete, from: r.from as [number, number, number], to: r.to as [number, number, number], outline: r.outline ?? null, outlineStep: r.outlineStep };
+    const r = await withProgress(event, e, e.selectWand(dimensionOf(dimension), at, exact));
+    return { blocks: r.blocks, complete: r.complete, from: r.from as [number, number, number], to: r.to as [number, number, number], outline: r.outline ?? null, outlineStep: r.outlineStep, cancelled: r.cancelled };
+  });
+  handle('editor:lasso-outline', (_e, points, minY, maxY) => {
+    if (
+      !Array.isArray(points) ||
+      points.length > 4096 ||
+      !points.every((p) => Array.isArray(p) && p.length === 2 && p.every(coordinate)) ||
+      !coordinate(minY) ||
+      !coordinate(maxY)
+    ) {
+      throw new Error('A lasso needs up to 4096 corners and its heights');
+    }
+    return native.lassoOutline((points as number[][]).flat(), minY as number, maxY as number) ?? null;
   });
   handle('editor:preview-smooth', (event, op) => {
     const e = requireEditor();

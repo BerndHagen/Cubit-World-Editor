@@ -10,7 +10,7 @@ import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind 
 import type { ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
-import { parseBatch, WorldRenderer, type BoxKind, type Camera, type FrameStats } from '../view/renderer';
+import { OUTLINE_PAD, parseBatch, WorldRenderer, type BoxKind, type Camera, type FrameStats } from '../view/renderer';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditPanel, editProblem } from './EditPanel';
 import { ActivityPanel } from './ActivityPanel';
@@ -197,6 +197,24 @@ export function WorldView({ folder, world, onClose }: Props) {
   }, [dimension]);
   const bounds = selectionBounds(corners, shape);
   const region = selectionRegion(corners, shape);
+  // The core's outline of the lasso, around exactly the columns it selects;
+  // `points` null past the size it outlines. The last one stays drawn until
+  // the next arrives.
+  const [lassoOutline, setLassoOutline] = useState<{ points: Vec3[] | null } | null>(null);
+  useEffect(() => {
+    if (shape?.kind !== 'lasso') {
+      setLassoOutline(null);
+      return;
+    }
+    let stale = false;
+    api.editor
+      .lassoOutline(shape.points, shape.minY, shape.maxY)
+      .then((r) => !stale && setLassoOutline({ points: outlinePoints(r?.outline ?? null, OUTLINE_PAD) }))
+      .catch(() => !stale && setLassoOutline({ points: null }));
+    return () => {
+      stale = true;
+    };
+  }, [shape]);
 
   /**
    * Draws the outlines: the selection (box, lasso or the wand's bounds),
@@ -208,12 +226,13 @@ export function WorldView({ folder, world, onClose }: Props) {
     const c = control.current;
     if (!c) return;
     // A lasso and an outlined wand selection draw their own shape; a box, or a wand selection without an outline, its box.
-    // While corners are placed, the lasso is open and reaches to the block under the cursor.
-    const reach = tool === 'lasso' && shape?.kind === 'lasso' && hover ? lassoReach(shape, [...hover.block] as Vec3) : null;
-    const outlined = shape?.kind === 'lasso' ? (reach?.outline ?? lassoLines(shape)) : shape?.kind === 'wand' ? shape.outline : null;
+    // A lasso's outline comes from the core; until the first arrives nothing is drawn, past its size the corners' polygon.
+    const lassoDrawn = shape?.kind === 'lasso' ? (lassoOutline ? (lassoOutline.points ?? lassoLines(shape, OUTLINE_PAD)) : []) : null;
+    const outlined = lassoDrawn ?? (shape?.kind === 'wand' ? shape.outline : null);
     c.setSelection(outlined ? null : bounds);
     c.setLines('shape', outlined, SELECTION_COLOR);
-    c.setLines('reach', reach?.reach ?? null, REACH_COLOR);
+    // While corners are placed, lines reach from the lasso to the block under the cursor.
+    c.setLines('reach', tool === 'lasso' && shape?.kind === 'lasso' && hover ? lassoReach(shape, [...hover.block] as Vec3, OUTLINE_PAD) : null, REACH_COLOR);
     c.setPasteBox(
       mode === 'paste' && clipboard && pasteAt ? pasteBox(pasteAt, clipboard.size, quarters) : mode === 'stack' && bounds && !PAINTING(tool) ? stackBox(bounds, stackDirection, stackCount) : null,
     );
@@ -227,7 +246,7 @@ export function WorldView({ folder, world, onClose }: Props) {
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush]);
+  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -433,10 +452,14 @@ export function WorldView({ folder, world, onClose }: Props) {
     const name = hit.state.replace(/^minecraft:/, '').replace(/\[.*$/, '');
     setEditError(null);
     try {
-      const r = await track('select', `${name} at ${at.join(' ')}`, () => api.editor.selectWand(dimension, at, wandExact), () => ({}));
+      const r = await track('select', `${name} at ${at.join(' ')}`, () => api.editor.selectWand(dimension, at, wandExact), (r) => ({ cancelled: r.cancelled }));
       if (!r) return;
+      if (r.cancelled) {
+        setEditNote('Cancelled; the selection is as it was.');
+        return;
+      }
       setCorners(null);
-      setShape({ kind: 'wand', blocks: r.blocks, complete: r.complete, bounds: { min: r.from, max: r.to }, start: at, state: hit.state, exact: wandExact, outline: outlinePoints(r.outline), outlineStep: r.outlineStep });
+      setShape({ kind: 'wand', blocks: r.blocks, complete: r.complete, bounds: { min: r.from, max: r.to }, start: at, state: hit.state, exact: wandExact, outline: outlinePoints(r.outline, OUTLINE_PAD), outlineStep: r.outlineStep });
     } catch (e) {
       setEditError((e as Error).message);
     }

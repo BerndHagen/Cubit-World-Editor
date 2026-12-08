@@ -18,6 +18,8 @@ const MESH_PAGE_BYTES = 8 * 1024 * 1024;
 const MAX_OUTLINE_BOXES = 64;
 /** How far the outline stands off the faces, in blocks, so it is not hidden by them. */
 const OUTLINE_OFFSET = 0.002;
+/** How far a selection's lines are drawn outside the faces they lie on, so they never share the faces' depth. */
+export const OUTLINE_PAD = OUTLINE_OFFSET * 2;
 /** Dark and see-through like the game's outline; light where the sky is dark. */
 const OUTLINE_COLORS = { overworld: [0, 0, 0, 0.55], nether: [1, 1, 1, 0.5], end: [1, 1, 1, 0.5] } as const;
 /**
@@ -375,7 +377,7 @@ export class WorldRenderer {
       return;
     }
     const size = [0, 1, 2].map((i) => selection.max[i]! - selection.min[i]! + 1);
-    const pad = OUTLINE_OFFSET * 2;
+    const pad = OUTLINE_PAD;
     const corner = (c: number) => [0, 1, 2].map((i) => (c & (1 << i) ? size[i]! + pad : -pad));
     const lines = new Float32Array(24 * 3);
     let at = 0;

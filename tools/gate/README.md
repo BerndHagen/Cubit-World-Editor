@@ -1,0 +1,31 @@
+# Server gates
+
+Each gate stages edits with Cubit on a fresh copy of a corpus world, saves
+them, and has that version's own server check the result: every edit where
+it belongs (`execute if block`, `execute if data`, entity selectors), no
+warnings or errors in the server log, and `cubit verify` reading every chunk
+back exactly before and after the game saved the world.
+
+| Gate | What it stages |
+|---|---|
+| `stage.mjs` | Fills with a weighted pattern, a replace, undo and redo, fences that must join (1.14 on) |
+| `paste.mjs` | A copy pasted turned and mirrored across a region border, block entities included |
+| `entities.mjs` | A copy with an armor stand, item frame and painting the game placed, pasted turned and mirrored both ways |
+| `tools.mjs` | Brush, lasso, magic wand, stack and smoothing, through the app's native module |
+
+```
+node tools/gate/tools.mjs 1.13.2 1.16.5 1.21.11 26.3
+node tools/gate/tools.mjs 26.3 --negative
+```
+
+`--negative` stages the same edits but discards them instead of saving, so
+every check that something is there must fail: the control that the checks
+see the edits rather than what the world already held. `--out <folder>`
+keeps the scratch folders (world, server log `run.log`, stage and backups)
+somewhere other than the system's temporary folder. A gate exits non-zero
+when a version fails.
+
+Needs the corpus (`node tools/corpus/build.mjs`, which accepts the Minecraft
+EULA for its local servers), `cargo build --release -p cubit-cli`, and for
+`tools.mjs` the native module (`npm run native` in `app/`). Servers listen
+on 127.0.0.1 only, offline.

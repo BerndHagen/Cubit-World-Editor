@@ -199,6 +199,8 @@ export interface WandSelection {
   outline: number[] | null;
   /** 1 when the outline is the blocks' own; else the side of the cells it is drawn in (2, 4 ... 64), as the blocks' would take too many lines. */
   outlineStep: number;
+  /** Stopped by `editor.cancel`: nothing selected, the last selection kept; the other fields are empty. */
+  cancelled: boolean;
 }
 
 /** Ground smoothing over a region: column heights evened out `iterations` times. */
@@ -381,6 +383,8 @@ export interface CubitApi {
     cut(dimension: Dimension, region: RegionSpec): Promise<CopyResult>;
     /** Selects with the magic wand: the blocks joined to `at` that are the same block, or with `exact` the same state. */
     selectWand(dimension: Dimension, at: [number, number, number], exact: boolean): Promise<WandSelection>;
+    /** A lasso's outline around exactly the columns it selects, as a wand selection's (nine numbers an edge) with its step; null past 16 million columns. */
+    lassoOutline(points: [number, number][], minY: number, maxY: number): Promise<{ outline: number[]; step: number } | null>;
     previewSmooth(op: SmoothOperation): Promise<EditResult>;
     smooth(op: SmoothOperation): Promise<EditResult>;
     previewStack(op: StackOperation): Promise<EditResult>;

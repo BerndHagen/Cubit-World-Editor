@@ -237,6 +237,26 @@ try {
   const steady = await differingPixels(page, outlined, outlinedAgain);
   check('The outline is drawn in the view, and Esc clears it', drawn > 50 && steady < drawn / 10, `${drawn} pixels differ with and without, ${steady} between two shots with`);
 
+  // A wand over the world's grass, more than a million blocks: it counts what it has found and can be cancelled.
+  const grass = at(0.49, 0.93);
+  const jobText = () => page.locator('.edit-job').innerText().catch(() => '');
+  await page.mouse.click(...grass);
+  await page.waitForFunction(() => /[\d.,]+ blocks found/.test(document.querySelector('.edit-job')?.textContent ?? ''), null, { timeout: 30000, polling: 50 }).catch(() => {});
+  const counting = (await jobText()).replace(/\s+/g, ' ');
+  await page.locator('.edit-job').getByRole('button', { name: 'Cancel' }).click().catch(() => {});
+  await page.waitForFunction(() => /Cancelled/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 30000 }).catch(() => {});
+  const cancelNote = (await page.locator('.edit-status').innerText()).replace(/\s+/g, ' ');
+  const afterCancel = await page.locator('.edit-meta').first().innerText().catch(() => '');
+  check('A large wand selection counts the blocks it finds, and Cancel stops it', /blocks found/.test(counting) && /Cancelled; the selection is as it was/.test(cancelNote) && !/grass_block/.test(afterCancel), `${counting} | ${cancelNote}`);
+  const started = Date.now();
+  await page.mouse.click(...grass);
+  await page.waitForFunction(() => /blocks? of grass_block/.test(document.querySelector('.edit-meta')?.textContent ?? ''), null, { timeout: 120000 }).catch(() => {});
+  const grassText = (await page.locator('.edit-meta').first().innerText().catch(() => '')).replace(/\s+/g, ' ');
+  const grassBlocks = Number((/^([\d.,]+) blocks? of/.exec(grassText)?.[1] ?? 'NaN').replace(/[.,]/g, ''));
+  check('Left to finish, it selects the grass with its outline', grassBlocks > 1_000_000 && !/Too many to outline/.test(grassText), `${grassText} in ${Date.now() - started} ms`);
+  await page.screenshot({ path: path.join(out, '6-wand-grass.png') });
+  await press('Escape');
+
   // Stack a box twice upwards.
   await press('b');
   await page.mouse.click(...at(0.48, 0.52));

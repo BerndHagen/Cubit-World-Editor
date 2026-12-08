@@ -56,7 +56,7 @@ const KIND: Record<JobKind, string> = {
   select: 'Select',
 };
 
-export const cancellable = (kind: JobKind) => kind === 'preview' || kind === 'apply' || kind === 'copy' || kind === 'cut';
+export const cancellable = (kind: JobKind) => kind === 'preview' || kind === 'apply' || kind === 'copy' || kind === 'cut' || kind === 'select';
 
 export const kindLabel = (kind: JobKind) => KIND[kind];
 
@@ -98,7 +98,8 @@ export function finishJob(jobs: Job[], id: number, outcome: JobOutcome, fields: 
     .slice(0, JOBS_KEPT);
 }
 
-/** "120 of 320 chunks", or nothing while the count is unknown. */
+/** "120 of 320 chunks"; for a magic wand, which cannot know its total, "84,000 blocks found"; nothing while the count is unknown. */
 export function progressText(job: Job): string {
+  if (job.kind === 'select') return job.done > 0 ? `${formatCount(job.done)} ${job.done === 1 ? 'block' : 'blocks'} found` : '';
   return job.total > 0 ? `${formatCount(job.done)} of ${formatCount(job.total)} ${job.total === 1 ? 'chunk' : 'chunks'}` : '';
 }

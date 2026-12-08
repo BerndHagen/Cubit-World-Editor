@@ -19,6 +19,13 @@ test('an unknown length has no share and no text', () => {
   assert.equal(progressText(job), '');
 });
 
+test('a magic wand counts the blocks it has found, with no share', () => {
+  const [job] = withProgress([startJob(1, 'select', 'stone at 0 64 0', 0)], { done: 3, total: 0 });
+  assert.equal(jobShare(job!), null);
+  assert.equal(progressText(job!), '3 blocks found');
+  assert.equal(progressText(startJob(2, 'select', 'stone', 0)), '');
+});
+
 test('a finished job is complete, a cancelled one stays where it stopped', () => {
   const running = withProgress([startJob(1, 'apply', 'Fill', 0)], { done: 2, total: 9 });
   assert.equal(finishJob(running, 1, 'done', {}, 1)[0]?.done, 9);

@@ -11,7 +11,7 @@ use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
 use cubit_world::clipboard::Clipboard;
-use cubit_world::region::{BrushShape, Region, fitted_outline};
+use cubit_world::region::{BrushShape, Edge, Region, fitted_outline, prism_outline};
 use cubit_world::stage::{ChunkKey, Mask, Operation, Pattern, Progress, Selection, Stage, Summary};
 use cubit_world::transform::{Mirror, Rotation, Transform};
 use napi::bindgen_prelude::*;
@@ -83,13 +83,17 @@ pub struct WandSelection {
     pub complete: bool,
     pub from: Vec<i32>,
     pub to: Vec<i32>,
-    /// The selection's outline: segments as six numbers each (from x y z,
-    /// to x y z, block corners); absent when it would take too many.
+    /// The selection's outline, nine numbers an edge: from x y z and to
+    /// x y z (block corners), then which way is out of the blocks (-1, 0
+    /// or 1 per axis); absent when it would take too many.
     pub outline: Option<Vec<i32>>,
     /// 1 when the outline is the blocks'; else the side of the cells it is
     /// drawn in (2, 4 ... 64), because the blocks' own would take too many
     /// segments.
     pub outline_step: u32,
+    /// Stopped by [`Editor::cancel`]; nothing was selected and the last
+    /// selection is kept. The other fields are then empty.
+    pub cancelled: bool,
 }
 
 /// Ground smoothing over a region.
@@ -225,12 +229,13 @@ pub struct EditResult {
     pub cancelled: bool,
 }
 
-/// How far the running step has come, in chunks.
+/// How far the running step has come: chunks, or for a magic wand the
+/// blocks found so far (with no total).
 #[napi(object)]
 #[derive(Clone, Debug)]
 pub struct EditProgress {
     pub done: f64,
-    /// 0 until the step knows how many chunks it has.
+    /// 0 until the step knows how many chunks it has, and for a magic wand.
     pub total: f64,
 }
 
@@ -370,6 +375,36 @@ fn info(c: &Clipboard) -> ClipboardInfo {
 }
 
 /// What the clipboard holds now; absent before the first copy.
+/// Edges as nine numbers each: from, to, outward.
+fn flat_edges(edges: &[Edge]) -> Vec<i32> {
+    edges
+        .iter()
+        .flat_map(|e| e.segment[0].into_iter().chain(e.segment[1]).chain(e.outward.map(i32::from)))
+        .collect()
+}
+
+/// A lasso's outline: around exactly the columns it selects.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct LassoOutline {
+    /// Nine numbers an edge, as [`WandSelection::outline`].
+    pub outline: Vec<i32>,
+    /// 1, or the side of the cells it is drawn in, as [`WandSelection::outline_step`].
+    pub step: u32,
+}
+
+/// The outline of a lasso with these corners (x, z pairs) from `min_y` to
+/// `max_y`; absent past 16 million columns, where a view draws its corners'
+/// polygon instead.
+#[napi]
+pub fn lasso_outline(points: Vec<i32>, min_y: i32, max_y: i32) -> Result<Option<LassoOutline>> {
+    if !points.len().is_multiple_of(2) || points.len() > 2 * 4096 {
+        return Err(error("a lasso needs up to 4096 x, z pairs"));
+    }
+    Ok(prism_outline(points.as_chunks::<2>().0, min_y, max_y, OUTLINE_SEGMENTS)
+        .map(|(edges, step)| LassoOutline { outline: flat_edges(&edges), step: step.unsigned_abs() }))
+}
+
 #[napi]
 pub fn clipboard() -> Option<ClipboardInfo> {
     clipboard_now().as_deref().map(info)
@@ -641,6 +676,7 @@ impl Task for CopyTask {
 #[derive(Debug)]
 pub struct WandTask {
     stage: Arc<Mutex<Stage>>,
+    running: Running,
     wand: Wand,
     dimension: Dimension,
     at: [i32; 3],
@@ -653,8 +689,24 @@ impl Task for WandTask {
 
     fn compute(&mut self) -> Result<Self::Output> {
         let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Its progress counts blocks found, with no total.
+        let (_guard, progress) = RunningGuard::start(&self.running);
         let (blocks, complete) =
-            stage.flood(self.dimension, self.at, self.exact, WAND_LIMIT).map_err(error)?;
+            match stage.flood_with(self.dimension, self.at, self.exact, WAND_LIMIT, &progress) {
+                Ok(found) => found,
+                Err(cubit_world::Error::Cancelled) => {
+                    return Ok(WandSelection {
+                        blocks: 0.0,
+                        complete: false,
+                        from: Vec::new(),
+                        to: Vec::new(),
+                        outline: None,
+                        outline_step: 0,
+                        cancelled: true,
+                    });
+                }
+                Err(e) => return Err(error(e)),
+            };
         let set = Arc::new(blocks);
         let bounds =
             Region::Blocks(Arc::clone(&set)).bounds().ok_or_else(|| error("nothing was selected"))?;
@@ -667,7 +719,8 @@ impl Task for WandTask {
             from: bounds.min.to_vec(),
             to: bounds.max.to_vec(),
             outline_step: lines.as_ref().map_or(0, |(_, step)| step.unsigned_abs()),
-            outline: lines.map(|(l, _)| l.into_iter().flat_map(|[a, b]| a.into_iter().chain(b)).collect()),
+            outline: lines.map(|(l, _)| flat_edges(&l)),
+            cancelled: false,
         })
     }
 
@@ -823,6 +876,7 @@ impl Editor {
     ) -> Result<AsyncTask<WandTask>> {
         Ok(AsyncTask::new(WandTask {
             stage: self.stage.clone(),
+            running: self.running.clone(),
             wand: self.wand.clone(),
             dimension: dimension(&dimension_name)?,
             at: corner(&at, "at")?,

@@ -772,38 +772,122 @@ impl Stage {
         exact: bool,
         limit: usize,
     ) -> Result<(HashSet<[i32; 3]>, bool)> {
+        self.flood_with(dimension, start, exact, limit, &UNWATCHED)
+    }
+
+    /// [`Stage::flood`], counting the blocks found in `progress` (whose
+    /// total stays 0: how many there are is known only at the end) and
+    /// stopping with [`Error::Cancelled`] when it is cancelled.
+    ///
+    /// Chunks are read as the flood reaches them, with the unread ones
+    /// around them, in parallel; each is kept only as a bit per block
+    /// saying whether it is the target, so a flood over thousands of chunks
+    /// holds a few megabytes rather than every chunk decoded.
+    pub fn flood_with(
+        &self,
+        dimension: Dimension,
+        start: [i32; 3],
+        exact: bool,
+        limit: usize,
+        progress: &Progress,
+    ) -> Result<(HashSet<[i32; 3]>, bool)> {
+        progress.begin(0);
         let regions = RegionCache::default();
-        let mut chunks: HashMap<(i32, i32), Option<Chunk>> = HashMap::new();
-        let mut block_at = |p: [i32; 3]| -> Result<Option<BlockState>> {
-            let key = (p[0].div_euclid(16), p[2].div_euclid(16));
-            if let std::collections::hash_map::Entry::Vacant(e) = chunks.entry(key) {
-                e.insert(self.current_chunk(dimension, key.0, key.1, &regions)?);
-            }
-            Ok(chunks[&key].as_ref().and_then(|c| {
-                c.block(local(p[0]), p[1], local(p[2]))
-                    .map(|b| cubit_registry::complete(b, c.data_version()).into_owned())
-            }))
-        };
-        let target = block_at(start)?
-            .filter(|b| !is_air(b))
+        let chunk_of = |p: [i32; 3]| (p[0].div_euclid(16), p[2].div_euclid(16));
+        let first = self.current_chunk(dimension, chunk_of(start).0, chunk_of(start).1, &regions)?;
+        let target = first
+            .as_ref()
+            .and_then(|c| {
+                let b = c.block(local(start[0]), start[1], local(start[2]))?;
+                (!is_air(b)).then(|| cubit_registry::complete(b, c.data_version()).into_owned())
+            })
             .ok_or_else(|| stage_error("there is no block there to select"))?;
-        let same = |b: &BlockState| if exact { *b == target } else { b.name == target.name };
-        let mut found = HashSet::from([start]);
+        // Each section of a chunk as the blocks in it that are the target.
+        let matching = |chunk: &Chunk| -> Vec<([i32; 3], [u64; 64])> {
+            let (cx, cz) = chunk.position();
+            let mut out = Vec::new();
+            for section in chunk.sections() {
+                let Some(blocks) = &section.blocks else { continue };
+                let hit: Vec<bool> = blocks
+                    .palette()
+                    .iter()
+                    .map(|b| {
+                        b.name == target.name
+                            && (!exact || *cubit_registry::complete(b, chunk.data_version()) == target)
+                    })
+                    .collect();
+                if !hit.contains(&true) {
+                    continue;
+                }
+                let mut bits = [0u64; 64];
+                for (i, &index) in blocks.indices().iter().enumerate() {
+                    if hit[usize::from(index)] {
+                        bits[i / 64] |= 1 << (i % 64);
+                    }
+                }
+                out.push(([cx, section.y, cz], bits));
+            }
+            out
+        };
+        let mut targets = BitCubes::default();
+        let mut read: HashSet<(i32, i32)> = HashSet::from([chunk_of(start)]);
+        for (key, bits) in first.as_ref().map(&matching).unwrap_or_default() {
+            targets.put(key, bits);
+        }
+        drop(first);
+        let mut matches = |p: [i32; 3]| -> Result<bool> {
+            let key = chunk_of(p);
+            if !read.contains(&key) {
+                // This chunk and the unread ones around it; one ring at
+                // first, so a small selection reads little, two once the
+                // flood has spread.
+                let r = if read.len() < 9 { 1 } else { 2 };
+                let batch: Vec<(i32, i32)> = (-r..=r)
+                    .flat_map(|dz| (-r..=r).map(move |dx| (key.0 + dx, key.1 + dz)))
+                    .filter(|k| !read.contains(k))
+                    .collect();
+                let found = parallel(&batch, progress, false, |&(cx, cz)| {
+                    Ok(self
+                        .current_chunk(dimension, cx, cz, &regions)?
+                        .as_ref()
+                        .map(&matching)
+                        .unwrap_or_default())
+                })?;
+                for (k, cubes) in batch.into_iter().zip(found) {
+                    read.insert(k);
+                    for (cube, bits) in cubes {
+                        targets.put(cube, bits);
+                    }
+                }
+            }
+            Ok(targets.contains(p))
+        };
+        let mut found = BitCubes::default();
+        found.insert(start);
+        let mut count = 1usize;
         let mut queue = std::collections::VecDeque::from([start]);
         while let Some(p) = queue.pop_front() {
             for d in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] {
                 let n = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
-                if found.contains(&n) || !block_at(n)?.is_some_and(|b| same(&b)) {
+                if found.contains(n) || !matches(n)? {
                     continue;
                 }
-                if found.len() >= limit {
-                    return Ok((found, false));
+                if count >= limit {
+                    return Ok((found.into_set(count), false));
                 }
                 found.insert(n);
+                count += 1;
                 queue.push_back(n);
+                if count.is_multiple_of(4096) {
+                    progress.done.store(count as u64, Ordering::Relaxed);
+                    if progress.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                }
             }
         }
-        Ok((found, true))
+        progress.done.store(count as u64, Ordering::Relaxed);
+        Ok((found.into_set(count), true))
     }
 
     /// The staged NBT document of a chunk, when it differs from the world's;
@@ -1775,6 +1859,85 @@ fn smooth_targets(
         }
     }
     out
+}
+
+/// A set of blocks as a bit per block of each 16-block cube (a chunk
+/// section) holding any, with the last cube asked for kept at hand, since
+/// a flood's neighbours are mostly in the same one. A cube's bits are in
+/// the order of a section's blocks: y, then z, then x.
+#[derive(Default)]
+struct BitCubes {
+    keys: HashMap<[i32; 3], usize>,
+    cubes: Vec<([i32; 3], [u64; 64])>,
+    last: Option<([i32; 3], usize)>,
+}
+
+impl BitCubes {
+    fn locate(p: [i32; 3]) -> ([i32; 3], usize) {
+        let key = p.map(|v| v.div_euclid(16));
+        let [x, y, z] = p.map(|v| v.rem_euclid(16) as usize);
+        (key, (y * 16 + z) * 16 + x)
+    }
+
+    /// The index of the cube `key`, added when `add` and absent.
+    fn find(&mut self, key: [i32; 3], add: bool) -> Option<usize> {
+        if let Some((k, i)) = self.last
+            && k == key
+        {
+            return Some(i);
+        }
+        let i = match self.keys.get(&key) {
+            Some(&i) => i,
+            None if add => {
+                self.cubes.push((key, [0; 64]));
+                self.keys.insert(key, self.cubes.len() - 1);
+                self.cubes.len() - 1
+            }
+            None => return None,
+        };
+        self.last = Some((key, i));
+        Some(i)
+    }
+
+    /// Adds the blocks of a whole cube.
+    fn put(&mut self, key: [i32; 3], bits: [u64; 64]) {
+        if let Some(c) = self.find(key, true) {
+            for (w, b) in self.cubes[c].1.iter_mut().zip(bits) {
+                *w |= b;
+            }
+        }
+    }
+
+    fn insert(&mut self, p: [i32; 3]) {
+        let (key, i) = Self::locate(p);
+        if let Some(c) = self.find(key, true) {
+            self.cubes[c].1[i / 64] |= 1 << (i % 64);
+        }
+    }
+
+    fn contains(&mut self, p: [i32; 3]) -> bool {
+        let (key, i) = Self::locate(p);
+        self.find(key, false).is_some_and(|c| self.cubes[c].1[i / 64] & (1 << (i % 64)) != 0)
+    }
+
+    /// The blocks reached, `count` of them.
+    // Offsets within a cube are 0 to 15.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    fn into_set(self, count: usize) -> HashSet<[i32; 3]> {
+        let mut out = HashSet::with_capacity(count);
+        for (key, bits) in self.cubes {
+            for (w, &word) in bits.iter().enumerate() {
+                let mut word = word;
+                while word != 0 {
+                    let i = w * 64 + word.trailing_zeros() as usize;
+                    word &= word - 1;
+                    let (x, z, y) = (i % 16, i / 16 % 16, i / 256);
+                    out.insert([key[0] * 16 + x as i32, key[1] * 16 + y as i32, key[2] * 16 + z as i32]);
+                }
+            }
+        }
+        out
+    }
 }
 
 /// The types of the block entities of `before` whose data `chunk` no

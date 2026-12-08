@@ -55,6 +55,7 @@ const api: CubitApi = {
     copy: (dimension, region) => invoke('editor:copy', dimension, region),
     cut: (dimension, region) => invoke('editor:cut', dimension, region),
     selectWand: (dimension, at, exact) => invoke('editor:select-wand', dimension, at, exact),
+    lassoOutline: (points, minY, maxY) => invoke('editor:lasso-outline', points, minY, maxY),
     previewSmooth: (op) => invoke('editor:preview-smooth', op),
     smooth: (op) => invoke('editor:smooth', op),
     previewStack: (op) => invoke('editor:preview-stack', op),

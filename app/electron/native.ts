@@ -168,7 +168,7 @@ export interface NativeEditor {
   paste(op: NativePasteOperation): Promise<NativeEditResult>;
   copy(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
   cut(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
-  selectWand(dimension: Dimension, at: number[], exact: boolean): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null; outlineStep: number }>;
+  selectWand(dimension: Dimension, at: number[], exact: boolean): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null; outlineStep: number; cancelled: boolean }>;
   previewSmooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
   smooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
   previewStack(op: NativeStackOperation): Promise<NativeEditResult>;
@@ -198,6 +198,8 @@ export interface Native {
   openEditor(world: string): Promise<NativeEditor>;
   /** What the clipboard, shared by every world of the session, holds. */
   clipboard(): NativeClipboardInfo | null;
+  /** A lasso's outline (corners as x, z pairs), nine numbers an edge; null past 16 million columns. */
+  lassoOutline(points: number[], minY: number, maxY: number): { outline: number[]; step: number } | null;
 }
 
 export function loadNative(): Native {

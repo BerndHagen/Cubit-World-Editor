@@ -247,13 +247,22 @@ fn closest(a: [f64; 3], b: [f64; 3], p: [f64; 3]) -> [f64; 3] {
 /// One segment of an outline: from one block corner to another.
 pub type Segment = [[i32; 3]; 2];
 
+/// An edge of an outline: a segment, and which way is out of the blocks
+/// across it (-1, 0 or 1 on each of the two axes across the edge, 0 along
+/// it), for a view to draw it just outside the faces it lies on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Edge {
+    pub segment: Segment,
+    pub outward: [i8; 3],
+}
+
 /// The edges of the surface of a set of blocks, where it turns a corner,
 /// as segments between block corners, each the longest run along its axis:
 /// what outlines a magic wand selection. An edge is drawn where one or
 /// three of the four blocks around it are in the set, or two diagonal ones;
 /// flat surfaces and the inside draw nothing. `None` when the outline would
 /// take more than `limit` segments.
-pub fn outline(blocks: &HashSet<[i32; 3]>, limit: usize) -> Option<Vec<Segment>> {
+pub fn outline(blocks: &HashSet<[i32; 3]>, limit: usize) -> Option<Vec<Edge>> {
     let occupancy = Occupancy::new(blocks);
     edges(blocks.iter().copied(), &occupancy, limit)
 }
@@ -263,7 +272,7 @@ pub fn outline(blocks: &HashSet<[i32; 3]>, limit: usize) -> Option<Vec<Segment>>
 /// of the cells of 2, 4, 8 ... up to 64 blocks a side that hold a block of
 /// it, which encloses every block with fewer edges. `None` for an empty
 /// set, and when even 64-block cells take too many.
-pub fn fitted_outline(blocks: &HashSet<[i32; 3]>, limit: usize) -> Option<(Vec<Segment>, i32)> {
+pub fn fitted_outline(blocks: &HashSet<[i32; 3]>, limit: usize) -> Option<(Vec<Edge>, i32)> {
     if blocks.is_empty() {
         return None;
     }
@@ -274,11 +283,61 @@ pub fn fitted_outline(blocks: &HashSet<[i32; 3]>, limit: usize) -> Option<(Vec<S
     while step <= 64 {
         let cells: HashSet<[i32; 3]> = blocks.iter().map(|b| b.map(|v| v.div_euclid(step))).collect();
         if let Some(lines) = outline(&cells, limit) {
-            return Some((lines.into_iter().map(|s| s.map(|c| c.map(|v| v * step))).collect(), step));
+            let scaled =
+                lines.into_iter().map(|e| Edge { segment: e.segment.map(|c| c.map(|v| v * step)), ..e });
+            return Some((scaled.collect(), step));
         }
         step *= 2;
     }
     None
+}
+
+/// The most columns a lasso is outlined from.
+const PRISM_COLUMNS: i64 = 1 << 24;
+
+/// The outline of a lasso: the edges of exactly the columns it selects
+/// (the same rule as [`Region::Prism`]) at its lowest and highest heights,
+/// and uprights only where its corners are (a slanted side would otherwise
+/// stand an upright on every step), fitted to `limit` segments as
+/// [`fitted_outline`] does. `None` without corners, past 16 million
+/// columns, and when no step fits.
+pub fn prism_outline(points: &[[i32; 2]], min_y: i32, max_y: i32, limit: usize) -> Option<(Vec<Edge>, i32)> {
+    let region = Region::Prism { points: points.to_vec(), min_y: 0, max_y: 0 };
+    let b = region.bounds()?;
+    let area =
+        (i64::from(b.max[0]) - i64::from(b.min[0]) + 1) * (i64::from(b.max[2]) - i64::from(b.min[2]) + 1);
+    if area > PRISM_COLUMNS {
+        return None;
+    }
+    // The columns, one block tall at y 0.
+    let mut columns = HashSet::new();
+    for cz in b.min[2].div_euclid(16)..=b.max[2].div_euclid(16) {
+        for cx in b.min[0].div_euclid(16)..=b.max[0].div_euclid(16) {
+            let test = region.chunk_test(cx, cz);
+            for z in (cz * 16).max(b.min[2])..=(cz * 16 + 15).min(b.max[2]) {
+                for x in (cx * 16).max(b.min[0])..=(cx * 16 + 15).min(b.max[0]) {
+                    if test.contains([x, 0, z]) {
+                        columns.insert([x, 0, z]);
+                    }
+                }
+            }
+        }
+    }
+    let (edges, step) = fitted_outline(&columns, limit)?;
+    // The cells (columns at step 1) the corners are in; an upright stays
+    // where one of the four cells around it holds a corner.
+    let corners: HashSet<[i32; 2]> = points.iter().map(|p| p.map(|v| v.div_euclid(step))).collect();
+    let at_corner = |[x, _, z]: [i32; 3]| {
+        let (cx, cz) = (x.div_euclid(step), z.div_euclid(step));
+        [[cx - 1, cz - 1], [cx, cz - 1], [cx - 1, cz], [cx, cz]].iter().any(|c| corners.contains(c))
+    };
+    // Stretched from one block (or cell) tall to the lasso's heights.
+    let height = |y: i32| if y == 0 { min_y } else { max_y + 1 };
+    let stretched = edges
+        .into_iter()
+        .filter(|e| e.segment[0][1] == e.segment[1][1] || at_corner(e.segment[0]))
+        .map(|e| Edge { segment: e.segment.map(|[x, y, z]| [x, height(y), z]), ..e });
+    Some((stretched.collect(), step))
 }
 
 /// Which blocks are in a set: one bit per block of its bounds when they
@@ -343,13 +402,14 @@ fn edges(
     blocks: impl Iterator<Item = [i32; 3]>,
     occupancy: &Occupancy<'_>,
     limit: usize,
-) -> Option<Vec<Segment>> {
+) -> Option<Vec<Edge>> {
     // The two axes across an edge along `axis`.
     const ACROSS: [(usize, usize); 3] = [(1, 2), (0, 2), (0, 1)];
     // The four blocks around an edge, as offsets across it from its corner.
     const AROUND: [(i32, i32); 4] = [(-1, -1), (0, -1), (-1, 0), (0, 0)];
-    // Visible unit edges: axis, the corner across it, and where along it the edge starts.
-    let mut unit: Vec<(u8, i32, i32, i32)> = Vec::new();
+    // Visible unit edges: axis, the corner across it, which way is out
+    // across it, and where along it the edge starts.
+    let mut unit: Vec<(u8, i32, i32, i8, i8, i32)> = Vec::new();
     // Past this many unit edges the segments they merge into exceed any
     // sensible limit too; stop early rather than gather them all.
     let cap = limit.saturating_mul(64);
@@ -371,7 +431,16 @@ fn edges(
                 let [a, bb, d, e] = AROUND.map(|o| o == AROUND[own] || at(o));
                 let n = usize::from(a) + usize::from(bb) + usize::from(d) + usize::from(e);
                 if n == 1 || n == 3 || (n == 2 && a == e) {
-                    unit.push((axis as u8, cu, cv, b[axis]));
+                    // Out is towards the empty blocks around the edge: the
+                    // sum of their directions from it (none for two diagonal).
+                    let (mut su, mut sv) = (0, 0);
+                    for (present, (ou, ov)) in [a, bb, d, e].into_iter().zip(AROUND) {
+                        if !present {
+                            su += 2 * ou + 1;
+                            sv += 2 * ov + 1;
+                        }
+                    }
+                    unit.push((axis as u8, cu, cv, su.signum() as i8, sv.signum() as i8, b[axis]));
                     if unit.len() > cap {
                         return None;
                     }
@@ -380,7 +449,7 @@ fn edges(
         }
     }
     unit.sort_unstable();
-    let mut out: Vec<Segment> = Vec::new();
+    let mut out: Vec<Edge> = Vec::new();
     let corner = |axis: u8, cu: i32, cv: i32, w: i32| {
         let (u, v) = ACROSS[axis as usize];
         let mut p = [0; 3];
@@ -391,12 +460,19 @@ fn edges(
     };
     let mut i = 0;
     while i < unit.len() {
-        let (axis, cu, cv, w) = unit[i];
+        let (axis, cu, cv, su, sv, w) = unit[i];
         let mut j = i + 1;
-        while j < unit.len() && unit[j] == (axis, cu, cv, w + (j - i) as i32) {
+        while j < unit.len() && unit[j] == (axis, cu, cv, su, sv, w + (j - i) as i32) {
             j += 1;
         }
-        out.push([corner(axis, cu, cv, w), corner(axis, cu, cv, w + (j - i) as i32)]);
+        let (u, v) = ACROSS[axis as usize];
+        let mut outward = [0i8; 3];
+        outward[u] = su;
+        outward[v] = sv;
+        out.push(Edge {
+            segment: [corner(axis, cu, cv, w), corner(axis, cu, cv, w + (j - i) as i32)],
+            outward,
+        });
         if out.len() > limit {
             return None;
         }
@@ -472,10 +548,35 @@ mod tests {
     fn a_box_of_blocks_is_outlined_by_its_twelve_edges() {
         let set: HashSet<[i32; 3]> =
             (0..2).flat_map(|x| (0..3).flat_map(move |y| (0..4).map(move |z| [x, y, z]))).collect();
-        let lines = outline(&set, 100).unwrap();
+        let edges = outline(&set, 100).unwrap();
+        let lines = segments(&edges);
         assert_eq!(lines.len(), 12, "{lines:?}");
         assert!(lines.contains(&[[0, 0, 0], [2, 0, 0]]));
         assert!(lines.contains(&[[2, 0, 4], [2, 3, 4]]));
+        // Each edge points out of the box, away from both faces it joins.
+        let out = |s: Segment| edges.iter().find(|e| e.segment == s).unwrap().outward;
+        assert_eq!(out([[0, 0, 0], [2, 0, 0]]), [0, -1, -1]);
+        assert_eq!(out([[2, 0, 4], [2, 3, 4]]), [1, 0, 1]);
+    }
+
+    fn segments(edges: &[Edge]) -> Vec<Segment> {
+        edges.iter().map(|e| e.segment).collect()
+    }
+
+    /// Every unit edge an outline covers, for comparing outlines however
+    /// their runs are cut.
+    fn units(lines: &[Segment]) -> std::collections::BTreeSet<Segment> {
+        let mut out = std::collections::BTreeSet::new();
+        for &[a, b] in lines {
+            let axis = (0..3).find(|&k| a[k] != b[k]).unwrap_or(0);
+            for w in a[axis]..b[axis] {
+                let (mut p, mut q) = (a, a);
+                p[axis] = w;
+                q[axis] = w + 1;
+                out.insert([p, q]);
+            }
+        }
+        out
     }
 
     #[test]
@@ -484,13 +585,20 @@ mod tests {
         // upright, and its six sides at the bottom and at the top.
         let l: HashSet<[i32; 3]> = [[0, 0, 0], [1, 0, 0], [0, 0, 1]].into_iter().collect();
         assert_eq!(outline(&l, 100).unwrap().len(), 18);
+        // An inner corner's upright points into the empty block of the four.
+        let inner =
+            outline(&l, 100).unwrap().into_iter().find(|e| e.segment == [[1, 0, 1], [1, 1, 1]]).unwrap();
+        assert_eq!(inner.outward, [1, 0, 1]);
         // Two blocks meeting along an edge: that edge is drawn once, as both blocks' corner.
         let diagonal: HashSet<[i32; 3]> = [[0, 0, 0], [1, 1, 0]].into_iter().collect();
-        let lines = outline(&diagonal, 100).unwrap();
+        let lines = segments(&outline(&diagonal, 100).unwrap());
         assert_eq!(lines.iter().filter(|l| **l == [[1, 1, 0], [1, 1, 1]]).count(), 1);
-        // 24 unit edges, one shared; four pairs lie on one line (along x at
-        // y 1, along y at x 1) and merge.
-        assert_eq!(lines.len(), 19, "{lines:?}");
+        // 24 unit edges, one shared, each drawn once.
+        assert_eq!(units(&lines).len(), 23, "{lines:?}");
+        assert_eq!(
+            lines.iter().map(|[a, b]| (0..3).map(|k| (b[k] - a[k]).abs()).sum::<i32>()).sum::<i32>(),
+            23
+        );
         assert!(outline(&diagonal, 5).is_none(), "over the limit");
     }
 
@@ -574,7 +682,7 @@ mod tests {
         }
         let want = reference(&set);
         assert!(want.len() > 1000, "a rough shape: {}", want.len());
-        assert_eq!(outline(&set, usize::MAX).unwrap(), want, "with bits");
+        assert_eq!(units(&segments(&outline(&set, usize::MAX).unwrap())), units(&want), "with bits");
         // Far apart, the bounds are too large for bits and the set is asked.
         let mut spread = set.clone();
         spread.insert([3_000_000, 0, 3_000_000]);
@@ -582,7 +690,7 @@ mod tests {
         let mut want = want;
         want.extend(reference(&HashSet::from([[3_000_000, 0, 3_000_000]])));
         want.sort_unstable();
-        assert_eq!(outline(&spread, usize::MAX).unwrap(), want, "with the set");
+        assert_eq!(units(&segments(&outline(&spread, usize::MAX).unwrap())), units(&want), "with the set");
     }
 
     #[test]
@@ -593,11 +701,51 @@ mod tests {
             .filter(|p| (p[0] + p[2]) % 2 == 0)
             .collect();
         let fine = outline(&set, usize::MAX).unwrap().len();
-        let (lines, step) = fitted_outline(&set, 100).unwrap();
+        let (edges, step) = fitted_outline(&set, 100).unwrap();
+        let lines = segments(&edges);
         assert!(step > 1 && lines.len() <= 100, "step {step}, {} segments, {fine} at step 1", lines.len());
         // The cells cover the floor: 32 x 32 blocks, one cell tall.
         assert!(lines.contains(&[[0, 0, 0], [32, 0, 0]]), "{lines:?}");
         assert!(lines.contains(&[[0, step, 32], [32, step, 32]]), "{lines:?}");
         assert_eq!(fitted_outline(&set, usize::MAX).unwrap().1, 1, "with room, the blocks themselves");
+    }
+
+    #[test]
+    fn a_lasso_is_outlined_around_exactly_the_columns_it_selects() {
+        let points = vec![[0, 0], [6, 0], [0, 6]];
+        let (edges, step) = prism_outline(&points, 64, 66, usize::MAX).unwrap();
+        assert_eq!(step, 1);
+        let region = Region::Prism { points: points.clone(), min_y: 64, max_y: 66 };
+        let columns: HashSet<[i32; 3]> = (-2..9)
+            .flat_map(|x| (-2..9).map(move |z| [x, 0, z]))
+            .filter(|&[x, _, z]| region.contains([x, 64, z]))
+            .collect();
+        // At the bottom and top, the same edges as the selected columns' own
+        // outline, stretched over the heights.
+        let flat = |lines: Vec<Segment>| lines.into_iter().filter(|s| s[0][1] == s[1][1]).collect::<Vec<_>>();
+        let want: Vec<Segment> = flat(segments(&outline(&columns, usize::MAX).unwrap()))
+            .into_iter()
+            .map(|s| s.map(|[x, y, z]| [x, if y == 0 { 64 } else { 67 }, z]))
+            .collect();
+        assert_eq!(units(&flat(segments(&edges))), units(&want));
+        // Uprights only beside the three corners, from bottom to top.
+        let uprights: Vec<Segment> = segments(&edges).into_iter().filter(|s| s[0][1] != s[1][1]).collect();
+        assert!(!uprights.is_empty() && uprights.len() <= 3 * 4, "{uprights:?}");
+        for [a, b] in &uprights {
+            assert_eq!((a[1], b[1]), (64, 67));
+            assert!(points.iter().any(|p| (a[0] - p[0]).abs() <= 1 && (a[2] - p[1]).abs() <= 1), "{a:?}");
+        }
+        // The hypotenuse's columns are selected, so the outline steps around
+        // them: its side runs along x 4, past column 3, 3.
+        assert!(columns.contains(&[3, 0, 3]));
+        assert!(
+            segments(&edges).iter().any(|s| s[0][1] == 64
+                && s[0][0] == 4
+                && s[1][0] == 4
+                && s[0][2] <= 3
+                && s[1][2] >= 4),
+            "the footprint's side runs along x 4 past column 3, 3"
+        );
+        assert!(prism_outline(&[], 0, 0, 10).is_none());
     }
 }

@@ -22,28 +22,24 @@ test('a box or a wand selection gives its region', () => {
   assert.deepEqual(selectionRegion({ a: [0, 0, 0], b: [9, 9, 9] }, wand), { kind: 'wand' }, 'the shape wins over the box');
 });
 
-test("a triangle's outline has its edges at the bottom and top and an upright per corner", () => {
-  const lines = lassoLines({ kind: 'lasso', points: [[0, 0], [4, 0], [0, 4]], minY: 1, maxY: 2 });
+test("a lasso too large to outline is its corners' polygon, just outside its heights", () => {
+  const lines = lassoLines({ kind: 'lasso', points: [[0, 0], [4, 0], [0, 4]], minY: 1, maxY: 2 }, 0.25);
   assert.equal(lines.length, 3 * 6);
-  assert.deepEqual(lines.slice(0, 2), [[0.5, 1, 0.5], [4.5, 1, 0.5]]);
+  assert.deepEqual(lines.slice(0, 2), [[0.5, 0.75, 0.5], [4.5, 0.75, 0.5]]);
+  assert.equal(lines[2]![1], 3.25);
 });
 
-test('while placing corners the lasso stays open and reaches to the block under the cursor', () => {
+test('while placing corners the lasso reaches to the block under the cursor', () => {
   const shape: Shape & { kind: 'lasso' } = { kind: 'lasso', points: [[0, 0], [4, 0], [0, 4]], minY: 1, maxY: 2 };
-  const r = lassoReach(shape, [6, 5, 6])!;
-  // Two edges, bottom and top, and three uprights: the edge back to the first corner is left out.
-  assert.equal(r.outline.length, 2 * 4 + 3 * 2);
-  assert.ok(!r.outline.some((p, i) => i % 2 === 0 && p[0] === 0.5 && p[2] === 4.5 && r.outline[i + 1]![2] === 0.5), 'no closing edge');
   // From the last corner to the cursor and on to the first, at the grown heights (up to y 5), and the cursor's upright.
-  assert.deepEqual(r.reach, [
+  assert.deepEqual(lassoReach(shape, [6, 5, 6], 0), [
     [0.5, 1, 4.5], [6.5, 1, 6.5], [0.5, 6, 4.5], [6.5, 6, 6.5],
     [0.5, 1, 0.5], [6.5, 1, 6.5], [0.5, 6, 0.5], [6.5, 6, 6.5],
     [6.5, 1, 6.5], [6.5, 6, 6.5],
   ]);
-  assert.ok(r.outline.every((p) => p[1] === 1 || p[1] === 6), 'the outline grows with it');
-  assert.equal(lassoReach(shape, [0, 9, 4]), null, 'on the last corner a click adds nothing');
-  const one = lassoReach({ ...shape, points: [[0, 0]] }, [3, 1, 0])!;
-  assert.equal(one.reach.length, 4 + 2, 'from a single corner only the one edge');
+  assert.ok(lassoReach(shape, [6, 5, 6], 0.5)!.every((p) => p[1] === 0.5 || p[1] === 6.5), 'moved out of the heights');
+  assert.equal(lassoReach(shape, [0, 9, 4], 0), null, 'on the last corner a click adds nothing');
+  assert.equal(lassoReach({ ...shape, points: [[0, 0]] }, [3, 1, 0], 0)!.length, 4 + 2, 'from a single corner only the one edge');
 });
 
 test('a measure counts the blocks along its longest axis', () => {
@@ -61,7 +57,11 @@ test("a stack's copies line up after the selection, in the direction chosen", ()
   assert.equal(stackOperation('overworld', { kind: 'wand' }, 'up', 1, true).name, 'Stack 1 copy up');
 });
 
-test("a wand selection's outline comes as six numbers a segment", () => {
-  assert.deepEqual(outlinePoints([0, 0, 0, 2, 0, 0, 2, 0, 0, 2, 3, 0]), [[0, 0, 0], [2, 0, 0], [2, 0, 0], [2, 3, 0]]);
-  assert.equal(outlinePoints(null), null);
+test("an outline comes as nine numbers an edge, each moved out of the blocks", () => {
+  // The bottom front edge of a box, out towards -y and -z; its right upright, out towards +x and -z.
+  assert.deepEqual(outlinePoints([0, 0, 0, 2, 0, 0, 0, -1, -1, 2, 0, 0, 2, 3, 0, 1, 0, -1], 0.5), [
+    [0, -0.5, -0.5], [2, -0.5, -0.5],
+    [2.5, 0, -0.5], [2.5, 3, -0.5],
+  ]);
+  assert.equal(outlinePoints(null, 0.5), null);
 });

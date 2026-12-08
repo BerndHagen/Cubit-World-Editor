@@ -46,6 +46,10 @@ interface Props {
   onMirror(mirror: MirrorChoice): void;
   includeAir: boolean;
   onIncludeAir(include: boolean): void;
+  /** Whether the paste shows see-through before it is applied, and how that went. */
+  showGhost: boolean;
+  onShowGhost(show: boolean): void;
+  ghostState: 'none' | 'loading' | 'shown' | 'too-large';
   /** Paste mode, which needs a clipboard. */
   onPasteMode(): void;
   /** The job running, with its progress; null when none runs. */
@@ -223,6 +227,13 @@ export function EditPanel(props: Props) {
               <input type="checkbox" checked={props.includeAir} onChange={(e) => props.onIncludeAir(e.target.checked)} />
               Paste air too, clearing what is there
             </label>
+            <label className="checkbox">
+              <input type="checkbox" checked={props.showGhost} onChange={(e) => props.onShowGhost(e.target.checked)} />
+              Show the blocks see-through before applying
+            </label>
+            {props.showGhost && props.ghostState === 'too-large' && (
+              <p className="edit-hint">Too large to show the blocks (over 4 million); the amber box marks where they go.</p>
+            )}
           </section>
         </>
       ) : (

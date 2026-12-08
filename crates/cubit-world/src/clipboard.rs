@@ -108,12 +108,13 @@ impl Clipboard {
 
     /// The palette index at a local position, for a paste that transforms
     /// the palette once; `None` where [`Clipboard::block`] is.
-    pub(crate) fn palette_index(&self, local: [i32; 3]) -> Option<usize> {
+    pub fn palette_index(&self, local: [i32; 3]) -> Option<usize> {
         let i = *self.indices.get(self.index(local)?)?;
         (i != NOTHING).then_some(usize::from(i))
     }
 
-    pub(crate) fn palette(&self) -> &[BlockState] {
+    /// The distinct states copied, which [`Clipboard::palette_index`] indexes.
+    pub fn palette(&self) -> &[BlockState] {
         &self.palette
     }
 

@@ -130,6 +130,26 @@ impl ViewChunk {
         Self { sections: sections.into_boxed_slice() }
     }
 
+    /// A chunk made in memory, not read from a world: sections as their
+    /// height, their states (each with every property) and an index into
+    /// them per block, `(y * 16 + z) * 16 + x`. It has no biomes. For
+    /// showing blocks that are not in the world yet, such as a paste.
+    pub fn from_blocks(sections: Vec<(i32, Vec<BlockState>, Vec<u16>)>) -> Self {
+        let mut sections: Vec<ViewSection> = sections
+            .into_iter()
+            .map(|(y, palette, indices)| ViewSection {
+                y,
+                blocks: Some(ViewBlocks(Container {
+                    indices: Packed::new(&indices, palette.len()),
+                    palette: palette.into_boxed_slice(),
+                })),
+                biomes: None,
+            })
+            .collect();
+        sections.sort_by_key(|s| s.y);
+        Self { sections: sections.into_boxed_slice() }
+    }
+
     /// The sections, lowest first.
     pub fn sections(&self) -> &[ViewSection] {
         &self.sections

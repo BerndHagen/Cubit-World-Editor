@@ -89,6 +89,7 @@ export interface NativeViewer {
   forgetAll(): void;
   pick(origin: number[], direction: number[], maxDistance: number, fluids: boolean): Promise<NativePickHit | null>;
   mesh(columns: number[]): Promise<Buffer>;
+  pastePreview(quarters: number, mirror: string): Promise<Buffer | null>;
   chunkPositions(): number[];
 }
 

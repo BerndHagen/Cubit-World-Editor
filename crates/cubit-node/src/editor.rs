@@ -202,7 +202,7 @@ pub struct CopyResult {
 /// The copy, shared by every world open in this session.
 static CLIPBOARD: Mutex<Option<Arc<Clipboard>>> = Mutex::new(None);
 
-fn clipboard_now() -> Option<Arc<Clipboard>> {
+pub(crate) fn clipboard_now() -> Option<Arc<Clipboard>> {
     CLIPBOARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
 

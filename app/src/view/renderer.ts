@@ -118,6 +118,12 @@ export class WorldRenderer {
   private globals!: GPUBindGroup;
   private columnLayout!: GPUBindGroupLayout;
   private pipelines: GPURenderPipeline[] = [];
+  /** A paste preview: its own columns, placed by `ghostOrigin`, drawn see-through. */
+  private ghost = new Map<string, Column>();
+  private ghostOrigin: [number, number, number] = [0, 0, 0];
+  private ghostHidden: GPURenderPipeline[] = [];
+  private ghostDepth: GPURenderPipeline[] = [];
+  private ghostColor: GPURenderPipeline[] = [];
   private outlinePipeline!: GPURenderPipeline;
   private outlineVertices!: GPUBuffer;
   private outlineUniform!: GPUBuffer;
@@ -265,6 +271,38 @@ export class WorldRenderer {
       });
     });
 
+    // The paste preview, over the world: its parts inside terrain faintly
+    // (behind the world's depth), then its nearest surface only (depth
+    // first, colour where equal) at GHOST_ALPHA, then its translucent blocks.
+    const ghostPipeline = (list: number, kind: 'hidden' | 'depth' | 'color') => {
+      const translucent = list >= 2;
+      const blend: GPUBlendState = {
+        color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+        alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+      };
+      const alpha = kind === 'hidden' ? 0.16 : translucent ? 0.45 : 0.6;
+      return this.device.createRenderPipeline({
+        layout,
+        vertex: { module, entryPoint: list % 2 === 0 ? 'face_vs' : 'quad_vs', constants: { LIST: list } },
+        fragment: {
+          module,
+          entryPoint: 'ghost_fs',
+          constants: { TRANSLUCENT: translucent ? 1 : 0, GHOST_ALPHA: alpha },
+          targets: [kind === 'depth' ? { format: this.format, writeMask: 0 } : { format: this.format, blend }],
+        },
+        primitive: { topology: 'triangle-list', cullMode: translucent ? 'none' : 'back', frontFace: 'ccw' },
+        depthStencil: {
+          format: 'depth32float',
+          depthWriteEnabled: kind === 'depth',
+          // Reversed depth: greater is nearer.
+          depthCompare: kind === 'hidden' ? 'less' : kind === 'depth' ? 'greater' : translucent ? 'greater' : 'equal',
+        },
+      });
+    };
+    this.ghostHidden = [0, 1].map((l) => ghostPipeline(l, 'hidden'));
+    this.ghostDepth = [0, 1].map((l) => ghostPipeline(l, 'depth'));
+    this.ghostColor = [0, 1, 2, 3].map((l) => ghostPipeline(l, 'color'));
+
     const outlineLayout = this.device.createBindGroupLayout({
       entries: [{ binding: 0, visibility: ShaderStage.VERTEX | ShaderStage.FRAGMENT, buffer: { type: 'uniform' } }],
     });
@@ -400,16 +438,55 @@ export class WorldRenderer {
   /** Uploads a column, replacing an earlier mesh of it. Empty columns take no GPU memory. */
   upload(c: ColumnData): void {
     this.remove(c.x, c.z);
-    if (c.words.length === 0 || this.freeSlots.length === 0) return;
+    const column = this.place(c, [c.x * 16, c.baseY, c.z * 16]);
+    if (column) this.columns.set(`${c.x},${c.z}`, column);
+  }
+
+  /** Shows a paste preview: columns meshed in a frame of their own, from 0, 0, placed at `origin`. */
+  setGhost(columns: readonly ColumnData[], origin: readonly [number, number, number]): void {
+    this.clearGhost();
+    this.ghostOrigin = [...origin];
+    for (const c of columns) {
+      const column = this.place(c, this.ghostPosition(c));
+      if (column) this.ghost.set(`${c.x},${c.z}`, column);
+    }
+  }
+
+  /** Moves the paste preview: its columns keep their meshes. */
+  moveGhost(origin: readonly [number, number, number]): void {
+    this.ghostOrigin = [...origin];
+    for (const c of this.ghost.values()) this.writeUniform(c, this.ghostPosition(c));
+  }
+
+  clearGhost(): void {
+    for (const c of this.ghost.values()) {
+      this.meshes.free(c.mesh);
+      this.freeSlots.push(c.slot);
+    }
+    this.ghost.clear();
+  }
+
+  private ghostPosition(c: { x: number; z: number; baseY: number }): [number, number, number] {
+    return [this.ghostOrigin[0] + c.x * 16, this.ghostOrigin[1] + c.baseY, this.ghostOrigin[2] + c.z * 16];
+  }
+
+  /** Writes a column's origin and list offsets into its uniform slot. */
+  private writeUniform(c: { slot: number; counts: readonly number[] }, origin: readonly [number, number, number]): void {
+    const [of, oq, tf] = c.counts as [number, number, number, number];
+    const uniform = new Int32Array(8);
+    uniform.set([origin[0], origin[1], origin[2], 0]);
+    const offsets = new Uint32Array(uniform.buffer, 16, 4);
+    offsets.set([0, of * 2, of * 2 + oq * 14, of * 2 + oq * 14 + tf * 2]);
+    this.device.queue.writeBuffer(this.columnUniforms, c.slot * SLOT_BYTES, uniform);
+  }
+
+  /** Puts a column's mesh on the GPU with its origin; null for an empty one or when no slot is free. */
+  private place(c: ColumnData, origin: readonly [number, number, number]): Column | null {
+    if (c.words.length === 0 || this.freeSlots.length === 0) return null;
     const mesh = this.meshes.allocate(c.words.byteLength);
     this.device.queue.writeBuffer(mesh.buffer, mesh.range.offset, c.words);
     const slot = this.freeSlots.pop()!;
-    const [of, oq, tf] = c.counts;
-    const uniform = new Int32Array(8);
-    uniform.set([c.x * 16, c.baseY, c.z * 16, 0]);
-    const offsets = new Uint32Array(uniform.buffer, 16, 4);
-    offsets.set([0, of * 2, of * 2 + oq * 14, of * 2 + oq * 14 + tf * 2]);
-    this.device.queue.writeBuffer(this.columnUniforms, slot * SLOT_BYTES, uniform);
+    this.writeUniform({ slot, counts: c.counts }, origin);
     const bindGroup = this.device.createBindGroup({
       layout: this.columnLayout,
       entries: [
@@ -418,7 +495,7 @@ export class WorldRenderer {
         { binding: 1, resource: { buffer: mesh.buffer, offset: mesh.range.offset, size: c.words.byteLength } },
       ],
     });
-    this.columns.set(`${c.x},${c.z}`, { x: c.x, z: c.z, baseY: c.baseY, counts: c.counts, mesh, bindGroup, slot });
+    return { x: c.x, z: c.z, baseY: c.baseY, counts: c.counts, mesh, bindGroup, slot };
   }
 
   remove(x: number, z: number): void {
@@ -498,6 +575,23 @@ export class WorldRenderer {
     const backToFront = [...visible].reverse();
     draw(2, backToFront);
     draw(3, backToFront);
+    if (this.ghost.size > 0) {
+      const ghosts = [...this.ghost.values()];
+      const each = (pipeline: GPURenderPipeline, list: number) => {
+        pass.setPipeline(pipeline);
+        for (const c of ghosts) {
+          const n = c.counts[list]!;
+          if (n === 0) continue;
+          pass.setBindGroup(1, c.bindGroup, [c.slot * SLOT_BYTES]);
+          pass.draw(6, n);
+        }
+      };
+      each(this.ghostHidden[0]!, 0);
+      each(this.ghostHidden[1]!, 1);
+      each(this.ghostDepth[0]!, 0);
+      each(this.ghostDepth[1]!, 1);
+      for (const list of [0, 1, 2, 3]) each(this.ghostColor[list]!, list);
+    }
     for (const box of this.boxes.values()) {
       if (!box.visible) continue;
       pass.setVertexBuffer(0, box.vertices);
@@ -522,6 +616,7 @@ export class WorldRenderer {
   destroy(): void {
     this.meshes?.destroy();
     this.columns.clear();
+    this.ghost.clear();
     this.depth?.destroy();
     this.device?.destroy();
   }

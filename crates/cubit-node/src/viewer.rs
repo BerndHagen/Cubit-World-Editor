@@ -5,8 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cubit_assets::{Archive, Assets};
-use cubit_mesh::{IconLayer, Mesher, PaletteIcon, PickOptions, WorldSource};
+use cubit_chunk::BlockState;
+use cubit_mesh::{IconLayer, Mesher, PaletteIcon, PickOptions, ViewChunk, WorldSource};
 use cubit_world::Dimension;
+use cubit_world::transform::{Mirror, Rotation, Transform};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -147,6 +149,117 @@ impl Task for PaletteTask {
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output)
     }
+}
+
+/// The most blocks a paste preview shows: about 4 million (256 x 256 x 64).
+const PREVIEW_MAX: u64 = 1 << 22;
+
+#[derive(Debug)]
+pub struct PreviewTask {
+    mesher: Arc<Mesher>,
+    transform: Transform,
+}
+
+impl Task for PreviewTask {
+    type Output = Option<Vec<u8>>;
+    type JsValue = Option<Buffer>;
+
+    /// The clipboard turned and mirrored as meshes, in a frame of its own:
+    /// the pasted box's lowest corner at 0, 0, 0, columns numbered from 0.
+    /// The same batch format as [`Viewer::mesh`]. `None` without a
+    /// clipboard, or for one too large to show.
+    fn compute(&mut self) -> Result<Self::Output> {
+        let Some(clip) = crate::editor::clipboard_now() else { return Ok(None) };
+        let size = clip.size();
+        if size.iter().map(|&s| u64::from(s)).product::<u64>() > PREVIEW_MAX {
+            return Ok(None);
+        }
+        let t = self.transform;
+        let out = t.size(size);
+        let inverse = t.inverse();
+        let states: Vec<BlockState> = clip.palette().iter().map(|s| t.state(s)).collect();
+        let span = |n: u32| i32::try_from(n.div_ceil(16)).unwrap_or(0);
+        let (nx, ny, nz) = (span(out[0]), span(out[1]), span(out[2]));
+        let limit = out.map(|v| i32::try_from(v).unwrap_or(i32::MAX));
+        let column = |cx: i32, cz: i32| -> ViewChunk {
+            let mut sections = Vec::new();
+            for sy in 0..ny {
+                // Air first; the copy's states as the section meets them.
+                let mut palette = vec![BlockState::new("minecraft:air")];
+                let mut local: Vec<Option<u16>> = vec![None; states.len()];
+                let mut indices = vec![0u16; 4096];
+                for y in 0..16 {
+                    for z in 0..16 {
+                        for x in 0..16 {
+                            let target = [cx * 16 + x, sy * 16 + y, cz * 16 + z];
+                            if (0..3).any(|i| target[i] >= limit[i]) {
+                                continue;
+                            }
+                            let Some(i) = clip.palette_index(inverse.in_box(target, size)) else { continue };
+                            let id = *local[i].get_or_insert_with(|| {
+                                palette.push(states[i].clone());
+                                u16::try_from(palette.len() - 1).unwrap_or(0)
+                            });
+                            indices[usize::try_from((y * 16 + z) * 16 + x).unwrap_or(0)] = id;
+                        }
+                    }
+                }
+                sections.push((sy, palette, indices));
+            }
+            ViewChunk::from_blocks(sections)
+        };
+        let positions: Vec<(i32, i32)> = (0..nz).flat_map(|z| (0..nx).map(move |x| (x, z))).collect();
+        let chunks: Vec<Arc<ViewChunk>> = parallel_map(&positions, |&(x, z)| Arc::new(column(x, z)));
+        let at = |x: i32, z: i32| -> Option<Arc<ViewChunk>> {
+            if x < 0 || z < 0 || x >= nx || z >= nz {
+                return None;
+            }
+            chunks.get(usize::try_from(z * nx + x).ok()?).cloned()
+        };
+        let meshes: Vec<Vec<u8>> = parallel_map(&positions, |&(cx, cz)| {
+            let around: [Option<Arc<ViewChunk>>; 9] = std::array::from_fn(|i| {
+                let i = i32::try_from(i).unwrap_or(0);
+                at(cx + i % 3 - 1, cz + i / 3 - 1)
+            });
+            self.mesher.mesh(&around, cx, cz).to_bytes()
+        });
+        let mut bytes = Vec::new();
+        for ((x, z), mesh) in positions.iter().zip(meshes) {
+            bytes.extend_from_slice(&x.to_le_bytes());
+            bytes.extend_from_slice(&z.to_le_bytes());
+            bytes.extend_from_slice(&u32::try_from(mesh.len()).unwrap_or(0).to_le_bytes());
+            bytes.extend_from_slice(&mesh);
+        }
+        Ok(Some(bytes))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output.map(Buffer::from))
+    }
+}
+
+/// `f` over the items on all cores, results in the items' order.
+fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads =
+        std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(items.len().max(1));
+    let next = AtomicUsize::new(0);
+    let slots: Vec<std::sync::Mutex<Option<R>>> = items.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(i) else { break };
+                    let r = f(item);
+                    *slots[i].lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r);
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .filter_map(|s| s.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner))
+        .collect()
 }
 
 #[derive(Debug)]
@@ -370,6 +483,24 @@ impl Viewer {
     pub fn mesh(&self, columns: Vec<i32>) -> AsyncTask<MeshTask> {
         let columns = columns.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect();
         AsyncTask::new(MeshTask { mesher: self.mesher.clone(), source: self.source.clone(), columns })
+    }
+
+    /// The clipboard as it would be pasted, turned clockwise by `quarters`
+    /// after `mirror` (`none`, `north_south` or `east_west`), meshed in a
+    /// frame of its own for a see-through preview; null without a clipboard
+    /// or for one of more than about 4 million blocks.
+    #[napi]
+    pub fn paste_preview(&self, quarters: i32, mirror: String) -> Result<AsyncTask<PreviewTask>> {
+        let mirror = match mirror.as_str() {
+            "none" => Mirror::None,
+            "north_south" => Mirror::NorthSouth,
+            "east_west" => Mirror::EastWest,
+            other => return Err(error(format!("{other:?} is not none, north_south or east_west"))),
+        };
+        Ok(AsyncTask::new(PreviewTask {
+            mesher: self.mesher.clone(),
+            transform: Transform::new(Rotation::from_quarters(quarters), mirror),
+        }))
     }
 
     /// Every chunk that exists, as x, z pairs, from the region headers.

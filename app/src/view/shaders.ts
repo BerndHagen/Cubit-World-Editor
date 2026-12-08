@@ -25,9 +25,14 @@ struct Column {
 // Which of the column's four lists a pipeline draws, and whether it blends.
 override LIST: u32 = 0u;
 override TRANSLUCENT: bool = false;
+// A paste preview's opacity.
+override GHOST_ALPHA: f32 = 0.6;
+// A paste preview leans toward the paste box's amber, so it is not taken for blocks already placed.
+const GHOST_TINT = vec3f(0.95, 0.72, 0.29);
 
 struct VOut {
-  @builtin(position) pos: vec4f,
+  // Invariant: a paste preview draws its depth, then its colour where the depth is equal.
+  @builtin(position) @invariant pos: vec4f,
   @location(0) uv: vec2f,
   @location(1) @interpolate(flat) layer: u32,
   @location(2) color: vec3f,
@@ -123,6 +128,17 @@ fn fs(in: VOut) -> @location(0) vec4f {
   let fog = clamp((in.dist - cam.fog.x) / max(cam.fog.y - cam.fog.x, 1.0), 0.0, 1.0);
   let rgb = mix(texel.rgb * in.color, cam.sky.rgb, fog);
   return vec4f(rgb, select(1.0, texel.a, TRANSLUCENT));
+}
+
+@fragment
+fn ghost_fs(in: VOut) -> @location(0) vec4f {
+  let texel = textureSample(atlas, pixels, in.uv, in.layer);
+  if (!TRANSLUCENT && texel.a < 0.5) {
+    discard;
+  }
+  let fog = clamp((in.dist - cam.fog.x) / max(cam.fog.y - cam.fog.x, 1.0), 0.0, 1.0);
+  let rgb = mix(mix(texel.rgb * in.color, GHOST_TINT, 0.25), cam.sky.rgb, fog);
+  return vec4f(rgb, GHOST_ALPHA * select(1.0, texel.a, TRANSLUCENT));
 }
 `;
 

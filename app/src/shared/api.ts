@@ -299,6 +299,8 @@ export interface CubitApi {
     textures(): Promise<Uint8Array[]>;
     /** Meshes columns given as x, z pairs; see the cubit-mesh format. */
     mesh(columns: number[]): Promise<Uint8Array>;
+    /** The clipboard as it would be pasted, meshed in a frame of its own (lowest corner at 0, 0, 0); null without a clipboard or for one too large to show. */
+    pastePreview(quarters: 0 | 1 | 2 | 3, mirror: 'none' | 'north_south' | 'east_west'): Promise<Uint8Array | null>;
     /** Every block of the world's version with its icon and tags, and the creative inventory's tabs, for the palette. */
     palette(): Promise<Palette>;
     /** The first block along a ray within `maxDistance` blocks; fluids stop it only when asked. */

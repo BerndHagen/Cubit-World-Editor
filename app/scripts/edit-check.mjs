@@ -244,6 +244,10 @@ try {
   await page.mouse.click(canvas.x + canvas.width * 0.56, canvas.y + canvas.height * 0.56);
   await page.keyboard.up('Shift');
   await page.waitForFunction(() => !(document.querySelector('.edit-meta')?.textContent ?? 'Shift+click').includes('Shift+click'), null, { timeout: 5000 }).catch(() => {});
+  // Down into the solid floor, so that the copy is not only the glass staged above.
+  const fromY = page.getByRole('textbox', { name: 'From Y', exact: true });
+  await fromY.fill(String(Number(await fromY.inputValue()) - 4));
+  await fromY.press('Enter');
   const copyMeta = await page.locator('.edit-meta').first().innerText();
   const copySize = /(\d+ x \d+ x \d+)/.exec(copyMeta)?.[1] ?? '';
   await blurInputs(page);
@@ -260,6 +264,47 @@ try {
   const turned = await page.locator('.edit-turn-value').innerText();
   const xAfter = Number(await page.getByRole('textbox', { name: 'Paste X' }).inputValue());
   check('] turns the paste a quarter, about its centre', turned === '90°' && Number.isInteger(xAfter), `${turned}, x ${xBefore} -> ${xAfter}`);
+  // The see-through preview: drawn once meshed, and gone when switched off.
+  await page.waitForFunction(() => document.querySelector('.world-view-canvas')?.dataset.ghost === 'shown', null, { timeout: 30000 }).then(
+    () => check('The paste shows its blocks see-through', true),
+    async () => check('The paste shows its blocks see-through', false, await page.locator('.world-view-canvas').getAttribute('data-ghost')),
+  );
+  // The cursor off the view, so that no hover outline comes and goes between the shots.
+  await page.mouse.move(5, 5);
+  await page.waitForFunction(() => !document.querySelector('.world-view-hover'), null, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  const stageBox = await page.locator('.world-view-canvas').boundingBox();
+  const shot = async () => (await page.screenshot({ clip: stageBox })).toString('base64');
+  const withGhost = await shot();
+  const ghostBox = page.getByRole('checkbox', { name: /see-through/ });
+  await ghostBox.uncheck();
+  await page.waitForFunction(() => document.querySelector('.world-view-canvas')?.dataset.ghost === 'none', null, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  const withoutGhost = await shot();
+  await ghostBox.check();
+  await page.waitForFunction(() => document.querySelector('.world-view-canvas')?.dataset.ghost === 'shown', null, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  const again = await shot();
+  // Pixels that differ clearly between two shots of the view, compared in the page.
+  const differing = (a, b) =>
+    page.evaluate(async ([a, b]) => {
+      const load = async (s) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${s}`;
+        await img.decode();
+        const c = new OffscreenCanvas(img.width, img.height);
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        return ctx.getImageData(0, 0, img.width, img.height).data;
+      };
+      const [x, y] = await Promise.all([load(a), load(b)]);
+      let n = 0;
+      for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 30) n++;
+      return n;
+    }, [a, b]);
+  const shown = await differing(withGhost, withoutGhost);
+  const steady = await differing(withGhost, again);
+  check('The preview draws in the view, and switching it off removes it', shown > 100 && steady < shown / 10, `${shown} pixels differ with and without, ${steady} between two shots with`);
   await page.screenshot({ path: path.join(out, '2c-paste.png') });
   await page.getByRole('button', { name: 'Preview' }).click();
   await page.waitForFunction(() => /Would change|\S/.test(document.querySelector('.edit-error')?.textContent ?? '') || /Would change/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 30000 }).catch(() => {});

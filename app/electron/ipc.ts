@@ -178,6 +178,13 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return textures.levels;
   });
 
+  handle('viewer:paste-preview', async (_e, quarters, mirror) => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    if (![0, 1, 2, 3].includes(quarters as number) || !['none', 'north_south', 'east_west'].includes(mirror as string)) {
+      throw new Error('A preview needs a turn of 0 to 3 quarters and a mirror');
+    }
+    return viewer.pastePreview(quarters as number, mirror as string);
+  });
   handle('viewer:mesh', (_e, value) => {
     if (!viewer) throw new Error('No world is open for viewing');
     if (!Array.isArray(value) || value.length % 2 !== 0 || value.length > MAX_COLUMNS * 2) {

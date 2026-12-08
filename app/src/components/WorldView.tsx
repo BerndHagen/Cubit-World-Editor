@@ -42,6 +42,9 @@ function loadRecent(): string[] {
 interface ViewControl {
   setSelection(box: Box | null): void;
   setPasteBox(box: Box | null): void;
+  /** Shows a paste preview's meshes at a corner, or none. */
+  setGhost(bytes: Uint8Array | null, at: Vec3): void;
+  moveGhost(at: Vec3): void;
   /** Draws columns again, given as x, z, where they are loaded. */
   redraw(columns: [number, number][]): void;
   redrawAll(): void;
@@ -107,6 +110,9 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [quarters, setQuarters] = useState<Quarters>(0);
   const [mirror, setMirror] = useState<MirrorChoice>('none');
   const [includeAir, setIncludeAir] = useState(true);
+  const [showGhost, setShowGhost] = useState(true);
+  /** The see-through preview: loading, shown, or too large to show. */
+  const [ghostState, setGhostState] = useState<'none' | 'loading' | 'shown' | 'too-large'>('none');
   const pasteRef = useRef({ mode, clipboard, quarters });
   pasteRef.current = { mode, clipboard, quarters };
   /** The paste box as drawn, for a view that starts again (another dimension). */
@@ -172,6 +178,34 @@ export function WorldView({ folder, world, onClose }: Props) {
     () => control.current?.setPasteBox(mode === 'paste' && clipboard && pasteAt ? pasteBox(pasteAt, clipboard.size, quarters) : null),
     [mode, clipboard, pasteAt, quarters],
   );
+  // The see-through preview: meshed again when what is pasted or how it is
+  // turned changes; moved, not meshed, when only where changes.
+  const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
+  const pasteAtRef = useRef(pasteAt);
+  pasteAtRef.current = pasteAt;
+  useEffect(() => {
+    if (!ghostWanted) {
+      control.current?.setGhost(null, [0, 0, 0]);
+      setGhostState('none');
+      return;
+    }
+    let stale = false;
+    setGhostState('loading');
+    api.viewer
+      .pastePreview(quarters, mirror)
+      .then((bytes) => {
+        if (stale) return;
+        control.current?.setGhost(bytes, pasteAtRef.current ?? [0, 0, 0]);
+        setGhostState(bytes ? 'shown' : 'too-large');
+      })
+      .catch(() => !stale && setGhostState('none'));
+    return () => {
+      stale = true;
+    };
+  }, [ghostWanted, clipboard, quarters, mirror]);
+  useEffect(() => {
+    if (pasteAt) control.current?.moveGhost(pasteAt);
+  }, [pasteAt]);
   useEffect(() => control.current?.setSelection(corners ? boxOf(corners) : null), [corners]);
   // A preview counts the operation as it stood.
   useEffect(() => {
@@ -427,6 +461,8 @@ export function WorldView({ folder, world, onClose }: Props) {
       control.current = {
         setSelection: (box) => drawn.setSelection(box, SELECTION_COLOR),
         setPasteBox: (box) => drawn.setBox('paste', box, PASTE_COLOR),
+        setGhost: (bytes, at) => (bytes ? drawn.setGhost(parseBatch(bytes), at) : drawn.clearGhost()),
+        moveGhost: (at) => drawn.moveGhost(at),
         redraw,
         redrawAll: () => redraw([...drawn.keys()].map((c) => [c.x, c.z])),
       };
@@ -818,7 +854,7 @@ export function WorldView({ folder, world, onClose }: Props) {
       <div className="world-view-work">
       <div className="world-view-main">
       <div className="world-view-stage">
-        <canvas ref={canvas} className="world-view-canvas" tabIndex={0} aria-label={`3D view of ${name}`} />
+        <canvas ref={canvas} className="world-view-canvas" data-ghost={ghostState} tabIndex={0} aria-label={`3D view of ${name}`} />
         {phase.kind === 'loading' && (
           <div className="world-view-overlay" role="status">
             <strong>{phase.message}</strong>
@@ -883,6 +919,9 @@ export function WorldView({ folder, world, onClose }: Props) {
         onMirror={setMirror}
         includeAir={includeAir}
         onIncludeAir={setIncludeAir}
+        showGhost={showGhost}
+        onShowGhost={setShowGhost}
+        ghostState={ghostState}
         onPasteMode={startPaste}
         job={runningJob}
         onCancel={doCancel}

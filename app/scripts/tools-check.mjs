@@ -238,7 +238,21 @@ try {
   check('The outline is drawn in the view, and Esc clears it', drawn > 50 && steady < drawn / 10, `${drawn} pixels differ with and without, ${steady} between two shots with`);
 
   // A wand over the world's grass, more than a million blocks: it counts what it has found and can be cancelled.
-  const grass = at(0.49, 0.93);
+  // The grass is found by its name under the cursor, outside the hotbar, which covers the bottom of the view.
+  const hotbarBox = await page.locator('.hotbar').boundingBox();
+  let grass = at(0.49, 0.93);
+  find: for (let fy = 0.99; fy > 0.7; fy -= 0.02) {
+    for (let fx = 0.3; fx < 0.71; fx += 0.04) {
+      const [x, y] = at(fx, fy);
+      if (hotbarBox && x >= hotbarBox.x - 4 && x <= hotbarBox.x + hotbarBox.width + 4 && y >= hotbarBox.y - 4 && y <= hotbarBox.y + hotbarBox.height + 4) continue;
+      await page.mouse.move(x, y);
+      const named = await page.waitForFunction(() => /^minecraft:grass_block/.test(document.querySelector('.world-view-hover')?.textContent ?? ''), null, { timeout: 300 }).then(() => true, () => false);
+      if (named) {
+        grass = [x, y];
+        break find;
+      }
+    }
+  }
   const jobText = () => page.locator('.edit-job').innerText().catch(() => '');
   await page.mouse.click(...grass);
   await page.waitForFunction(() => /[\d.,]+ blocks found/.test(document.querySelector('.edit-job')?.textContent ?? ''), null, { timeout: 30000, polling: 50 }).catch(() => {});

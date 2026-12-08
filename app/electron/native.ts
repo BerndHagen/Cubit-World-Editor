@@ -90,7 +90,19 @@ export interface NativeViewer {
   pick(origin: number[], direction: number[], maxDistance: number, fluids: boolean): Promise<NativePickHit | null>;
   mesh(columns: number[]): Promise<Buffer>;
   pastePreview(quarters: number, mirror: string): Promise<Buffer | null>;
+  /** A cut-out of the chunks within `radius` of chunk x, z, closed at its sides and underside. */
+  diorama(x: number, z: number, radius: number): Promise<{ mesh: Buffer; floor: number; top: number; columns: number }>;
   chunkPositions(): number[];
+}
+
+export interface NativePlayer {
+  uuid?: string | null;
+  host: boolean;
+  name?: string | null;
+  position?: number[] | null;
+  rotation?: number[] | null;
+  dimension?: string | null;
+  lastSeen?: number | null;
 }
 
 export interface NativeVerifyJob {
@@ -194,6 +206,10 @@ export interface Native {
   worldInUse(folder: string): Promise<boolean>;
   /** Opens a dimension of a world; the core knows where each version keeps it. */
   openViewer(world: string, dimension: Dimension, jars: string[]): Promise<NativeViewer>;
+  /** The players a world has saved, most recently seen first. */
+  readPlayers(folder: string): Promise<{ players: NativePlayer[]; unreadable: string[] }>;
+  /** Each UUID's default face from the jars, 8 x 8 RGBA, or empty. */
+  defaultFaces(jars: string[], uuids: string[]): Promise<Buffer[]>;
   /** Opens a world's stage for editing. */
   openEditor(world: string): Promise<NativeEditor>;
   /** What the clipboard, shared by every world of the session, holds. */

@@ -113,6 +113,59 @@ export interface ViewerInfo {
   assets: string[];
 }
 
+/** A turning cut-out of a world around its spawn, for the library. */
+export interface WorldPreview {
+  /** Names the game files the meshes were made with; textures come only when the page lacks them. */
+  texturesKey: string;
+  textureSize: number;
+  textureLayers: number;
+  /** The texture array's mipmap levels, when the page asked for them. */
+  textures: Uint8Array[] | null;
+  /** Columns in the `viewer.mesh` batch format. */
+  mesh: Uint8Array;
+  /** The block x, z the cut-out turns about, and the heights it spans. */
+  center: [number, number];
+  floor: number;
+  top: number;
+  /** Half its width in blocks. */
+  reach: number;
+}
+
+/** A world preview, or why there is none. */
+export type WorldPreviewResult = { preview: WorldPreview } | { unavailable: string };
+
+/** A player the world has saved. */
+export interface PlayerInfo {
+  uuid: string | null;
+  /** The player whose singleplayer world this is. */
+  host: boolean;
+  /** From the server's player data or the game's user cache; null when neither knows it. */
+  name: string | null;
+  position: [number, number, number] | null;
+  /** Yaw and pitch in degrees as the game counts them: yaw 0 faces south and grows towards the west, pitch grows downwards. */
+  rotation: [number, number] | null;
+  /** Such as `minecraft:the_nether`. */
+  dimension: string | null;
+  /** Milliseconds since the Unix epoch. */
+  lastSeen: number | null;
+}
+
+export interface PlayerList {
+  players: PlayerInfo[];
+  /** Player files, relative to the world, that could not be read. */
+  unreadable: string[];
+}
+
+/** Where to start the 3D view instead of the spawn. */
+export interface ViewStart {
+  dimension: Dimension;
+  /** The camera's position, in blocks. */
+  position: [number, number, number];
+  /** The camera's direction, as the 3D view counts it (yaw 0 north, pitch up positive), in radians. */
+  yaw: number;
+  pitch: number;
+}
+
 export type Face = 'down' | 'up' | 'north' | 'south' | 'west' | 'east';
 
 /** The block a ray from the camera hit first. */
@@ -344,10 +397,16 @@ export interface CubitApi {
     /** Backs the world up now; resolves to its backups, newest first. */
     backUp(folder: string): Promise<BackupInfo[]>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;
+    /** A cut-out around the spawn to turn in the library, from game files already on this computer; never downloads. */
+    preview(folder: string, texturesKey: string | null): Promise<WorldPreviewResult>;
+    /** The players the world has saved, most recently seen first. */
+    players(folder: string): Promise<PlayerList>;
+    /** The face the game shows for each UUID without the player's own skin: 8 x 8 RGBA, or null. */
+    faces(folder: string, uuids: string[]): Promise<(Uint8Array | null)[]>;
   };
   viewer: {
     /** Opens a world's dimension for viewing, read-only. */
-    open(folder: string, dimension: Dimension): Promise<ViewerInfo>;
+    open(folder: string, dimension: Dimension, start?: [number, number, number]): Promise<ViewerInfo>;
     /** The texture array's mipmap levels, each with every layer's RGBA. */
     textures(): Promise<Uint8Array[]>;
     /** Meshes columns given as x, z pairs; see the cubit-mesh format. */

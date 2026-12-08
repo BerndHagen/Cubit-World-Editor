@@ -138,6 +138,76 @@ pub fn read_world(folder: String) -> AsyncTask<SummaryTask> {
     AsyncTask::new(SummaryTask(PathBuf::from(folder)))
 }
 
+/// A player the world has saved.
+#[napi(object)]
+#[derive(Debug)]
+pub struct PlayerInfo {
+    /// Such as `7c0b1e5a-2d3f-4a6b-8c9d-0e1f2a3b4c55`; none only for a host
+    /// whose data carries no UUID.
+    pub uuid: Option<String>,
+    /// The player whose singleplayer world this is.
+    pub host: bool,
+    /// The name a Paper or Spigot server stored with the player.
+    pub name: Option<String>,
+    /// Where they last stood: x, y, z in blocks.
+    pub position: Option<Vec<f64>>,
+    /// Yaw and pitch in degrees as the game counts them: yaw 0 faces south
+    /// and grows towards the west, pitch grows downwards.
+    pub rotation: Option<Vec<f64>>,
+    /// Such as `minecraft:the_nether`.
+    pub dimension: Option<String>,
+    /// Milliseconds since the Unix epoch.
+    pub last_seen: Option<f64>,
+}
+
+/// The players of a world, most recently seen first.
+#[napi(object)]
+#[derive(Debug)]
+pub struct PlayerList {
+    pub players: Vec<PlayerInfo>,
+    /// Player files, relative to the world, that could not be read.
+    pub unreadable: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct PlayersTask(PathBuf);
+
+impl Task for PlayersTask {
+    type Output = PlayerList;
+    type JsValue = PlayerList;
+
+    #[allow(clippy::cast_precision_loss)] // Times stay far below 2^53.
+    fn compute(&mut self) -> Result<Self::Output> {
+        let found = cubit_world::players::read_players(&self.0).map_err(io_error)?;
+        Ok(PlayerList {
+            players: found
+                .players
+                .into_iter()
+                .map(|p| PlayerInfo {
+                    uuid: p.uuid.map(cubit_world::players::format_uuid),
+                    host: p.host,
+                    name: p.name,
+                    position: p.position.map(|v| v.to_vec()),
+                    rotation: p.rotation.map(|r| r.iter().map(|&v| f64::from(v)).collect()),
+                    dimension: p.dimension,
+                    last_seen: p.last_seen.map(|v| v as f64),
+                })
+                .collect(),
+            unreadable: found.unreadable,
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Reads the players a world has saved, read-only.
+#[napi]
+pub fn read_players(folder: String) -> AsyncTask<PlayersTask> {
+    AsyncTask::new(PlayersTask(PathBuf::from(folder)))
+}
+
 /// Counts for one kind of file in a verify report.
 #[napi(object)]
 #[derive(Debug)]

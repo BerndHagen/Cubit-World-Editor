@@ -1,8 +1,8 @@
 //! The 3D viewer's link to the Rust core: assets, meshing and chunk reading.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use cubit_assets::{Archive, Assets};
 use cubit_chunk::BlockState;
@@ -262,6 +262,153 @@ fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Ve
         .collect()
 }
 
+/// Meshers by their jars, kept while any viewer uses one: the library's
+/// preview and the 3D view of a world of the same version share theirs, so
+/// the block textures load once.
+static MESHERS: Mutex<Vec<(Vec<PathBuf>, Weak<Mesher>)>> = Mutex::new(Vec::new());
+
+fn mesher_for(jars: &[PathBuf]) -> Result<Arc<Mesher>> {
+    // Held while loading, so two viewers of the same jars load them once.
+    let mut meshers = MESHERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    meshers.retain(|(_, m)| m.strong_count() > 0);
+    if let Some(m) = meshers.iter().find(|(j, _)| j == jars).and_then(|(_, m)| m.upgrade()) {
+        return Ok(m);
+    }
+    let archives =
+        jars.iter().map(|j| Archive::open(j)).collect::<std::result::Result<Vec<_>, _>>().map_err(error)?;
+    let mesher = Arc::new(Mesher::new(Arc::new(Assets::with_archives(archives))).map_err(error)?);
+    meshers.push((jars.to_vec(), Arc::downgrade(&mesher)));
+    Ok(mesher)
+}
+
+/// The most chunks a diorama reaches from its middle chunk.
+const DIORAMA_RADIUS_MAX: u32 = 4;
+/// The deepest a diorama reaches below its highest block.
+const DIORAMA_DEPTH_MAX: i32 = 96;
+/// Blocks of ground a diorama keeps below its lowest surface.
+const DIORAMA_GROUND: i32 = 6;
+
+/// A cut-out of the world around a chunk: its meshes and the heights it spans.
+#[napi(object)]
+#[allow(missing_debug_implementations)] // napi's Buffer has no Debug.
+pub struct Diorama {
+    /// The same batch format as `Viewer.mesh`.
+    pub mesh: Buffer,
+    /// The height of the cut-out's underside, and one above its highest block.
+    pub floor: i32,
+    pub top: i32,
+    /// Columns that have blocks; 0 when the area has no chunks.
+    pub columns: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct DioramaParts {
+    mesh: Vec<u8>,
+    floor: i32,
+    top: i32,
+    columns: u32,
+}
+
+#[derive(Debug)]
+pub struct DioramaTask {
+    mesher: Arc<Mesher>,
+    source: Arc<WorldSource>,
+    center: (i32, i32),
+    radius: i32,
+}
+
+impl Task for DioramaTask {
+    type Output = DioramaParts;
+    type JsValue = Diorama;
+
+    /// The chunks within `radius` of the middle, cut a little below their
+    /// lowest surface and closed at the sides: a neighbour outside the area
+    /// counts as air, so the cut faces are drawn.
+    fn compute(&mut self) -> Result<Self::Output> {
+        let (cx, cz) = self.center;
+        let r = self.radius;
+        let positions: Vec<(i32, i32)> =
+            (-r..=r).flat_map(|dz| (-r..=r).map(move |dx| (cx + dx, cz + dz))).collect();
+        let chunks: Vec<Option<Arc<ViewChunk>>> = parallel_map(&positions, |&(x, z)| self.source.chunk(x, z));
+        let tops: Vec<i32> = chunks
+            .iter()
+            .flatten()
+            .flat_map(|c| (0..256).filter_map(move |i| c.top(i % 16, i / 16)))
+            .collect();
+        let (Some(&low), Some(&high)) = (tops.iter().min(), tops.iter().max()) else {
+            return Ok(DioramaParts::default());
+        };
+        let floor = (low - DIORAMA_GROUND).max(high - DIORAMA_DEPTH_MAX);
+        let clipped: Vec<Option<Arc<ViewChunk>>> =
+            chunks.iter().map(|c| c.as_ref().map(|c| Arc::new(c.clipped(floor)))).collect();
+        let side = 2 * r + 1;
+        let at = |x: i32, z: i32| -> Option<Arc<ViewChunk>> {
+            let (dx, dz) = (x - cx + r, z - cz + r);
+            if dx < 0 || dz < 0 || dx >= side || dz >= side {
+                return None;
+            }
+            clipped.get(usize::try_from(dz * side + dx).ok()?).cloned().flatten()
+        };
+        let meshes: Vec<Vec<u8>> = parallel_map(&positions, |&(x, z)| {
+            let around: [Option<Arc<ViewChunk>>; 9] = std::array::from_fn(|i| {
+                let i = i32::try_from(i).unwrap_or(0);
+                at(x + i % 3 - 1, z + i / 3 - 1)
+            });
+            self.mesher.mesh(&around, x, z).to_bytes()
+        });
+        let mut bytes = Vec::new();
+        let mut columns = 0;
+        for ((x, z), mesh) in positions.iter().zip(meshes) {
+            columns += u32::from(!mesh.is_empty());
+            bytes.extend_from_slice(&x.to_le_bytes());
+            bytes.extend_from_slice(&z.to_le_bytes());
+            bytes.extend_from_slice(&u32::try_from(mesh.len()).unwrap_or(0).to_le_bytes());
+            bytes.extend_from_slice(&mesh);
+        }
+        Ok(DioramaParts { mesh: bytes, floor, top: high + 1, columns })
+    }
+
+    fn resolve(&mut self, _env: Env, p: Self::Output) -> Result<Self::JsValue> {
+        Ok(Diorama { mesh: p.mesh.into(), floor: p.floor, top: p.top, columns: p.columns })
+    }
+}
+
+#[derive(Debug)]
+pub struct FacesTask {
+    jars: Vec<PathBuf>,
+    uuids: Vec<String>,
+}
+
+impl Task for FacesTask {
+    type Output = Vec<Vec<u8>>;
+    type JsValue = Vec<Buffer>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mesher = mesher_for(&self.jars)?;
+        Ok(self
+            .uuids
+            .iter()
+            .map(|u| {
+                cubit_world::players::parse_uuid(u)
+                    .and_then(|uuid| mesher.assets().default_face(uuid).ok().flatten())
+                    .map_or_else(Vec::new, |image| image.rgba)
+            })
+            .collect())
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output.into_iter().map(Buffer::from).collect())
+    }
+}
+
+/// The face the game shows for each player UUID when it has none of the
+/// player's own skin, from the jars' default skins: 8 x 8 RGBA, or empty
+/// where the jars have none. Shares the jars' loaded assets with viewers.
+#[napi]
+pub fn default_faces(jars: Vec<String>, uuids: Vec<String>) -> AsyncTask<FacesTask> {
+    AsyncTask::new(FacesTask { jars: jars.into_iter().map(PathBuf::from).collect(), uuids })
+}
+
 #[derive(Debug)]
 pub struct OpenTask {
     world: PathBuf,
@@ -279,13 +426,7 @@ impl Task for OpenTask {
             .map_err(error)?
             .ok_or_else(|| error("level.dat has no data version; Cubit reads worlds from 1.13 on"))?;
         let region_folder = self.world.join(self.dimension.region_folder(data_version));
-        let archives = self
-            .jars
-            .iter()
-            .map(|j| Archive::open(j))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(error)?;
-        let mesher = Mesher::new(Arc::new(Assets::with_archives(archives))).map_err(error)?;
+        let mesher = mesher_for(&self.jars)?;
         // The view shows the world as staged: a staged chunk stands in for the
         // world's own (see cubit_world::stage).
         let stage = cubit_world::stage::Stage::location_for(&self.world).map_err(error)?;
@@ -294,7 +435,7 @@ impl Task for OpenTask {
             cubit_world::stage::staged_chunk_in(&stage, dimension, cx, cz).ok().flatten()
         });
         let source = WorldSource::with_overlay(&region_folder, overlay);
-        Ok(Viewer { mesher: Arc::new(mesher), source: Arc::new(source), data_version })
+        Ok(Viewer { mesher, source: Arc::new(source), data_version })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -501,6 +642,18 @@ impl Viewer {
             mesher: self.mesher.clone(),
             transform: Transform::new(Rotation::from_quarters(quarters), mirror),
         }))
+    }
+
+    /// A cut-out of the chunks within `radius` (at most 4) of chunk `x`, `z`,
+    /// closed at its sides and underside, for a turning preview.
+    #[napi]
+    pub fn diorama(&self, x: i32, z: i32, radius: u32) -> AsyncTask<DioramaTask> {
+        AsyncTask::new(DioramaTask {
+            mesher: self.mesher.clone(),
+            source: self.source.clone(),
+            center: (x, z),
+            radius: i32::try_from(radius.min(DIORAMA_RADIUS_MAX)).unwrap_or(0),
+        })
     }
 
     /// Every chunk that exists, as x, z pairs, from the region headers.

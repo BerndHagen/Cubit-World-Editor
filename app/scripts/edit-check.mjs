@@ -161,6 +161,48 @@ try {
   const recent = await page.locator('.palette-recent button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label')));
   check('Recent blocks lead with the last one picked', recent[0] === 'glass', recent.join(', '));
 
+  // The hotbar: picked blocks keep their slots; keys 1 to 9 put a slot's block into the active row.
+  const slots = () => page.locator('.hotbar-slot').evaluateAll((b) => b.map((x) => ({ label: x.getAttribute('aria-label'), on: x.getAttribute('aria-pressed') === 'true' })));
+  const block1 = () => page.getByRole('textbox', { name: 'Block 1', exact: true }).inputValue();
+  const bar = await slots();
+  check('Fill shows the hotbar, with the picked block selected in it', bar.length === 9 && bar.some((s) => s.on && s.label.startsWith('glass,')), bar.map((s) => `${s.on ? '*' : ''}${s.label}`).join(' | '));
+  check('The hotbar draws its blocks with their icons', (await page.locator('.hotbar .block-icon:not(.empty)').count()) >= 2);
+  const glassSlot = bar.findIndex((s) => s.label.startsWith('glass,'));
+  const otherSlot = bar.findIndex((s, i) => i !== glassSlot && !s.label.startsWith('Empty'));
+  const otherBlock = bar[otherSlot]?.label.replace(/, key \d$/, '').replace(/ \((.*)\)$/, '[$1]').replace(/ /g, '_');
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press(String(otherSlot + 1));
+  const afterKey = await block1();
+  const barAfterKey = await slots();
+  check("A number key puts its slot's block into the active row", afterKey === otherBlock && barAfterKey[otherSlot].on && barAfterKey.map((s) => s.label).join() === bar.map((s) => s.label).join(), `${otherSlot + 1}: ${afterKey}`);
+  const emptySlot = bar.findIndex((s) => s.label.startsWith('Empty'));
+  if (emptySlot >= 0) {
+    await page.keyboard.press(String(emptySlot + 1));
+    check('An empty slot leaves the active row as it is', (await block1()) === afterKey, await block1());
+  }
+  await page.getByRole('button', { name: `glass, key ${glassSlot + 1}` }).click();
+  check('A click on a slot picks it too', (await block1()) === 'glass');
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('g');
+  check('Smoothing places no blocks, so the hotbar goes', (await page.locator('.hotbar').count()) === 0);
+  await page.keyboard.press('Shift+F');
+  check('Back in Fill the hotbar returns', (await page.locator('.hotbar').count()) === 1);
+  // While flying, as in the game.
+  await page.keyboard.press('l');
+  const flyBox = await page.locator('.world-view-canvas').boundingBox();
+  await page.locator('.world-view-canvas').click({ position: { x: flyBox.width / 2, y: flyBox.height / 2 } });
+  await page.waitForFunction(() => document.pointerLockElement !== null, null, { timeout: 3000 }).catch(() => {});
+  const flying = await page.evaluate(() => document.pointerLockElement !== null);
+  await page.keyboard.press(String(otherSlot + 1));
+  const whileFlying = await block1();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.pointerLockElement === null, null, { timeout: 3000 }).catch(() => {});
+  check('Number keys pick from the hotbar while flying', flying && whileFlying === otherBlock, `${flying ? 'flying' : 'not flying'}: ${whileFlying}`);
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press(String(glassSlot + 1));
+  await page.keyboard.press('b');
+  check('The hotbar gives glass back for the steps that follow', (await block1()) === 'glass');
+
   // Fill it with glass: preview, then apply.
   await page.getByRole('button', { name: 'Preview' }).click();
   // A result or an error, whichever comes: the check reports what the inspector says.

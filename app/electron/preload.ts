@@ -37,6 +37,9 @@ const api: CubitApi = {
     cancelVerify: () => invoke('world:cancel-verify'),
     backups: (folder) => invoke('world:backups', folder),
     backUp: (folder) => invoke('world:back-up', folder),
+    preview: (folder, texturesKey) => invoke('world:preview', folder, texturesKey),
+    players: (folder) => invoke('world:players', folder),
+    faces: (folder, uuids) => invoke('world:faces', folder, uuids),
     onVerifyProgress: (listener) => {
       const wrapped = (_event: IpcRendererEvent, progress: VerifyProgress) => listener(progress);
       ipcRenderer.on('world:verify-progress', wrapped);
@@ -71,7 +74,7 @@ const api: CubitApi = {
     },
   },
   viewer: {
-    open: (folder, dimension) => invoke('viewer:open', folder, dimension),
+    open: (folder, dimension, start) => invoke('viewer:open', folder, dimension, start),
     textures: () => invoke('viewer:textures'),
     mesh: (columns) => invoke('viewer:mesh', columns),
     pastePreview: (quarters, mirror) => invoke('viewer:paste-preview', quarters, mirror),

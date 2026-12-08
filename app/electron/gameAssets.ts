@@ -90,11 +90,23 @@ async function clientDownload(version: string): Promise<{ sha1: string; size: nu
   return json.downloads.client;
 }
 
+/** Jars found and checked this run, by version: hashing one takes a moment. */
+const checked = new Map<string, string>();
+
 /**
  * The client jar of a game version: installed, cached or downloaded, always
- * checked to be Mojang's unmodified file.
+ * checked to be Mojang's unmodified file. With `download` false a version
+ * not on this computer is an error.
  */
-export async function clientJar(version: string, onProgress?: (p: DownloadProgress) => void): Promise<string> {
+export async function clientJar(version: string, onProgress?: (p: DownloadProgress) => void, download = true): Promise<string> {
+  const known = checked.get(version);
+  if (known && (await fs.stat(known).then((s) => s.isFile(), () => false))) return known;
+  const jar = await findClientJar(version, onProgress, download);
+  checked.set(version, jar);
+  return jar;
+}
+
+async function findClientJar(version: string, onProgress: ((p: DownloadProgress) => void) | undefined, download: boolean): Promise<string> {
   const versions = path.join(minecraftFolder(), 'versions');
 
   // The installed vanilla jar, checked against its own version file.
@@ -118,9 +130,10 @@ export async function clientJar(version: string, onProgress?: (p: DownloadProgre
     }
   }
 
+  if (!download) throw new Error(`The game files for ${version} are not on this computer`);
   // Download it from Mojang, as the launcher would.
-  const download = await clientDownload(version);
-  const response = await fetch(download.url);
+  const client = await clientDownload(version);
+  const response = await fetch(client.url);
   if (!response.ok || !response.body) throw new Error(`Downloading ${version}: HTTP ${response.status}`);
   const chunks: Uint8Array[] = [];
   let received = 0;
@@ -130,10 +143,10 @@ export async function clientJar(version: string, onProgress?: (p: DownloadProgre
     if (done) break;
     chunks.push(value);
     received += value.length;
-    onProgress?.({ version, received, total: download.size });
+    onProgress?.({ version, received, total: client.size });
   }
   const bytes = Buffer.concat(chunks);
-  if (createHash('sha1').update(bytes).digest('hex') !== download.sha1) {
+  if (createHash('sha1').update(bytes).digest('hex') !== client.sha1) {
     throw new Error(`The game files for ${version} did not match Mojang's checksum`);
   }
   await fs.mkdir(cacheFolder(), { recursive: true });
@@ -141,6 +154,26 @@ export async function clientJar(version: string, onProgress?: (p: DownloadProgre
   await fs.writeFile(partial, bytes);
   await fs.rename(partial, cached);
   return cached;
+}
+
+/**
+ * The jars already on this computer that can draw a world of `version`,
+ * its own version's first; nothing is downloaded. Empty when there are none.
+ */
+export async function localJarsFor(version: string | undefined): Promise<{ version: string; jar: string }[]> {
+  let latest: string | undefined;
+  try {
+    latest = (await manifest()).latest.release;
+  } catch {
+    latest = undefined;
+  }
+  const wanted = [version, latest].filter((v, i, all): v is string => Boolean(v) && all.indexOf(v) === i);
+  const jars: { version: string; jar: string }[] = [];
+  for (const v of wanted) {
+    const jar = await clientJar(v, undefined, false).catch(() => null);
+    if (jar) jars.push({ version: v, jar });
+  }
+  return jars;
 }
 
 /**

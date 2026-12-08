@@ -170,6 +170,63 @@ impl ViewChunk {
         Some(blocks.0.get((local_y * 16 + z) * 16 + x))
     }
 
+    /// The chunk without its blocks below height `floor`, which become air:
+    /// a cut-out whose underside shows.
+    pub fn clipped(&self, floor: i32) -> Self {
+        let lowest = floor.div_euclid(16);
+        let cut = floor.rem_euclid(16).unsigned_abs() as usize;
+        let sections = self
+            .sections
+            .iter()
+            .filter(|s| s.y >= lowest)
+            .map(|s| match &s.blocks {
+                Some(blocks) if s.y == lowest && cut > 0 => {
+                    let mut palette = blocks.palette().to_vec();
+                    let air = palette.iter().position(is_air).unwrap_or_else(|| {
+                        palette.push(BlockState::new("minecraft:air"));
+                        palette.len() - 1
+                    });
+                    let air = u16::try_from(air).unwrap_or(0);
+                    let indices: Vec<u16> = (0..4096)
+                        .map(
+                            |i| if i / 256 < cut { air } else { u16::try_from(blocks.index(i)).unwrap_or(0) },
+                        )
+                        .collect();
+                    ViewSection {
+                        y: s.y,
+                        blocks: Some(ViewBlocks(Container {
+                            indices: Packed::new(&indices, palette.len()),
+                            palette: palette.into_boxed_slice(),
+                        })),
+                        biomes: s.biomes.clone(),
+                    }
+                }
+                _ => s.clone(),
+            })
+            .collect();
+        Self { sections }
+    }
+
+    /// The height of the highest block at `x`, `z` (0 to 15) that is not air.
+    pub fn top(&self, x: usize, z: usize) -> Option<i32> {
+        if x >= 16 || z >= 16 {
+            return None;
+        }
+        for section in self.sections.iter().rev() {
+            let Some(blocks) = &section.blocks else { continue };
+            let air: Vec<bool> = blocks.palette().iter().map(is_air).collect();
+            if air.iter().all(|&a| a) {
+                continue;
+            }
+            for ly in (0..16).rev() {
+                if !air[blocks.index((ly * 16 + z) * 16 + x)] {
+                    return Some(section.y * 16 + i32::try_from(ly).unwrap_or(0));
+                }
+            }
+        }
+        None
+    }
+
     /// The biome at `x`, `z` within the chunk (0 to 15) and world height `y`, since 1.18.
     pub fn biome(&self, x: usize, y: i32, z: usize) -> Option<&str> {
         if x >= 16 || z >= 16 {
@@ -179,6 +236,11 @@ impl ViewChunk {
         let local_y = y.rem_euclid(16).unsigned_abs() as usize;
         Some(biomes.get((local_y / 4 * 4 + z / 4) * 4 + x / 4))
     }
+}
+
+/// Air of any kind: the game's three air blocks.
+pub fn is_air(state: &BlockState) -> bool {
+    matches!(state.name.as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air")
 }
 
 #[cfg(test)]
@@ -301,6 +363,34 @@ mod tests {
         assert_eq!(view.block(16, -64, 0), None);
         assert_eq!(view.block(0, -65, 0), None);
         assert_eq!(view.block(0, -32, 0), None);
+    }
+
+    #[test]
+    fn clipping_and_tops() {
+        let state = |s: &str| s.parse::<BlockState>().unwrap();
+        // Section -1: stone at the bottom row; section 0: grass at y 5 in one column, cave air above.
+        let mut low = vec![0u16; 4096];
+        low[..256].fill(1);
+        let mut high = vec![2u16; 4096];
+        high[(5 * 16 + 3) * 16 + 2] = 1;
+        let chunk = ViewChunk::from_blocks(vec![
+            (-1, vec![state("air"), state("stone")], low),
+            (0, vec![state("air"), state("grass_block"), state("cave_air")], high),
+            (1, vec![state("air")], vec![0; 4096]),
+        ]);
+        assert_eq!(chunk.top(2, 3), Some(5));
+        assert_eq!(chunk.top(0, 0), Some(-16));
+        assert_eq!(chunk.top(16, 0), None);
+        let cut = chunk.clipped(3);
+        assert_eq!(cut.sections().iter().map(|s| s.y).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(cut.top(0, 0), None);
+        assert_eq!(cut.top(2, 3), Some(5));
+        // Within a section the cut is exact: at 6 the grass at 5 goes, at 5 it stays.
+        assert_eq!(chunk.clipped(6).top(2, 3), None);
+        assert_eq!(chunk.clipped(5).top(2, 3), Some(5));
+        assert_eq!(chunk.clipped(-16).sections().len(), 3);
+        assert_eq!(chunk.clipped(-16).top(0, 0), Some(-16));
+        assert_eq!(chunk.clipped(-15).top(0, 0), None);
     }
 
     #[test]

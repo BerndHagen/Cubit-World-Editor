@@ -21,15 +21,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * Starts the app on `saves`, a folder of world copies, and returns its page.
  * `consoleErrors` collects what the page logs as errors; `close` stops the
- * app and removes its folders.
+ * app and removes its folders. `env` adds environment variables, such as
+ * CUBIT_MINECRAFT for a game folder of the run's own.
  */
-export async function launchApp({ saves, port = 9339, debug = false }) {
+export async function launchApp({ saves, port = 9339, debug = false, env = {} }) {
   const userData = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-data-'));
   const backups = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-backups-'));
   const stages = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-stages-'));
   const app = spawn(electronPath, ['.', `--remote-debugging-port=${port}`], {
     cwd: appDir,
-    env: { ...process.env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData, CUBIT_BACKUPS: backups, CUBIT_STAGES: stages, CUBIT_IGNORE_OS_MOUSE: '1' },
+    env: { ...process.env, ...env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData, CUBIT_BACKUPS: backups, CUBIT_STAGES: stages, CUBIT_IGNORE_OS_MOUSE: '1' },
     stdio: 'ignore',
   });
   let browser;
@@ -59,7 +60,7 @@ export async function launchApp({ saves, port = 9339, debug = false }) {
       if (m.type() === 'error') consoleErrors.push(m.text());
     });
     page.on('pageerror', (e) => consoleErrors.push(String(e)));
-    return { app, page, consoleErrors, close, stages, backups };
+    return { app, page, consoleErrors, close, stages, backups, userData };
   } catch (error) {
     await close();
     throw error;

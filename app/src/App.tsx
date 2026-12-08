@@ -11,7 +11,7 @@ import { WorldView } from './components/WorldView';
 import type { CheckState } from './lib/check';
 import { formatCount, formatQuantity } from './lib/format';
 import { DEFAULT_DIRECTION, visibleEntries, type Sort, type SortKey } from './lib/library';
-import type { Library, WorldInfo } from './shared/api';
+import type { Library, ViewStart, WorldInfo } from './shared/api';
 import './App.css';
 
 export function App() {
@@ -22,7 +22,7 @@ export function App() {
   const [sort, setSort] = useState<Sort>({ key: 'lastPlayed', direction: 'desc' });
   const [selected, setSelected] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, CheckState>>({});
-  const [viewing, setViewing] = useState<{ folder: string; world: WorldInfo } | null>(null);
+  const [viewing, setViewing] = useState<{ folder: string; world: WorldInfo; start?: ViewStart } | null>(null);
   const filterInput = useRef<HTMLInputElement>(null);
 
   const applyLibrary = useCallback((next: Library) => {
@@ -102,7 +102,7 @@ export function App() {
     return (
       <div className="app" data-ready={library !== null}>
         <TitleBar platform={api.platform} section="World" />
-        <WorldView folder={viewing.folder} world={viewing.world} onClose={() => setViewing(null)} />
+        <WorldView folder={viewing.folder} world={viewing.world} start={viewing.start} onClose={() => setViewing(null)} />
       </div>
     );
   }
@@ -161,6 +161,7 @@ export function App() {
           check={selected ? checks[selected] : undefined}
           busy={running !== null && running !== selected}
           onOpen={() => entry?.world && setViewing({ folder: entry.folder, world: entry.world })}
+          onOpenAt={(start) => entry?.world && setViewing({ folder: entry.folder, world: entry.world, start })}
           onCheck={() => selected && runCheck(selected)}
           onCancelCheck={() => void api.world.cancelVerify()}
           onShowInFolder={() => selected && void api.world.showInFolder(selected)}

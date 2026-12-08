@@ -7,7 +7,7 @@
 // of worlds, never at the real saves folder: BuildMuseum, BuildMuseum2,
 // New World, and the corpus world 26.3 (tools/corpus/build.mjs).
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +21,16 @@ mkdirSync(out, { recursive: true });
 
 // Hold "New World" the way the game does, so the library must show it as open in game.
 const lockedWorld = path.join(saves, 'New World');
+
+// A server keeps the names of its players in usercache.json beside its worlds:
+// one here names New World's player, so the library must show the name.
+const userCache = path.join(saves, 'usercache.json');
+const hadUserCache = existsSync(userCache);
+const playerFile = readdirSync(path.join(lockedWorld, 'playerdata')).find((f) => f.endsWith('.dat'));
+const TEST_NAME = 'CubitTester';
+if (!hadUserCache && playerFile) {
+  writeFileSync(userCache, JSON.stringify([{ name: TEST_NAME, uuid: playerFile.replace(/\.dat$/, ''), expiresOn: '2099-01-01 00:00:00 +0000' }]));
+}
 const build = spawnSync('cargo', ['build', '--release', '-q', '-p', 'cubit-session', '--example', 'hold_lock'], {
   cwd: repo,
   stdio: 'inherit',
@@ -111,9 +121,10 @@ try {
   const fonts = await page.evaluate(async () => {
     await document.fonts.ready;
     const failed = [...document.fonts].filter((f) => f.status === 'error').map((f) => f.family);
-    return { failed: [...new Set(failed)], inter: document.fonts.check('12px Inter') };
+    const loaded = new Set([...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/"/g, '')));
+    return { failed: [...new Set(failed)], ui: loaded.has('IBM Plex Sans') };
   });
-  check('Every font the page uses loads', fonts.failed.length === 0 && fonts.inter, fonts.failed.join(', '));
+  check('Every font the page uses loads', fonts.failed.length === 0 && fonts.ui, fonts.failed.join(', ') || (fonts.ui ? '' : 'IBM Plex Sans did not load'));
   await page.screenshot({ path: path.join(out, '1-library.png') });
 
   const rows = page.locator('.world-body .world-row');
@@ -333,6 +344,65 @@ try {
   await page.screenshot({ path: path.join(out, '6-nether-26.3.png') });
   await page.getByRole('button', { name: 'Library' }).click();
 
+  // The library's turning preview: the selected world around its spawn as a
+  // cut-out, judged on its pixels, over time, and stopped.
+  await rows.filter({ has: page.locator('.world-name', { hasText: /^BuildMuseum$/ }) }).first().click();
+  const preview = page.locator('.world-preview');
+  const previewReady = await page.waitForSelector('.world-preview.ready', { timeout: 60000 }).then(() => true, () => false);
+  check('The selected world shows in the inspector', previewReady, previewReady ? '' : (await preview.innerText().catch(() => '')).replace(/\s+/g, ' '));
+  if (previewReady) {
+    await page.waitForTimeout(300);
+    const a = await preview.screenshot();
+    await page.waitForTimeout(800);
+    const b = await preview.screenshot();
+    const seen = decodePng(a);
+    check('The preview draws the world, not one colour', seen.distinct > 500 && seen.dominant < 0.85, `${seen.distinct} colours, the commonest covers ${(seen.dominant * 100).toFixed(0)}%`);
+    check('The preview turns', !a.equals(b));
+    await page.screenshot({ path: path.join(out, '7-preview.png') });
+    await page.getByRole('button', { name: 'Stop turning' }).click();
+    await page.waitForTimeout(200);
+    const c = await preview.screenshot();
+    await page.waitForTimeout(800);
+    const d = await preview.screenshot();
+    check('Stopped, the preview stands still', c.equals(d));
+    const pbox = await preview.boundingBox();
+    await page.mouse.move(pbox.x + pbox.width * 0.3, pbox.y + pbox.height * 0.4);
+    await page.mouse.down();
+    await page.mouse.move(pbox.x + pbox.width * 0.6, pbox.y + pbox.height * 0.4, { steps: 6 });
+    await page.mouse.up();
+    await page.mouse.move(5, 5);
+    await frames();
+    check('Dragging turns it by hand', !(await preview.screenshot()).equals(d));
+    await page.getByRole('button', { name: 'Turn the world' }).click();
+  }
+  const nobody = await page.locator('.players-note', { hasText: 'Nobody has played this world yet.' }).waitFor({ timeout: 10000 }).then(() => true, () => false);
+  check('A world nobody played says so', nobody);
+
+  // New World's player: its singleplayer host, with the face the game gives
+  // them, and "Open here" starts the view at their eyes.
+  await rows.filter({ hasText: 'New World' }).click();
+  const playerRow = page.locator('.players-list li').first();
+  const listed = await playerRow.waitFor({ timeout: 10000 }).then(() => true, () => false);
+  const playerText = listed ? (await playerRow.innerText()).replace(/\s+/g, ' ') : '';
+  check('The singleplayer host is listed with where they stood', listed && (await page.locator('.players-list li').count()) === 1 && playerText.includes('(host)') && /Overworld, -?\d+ -?\d+ -?\d+/.test(playerText), playerText);
+  if (!hadUserCache) check("The game's user cache names the player", playerText.startsWith(`${TEST_NAME} (host)`), playerText);
+  const faceShown = await page.waitForSelector('.players-list img.players-face', { timeout: 20000 }).then(() => true, () => false);
+  const faceColours = faceShown ? decodePng(await page.locator('.players-list img.players-face').screenshot()).distinct : 0;
+  check('The host has the face the game gives them', faceShown && faceColours >= 4, `${faceColours} colours`);
+  await page.screenshot({ path: path.join(out, '8-players.png') });
+  const stood = playerText.match(/(-?\d+) (-?\d+) (-?\d+)/)?.slice(1).map(Number);
+  if (stood) {
+    await page.getByRole('button', { name: /^Open the 3D view where/ }).click();
+    await page
+      .waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 })
+      .catch(() => {});
+    const cam = (await page.locator('.world-view-status span').first().innerText()).split(/\s+/).map(Number);
+    const atEyes = cam.length === 3 && Math.floor(cam[0]) === stood[0] && Math.floor(cam[1] - 1.62) === stood[1] && Math.floor(cam[2]) === stood[2];
+    check('Open here starts the view at their eyes', atEyes, `camera ${cam.join(' ')}, stood at ${stood.join(' ')}`);
+    await page.screenshot({ path: path.join(out, '9-open-here.png') });
+    await page.getByRole('button', { name: 'Library' }).click();
+  }
+
   check('The page logged no errors', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 } catch (error) {
   const firstLine = String(error?.message ?? error).split(/\r?\n/)[0];
@@ -340,6 +410,28 @@ try {
 } finally {
   await harness?.close();
   holder.kill();
+  if (!hadUserCache) rmSync(userCache, { force: true });
+}
+
+// Selecting a world never downloads game files: with a game folder of its
+// own that holds none, the preview says why instead.
+let offline;
+try {
+  const emptyGame = mkdtempSync(path.join(os.tmpdir(), 'cubit-no-game-'));
+  offline = await launchApp({ saves, port: 9341, env: { CUBIT_MINECRAFT: emptyGame } });
+  const { page } = offline;
+  await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
+  await page.locator('.world-body .world-row').filter({ has: page.locator('.world-name', { hasText: /^BuildMuseum$/ }) }).first().click();
+  const said = await page.waitForSelector('.world-preview.unavailable', { timeout: 30000 }).then(() => true, () => false);
+  const text = said ? (await page.locator('.world-preview').innerText()).replace(/\s+/g, ' ') : '';
+  const gameCache = path.join(offline.userData, 'game');
+  const downloaded = existsSync(gameCache) ? readdirSync(gameCache).filter((f) => f.endsWith('.jar')) : [];
+  check('Without game files the preview says why and downloads nothing', said && text.includes('not on this computer') && downloaded.length === 0, text || 'no reason shown');
+  rmSync(emptyGame, { recursive: true, force: true });
+} catch (error) {
+  check('The run without game files completes', false, String(error?.message ?? error).split(/\r?\n/)[0]);
+} finally {
+  await offline?.close();
 }
 
 const failed = results.filter((r) => !r.ok).length;

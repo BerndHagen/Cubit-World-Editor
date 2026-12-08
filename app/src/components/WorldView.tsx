@@ -6,14 +6,16 @@ import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type Mi
 import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeLines, tipAt, tipLines, type BrushSettings } from '../lib/brush';
 import { lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
 import { formatBytes, formatCount } from '../lib/format';
+import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
+import type { ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { OUTLINE_PAD, parseBatch, WorldRenderer, type BoxKind, type Camera, type FrameStats } from '../view/renderer';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditPanel, editProblem } from './EditPanel';
 import { ActivityPanel } from './ActivityPanel';
+import { Hotbar } from './Hotbar';
 import { Icon, type IconName } from './Icon';
 import './WorldView.css';
 
@@ -39,6 +41,8 @@ const PAINTING = (t: Tool) => t === 'pencil' || t === 'brush';
 
 const RECENT_KEY = 'cubit.recentBlocks';
 const RECENT_MAX = 8;
+/** The pattern's block when a world opens. */
+const FIRST_BLOCK = 'stone';
 
 function loadRecent(): string[] {
   try {
@@ -77,6 +81,8 @@ type Phase =
 interface Props {
   folder: string;
   world: WorldInfo;
+  /** Where to start instead of the spawn, such as where a player stood. */
+  start?: ViewStart | undefined;
   onClose(): void;
 }
 
@@ -85,11 +91,17 @@ interface Props {
  * fill or replace its blocks. Edits are staged, with undo and redo, until
  * they are saved.
  */
-export function WorldView({ folder, world, onClose }: Props) {
+export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const name = world.name;
   const canvas = useRef<HTMLCanvasElement>(null);
-  // The first dimension with chunks; a world without any shows its empty state.
-  const [dimension, setDimension] = useState<Dimension | null>(() => DIMENSIONS.find((d) => d.chunks(world) > 0)?.id ?? null);
+  // The asked-for dimension, else the first with chunks; a world without any shows its empty state.
+  const [dimension, setDimension] = useState<Dimension | null>(() =>
+    startAt && (DIMENSIONS.find((d) => d.id === startAt.dimension)?.chunks(world) ?? 0) > 0
+      ? startAt.dimension
+      : (DIMENSIONS.find((d) => d.chunks(world) > 0)?.id ?? null),
+  );
+  /** The asked-for start, used by the first opening of its dimension only. */
+  const pendingStart = useRef(startAt ?? null);
   const [distance, setDistance] = useState(16);
   const distanceRef = useRef(distance);
   const [phase, setPhase] = useState<Phase>({ kind: 'loading', message: 'Opening the world...' });
@@ -101,7 +113,7 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [tool, setTool] = useState<Tool>('look');
   const [mode, setMode] = useState<Mode>('fill');
   const [corners, setCorners] = useState<Corners | null>(null);
-  const [rows, setRows] = useState<PatternRow[]>([{ block: 'stone', weight: '1' }]);
+  const [rows, setRows] = useState<PatternRow[]>([{ block: FIRST_BLOCK, weight: '1' }]);
   const [mask, setMask] = useState('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [editorReady, setEditorReady] = useState(false);
@@ -117,6 +129,11 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [palette, setPalette] = useState<{ entries: PaletteEntry[]; tabs: PaletteTab[]; sheet: IconSheet | null; version: string | null } | null>(null);
   const [activeRow, setActiveRow] = useState(0);
   const [recent, setRecent] = useState<string[]>(loadRecent);
+  // A first hotbar holds the blocks used last, or the pattern's first block.
+  const [hotbar, setHotbar] = useState<HotbarState>(() => {
+    const recentBlocks = loadRecent();
+    return loadHotbar(recentBlocks.length > 0 ? recentBlocks : [FIRST_BLOCK]);
+  });
   // Selections other than a box: a lasso, or what the magic wand selected.
   const [shape, setShape] = useState<Shape | null>(null);
   const [wandExact, setWandExact] = useState(false);
@@ -184,7 +201,23 @@ export function WorldView({ folder, world, onClose }: Props) {
       localStorage.setItem(RECENT_KEY, JSON.stringify(next));
       return next;
     });
+    setHotbar((h) => {
+      const next = placeInHotbar(h, block);
+      saveHotbar(next);
+      return next;
+    });
   }, []);
+  /** Key 1 to 9 or a click: the slot's block goes into the active pattern row. */
+  const selectSlot = (slot: number) => {
+    const block = hotbar.slots[slot];
+    if (block) pickBlock(block);
+    else
+      setHotbar((h) => {
+        const next = { ...h, selected: slot };
+        saveHotbar(next);
+        return next;
+      });
+  };
   const pickRef = useRef(pickBlock);
   pickRef.current = pickBlock;
 
@@ -403,6 +436,8 @@ export function WorldView({ folder, world, onClose }: Props) {
   };
   /** The painting tools and the ruler have their own inspector; the modes work on the selection. */
   const inspectsTool = PAINTING(tool) || tool === 'ruler';
+  /** The tool or operation places blocks from the pattern, so the hotbar shows. */
+  const usesBlocks = tool === 'pencil' || (tool === 'brush' && brush.action !== 'smooth') || (!inspectsTool && (mode === 'fill' || mode === 'replace'));
   /** A mode for the selection, leaving a tool whose inspector would hide it. */
   const chooseMode = (m: Mode) => {
     setMode(m);
@@ -526,10 +561,18 @@ export function WorldView({ folder, world, onClose }: Props) {
   // Shortcuts, as the prototype lists them; never while typing or looking around.
   const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcuts.current = (e: KeyboardEvent) => {
-    if (document.pointerLockElement || confirmDiscard) return;
+    if (confirmDiscard) return;
     const target = e.target as HTMLElement | null;
     const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
     const ctrl = e.ctrlKey || e.metaKey;
+    // The hotbar's keys work while flying too, as in the game.
+    const slot = slotForKey(e.key);
+    if (slot !== null && usesBlocks && !typing && !ctrl && !e.altKey) {
+      e.preventDefault();
+      selectSlot(slot);
+      return;
+    }
+    if (document.pointerLockElement) return;
     if (ctrl && e.key === 'Enter') {
       e.preventDefault();
       doApply();
@@ -595,8 +638,11 @@ export function WorldView({ folder, world, onClose }: Props) {
 
     const start = async () => {
       setPhase({ kind: 'loading', message: 'Opening the world...' });
-      const info = await api.viewer.open(folder, dimension);
+      const at = pendingStart.current?.dimension === dimension ? pendingStart.current : null;
+      const info = await api.viewer.open(folder, dimension, at?.position);
       if (disposed) return;
+      // Used once: switching dimensions and back starts as usual.
+      pendingStart.current = null;
       setPhase({ kind: 'loading', message: 'Loading textures...' });
       const levels = await api.viewer.textures();
       renderer = new WorldRenderer(element, (message) => !disposed && setPhase({ kind: 'error', message: `Graphics error: ${message}` }));
@@ -607,6 +653,10 @@ export function WorldView({ folder, world, onClose }: Props) {
         return;
       }
       [camera.x, camera.y, camera.z] = info.start;
+      if (at) {
+        camera.yaw = at.yaw;
+        camera.pitch = at.pitch;
+      }
       setPhase({ kind: 'ready', info });
       // The palette: the world's blocks, drawn from the textures loaded above.
       api.viewer
@@ -1070,7 +1120,7 @@ export function WorldView({ folder, world, onClose }: Props) {
       </div>
       <div className="world-view-work">
       <div className="world-view-main">
-      <div className="world-view-stage">
+      <div className={`world-view-stage${viewing && usesBlocks ? ' has-hotbar' : ''}`}>
         <canvas ref={canvas} className="world-view-canvas" data-ghost={ghostState} tabIndex={0} aria-label={`3D view of ${name}`} />
         {phase.kind === 'loading' && (
           <div className="world-view-overlay" role="status">
@@ -1104,6 +1154,7 @@ export function WorldView({ folder, world, onClose }: Props) {
           <div className="world-view-hint">Click to look around; W A S D to move, Esc to let go.</div>
         )}
         {viewing && tool !== 'look' && <div className="world-view-hint">{toolHint(tool, mode)}</div>}
+        {viewing && usesBlocks && <Hotbar hotbar={hotbar} current={rows[activeRow]?.block ?? ''} sheet={palette?.sheet ?? null} onSelect={selectSlot} />}
       </div>
       <ActivityPanel history={history} jobs={jobs} notice={notice} onCancel={doCancel} />
       </div>

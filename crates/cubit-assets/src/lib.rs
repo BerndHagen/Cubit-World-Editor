@@ -17,6 +17,7 @@
 mod json;
 mod model;
 mod png;
+pub mod skins;
 pub mod upgrade;
 mod zip;
 

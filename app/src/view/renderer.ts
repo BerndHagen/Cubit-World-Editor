@@ -533,6 +533,11 @@ export class WorldRenderer {
     this.columns.delete(key);
   }
 
+  /** Removes every column. */
+  removeAll(): void {
+    for (const c of [...this.columns.values()]) this.remove(c.x, c.z);
+  }
+
   /** Columns currently on the GPU. */
   keys(): IterableIterator<Column> {
     return this.columns.values();

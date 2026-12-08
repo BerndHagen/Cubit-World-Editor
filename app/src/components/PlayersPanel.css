@@ -1,0 +1,99 @@
+/* The players a world has saved, in the library's inspector. */
+.players {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.players-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.players-head h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.players-count,
+.players-note {
+  color: var(--text-muted);
+}
+
+.players-note {
+  margin: 0;
+  line-height: 16px;
+}
+
+.players-note.error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.players-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.players-list li {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.players-face {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 2px;
+  background: var(--surface-active);
+  image-rendering: pixelated;
+}
+
+.players-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.players-name,
+.players-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.players-name {
+  font-weight: 500;
+}
+
+.players-name.unknown {
+  color: var(--text-soft);
+  font-weight: 400;
+}
+
+.players-host {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.players-where {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.players-more {
+  align-self: flex-start;
+  margin-left: -6px;
+}

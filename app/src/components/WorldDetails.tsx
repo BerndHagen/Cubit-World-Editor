@@ -1,10 +1,12 @@
-import type { LibraryEntry } from '../shared/api';
+import type { LibraryEntry, ViewStart } from '../shared/api';
 import { baseName, formatBytes, formatCount, formatDate, formatQuantity } from '../lib/format';
 import type { CheckState } from '../lib/check';
 import { BackupsPanel } from './BackupsPanel';
 import { CheckPanel } from './CheckPanel';
 import { Icon } from './Icon';
+import { PlayersPanel } from './PlayersPanel';
 import { WorldIcon } from './WorldIcon';
+import { WorldPreview } from './WorldPreview';
 import './WorldDetails.css';
 
 interface Props {
@@ -13,6 +15,8 @@ interface Props {
   /** True while another world is being checked. */
   busy: boolean;
   onOpen(): void;
+  /** Opens the 3D view at a place, such as where a player stood. */
+  onOpenAt(start: ViewStart): void;
   onCheck(): void;
   onCancelCheck(): void;
   onShowInFolder(): void;
@@ -29,7 +33,7 @@ function Fact({ label, children, mono = false }: { label: string; children: Reac
   );
 }
 
-export function WorldDetails({ entry, check, busy, onOpen, onCheck, onCancelCheck, onShowInFolder }: Props) {
+export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, onShowInFolder }: Props) {
   if (!entry) {
     return (
       <aside className="details details-empty" aria-label="World details">
@@ -42,8 +46,9 @@ export function WorldDetails({ entry, check, busy, onOpen, onCheck, onCancelChec
 
   return (
     <aside className="details" aria-label="World details">
+      {w && <WorldPreview folder={entry.folder} hasIcon={Boolean(w.icon)} />}
       <div className="details-head">
-        <WorldIcon folder={entry.folder} hasIcon={Boolean(w?.icon)} size={64} />
+        {!w && <WorldIcon folder={entry.folder} hasIcon={false} size={64} />}
         <div className="details-title">
           <h2>{w?.name ?? baseName(entry.folder)}</h2>
           <span>{w ? `Java Edition ${w.version ?? '(version unknown)'}` : "This world can't be read"}</span>
@@ -117,6 +122,8 @@ export function WorldDetails({ entry, check, busy, onOpen, onCheck, onCancelChec
           <Icon name="folder" />
         </button>
       </div>
+
+      {w && <PlayersPanel folder={entry.folder} canOpen onOpenAt={onOpenAt} />}
 
       <CheckPanel folder={entry.folder} check={check} onCancel={onCancelCheck} />
 

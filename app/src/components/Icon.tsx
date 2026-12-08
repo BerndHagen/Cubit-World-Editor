@@ -32,6 +32,8 @@ const paths = {
   smooth: 'M1.5 10c1.5-3 3-3 4.5-1s3 2 4.5-1 3-2 4 0M1.5 13.5h13',
   stack: 'M3 10.5h10v3H3zM3 6.5h10v3H3zM5.5 2.5h5v3h-5z',
   ruler: 'M1.5 11 11 1.5l3.5 3.5L5 14.5zM4.5 8l1.5 1.5M6.5 6l1 1M8.5 4l1.5 1.5',
+  play: 'M5 3.5 12 8l-7 4.5z',
+  pause: 'M5.5 3.5v9M10.5 3.5v9',
 } as const;
 
 export type IconName = keyof typeof paths;

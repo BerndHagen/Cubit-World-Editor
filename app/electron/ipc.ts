@@ -7,8 +7,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, Palette, PasteOperation, PickHit, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
-import { jarsFor } from './gameAssets';
+import type { ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, Palette, PasteOperation, PickHit, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPreviewResult } from '../src/shared/api';
+import { jarsFor, localJarsFor } from './gameAssets';
 import type { WorldLibrary } from './library';
 import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
@@ -134,9 +134,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   let textures: NativeViewerTextures | null = null;
   const MAX_COLUMNS = 1024;
 
-  handle('viewer:open', async (event, value, dim): Promise<ViewerInfo> => {
+  handle('viewer:open', async (event, value, dim, at): Promise<ViewerInfo> => {
     const folder = world(value);
     const dimension: Dimension = dim === 'nether' || dim === 'end' ? dim : 'overworld';
+    const given = Array.isArray(at) && at.length === 3 && at.every((c) => typeof c === 'number' && Number.isFinite(c) && Math.abs(c) < 30_000_000) ? (at as [number, number, number]) : null;
     const info = library.entry(folder)?.world;
     viewer = null;
     textures = null;
@@ -150,7 +151,9 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     }
     // Start at the spawn in the overworld; elsewhere above the middle of the chunks.
     let start: [number, number, number];
-    if (dimension === 'overworld' && info?.spawn) {
+    if (given) {
+      start = given;
+    } else if (dimension === 'overworld' && info?.spawn) {
       start = [info.spawn[0] + 0.5, info.spawn[1] + 24, info.spawn[2] + 0.5];
     } else {
       let sx = 0;
@@ -229,6 +232,104 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('viewer:close', () => {
     viewer = null;
     textures = null;
+  });
+
+  // The library's turning preview: its own viewer, from game files already
+  // on this computer, so selecting a world never downloads anything.
+  // The latest preview's viewer is held, so its loaded game files stay
+  // shared with a 3D view of the same version (see mesher_for in the core).
+  const held: { preview: NativeViewer | null } = { preview: null };
+  const PREVIEW_RADIUS = 2;
+  handle('world:preview', async (_e, value, key): Promise<WorldPreviewResult> => {
+    const folder = world(value);
+    const info = library.entry(folder)?.world;
+    if (!info) return { unavailable: "This world can't be read." };
+    held.preview = null;
+    const jars = await localJarsFor(info.version);
+    if (jars.length === 0) {
+      return { unavailable: `The game files for ${info.version ?? 'this version'} are not on this computer yet. Opening the world downloads them.` };
+    }
+    const opened = await native.openViewer(folder, 'overworld', jars.map((j) => j.jar));
+    let center: [number, number];
+    if (info.spawn) {
+      center = [info.spawn[0], info.spawn[2]];
+    } else {
+      const positions = opened.chunkPositions();
+      if (positions.length === 0) return { unavailable: 'The Overworld has no chunks yet.' };
+      let sx = 0;
+      let sz = 0;
+      for (let i = 0; i < positions.length; i += 2) {
+        sx += positions[i]!;
+        sz += positions[i + 1]!;
+      }
+      center = [Math.round((sx / (positions.length / 2)) * 16 + 8), Math.round((sz / (positions.length / 2)) * 16 + 8)];
+    }
+    const cx = Math.floor(center[0] / 16);
+    const cz = Math.floor(center[1] / 16);
+    const cut = await opened.diorama(cx, cz, PREVIEW_RADIUS);
+    if (cut.columns === 0) return { unavailable: 'There are no chunks around the spawn.' };
+    held.preview = opened;
+    const texturesKey = jars.map((j) => j.jar).join('|');
+    const t = key === texturesKey ? null : opened.textures();
+    return {
+      preview: {
+        texturesKey,
+        textureSize: t?.size ?? 0,
+        textureLayers: t?.layers ?? 0,
+        textures: t ? t.levels : null,
+        mesh: cut.mesh,
+        center: [cx * 16 + 8, cz * 16 + 8],
+        floor: cut.floor,
+        top: cut.top,
+        reach: (PREVIEW_RADIUS * 2 + 1) * 8,
+      },
+    };
+  });
+
+  // Names: Paper and Spigot store them with the player; otherwise the game's
+  // own user cache knows them: a server's beside its world, the game's own
+  // (for singleplayer) beside its saves folder.
+  const userCache = async (folder: string): Promise<Map<string, string>> => {
+    const names = new Map<string, string>();
+    for (const dir of [path.dirname(folder), path.dirname(path.dirname(folder))]) {
+      try {
+        const entries = JSON.parse(await fs.readFile(path.join(dir, 'usercache.json'), 'utf8')) as unknown;
+        if (!Array.isArray(entries)) continue;
+        for (const e of entries as { uuid?: unknown; name?: unknown }[]) {
+          if (typeof e?.uuid === 'string' && typeof e.name === 'string' && !names.has(e.uuid.toLowerCase())) names.set(e.uuid.toLowerCase(), e.name);
+        }
+      } catch {
+        // No cache there, or one the game is writing: names stay unknown.
+      }
+    }
+    return names;
+  };
+  handle('world:players', async (_e, value): Promise<PlayerList> => {
+    const folder = world(value);
+    const [found, names] = await Promise.all([native.readPlayers(folder), userCache(folder)]);
+    return {
+      players: found.players.map((p) => ({
+        uuid: p.uuid ?? null,
+        host: p.host,
+        name: p.name ?? (p.uuid ? names.get(p.uuid) : undefined) ?? null,
+        position: p.position?.length === 3 ? (p.position as [number, number, number]) : null,
+        rotation: p.rotation?.length === 2 ? (p.rotation as [number, number]) : null,
+        dimension: p.dimension ?? null,
+        lastSeen: p.lastSeen ?? null,
+      })),
+      unreadable: found.unreadable,
+    };
+  });
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  handle('world:faces', async (_e, value, uuids): Promise<(Uint8Array | null)[]> => {
+    const folder = world(value);
+    if (!Array.isArray(uuids) || uuids.length > 1000 || !uuids.every((u) => typeof u === 'string' && UUID.test(u))) {
+      throw new Error('faces takes up to 1000 UUIDs');
+    }
+    const jars = await localJarsFor(library.entry(folder)?.world?.version);
+    if (jars.length === 0) return uuids.map(() => null);
+    const faces = await native.defaultFaces(jars.map((j) => j.jar), uuids as string[]);
+    return faces.map((f) => (f.length === 8 * 8 * 4 ? f : null));
   });
 
   // Staged editing of the world in view.

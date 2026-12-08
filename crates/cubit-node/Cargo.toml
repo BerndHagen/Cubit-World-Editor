@@ -15,6 +15,7 @@ crate-type = ["cdylib"]
 [dependencies]
 cubit-world.workspace = true
 cubit-chunk.workspace = true
+cubit-registry.workspace = true
 cubit-session.workspace = true
 cubit-assets = { path = "../cubit-assets" }
 cubit-mesh = { path = "../cubit-mesh" }

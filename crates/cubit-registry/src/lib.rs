@@ -158,11 +158,100 @@ pub fn block_entity_table_versions() -> impl Iterator<Item = i32> {
     BLOCK_ENTITY_TABLES.iter().map(|(v, _)| *v)
 }
 
+/// A tab of the game's creative inventory and the blocks its items place,
+/// in the order the game shows them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreativeTab {
+    /// Such as `minecraft:building_blocks`.
+    pub id: &'static str,
+    /// The tab's English name, such as "Building Blocks".
+    pub name: &'static str,
+    pub blocks: Vec<&'static str>,
+}
+
+/// The creative inventory tables, by the data version they were taken from,
+/// oldest first. Written by `tools/registry/creative-tabs.mjs`, which runs
+/// the game's own code that fills the tabs.
+const CREATIVE_TAB_TABLES: &[(i32, &str)] = &[
+    (1976, include_str!("../data/1976.creative-tabs.txt")),
+    (2230, include_str!("../data/2230.creative-tabs.txt")),
+    (2586, include_str!("../data/2586.creative-tabs.txt")),
+    (2730, include_str!("../data/2730.creative-tabs.txt")),
+    (2975, include_str!("../data/2975.creative-tabs.txt")),
+    (3337, include_str!("../data/3337.creative-tabs.txt")),
+    (3839, include_str!("../data/3839.creative-tabs.txt")),
+    (4671, include_str!("../data/4671.creative-tabs.txt")),
+    (4790, include_str!("../data/4790.creative-tabs.txt")),
+    (4903, include_str!("../data/4903.creative-tabs.txt")),
+    (5023, include_str!("../data/5023.creative-tabs.txt")),
+];
+
+fn parse_creative_tabs(text: &'static str) -> Vec<CreativeTab> {
+    let mut tabs: Vec<CreativeTab> = Vec::new();
+    for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        if let Some(rest) = line.strip_prefix("tab ") {
+            let (id, name) = rest.split_once(' ').unwrap_or((rest, rest));
+            tabs.push(CreativeTab { id, name, blocks: Vec::new() });
+        } else if let Some(tab) = tabs.last_mut() {
+            tab.blocks.push(line.trim());
+        }
+    }
+    tabs
+}
+
+/// The creative inventory's tabs for a world at `data_version`: those of
+/// the oldest table not older than the world, which knows every block the
+/// world's version has (blocks keep their tab between nearby versions),
+/// else the newest. A world of 1.13, older than every table (Mojang's
+/// mappings, which the tool needs, start at 1.14.4), gets the 1.14.4 tabs.
+pub fn creative_tabs(data_version: i32) -> &'static [CreativeTab] {
+    static PARSED: OnceLock<Vec<Vec<CreativeTab>>> = OnceLock::new();
+    let tables = PARSED
+        .get_or_init(|| CREATIVE_TAB_TABLES.iter().map(|(_, text)| parse_creative_tabs(text)).collect());
+    let i = CREATIVE_TAB_TABLES.iter().position(|(v, _)| *v >= data_version).unwrap_or(tables.len() - 1);
+    &tables[i]
+}
+
+/// The data versions with a creative inventory table, oldest first.
+pub fn creative_tab_table_versions() -> impl Iterator<Item = i32> {
+    CREATIVE_TAB_TABLES.iter().map(|(v, _)| *v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const V26_3: i32 = 5023;
+
+    #[test]
+    fn creative_tabs_are_the_games_in_its_order() {
+        let tabs = creative_tabs(V26_3);
+        let names: Vec<&str> = tabs.iter().map(|t| t.name).collect();
+        assert_eq!(
+            &names[..5],
+            ["Building Blocks", "Colored Blocks", "Natural Blocks", "Functional Blocks", "Redstone Blocks"]
+        );
+        assert_eq!(
+            &tabs[0].blocks[..3],
+            ["minecraft:oak_log", "minecraft:oak_wood", "minecraft:stripped_oak_log"]
+        );
+        assert!(
+            tabs.iter()
+                .any(|t| t.id == "minecraft:op_blocks" && t.blocks.contains(&"minecraft:command_block"))
+        );
+        // Before 1.19.3 the inventory had other tabs.
+        let old: Vec<&str> = creative_tabs(2586).iter().map(|t| t.name).collect();
+        assert_eq!(old[..3], ["Building Blocks", "Decoration Blocks", "Redstone"]);
+        // A world between tables gets the next newer one; one older than all, the oldest.
+        assert_eq!(creative_tabs(3465).as_ptr(), creative_tabs(3839).as_ptr());
+        assert_eq!(creative_tabs(1631).as_ptr(), creative_tabs(1976).as_ptr());
+        assert_eq!(creative_tabs(9999).as_ptr(), creative_tabs(V26_3).as_ptr());
+        for v in creative_tab_table_versions() {
+            for tab in creative_tabs(v) {
+                assert!(tab.blocks.iter().all(|b| b.starts_with("minecraft:")), "{v} {}", tab.id);
+            }
+        }
+    }
 
     fn state(text: &str) -> BlockState {
         text.parse().unwrap()

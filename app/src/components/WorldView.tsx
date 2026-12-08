@@ -4,7 +4,7 @@ import { api } from '../api';
 import { boxOf, columnsToRedraw, operation, type Box, type Corners, type Mode, type PatternRow } from '../lib/edit';
 import { formatBytes, formatCount } from '../lib/format';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
+import type { Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { parseBatch, WorldRenderer, type Camera, type FrameStats } from '../view/renderer';
@@ -94,7 +94,7 @@ export function WorldView({ folder, world, onClose }: Props) {
   const [editNote, setEditNote] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [palette, setPalette] = useState<{ entries: PaletteEntry[]; sheet: IconSheet | null; version: string | null } | null>(null);
+  const [palette, setPalette] = useState<{ entries: PaletteEntry[]; tabs: PaletteTab[]; sheet: IconSheet | null; version: string | null } | null>(null);
   const [activeRow, setActiveRow] = useState(0);
   const [recent, setRecent] = useState<string[]>(loadRecent);
   const activeRowRef = useRef(activeRow);
@@ -316,16 +316,16 @@ export function WorldView({ folder, world, onClose }: Props) {
       // The palette: the world's blocks, drawn from the textures loaded above.
       api.viewer
         .palette()
-        .then(async (entries) => {
+        .then(async ({ blocks: entries, tabs }) => {
           if (disposed) return;
-          setPalette({ entries, sheet: null, version: info.assets[0] ?? null });
+          setPalette({ entries, tabs, sheet: null, version: info.assets[0] ?? null });
           const sheet = await drawIcons(entries, levels[0]!, info.textureSize);
           if (disposed) {
             URL.revokeObjectURL(sheet.url);
             return;
           }
           iconUrl = sheet.url;
-          setPalette({ entries, sheet, version: info.assets[0] ?? null });
+          setPalette({ entries, tabs, sheet, version: info.assets[0] ?? null });
         })
         .catch((e: Error) => !disposed && setNotice({ text: `The block palette is not available: ${e.message}`, error: true }));
       const drawn = renderer;
@@ -683,7 +683,7 @@ export function WorldView({ folder, world, onClose }: Props) {
         </div>
         <label className="world-view-distance">
           View distance
-          <select value={distance} onChange={(e) => setDistance(Number(e.target.value))}>
+          <select className="select" value={distance} onChange={(e) => setDistance(Number(e.target.value))}>
             {VIEW_DISTANCES.map((d) => (
               <option key={d} value={d}>
                 {d} chunks

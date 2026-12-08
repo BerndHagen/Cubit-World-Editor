@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { formatCount } from '../lib/format';
-import type { PaletteEntry } from '../shared/api';
+import { ALL, categories, search } from '../lib/palette';
+import type { PaletteEntry, PaletteTab } from '../shared/api';
 import type { IconSheet } from '../view/icons';
 import './BlockPalette.css';
 
@@ -11,6 +12,8 @@ const COLUMNS = 8;
 
 interface Props {
   entries: PaletteEntry[];
+  /** The game's creative inventory tabs, which order the blocks and are the categories. */
+  tabs: PaletteTab[];
   sheet: IconSheet | null;
   /** The game version the blocks are from. */
   version: string | null;
@@ -21,6 +24,7 @@ interface Props {
 }
 
 const short = (id: string) => id.replace(/^minecraft:/, '');
+const CATEGORY_KEY = 'cubit.paletteCategory';
 
 /** A block's icon from the sprite sheet at `size` CSS pixels, or a quiet tile where it has none. */
 export function BlockIcon({ id, sheet, size = ICON }: { id: string; sheet: IconSheet | null; size?: number }) {
@@ -42,18 +46,25 @@ export function BlockIcon({ id, sheet, size = ICON }: { id: string; sheet: IconS
 }
 
 /**
- * Every block of the world's version, searchable, with the last ones used.
- * The grid is one tab stop: arrow keys move, Enter or Space picks.
+ * Every block of the world's version in the order of the game's creative
+ * inventory, by its tabs, searchable by name or #tag, with the last ones
+ * used. The grid is one tab stop: arrow keys move, Enter or Space picks.
  */
-export function BlockPalette({ entries, sheet, version, recent, current, onPick }: Props) {
+export function BlockPalette({ entries, tabs, sheet, version, recent, current, onPick }: Props) {
   const [query, setQuery] = useState('');
+  const [categoryId, setCategoryId] = useState(() => localStorage.getItem(CATEGORY_KEY) ?? ALL);
   const [active, setActive] = useState(0);
   const grid = useRef<HTMLDivElement>(null);
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, '_');
-    return q ? entries.filter((e) => short(e.id).includes(q)) : entries;
-  }, [entries, query]);
-  useEffect(() => setActive(0), [query]);
+  const all = useMemo(() => categories(entries, tabs), [entries, tabs]);
+  // A tab the world's version lacks falls back to every block.
+  const category = all.find((c) => c.id === categoryId) ?? all[0]!;
+  const shown = useMemo(() => search(entries, category, query).map((i) => entries[i]!), [entries, category, query]);
+  const elsewhere = shown.length === 0 && query.trim() !== '' && category.id !== ALL ? search(entries, all[0]!, query).length : 0;
+  const choose = (id: string) => {
+    setCategoryId(id);
+    localStorage.setItem(CATEGORY_KEY, id);
+  };
+  useEffect(() => setActive(0), [query, category.id]);
   useEffect(() => {
     grid.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [active]);
@@ -77,13 +88,23 @@ export function BlockPalette({ entries, sheet, version, recent, current, onPick 
       <div className="edit-section-head">
         <h3 id="palette-title">Blocks</h3>
         <span className="palette-count">
+          {category.id !== ALL || query.trim() ? `${formatCount(shown.length)} of ` : ''}
           {formatCount(entries.length)}
           {version && ` in ${version}`}
         </span>
       </div>
-      <label className="field palette-search">
-        <input value={query} placeholder="Search blocks" aria-label="Search blocks" spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
-      </label>
+      <div className="palette-filters">
+        <label className="field palette-search">
+          <input value={query} placeholder="Search, or #tag" aria-label="Search blocks" title="Part of a name, such as stone brick, or of a tag after #, such as #logs" spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <select className="select palette-category" aria-label="Category" title={`${category.name}: ${formatCount(category.blocks.length)} blocks`} value={category.id} onChange={(e) => choose(e.target.value)}>
+          {all.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </div>
       {recentShown.length > 0 && !query && (
         <div className="palette-recent" role="group" aria-label="Recently used">
           {recentShown.map((id) => (
@@ -120,7 +141,19 @@ export function BlockPalette({ entries, sheet, version, recent, current, onPick 
             <span className="palette-name">{short(e.id)}</span>
           </div>
         ))}
-        {shown.length === 0 && <p className="palette-empty">No block is called that.</p>}
+        {shown.length === 0 && (
+          <p className="palette-empty">
+            {query.trim().startsWith('#') ? 'No block here has such a tag.' : 'No block here is called that.'}
+            {elsewhere > 0 && (
+              <>
+                {' '}
+                <button className="link-button" onClick={() => choose(ALL)}>
+                  {elsewhere === 1 ? 'One' : formatCount(elsewhere)} in All blocks
+                </button>
+              </>
+            )}
+          </p>
+        )}
       </div>
       <p className="palette-footer mono" aria-live="polite">
         {shown[active] ? short(shown[active].id) : ''}

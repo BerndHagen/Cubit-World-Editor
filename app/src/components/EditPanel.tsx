@@ -14,7 +14,7 @@ import {
   type PatternRow,
   type Vec3,
 } from '../lib/edit';
-import type { EditSummary, PaletteEntry } from '../shared/api';
+import type { EditSummary, PaletteEntry, PaletteTab } from '../shared/api';
 import type { IconSheet } from '../view/icons';
 import { cancellable, jobShare, progressText, runningLabel, type Job } from '../lib/jobs';
 import { BlockIcon, BlockPalette } from './BlockPalette';
@@ -46,7 +46,7 @@ interface Props {
   /** The pattern row the palette and a middle-click in the view fill. */
   activeRow: number;
   onActiveRow(row: number): void;
-  palette: { entries: PaletteEntry[]; sheet: IconSheet | null; version: string | null } | null;
+  palette: { entries: PaletteEntry[]; tabs: PaletteTab[]; sheet: IconSheet | null; version: string | null } | null;
   recent: string[];
   onPick(id: string): void;
 }
@@ -263,6 +263,7 @@ export function EditPanel(props: Props) {
       {props.palette && (
         <BlockPalette
           entries={props.palette.entries}
+          tabs={props.palette.tabs}
           sheet={props.palette.sheet}
           version={props.palette.version}
           recent={props.recent}

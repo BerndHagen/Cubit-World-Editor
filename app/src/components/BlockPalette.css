@@ -12,10 +12,22 @@
   color: var(--text-muted);
 }
 
-.palette-search {
-  height: 28px;
+.palette-filters {
   flex: none;
+  display: flex;
+  gap: 6px;
   margin-bottom: 8px;
+}
+
+.palette-search {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+}
+
+.palette-category {
+  flex: 0 0 128px;
+  height: 28px;
 }
 
 .palette-recent {

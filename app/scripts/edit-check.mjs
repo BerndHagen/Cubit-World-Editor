@@ -123,6 +123,36 @@ try {
   const second = await page.locator('.palette-footer').innerText();
   check('Arrow keys and Enter pick from the grid', (await page.getByRole('textbox', { name: 'Block 1', exact: true }).inputValue()) === second, second);
 
+  // The game's creative inventory orders the blocks, and its tabs are the categories.
+  const options = (n) => page.locator('.palette-grid [role="option"]').evaluateAll((o, n) => o.slice(0, n).map((x) => x.getAttribute('title')), n);
+  const firstAll = await options(3);
+  check('Every block comes in the inventory order', firstAll.join(' ') === 'oak_log oak_wood stripped_oak_log', firstAll.join(' '));
+  const category = page.getByRole('combobox', { name: 'Category' });
+  const categoryNames = await category.locator('option').allInnerTexts();
+  check(
+    "The categories are the game's tabs, and blocks outside them",
+    categoryNames[0] === 'All blocks' && categoryNames.includes('Building Blocks') && categoryNames.includes('Natural Blocks') && categoryNames.includes('Operator Utilities') && categoryNames.at(-1) === 'Not in the inventory',
+    categoryNames.join(', '),
+  );
+  await category.selectOption({ label: 'Natural Blocks' });
+  const natural = await options(2);
+  const naturalCount = await page.locator('.palette-count').innerText();
+  check('A category shows its blocks, counted', natural.join(' ') === 'grass_block podzol' && /^[\d.,]+ of 1[.,]\d{3} in 1\.21\.11$/.test(naturalCount), `${natural.join(' ')}; ${naturalCount}`);
+  await category.selectOption({ label: 'Not in the inventory' });
+  const outside = await page.locator('.palette-grid [role="option"]').evaluateAll((o) => o.map((x) => x.getAttribute('title')));
+  check('Water, fire and wall torches are among the blocks outside the tabs', ['water', 'fire', 'wall_torch'].every((b) => outside.includes(b)) && !outside.includes('stone'), `${outside.length} blocks`);
+  await category.selectOption({ label: 'All blocks' });
+  await page.getByRole('textbox', { name: 'Search blocks' }).fill('#logs');
+  const logs = await page.locator('.palette-grid [role="option"]').evaluateAll((o) => o.map((x) => x.getAttribute('title')));
+  check('#logs finds the blocks the game tags as logs', logs.includes('oak_log') && logs.includes('crimson_stem') && logs.includes('stripped_birch_wood') && !logs.includes('oak_planks'), `${logs.length}: ${logs.slice(0, 4).join(', ')}`);
+  await category.selectOption({ label: 'Building Blocks' });
+  await page.getByRole('textbox', { name: 'Search blocks' }).fill('water');
+  const hint = await page.locator('.palette-empty').innerText().catch(() => '');
+  check('A search with no hit in the category offers the hits elsewhere', /in All blocks/.test(hint), hint);
+  await page.locator('.palette-empty').getByRole('button').click();
+  check('That goes to All blocks', (await category.inputValue()) === 'all');
+  await page.getByRole('textbox', { name: 'Search blocks' }).fill('');
+
   // Search, then pick glass with the mouse.
   await page.getByRole('textbox', { name: 'Search blocks' }).fill('glass');
   await page.getByRole('option', { name: 'glass', exact: true }).click();

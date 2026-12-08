@@ -68,16 +68,6 @@
   color: var(--text-muted);
 }
 
-.world-view-distance select {
-  height: 26px;
-  padding: 0 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-strong);
-  background: var(--input);
-  color: var(--text);
-  font: inherit;
-}
-
 .world-view-edit-state .badge {
   flex: none;
   white-space: nowrap;

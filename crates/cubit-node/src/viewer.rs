@@ -21,6 +21,8 @@ fn error(e: impl std::fmt::Display) -> Error {
 pub struct Viewer {
     mesher: Arc<Mesher>,
     source: Arc<WorldSource>,
+    /// The world's data version, which picks its creative inventory tabs.
+    data_version: i32,
 }
 
 /// The texture array: layer size, layer count, and each mipmap level with
@@ -54,6 +56,29 @@ pub struct PaletteEntry {
     pub south: Vec<PaletteLayer>,
     pub east: Vec<PaletteLayer>,
     pub flat: Vec<PaletteLayer>,
+    /// The game's block tags that hold it, such as `minecraft:logs`.
+    pub tags: Vec<String>,
+}
+
+/// A tab of the game's creative inventory: its blocks as indices into the
+/// palette's blocks, in the order the game shows them.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct PaletteTab {
+    /// Such as `minecraft:building_blocks`.
+    pub id: String,
+    /// Such as "Building Blocks".
+    pub name: String,
+    pub blocks: Vec<u32>,
+}
+
+/// The palette: every block of the world's version, and the creative
+/// inventory's tabs that hold any of them.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct Palette {
+    pub blocks: Vec<PaletteEntry>,
+    pub tabs: Vec<PaletteTab>,
 }
 
 fn layers(l: &[IconLayer]) -> Vec<PaletteLayer> {
@@ -61,19 +86,21 @@ fn layers(l: &[IconLayer]) -> Vec<PaletteLayer> {
 }
 
 #[derive(Debug)]
-pub struct PaletteTask(Arc<Mesher>);
+pub struct PaletteTask(Arc<Mesher>, i32);
 
 impl Task for PaletteTask {
-    type Output = Vec<PaletteEntry>;
-    type JsValue = Vec<PaletteEntry>;
+    type Output = Palette;
+    type JsValue = Palette;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(self
+        let mut tags = self.0.assets().block_tags().map_err(error)?;
+        let blocks: Vec<PaletteEntry> = self
             .0
             .palette()
             .into_iter()
             .map(|b| {
                 let mut entry = PaletteEntry {
+                    tags: tags.remove(&b.id).unwrap_or_default(),
                     id: b.id,
                     state: b.state.to_string(),
                     kind: "none".into(),
@@ -97,7 +124,24 @@ impl Task for PaletteTask {
                 }
                 entry
             })
-            .collect())
+            .collect();
+        let index: std::collections::HashMap<&str, u32> = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id.as_str(), u32::try_from(i).unwrap_or(u32::MAX)))
+            .collect();
+        // The tabs that place any block of the palette; a block the palette
+        // lacks (from a newer version of the table) is left out.
+        let tabs = cubit_registry::creative_tabs(self.1)
+            .iter()
+            .map(|t| PaletteTab {
+                id: t.id.to_owned(),
+                name: t.name.to_owned(),
+                blocks: t.blocks.iter().filter_map(|b| index.get(b).copied()).collect(),
+            })
+            .filter(|t| !t.blocks.is_empty())
+            .collect();
+        Ok(Palette { blocks, tabs })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -137,7 +181,7 @@ impl Task for OpenTask {
             cubit_world::stage::staged_chunk_in(&stage, dimension, cx, cz).ok().flatten()
         });
         let source = WorldSource::with_overlay(&region_folder, overlay);
-        Ok(Viewer { mesher: Arc::new(mesher), source: Arc::new(source) })
+        Ok(Viewer { mesher: Arc::new(mesher), source: Arc::new(source), data_version })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -300,10 +344,11 @@ impl Viewer {
         }
     }
 
-    /// Every block of the world's version with its icon; see `Mesher::palette`.
+    /// Every block of the world's version with its icon and tags, and the
+    /// creative inventory's tabs; see `Mesher::palette`.
     #[napi]
     pub fn palette(&self) -> AsyncTask<PaletteTask> {
-        AsyncTask::new(PaletteTask(self.mesher.clone()))
+        AsyncTask::new(PaletteTask(self.mesher.clone(), self.data_version))
     }
 
     /// Forgets chunks, given as x, z pairs, so they are read again: after an

@@ -106,6 +106,7 @@ dependencies = [
  "cubit-assets",
  "cubit-chunk",
  "cubit-mesh",
+ "cubit-registry",
  "cubit-session",
  "cubit-world",
  "napi",

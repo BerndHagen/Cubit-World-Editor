@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { Dimension, EditOperation, EditResult, PaletteEntry, PickHit, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
+import type { Dimension, EditOperation, EditResult, Palette, PickHit, VerifyFinding, VerifyResult, ViewerInfo } from '../src/shared/api';
 import { jarsFor } from './gameAssets';
 import type { WorldLibrary } from './library';
 import type { Native, NativeEditOperation, NativeEditor, NativeEditResult, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
@@ -189,18 +189,23 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return viewer.mesh(value as number[]);
   });
 
-  handle('viewer:palette', async (): Promise<PaletteEntry[]> => {
+  handle('viewer:palette', async (): Promise<Palette> => {
     if (!viewer) throw new Error('No world is open for viewing');
     const layer = (l: NativePaletteLayer) => ({ texture: l.texture, tint: l.tint ?? null });
-    return (await viewer.palette()).map((e) => ({
-      id: e.id,
-      state: e.state,
-      kind: e.kind === 'cube' || e.kind === 'flat' ? e.kind : 'none',
-      top: e.top.map(layer),
-      south: e.south.map(layer),
-      east: e.east.map(layer),
-      flat: e.flat.map(layer),
-    }));
+    const palette = await viewer.palette();
+    return {
+      blocks: palette.blocks.map((e) => ({
+        id: e.id,
+        state: e.state,
+        kind: e.kind === 'cube' || e.kind === 'flat' ? e.kind : 'none',
+        top: e.top.map(layer),
+        south: e.south.map(layer),
+        east: e.east.map(layer),
+        flat: e.flat.map(layer),
+        tags: e.tags,
+      })),
+      tabs: palette.tabs,
+    };
   });
 
   handle('viewer:pick', async (_e, origin, direction, maxDistance, fluids): Promise<PickHit | null> => {

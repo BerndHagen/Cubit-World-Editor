@@ -147,6 +147,23 @@ export interface PaletteEntry {
   south: PaletteLayer[];
   east: PaletteLayer[];
   flat: PaletteLayer[];
+  /** The game's block tags that hold it, such as `minecraft:logs` or `minecraft:mineable/axe`. */
+  tags: string[];
+}
+
+/** A tab of the game's creative inventory: its blocks, as indices into the palette's, in the game's order. */
+export interface PaletteTab {
+  /** Such as `minecraft:building_blocks`. */
+  id: string;
+  /** Such as "Building Blocks". */
+  name: string;
+  blocks: number[];
+}
+
+/** Every block of the world's version, and the creative inventory's tabs that hold any of them. */
+export interface Palette {
+  blocks: PaletteEntry[];
+  tabs: PaletteTab[];
 }
 
 /** A block of a pattern and its weight. */
@@ -244,8 +261,8 @@ export interface CubitApi {
     textures(): Promise<Uint8Array[]>;
     /** Meshes columns given as x, z pairs; see the cubit-mesh format. */
     mesh(columns: number[]): Promise<Uint8Array>;
-    /** Every block of the world's version with its icon, for the palette. */
-    palette(): Promise<PaletteEntry[]>;
+    /** Every block of the world's version with its icon and tags, and the creative inventory's tabs, for the palette. */
+    palette(): Promise<Palette>;
     /** The first block along a ray within `maxDistance` blocks; fluids stop it only when asked. */
     pick(origin: [number, number, number], direction: [number, number, number], maxDistance: number, fluids: boolean): Promise<PickHit | null>;
     close(): Promise<void>;

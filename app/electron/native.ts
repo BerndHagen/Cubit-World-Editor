@@ -80,7 +80,10 @@ export interface NativePaletteLayer {
 
 export interface NativeViewer {
   textures(): NativeViewerTextures;
-  palette(): Promise<{ id: string; state: string; kind: string; top: NativePaletteLayer[]; south: NativePaletteLayer[]; east: NativePaletteLayer[]; flat: NativePaletteLayer[] }[]>;
+  palette(): Promise<{
+    blocks: { id: string; state: string; kind: string; top: NativePaletteLayer[]; south: NativePaletteLayer[]; east: NativePaletteLayer[]; flat: NativePaletteLayer[]; tags: string[] }[];
+    tabs: { id: string; name: string; blocks: number[] }[];
+  }>;
   /** Forgets chunks given as x, z pairs, so they are read again. */
   forget(chunks: number[]): void;
   forgetAll(): void;

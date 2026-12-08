@@ -87,6 +87,22 @@ button:disabled {
   border-color: transparent;
 }
 
+/* The one drop-down list (a native select) */
+.select {
+  height: 26px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+}
+
+.select:focus-visible {
+  border-color: var(--accent-line);
+}
+
 /* A command shown as text, where a full button would be too heavy: in rows and section heads. */
 .link-button {
   display: inline-flex;

@@ -20,7 +20,7 @@ mod png;
 pub mod upgrade;
 mod zip;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -678,6 +678,71 @@ impl Assets {
         ids.sort_unstable();
         ids.dedup();
         ids
+    }
+
+    /// The block tags of the first archive, the world's own game version,
+    /// from its built-in data pack (`data/<namespace>/tags/block/`, before
+    /// 1.21 `tags/blocks/`): for each block, the tags that hold it, with
+    /// tags inside tags followed, such as `minecraft:logs` and
+    /// `minecraft:mineable/axe`. Optional entries count as present.
+    pub fn block_tags(&self) -> Result<BTreeMap<String, Vec<String>>, AssetError> {
+        let Some(first) = self.archives.first() else { return Ok(BTreeMap::new()) };
+        let mut tags: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let names: Vec<String> = first.names().map(str::to_owned).collect();
+        for name in names {
+            let Some((ns, rest)) = name.strip_prefix("data/").and_then(|r| r.split_once('/')) else {
+                continue;
+            };
+            let Some(tag) = rest
+                .strip_prefix("tags/block/")
+                .or_else(|| rest.strip_prefix("tags/blocks/"))
+                .and_then(|t| t.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            let Some(bytes) = first.read(&name)? else { continue };
+            let json =
+                json::parse(&bytes).map_err(|reason| AssetError::Asset { path: name.clone(), reason })?;
+            let values = json
+                .get("values")
+                .and_then(Json::as_array)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|v| v.as_str().or_else(|| v.get("id").and_then(Json::as_str)))
+                .map(|v| match v.strip_prefix('#') {
+                    Some(t) => format!("#{}", resource(t)),
+                    None => resource(v),
+                })
+                .collect();
+            tags.insert(format!("{ns}:{tag}"), values);
+        }
+        fn members(
+            tag: &str,
+            tags: &BTreeMap<String, Vec<String>>,
+            seen: &mut BTreeSet<String>,
+            out: &mut BTreeSet<String>,
+        ) {
+            if !seen.insert(tag.to_owned()) {
+                return;
+            }
+            for v in tags.get(tag).map(Vec::as_slice).unwrap_or(&[]) {
+                match v.strip_prefix('#') {
+                    Some(inner) => members(inner, tags, seen, out),
+                    None => {
+                        out.insert(v.clone());
+                    }
+                }
+            }
+        }
+        let mut by_block: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for tag in tags.keys() {
+            let mut blocks = BTreeSet::new();
+            members(tag, &tags, &mut BTreeSet::new(), &mut blocks);
+            for block in blocks {
+                by_block.entry(block).or_default().push(tag.clone());
+            }
+        }
+        Ok(by_block)
     }
 
     /// The state that stands for a block in a palette: its block state

@@ -531,6 +531,17 @@ impl Chunk {
         self.level().get_str("Status")
     }
 
+    /// How many ticks players have spent near the chunk, all of them
+    /// together (`InhabitedTime`): what makes local difficulty rise.
+    pub fn inhabited_ticks(&self) -> Option<i64> {
+        self.level().get_i64("InhabitedTime")
+    }
+
+    /// The world's game time, in ticks, when the chunk was last saved (`LastUpdate`).
+    pub fn last_update(&self) -> Option<i64> {
+        self.level().get_i64("LastUpdate")
+    }
+
     /// The sections in stored order.
     pub fn sections(&self) -> &[Section] {
         &self.sections

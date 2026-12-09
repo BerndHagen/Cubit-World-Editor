@@ -571,8 +571,85 @@ impl Task for PickTask {
     }
 }
 
+/// What is known about a place: its chunk's facts, the column's highest
+/// block and the biome there.
+#[napi(object)]
+#[derive(Debug)]
+pub struct PlaceInfo {
+    /// Absent where the game has not generated the chunk, or it cannot be read.
+    pub chunk: Option<ChunkInfo>,
+    /// The height of the column's highest block that is not air.
+    pub top: Option<i32>,
+    /// Such as `minecraft:plains`; absent before 1.18, whose chunks name biomes by number.
+    pub biome: Option<String>,
+}
+
+/// What a chunk's file says about it; see `cubit_mesh::ChunkFacts`.
+#[napi(object)]
+#[derive(Debug)]
+pub struct ChunkInfo {
+    pub data_version: i32,
+    pub status: Option<String>,
+    pub inhabited_ticks: Option<f64>,
+    pub last_update: Option<f64>,
+    /// Milliseconds since the Unix epoch.
+    pub written: Option<f64>,
+    pub stored_bytes: Option<f64>,
+    pub compression: Option<String>,
+    pub external: bool,
+    pub staged: bool,
+    pub sections: u32,
+    pub block_entities: u32,
+}
+
+#[derive(Debug)]
+pub struct PlaceTask {
+    source: Arc<WorldSource>,
+    at: [i32; 3],
+}
+
+impl Task for PlaceTask {
+    type Output = PlaceInfo;
+    type JsValue = PlaceInfo;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let [x, y, z] = self.at;
+        let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
+        let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
+        #[allow(clippy::cast_precision_loss)]
+        let chunk = self.source.facts(cx, cz).map(|f| ChunkInfo {
+            data_version: f.data_version,
+            status: f.status,
+            inhabited_ticks: f.inhabited_ticks.map(|v| v as f64),
+            last_update: f.last_update.map(|v| v as f64),
+            written: f.written.map(|s| f64::from(s) * 1000.0),
+            stored_bytes: f.stored_bytes.map(|v| v as f64),
+            compression: f.compression,
+            external: f.external,
+            staged: f.staged,
+            sections: u32::try_from(f.sections).unwrap_or(u32::MAX),
+            block_entities: u32::try_from(f.block_entities).unwrap_or(u32::MAX),
+        });
+        let view = self.source.chunk(cx, cz);
+        let top = view.as_ref().and_then(|c| c.top(local(x), local(z)));
+        let biome = view.as_ref().and_then(|c| c.biome(local(x), y, local(z)).map(str::to_owned));
+        Ok(PlaceInfo { chunk, top, biome })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
 #[napi]
 impl Viewer {
+    /// What is known about the place at block x, y, z: its chunk, its
+    /// column's highest block and its biome.
+    #[napi]
+    pub fn place_info(&self, x: i32, y: i32, z: i32) -> AsyncTask<PlaceTask> {
+        AsyncTask::new(PlaceTask { source: self.source.clone(), at: [x, y, z] })
+    }
+
     /// The first block the ray hits within `max_distance` blocks. Water and
     /// lava stop it only when `fluids` is true.
     #[napi]

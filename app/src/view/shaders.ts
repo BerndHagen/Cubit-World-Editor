@@ -8,6 +8,7 @@ struct Camera {
   view_proj: mat4x4f,
   eye_block: vec4i,
   eye_frac: vec4f,
+  // Fog start and end distances; z: the cut height, above which blocks are not drawn.
   fog: vec4f,
   sky: vec4f,
 };
@@ -37,6 +38,8 @@ struct VOut {
   @location(1) @interpolate(flat) layer: u32,
   @location(2) color: vec3f,
   @location(3) dist: f32,
+  // The height of the block the face or quad belongs to, for the cut.
+  @location(4) @interpolate(flat) block_y: i32,
 };
 
 // Unit face corners in the game's vertex order: down, up, north, south, west, east.
@@ -93,6 +96,7 @@ fn face_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   out.layer = w1 & 4095u;
   out.color = color;
   out.dist = length(rel.xz);
+  out.block_y = column.origin.y + i32(block.y);
   return out;
 }
 
@@ -116,13 +120,19 @@ fn quad_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
   out.layer = info & 4095u;
   out.color = color;
   out.dist = length(rel.xz);
+  // A quad belongs to the block its four corners' middle height is in.
+  var y_sum = 0.0;
+  for (var k = 0u; k < 4u; k++) {
+    y_sum += f32(words[at + k * 3u + 1u] & 65535u);
+  }
+  out.block_y = column.origin.y + i32(floor(y_sum / 512.0 - 8.0));
   return out;
 }
 
 @fragment
 fn fs(in: VOut) -> @location(0) vec4f {
   let texel = textureSample(atlas, pixels, in.uv, in.layer);
-  if (!TRANSLUCENT && texel.a < 0.5) {
+  if ((!TRANSLUCENT && texel.a < 0.5) || f32(in.block_y) > cam.fog.z) {
     discard;
   }
   let fog = clamp((in.dist - cam.fog.x) / max(cam.fog.y - cam.fog.x, 1.0), 0.0, 1.0);

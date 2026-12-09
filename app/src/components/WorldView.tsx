@@ -30,13 +30,15 @@ import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as 
 import { formatBytes, formatCount } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, RegionSpec, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { OUTLINE_PAD, parseBatch, WorldRenderer, type BoxKind, type Camera, type FrameStats } from '../view/renderer';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditPanel, editProblem } from './EditPanel';
-import { ActivityPanel } from './ActivityPanel';
+import { ActivityPanel, type ActivityTab } from './ActivityPanel';
+import { PlacesPanel, type PlaceRow } from './PlacesPanel';
+import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
 import { Icon, type IconName } from './Icon';
 import './WorldView.css';
@@ -66,6 +68,18 @@ const TIP_COLOR = [0.92, 0.94, 0.96, 0.9];
 const STROKE_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
 /** The ruler's line: cool blue, apart from the selection and the paste. */
 const MEASURE_COLOR = [0x6c / 255, 0xb8 / 255, 0xf0 / 255, 1];
+/** The chunk grid as the game's chunk borders show it: chunk corners red, sections blue; region file borders yellow. */
+const GRID_COLOR = [0.93, 0.36, 0.3, 0.75];
+const GRID_SECTION_COLOR = [0.38, 0.58, 0.96, 0.6];
+const GRID_REGION_COLOR = [0.98, 0.82, 0.26, 0.95];
+/** How many chunks around the camera's the grid shows. */
+const GRID_RADIUS = 2;
+/** How wide the map can show the land, in blocks. */
+const MAP_SPANS = [64, 128, 256, 512, 1024];
+/** Under the Nether's bedrock roof, which hides everything from above. */
+const NETHER_MAP_CUT = 120;
+/** How often the open map is drawn again, in milliseconds. */
+const MAP_INTERVAL = 250;
 
 /** What a click in the view does. */
 export type Tool = 'look' | 'select' | 'lasso' | 'wand' | 'pencil' | 'brush' | 'ruler' | 'shape' | 'line';
@@ -99,6 +113,10 @@ interface ViewControl {
   /** Draws columns again, given as x, z, where they are loaded. */
   redraw(columns: [number, number][]): void;
   redrawAll(): void;
+  /** Puts the camera at a place in this dimension, looking `yaw` and `pitch` when given, and stops it. */
+  goTo(position: Vec3, yaw?: number, pitch?: number): void;
+  /** Leaves out blocks above height `y`; null draws them all. */
+  setCut(y: number | null): void;
 }
 
 type Phase =
@@ -174,6 +192,21 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [stackDirection, setStackDirection] = useState<StackDirection>('up');
   const [stackAir, setStackAir] = useState(true);
   const [measure, setMeasure] = useState<Corners | null>(null);
+  // Navigation: the Places tab, bookmarks, the chunk grid, the map and the cut.
+  const [activityTab, setActivityTab] = useState<ActivityTab>('history');
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>(() => loadBookmarks(localStorage, folder));
+  const [players, setPlayers] = useState<PlayerInfo[]>([]);
+  const [hereInfo, setHereInfo] = useState<PlaceInfo | null>(null);
+  const [chunkGrid, setChunkGrid] = useState(false);
+  const [gridRange, setGridRange] = useState<[number, number]>([-64, 320]);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [mapSpan, setMapSpan] = useState(256);
+  const [cut, setCut] = useState<{ on: boolean; y: number }>({ on: false, y: 64 });
+  const goToRef = useRef<HTMLInputElement | null>(null);
+  const mapCanvas = useRef<HTMLCanvasElement | null>(null);
+  const mapMarker = useRef<HTMLSpanElement | null>(null);
+  /** What the frame loop needs to draw the map: open, how wide, the cut. */
+  const mapState = useRef<{ open: boolean; span: number; cut: number | null }>({ open: false, span: 256, cut: null });
   // Region operations: the part of a box filled, overlays, moves, shapes and lines.
   const [part, setPart] = useState<BoxPart>('all');
   const [partThickness, setPartThickness] = useState(1);
@@ -210,6 +243,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const busy = runningJob !== null;
   const dimensionRef = useRef(dimension);
   dimensionRef.current = dimension;
+  const mapCut = cut.on ? cut.y : dimension === 'nether' ? NETHER_MAP_CUT : null;
+  mapState.current = { open: mapOpen, span: mapSpan, cut: mapCut };
 
   useEffect(() => {
     distanceRef.current = distance;
@@ -302,6 +337,112 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     };
   }, [shape]);
 
+  // The camera's block and chunk, as the status bar last showed them (twice a second).
+  const hereBlock = stats ? ([Math.floor(stats.camera.x), Math.floor(stats.camera.y), Math.floor(stats.camera.z)] as Vec3) : null;
+  const cameraChunk = hereBlock ? ([Math.floor(hereBlock[0] / 16), Math.floor(hereBlock[2] / 16)] as const) : null;
+  // What the camera's chunk holds and the column's ground, read again when it moves to another block.
+  const hereKey = hereBlock && dimension ? `${dimension} ${hereBlock.join(' ')}` : '';
+  useEffect(() => {
+    if (!hereBlock || phase.kind !== 'ready') return;
+    let stale = false;
+    api.viewer
+      .placeInfo(hereBlock[0], hereBlock[1], hereBlock[2])
+      .then((info) => !stale && setHereInfo(info))
+      .catch(() => !stale && setHereInfo(null));
+    return () => {
+      stale = true;
+    };
+    // The key stands for the block and dimension.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hereKey, phase.kind, history.length, staged]);
+  // The grid spans the height the world stores in the camera's chunk.
+  useEffect(() => {
+    if (!chunkGrid || !cameraChunk || !dimension || !editorReady || busy) return;
+    api.editor
+      .heightRange(dimension, cameraChunk[0] * 16, cameraChunk[1] * 16)
+      .then((r) => r && setGridRange((old) => (old[0] === r[0] && old[1] === r[1] ? old : r)))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chunkGrid, cameraChunk?.[0], cameraChunk?.[1], dimension, editorReady, busy]);
+  // The players the world has saved, for the Places list.
+  useEffect(() => {
+    let stale = false;
+    api.world
+      .players(folder)
+      .then((list) => !stale && setPlayers(list.players))
+      .catch(() => !stale && setPlayers([]));
+    return () => {
+      stale = true;
+    };
+  }, [folder]);
+  useEffect(() => setBookmarks(loadBookmarks(localStorage, folder)), [folder]);
+  const changeBookmarks = (next: Bookmark[]) => {
+    setBookmarks(next);
+    saveBookmarks(localStorage, folder, next);
+  };
+
+  /** Goes to a place: at once in this dimension, else the view opens that dimension there. */
+  const goToPlace = (place: Place) => {
+    if (place.dimension !== dimension) {
+      pendingStart.current = place;
+      setDimension(place.dimension);
+      return;
+    }
+    control.current?.goTo(place.position, place.yaw, place.pitch);
+  };
+  /** Goes to coordinates in this dimension; without a height, onto the ground there. */
+  const goToCoordinates = async (x: number, y: number | null, z: number) => {
+    if (!dimension) return;
+    const fallback = stats?.camera.y ?? 100;
+    let top: number | null = null;
+    if (y === null) {
+      try {
+        top = (await api.viewer.placeInfo(Math.floor(x), 0, Math.floor(z))).top;
+      } catch {
+        top = null;
+      }
+      if (top === null) setNotice({ text: `The game has not generated the ground at ${Math.floor(x)} ${Math.floor(z)}; the camera keeps its height.`, error: false });
+    }
+    control.current?.goTo(standingAt(x, z, top, y, fallback));
+  };
+  const bookmarkHere = () => {
+    if (!stats || !dimension) return;
+    const c = stats.camera;
+    changeBookmarks(addBookmark(bookmarks, { dimension, position: [c.x, c.y, c.z], yaw: c.yaw, pitch: c.pitch }, crypto.randomUUID()));
+    setActivityTab('places');
+  };
+  const spawn = spawnPlace(world.spawn as Vec3 | undefined);
+  const placeRows: PlaceRow[] = [
+    ...(spawn ? [{ id: 'spawn', kind: 'spawn' as const, name: 'World spawn', dimension: spawn.dimension, position: spawn.position }] : []),
+    ...players.flatMap((p, i) => {
+      const at = playerPlace(p);
+      return at ? [{ id: `player-${p.uuid ?? i}`, kind: 'player' as const, name: p.name ?? (p.host ? 'Host player' : (p.uuid ?? 'Player')), dimension: at.dimension, position: at.position }] : [];
+    }),
+    ...bookmarks.map((b) => ({ id: b.id, kind: 'bookmark' as const, name: b.name, dimension: b.dimension, position: b.position })),
+  ];
+  const goToRow = (row: PlaceRow) => {
+    if (row.kind === 'bookmark') {
+      const b = bookmarks.find((m) => m.id === row.id);
+      if (b) goToPlace(b);
+    } else if (row.kind === 'spawn') {
+      if (spawn) goToPlace(spawn);
+    } else {
+      const p = players.find((q, i) => `player-${q.uuid ?? i}` === row.id);
+      const at = p ? playerPlace(p) : null;
+      if (at) goToPlace(at);
+    }
+  };
+  /** A click on the map goes to that column, onto the ground. */
+  const onMapClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!stats) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const halfX = mapSpan / 2;
+    const halfZ = halfX * (rect.height / rect.width);
+    const x = stats.camera.x + ((e.clientX - rect.left) / rect.width * 2 - 1) * halfX;
+    const z = stats.camera.z + ((e.clientY - rect.top) / rect.height * 2 - 1) * halfZ;
+    void goToCoordinates(Math.floor(x), null, Math.floor(z));
+  };
+
   // What the shape or line tool would place: its region, and the core's
   // outline of exactly its blocks (null past the size it outlines, where
   // its box is drawn). The last one stays drawn until the next arrives.
@@ -379,10 +520,15 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     );
     c.setLines('brush', PAINTING(tool) && hover ? tipLines(tipAt([...hover.block] as Vec3, hover.face, brush.place), brush, tool === 'pencil') : null, TIP_COLOR);
     c.setLines('handle', grab && handleBox ? faceLines(handleBox, grab, OUTLINE_PAD * 2) : null, HANDLE_COLOR);
+    const grid = chunkGrid && cameraChunk ? gridLines(cameraChunk[0], cameraChunk[1], GRID_RADIUS, gridRange[0], gridRange[1] + 1) : null;
+    c.setLines('grid', grid?.chunks ?? null, GRID_COLOR);
+    c.setLines('gridRegion', grid?.regions ?? null, GRID_REGION_COLOR);
+    c.setLines('gridSection', grid?.sections ?? null, GRID_SECTION_COLOR);
+    c.setCut(cut.on ? cut.y : null);
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy]);
+  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -745,6 +891,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   const clickRef = useRef(onBlockClick);
   clickRef.current = onBlockClick;
+  /** Cut-away on at the camera's height, or off. */
+  const toggleCut = () => setCut((c) => (c.on ? { ...c, on: false } : { on: true, y: stats ? Math.floor(stats.camera.y) : c.y }));
   const clearSelection = () => {
     setCorners(null);
     setShape(null);
@@ -812,6 +960,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (ctrl && key === 'c') void doCopy(false);
     else if (ctrl && key === 'x') void doCopy(true);
     else if (ctrl && key === 'v') startPaste();
+    else if (ctrl && key === 'g') {
+      setActivityTab('places');
+      // Once the tab is drawn.
+      requestAnimationFrame(() => goToRef.current?.focus());
+    } else if (ctrl && key === 'd') bookmarkHere();
     else if (handleBox && !e.shiftKey && (target === canvas.current || target === document.body) && keyDirection(e.key, yawRef.current)) {
       // Arrows move the box a block; with Ctrl its face that way grows, with Alt it shrinks.
       // (Not Shift: on its own it sinks the camera.) Only for the view: lists and grids keep their arrows.
@@ -825,7 +978,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'b') setTool('select');
     else if (key === 'l') setTool('look');
     else if (key === 'o') setTool('lasso');
+    else if (key === 'm' && e.shiftKey) setMapOpen((o) => !o);
     else if (key === 'm') setTool('wand');
+    else if (key === 'c') setChunkGrid((g) => !g);
+    else if (key === 'x') toggleCut();
     else if (key === 'p') setTool('pencil');
     else if (key === 'u') setTool('brush');
     else if (key === 'i') setTool('ruler');
@@ -938,6 +1094,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         moveGhost: (at) => drawn.moveGhost(at),
         redraw,
         redrawAll: () => redraw([...drawn.keys()].map((c) => [c.x, c.z])),
+        goTo: (position, yaw, pitch) => {
+          [camera.x, camera.y, camera.z] = position;
+          if (yaw !== undefined) camera.yaw = yaw;
+          if (pitch !== undefined) camera.pitch = pitch;
+          velocity.fill(0);
+        },
+        setCut: (y) => drawn.setCut(y),
       };
       overlaysRef.current();
 
@@ -1056,6 +1219,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       let fpsFrames = 0;
       let fpsTime = last;
       let fps = 0;
+      let lastMap = 0;
+      let mapContext: GPUCanvasContext | null = null;
       const tick = (now: number) => {
         if (disposed || !renderer) return;
         const dt = Math.min(0.1, (now - last) / 1000);
@@ -1094,6 +1259,22 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         stream();
         pick();
         const frameStats = renderer.render(camera, FOV);
+        // The open map, a few times a second: the loaded land around the camera from above.
+        const map = mapState.current;
+        const mapElement = mapCanvas.current;
+        if (map.open && mapElement && now - lastMap >= MAP_INTERVAL) {
+          lastMap = now;
+          if (mapContext?.canvas !== mapElement) mapContext = renderer.mapContext(mapElement);
+          const mw = Math.max(1, Math.round(mapElement.clientWidth * ratio));
+          const mh = Math.max(1, Math.round(mapElement.clientHeight * ratio));
+          if (mapElement.width !== mw || mapElement.height !== mh) {
+            mapElement.width = mw;
+            mapElement.height = mh;
+          }
+          if (mapContext) mapElement.dataset.columns = String(renderer.renderMap(mapContext, mw, mh, [camera.x, camera.z], map.span, map.cut));
+        }
+        // The camera's marker turns with it: the view's yaw grows towards the west, counterclockwise from above.
+        if (mapMarker.current) mapMarker.current.style.transform = `translate(-50%, -50%) rotate(${-camera.yaw}rad)`;
         fpsFrames += 1;
         if (now - fpsTime >= 500) {
           fps = (fpsFrames * 1000) / (now - fpsTime);
@@ -1420,6 +1601,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="brush" label="Brush" keys="U" pressed={tool === 'brush'} onClick={() => setTool('brush')} />
         <ToolButton icon="sphere" label="Shape" keys="H" detail="A sphere, cylinder, cone or pyramid, placed with a click." pressed={tool === 'shape'} onClick={() => setTool('shape')} />
         <ToolButton icon="line" label="Line" keys="N" detail="A line through the blocks clicked." pressed={tool === 'line'} onClick={() => setTool('line')} />
+        <span className="world-view-tools-sep" />
+        <ToolButton icon="grid" label="Chunk grid" keys="C" detail="Chunk corners in red, sections of the camera's chunk in blue, region file borders in yellow." pressed={chunkGrid} onClick={() => setChunkGrid((g) => !g)} />
+        <ToolButton icon="map" label="Map" keys="Shift+M" detail="The loaded land from above; click it to go there." pressed={mapOpen} onClick={() => setMapOpen((o) => !o)} />
+        <ToolButton icon="cutaway" label="Cut away" keys="X" detail="Leaves out the blocks above the camera's height, to see inside. The height is in the Places tab." pressed={cut.on} onClick={toggleCut} />
         <ToolButton icon="ruler" label="Ruler" keys="I" pressed={tool === 'ruler'} onClick={() => setTool('ruler')} />
       </div>
       <div className="world-view-work">
@@ -1458,9 +1643,56 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           <div className="world-view-hint">Click to look around; W A S D to fly, Space and Shift to rise and sink, Esc to let go.</div>
         )}
         {viewing && tool !== 'look' && <div className="world-view-hint">{toolHint(tool, mode)}</div>}
+        {mapOpen && viewing && (
+          <div className="world-map" role="region" aria-label="Map">
+            <div className="world-map-head">
+              <span className="world-map-title">Map</span>
+              <span className="world-map-scale">
+                {formatCount(mapSpan)} blocks wide{mapCut !== null && `, below Y ${mapCut}`}
+              </span>
+              <button className="icon-button" aria-label="Zoom out" title="Show more land" disabled={mapSpan >= MAP_SPANS[MAP_SPANS.length - 1]!} onClick={() => setMapSpan(MAP_SPANS[MAP_SPANS.indexOf(mapSpan) + 1] ?? mapSpan)}>
+                <Icon name="minus" size={14} />
+              </button>
+              <button className="icon-button" aria-label="Zoom in" title="Show less land, larger" disabled={mapSpan <= MAP_SPANS[0]!} onClick={() => setMapSpan(MAP_SPANS[MAP_SPANS.indexOf(mapSpan) - 1] ?? mapSpan)}>
+                <Icon name="plus" size={14} />
+              </button>
+              <button className="icon-button" aria-label="Close the map" title="Close  Shift+M" onClick={() => setMapOpen(false)}>
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+            <div className="world-map-body">
+              <canvas ref={mapCanvas} className="world-map-canvas" aria-label="The loaded land from above, north up; click to go there" onClick={onMapClick} />
+              <span ref={mapMarker} className="world-map-you" aria-hidden="true" />
+            </div>
+          </div>
+        )}
         {viewing && usesBlocks && <Hotbar hotbar={hotbar} current={rows[activeRow]?.block ?? ''} sheet={palette?.sheet ?? null} onSelect={selectSlot} />}
       </div>
-      <ActivityPanel history={history} jobs={jobs} notice={notice} onCancel={doCancel} />
+      <ActivityPanel
+        history={history}
+        jobs={jobs}
+        notice={notice}
+        onCancel={doCancel}
+        tab={activityTab}
+        onTab={setActivityTab}
+        placesCount={`${bookmarks.length} ${bookmarks.length === 1 ? 'bookmark' : 'bookmarks'}`}
+        places={
+          <PlacesPanel
+            here={stats && dimension ? { dimension, position: [stats.camera.x, stats.camera.y, stats.camera.z], yaw: stats.camera.yaw } : null}
+            info={hereInfo}
+            places={placeRows}
+            onGoTo={(x, y, z) => void goToCoordinates(x, y, z)}
+            onGo={goToRow}
+            onBookmark={bookmarkHere}
+            onRename={(id, name) => changeBookmarks(renameBookmark(bookmarks, id, name))}
+            onRemove={(id) => changeBookmarks(removeBookmark(bookmarks, id))}
+            cut={cut}
+            onCut={setCut}
+            goToRef={goToRef}
+            disabled={phase.kind !== 'ready'}
+          />
+        }
+      />
       </div>
       <EditPanel
         tool={tool}
@@ -1559,7 +1791,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
               {stats.camera.x.toFixed(1)} {stats.camera.y.toFixed(1)} {stats.camera.z.toFixed(1)}
             </span>
             <span>
-              chunk {Math.floor(stats.camera.x / 16)} {Math.floor(stats.camera.z / 16)}
+              chunk {Math.floor(stats.camera.x / 16)} {Math.floor(stats.camera.z / 16)} in {regionFile(stats.camera.x, stats.camera.z)}
             </span>
             {hover && (
               <span className="world-view-hover" title={hover.state}>

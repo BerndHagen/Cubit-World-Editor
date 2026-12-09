@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
+import type { PlaceInfo } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -239,6 +240,14 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const hit = await viewer.pick(origin as number[], direction as number[], maxDistance, fluids);
     if (!hit) return null;
     return { ...hit, block: hit.block as [number, number, number], face: hit.face as PickHit['face'] };
+  });
+
+  handle('viewer:place-info', async (_e, x, y, z): Promise<PlaceInfo> => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    const whole = (v: unknown) => Number.isInteger(v) && Math.abs(v as number) <= 30_000_000;
+    if (!whole(x) || !whole(y) || !whole(z)) throw new Error('A place is three whole block coordinates');
+    const r = await viewer.placeInfo(x as number, y as number, z as number);
+    return { chunk: r.chunk ?? null, top: r.top ?? null, biome: r.biome ?? null };
   });
 
   handle('viewer:close', () => {

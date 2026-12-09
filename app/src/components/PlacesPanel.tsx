@@ -1,0 +1,219 @@
+import { useEffect, useState, type RefObject } from 'react';
+
+import { formatBytes, formatCount, formatDate } from '../lib/format';
+import { chunkOf, duration, facing, parseGoTo, regionFile } from '../lib/places';
+import type { Dimension, PlaceInfo } from '../shared/api';
+import { Icon } from './Icon';
+import './PlacesPanel.css';
+
+/** A place in the list: the spawn, a player, or a bookmark. */
+export interface PlaceRow {
+  id: string;
+  kind: 'spawn' | 'player' | 'bookmark';
+  name: string;
+  dimension: Dimension;
+  position: [number, number, number];
+}
+
+const DIMENSION_LABEL: Record<Dimension, string> = { overworld: 'Overworld', nether: 'Nether', end: 'End' };
+
+interface Props {
+  /** Where the camera is, once the view runs. */
+  here: { dimension: Dimension; position: [number, number, number]; yaw: number } | null;
+  /** What is known about the camera's place; null until it is read. */
+  info: PlaceInfo | null;
+  places: PlaceRow[];
+  onGoTo(x: number, y: number | null, z: number): void;
+  onGo(row: PlaceRow): void;
+  onBookmark(): void;
+  onRename(id: string, name: string): void;
+  onRemove(id: string): void;
+  /** Blocks above `y` are left out of the view when `on`. */
+  cut: { on: boolean; y: number };
+  onCut(cut: { on: boolean; y: number }): void;
+  /** The first coordinate field, which Ctrl+G focuses. */
+  goToRef: RefObject<HTMLInputElement | null>;
+  disabled: boolean;
+}
+
+/** The Places tab: going to coordinates, the camera's place, and the spawn, players and bookmarks. */
+export function PlacesPanel(props: Props) {
+  const { here, info } = props;
+  const [x, setX] = useState('');
+  const [y, setY] = useState('');
+  const [z, setZ] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const go = () => {
+    const target = parseGoTo(x, y, z);
+    if ('problem' in target) {
+      setProblem(target.problem);
+      return;
+    }
+    setProblem(null);
+    props.onGoTo(target.x, target.y, target.z);
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') go();
+  };
+  const block = here ? here.position.map(Math.floor) : null;
+  const chunk = info?.chunk ?? null;
+  return (
+    <div className="places">
+      <div className="places-here">
+        <div className="places-goto" role="group" aria-label="Go to">
+          <span className="places-label">Go to</span>
+          <input ref={props.goToRef} className="mono" aria-label="Go to X" placeholder="X" value={x} onChange={(e) => setX(e.target.value)} onKeyDown={onKey} />
+          <input className="mono" aria-label="Go to Y" placeholder="Y" title="Empty to land on the ground" value={y} onChange={(e) => setY(e.target.value)} onKeyDown={onKey} />
+          <input className="mono" aria-label="Go to Z" placeholder="Z" value={z} onChange={(e) => setZ(e.target.value)} onKeyDown={onKey} />
+          <button className="button" disabled={props.disabled} onClick={go} title="Enter; leave Y empty to land on the ground">
+            Go
+          </button>
+        </div>
+        {problem ? (
+          <p className="places-problem" role="alert">
+            {problem}
+          </p>
+        ) : block && here ? (
+          <dl className="places-facts" aria-label="Here">
+            <dt>Here</dt>
+            <dd>
+              <span className="mono">{block.join(' ')}</span>, facing {facing(here.yaw)}
+            </dd>
+            <dt>Chunk</dt>
+            <dd title={`Block ${((block[0]! % 16) + 16) % 16} ${((block[2]! % 16) + 16) % 16} of the chunk`}>
+              <span className="mono">{chunkOf(block[0]!, block[2]!).join(' ')}</span> in <span className="mono">{regionFile(block[0]!, block[2]!)}</span>
+              {chunk?.staged && <span className="places-note">, edited</span>}
+            </dd>
+            {chunk ? (
+              <>
+                <dt>Stored</dt>
+                <dd>
+                  {chunk.status?.replace(/^minecraft:/, '') ?? 'no status'}
+                  {chunk.storedBytes != null && `, ${formatBytes(chunk.storedBytes)}${chunk.compression ? ` ${chunk.compression}` : ''}`}
+                  {chunk.external && ', in its own .mcc file'}
+                  {chunk.written != null && `, written ${formatDate(chunk.written)}`}
+                </dd>
+                <dt title="How long players have spent near the chunk, all together; local difficulty rises with it">Inhabited</dt>
+                <dd>
+                  {chunk.inhabitedTicks != null ? duration(chunk.inhabitedTicks) : 'unknown'}
+                  {info?.biome && <>, {info.biome.replace(/^minecraft:/, '').replace(/_/g, ' ')}</>}
+                  {`, ${formatCount(chunk.blockEntities)} with data`}
+                </dd>
+              </>
+            ) : (
+              info && (
+                <>
+                  <dt>Stored</dt>
+                  <dd className="places-muted">Not generated</dd>
+                </>
+              )
+            )}
+          </dl>
+        ) : (
+          <p className="places-muted">The view is still opening.</p>
+        )}
+        <label className="checkbox places-cut" title="Leaves out every block above this height, to see inside buildings and caves. X turns it on at the camera's height.">
+          <input type="checkbox" checked={props.cut.on} onChange={(e) => props.onCut({ ...props.cut, on: e.target.checked })} />
+          Cut away above Y
+          <CutField value={props.cut.y} onCommit={(v) => props.onCut({ on: true, y: v })} />
+        </label>
+      </div>
+      <div className="places-list" role="table" aria-label="Places">
+        <div className="places-row places-header" role="row">
+          <span role="columnheader">Place</span>
+          <span role="columnheader">Dimension</span>
+          <span role="columnheader">X Y Z</span>
+          <span role="columnheader" className="places-actions">
+            <button className="link-button" disabled={props.disabled || !here} onClick={props.onBookmark} title="Ctrl+D">
+              <Icon name="plus" size={14} />
+              Bookmark here
+            </button>
+          </span>
+        </div>
+        <div className="places-body">
+          {props.places.length === 0 ? (
+            <p className="places-muted places-empty">No spawn, players or bookmarks yet.</p>
+          ) : (
+            props.places.map((row) => (
+              <div key={row.id} className="places-row" role="row">
+                <span role="cell" className="places-name">
+                  {row.kind === 'bookmark' ? (
+                    <NameField value={row.name} onCommit={(name) => props.onRename(row.id, name)} />
+                  ) : (
+                    <span title={row.name}>
+                      {row.name}
+                      <span className="places-kind">{row.kind === 'spawn' ? 'spawn' : 'player'}</span>
+                    </span>
+                  )}
+                </span>
+                <span role="cell">{DIMENSION_LABEL[row.dimension]}</span>
+                <span role="cell" className="mono">
+                  {row.position.map(Math.floor).join(' ')}
+                </span>
+                <span role="cell" className="places-actions">
+                  <button className="link-button" disabled={props.disabled} onClick={() => props.onGo(row)} aria-label={`Go to ${row.name}`}>
+                    Go
+                  </button>
+                  {row.kind === 'bookmark' ? (
+                    <button className="icon-button" aria-label={`Remove ${row.name}`} title="Remove" onClick={() => props.onRemove(row.id)}>
+                      <Icon name="close" size={14} />
+                    </button>
+                  ) : (
+                    // The remove button's place, so Go stands in one column.
+                    <span className="places-no-remove" />
+                  )}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A bookmark's name, edited in place: Enter or leaving it renames, Esc keeps it. */
+function NameField({ value, onCommit }: { value: string; onCommit(name: string): void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <input
+      className="places-name-input"
+      aria-label={`Name of ${value}`}
+      value={text}
+      maxLength={80}
+      spellCheck={false}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => (text.trim() ? onCommit(text) : setText(value))}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        if (e.key === 'Escape') {
+          setText(value);
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+    />
+  );
+}
+
+/** The cut height: a whole number committed on Enter or leaving the field. */
+function CutField({ value, onCommit }: { value: number; onCommit(v: number): void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    if (/^-?\d+$/.test(text.trim()) && Math.abs(Number(text)) <= 4096) onCommit(Number(text));
+    else setText(String(value));
+  };
+  return (
+    <input
+      className="places-cut-y mono"
+      aria-label="Cut height"
+      value={text}
+      inputMode="numeric"
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && commit()}
+      onClick={(e) => e.preventDefault()}
+    />
+  );
+}

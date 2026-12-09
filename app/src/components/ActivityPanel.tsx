@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, type ReactNode } from 'react';
 
 import type { Job } from '../lib/jobs';
 import type { HistoryEntry } from '../shared/api';
@@ -6,7 +6,8 @@ import { HistoryTable } from './HistoryPanel';
 import { JobsTable } from './JobsPanel';
 import './HistoryPanel.css';
 
-type Tab = 'history' | 'jobs';
+export type ActivityTab = 'history' | 'jobs' | 'places';
+const TABS: readonly ActivityTab[] = ['history', 'jobs', 'places'];
 
 interface Props {
   history: HistoryEntry[];
@@ -14,19 +15,23 @@ interface Props {
   /** What saving or discarding did, or why it failed. */
   notice: { text: string; error: boolean } | null;
   onCancel(): void;
+  tab: ActivityTab;
+  onTab(tab: ActivityTab): void;
+  /** The Places tab's content, and what its head says. */
+  places: ReactNode;
+  placesCount: string;
 }
 
 /** The panel under the view: the staged operations, and the jobs that ran or run. */
-export function ActivityPanel({ history, jobs, notice, onCancel }: Props) {
-  const [tab, setTab] = useState<Tab>('history');
-  const tabs = useRef<Record<Tab, HTMLButtonElement | null>>({ history: null, jobs: null });
+export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: setTab, places, placesCount }: Props) {
+  const tabs = useRef<Record<ActivityTab, HTMLButtonElement | null>>({ history: null, jobs: null, places: null });
   const applied = history.filter((h) => h.applied).length;
   const running = jobs.filter((j) => j.outcome === null).length;
-  const select = (next: Tab) => {
+  const select = (next: ActivityTab) => {
     setTab(next);
     tabs.current[next]?.focus();
   };
-  const tabProps = (id: Tab) => ({
+  const tabProps = (id: ActivityTab) => ({
     ref: (el: HTMLButtonElement | null) => {
       tabs.current[id] = el;
     },
@@ -38,9 +43,11 @@ export function ActivityPanel({ history, jobs, notice, onCancel }: Props) {
     className: `history-tab${tab === id ? ' active' : ''}`,
     onClick: () => setTab(id),
     onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+      const i = TABS.indexOf(id);
+      const next = { ArrowLeft: TABS[(i + TABS.length - 1) % TABS.length], ArrowRight: TABS[(i + 1) % TABS.length], Home: TABS[0], End: TABS[TABS.length - 1] }[e.key];
+      if (next) {
         e.preventDefault();
-        select(id === 'history' ? 'jobs' : 'history');
+        select(next);
       }
     },
   });
@@ -55,9 +62,14 @@ export function ActivityPanel({ history, jobs, notice, onCancel }: Props) {
             Jobs
             {running > 0 && <span className="history-tab-count">{running}</span>}
           </button>
+          <button {...tabProps('places')} title="Go to coordinates, the spawn, players and bookmarks; what the camera's chunk holds.  Ctrl+G">
+            Places
+          </button>
         </div>
         <span className="history-count">
-          {tab === 'history' ? (
+          {tab === 'places' ? (
+            placesCount
+          ) : tab === 'history' ? (
             <>
               {applied === 0 ? 'Nothing staged' : `${applied} staged`}
               {history.length > applied && `, ${history.length - applied} undone`}
@@ -77,7 +89,7 @@ export function ActivityPanel({ history, jobs, notice, onCancel }: Props) {
         )}
       </div>
       <div className="history-content" role="tabpanel" id={`activity-panel-${tab}`} aria-labelledby={`activity-tab-${tab}`}>
-        {tab === 'history' ? <HistoryTable history={history} /> : <JobsTable jobs={jobs} onCancel={onCancel} />}
+        {tab === 'history' ? <HistoryTable history={history} /> : tab === 'jobs' ? <JobsTable jobs={jobs} onCancel={onCancel} /> : places}
       </div>
     </section>
   );

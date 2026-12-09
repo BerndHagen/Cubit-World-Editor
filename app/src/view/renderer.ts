@@ -35,8 +35,8 @@ const SKIES = {
 } as const;
 
 /** The box outlines the view draws. */
-export type BoxKind = 'selection' | 'paste' | 'brush' | 'shape' | 'reach' | 'stroke' | 'measure' | 'handle' | 'placed';
-const BOX_KINDS: readonly BoxKind[] = ['selection', 'paste', 'brush', 'shape', 'reach', 'stroke', 'measure', 'handle', 'placed'];
+export type BoxKind = 'selection' | 'paste' | 'brush' | 'shape' | 'reach' | 'stroke' | 'measure' | 'handle' | 'placed' | 'grid' | 'gridRegion' | 'gridSection';
+const BOX_KINDS: readonly BoxKind[] = ['selection', 'paste', 'brush', 'shape', 'reach', 'stroke', 'measure', 'handle', 'placed', 'grid', 'gridRegion', 'gridSection'];
 
 interface BoxOutline {
   vertices: GPUBuffer;
@@ -145,6 +145,9 @@ export class WorldRenderer {
   /** Fog starts and ends at these distances in blocks. */
   private fog: [number, number] = [200, 256];
   private sky: number[] = SKIES.overworld.map((c) => c / 255);
+  /** Blocks above this height are not drawn; null draws every block. */
+  private cut: number | null = null;
+  private mapDepth: GPUTexture | null = null;
 
   /** `onError` hears the first GPU error after setup, and the device's loss. */
   constructor(
@@ -453,6 +456,79 @@ export class WorldRenderer {
     this.outlineColor = OUTLINE_COLORS[sky];
   }
 
+  /** Leaves out every block above height `y`, to see inside; null draws them all. */
+  setCut(y: number | null): void {
+    this.cut = y;
+  }
+
+  /** The cut height in the camera's uniform: high enough to draw everything without one. */
+  private cutValue(cut: number | null): number {
+    return cut ?? 1e9;
+  }
+
+  /**
+   * Draws the loaded columns from straight above onto `target` (a canvas's
+   * WebGPU context, set up with `mapContext`): `across` blocks wide around
+   * `centre` (x, z), north up, blocks above `cut` left out. Returns how
+   * many columns it drew.
+   */
+  renderMap(target: GPUCanvasContext, width: number, height: number, centre: readonly [number, number], across: number, cut: number | null): number {
+    if (!this.device) return 0;
+    if (!this.mapDepth || this.mapDepth.width !== width || this.mapDepth.height !== height) {
+      this.mapDepth?.destroy();
+      this.mapDepth = this.device.createTexture({ size: [width, height], format: 'depth32float', usage: TextureUsage.RENDER_ATTACHMENT });
+    }
+    let top = -64;
+    for (const c of this.columns.values()) top = Math.max(top, c.baseY + 400);
+    const eye = [Math.floor(centre[0]), top, Math.floor(centre[1])];
+    const halfX = across / 2;
+    const halfZ = (across / 2) * (height / width);
+    const range = top + 2100;
+    // Straight down, north up, reversed depth: the highest blocks nearest.
+    // prettier-ignore
+    const proj = new Float32Array([
+      1 / halfX, 0, 0, 0,
+      0, 0, 1 / range, 0,
+      0, -1 / halfZ, 0, 0,
+      0, 0, 1, 1,
+    ]);
+    const data = new ArrayBuffer(128);
+    new Float32Array(data, 0, 16).set(proj);
+    new Int32Array(data, 64, 4).set([eye[0]!, eye[1]!, eye[2]!, 0]);
+    // No fog on a map.
+    new Float32Array(data, 80, 12).set([centre[0] - eye[0]!, 0, centre[1] - eye[2]!, 0, 1e9, 2e9, this.cutValue(cut), 0, ...this.sky, 1]);
+    this.device.queue.writeBuffer(this.cameraBuffer, 0, data);
+    const inside = [...this.columns.values()].filter(
+      (c) => c.x * 16 + 16 >= centre[0] - halfX && c.x * 16 <= centre[0] + halfX && c.z * 16 + 16 >= centre[1] - halfZ && c.z * 16 <= centre[1] + halfZ,
+    );
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: target.getCurrentTexture().createView(), clearValue: { r: 0.082, g: 0.09, b: 0.098, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+      depthStencilAttachment: { view: this.mapDepth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+    });
+    pass.setBindGroup(0, this.globals);
+    for (const list of [0, 1, 2, 3]) {
+      pass.setPipeline(this.pipelines[list]!);
+      for (const c of inside) {
+        const n = c.counts[list]!;
+        if (n === 0) continue;
+        pass.setBindGroup(1, c.bindGroup, [c.slot * SLOT_BYTES]);
+        pass.draw(6, n);
+      }
+    }
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+    return inside.length;
+  }
+
+  /** Sets up a canvas to draw maps on, with this renderer's device. */
+  mapContext(canvas: HTMLCanvasElement): GPUCanvasContext | null {
+    if (!this.device) return null;
+    const context = canvas.getContext('webgpu') as GPUCanvasContext | null;
+    context?.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
+    return context;
+  }
+
   setViewDistance(chunks: number): void {
     this.fog = [Math.max(16, (chunks - 3) * 16), chunks * 16];
   }
@@ -559,7 +635,7 @@ export class WorldRenderer {
     const data = new ArrayBuffer(128);
     new Float32Array(data, 0, 16).set(viewProj);
     new Int32Array(data, 64, 4).set([eye[0]!, eye[1]!, eye[2]!, 0]);
-    new Float32Array(data, 80, 12).set([camera.x - eye[0]!, camera.y - eye[1]!, camera.z - eye[2]!, 0, this.fog[0], this.fog[1], 0, 0, ...this.sky, 1]);
+    new Float32Array(data, 80, 12).set([camera.x - eye[0]!, camera.y - eye[1]!, camera.z - eye[2]!, 0, this.fog[0], this.fog[1], this.cutValue(this.cut), 0, ...this.sky, 1]);
     this.device.queue.writeBuffer(this.cameraBuffer, 0, data);
 
     const planes = frustumPlanes(viewProj);
@@ -649,6 +725,7 @@ export class WorldRenderer {
     this.columns.clear();
     this.ghost.clear();
     this.depth?.destroy();
+    this.mapDepth?.destroy();
     this.device?.destroy();
   }
 }

@@ -4,7 +4,7 @@
  */
 import path from 'node:path';
 import { app } from 'electron';
-import type { Dimension, EditOperation, EditSummary, HistoryEntry } from '../src/shared/api';
+import type { ChunkInfo, Dimension, EditOperation, EditSummary, HistoryEntry } from '../src/shared/api';
 
 export interface NativeWorldInfo {
   folder: string;
@@ -88,6 +88,7 @@ export interface NativeViewer {
   forget(chunks: number[]): void;
   forgetAll(): void;
   pick(origin: number[], direction: number[], maxDistance: number, fluids: boolean): Promise<NativePickHit | null>;
+  placeInfo(x: number, y: number, z: number): Promise<{ chunk?: ChunkInfo | null; top?: number | null; biome?: string | null }>;
   mesh(columns: number[]): Promise<Buffer>;
   pastePreview(quarters: number, mirror: string): Promise<Buffer | null>;
   /** The world around block x, y, z as a player standing there sees it: columns within `radius` chunks, and the ground below the point. */

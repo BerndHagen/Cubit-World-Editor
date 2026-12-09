@@ -1,0 +1,170 @@
+/* The Places tab: going somewhere and the camera's place on the left, the places on the right. */
+.places {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  /* The list keeps room for its columns; the left side takes what is left, up to 380 px. */
+  grid-template-columns: minmax(280px, 380px) minmax(440px, 1fr);
+}
+
+.places-here {
+  min-width: 0;
+  padding: 6px 12px;
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.places-goto {
+  display: grid;
+  grid-template-columns: 44px repeat(3, minmax(0, 1fr)) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.places-label {
+  color: var(--text-soft);
+}
+
+.places-goto input,
+.places-cut-y,
+.places-name-input:focus {
+  height: 24px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input);
+  color: var(--text);
+  outline: none;
+}
+
+.places-goto input:focus,
+.places-cut-y:focus,
+.places-name-input:focus {
+  border-color: var(--accent-line);
+}
+
+.places-goto .button {
+  height: 24px;
+}
+
+.places-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 1px;
+}
+
+.places-facts dt {
+  color: var(--text-muted);
+}
+
+.places-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.places-note,
+.places-muted,
+.places-kind {
+  color: var(--text-muted);
+}
+
+.places-problem {
+  margin: 0;
+  color: var(--danger);
+}
+
+.places-cut {
+  margin-top: auto;
+}
+
+.places-cut-y {
+  width: 56px;
+  text-align: right;
+}
+
+.places-list {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.places-row {
+  height: 24px;
+  display: grid;
+  /* One set of widths for the header and every row, so the columns line up. */
+  grid-template-columns: minmax(90px, 1fr) 72px 112px 116px;
+  gap: 12px;
+  align-items: center;
+  padding: 0 12px;
+}
+
+.places-header {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  border-bottom: 1px solid var(--line);
+}
+
+.places-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.places-body .places-row:hover {
+  background: var(--surface-hover);
+}
+
+.places-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.places-kind {
+  margin-left: 8px;
+}
+
+/* A bookmark's name reads as text until focused. */
+.places-name-input {
+  /* Its text in line with the names that are not editable. */
+  width: calc(100% + 6px);
+  margin-left: -6px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  outline: none;
+}
+
+.places-name-input:hover {
+  border-color: var(--line);
+}
+
+.places-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.places-empty {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.places-no-remove {
+  width: 28px;
+}

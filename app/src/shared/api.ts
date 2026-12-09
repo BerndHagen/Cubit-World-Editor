@@ -176,6 +176,36 @@ export interface ViewStart {
 
 export type Face = 'down' | 'up' | 'north' | 'south' | 'west' | 'east';
 
+/** What a chunk's file says about it. */
+export interface ChunkInfo {
+  dataVersion: number;
+  /** How far the game generated it, such as `minecraft:full`. */
+  status?: string | null;
+  /** Ticks players have spent near it, all together. */
+  inhabitedTicks?: number | null;
+  /** Game time in ticks when it was last saved. */
+  lastUpdate?: number | null;
+  /** When the game last wrote it, in milliseconds since the Unix epoch. */
+  written?: number | null;
+  storedBytes?: number | null;
+  compression?: string | null;
+  /** Too large for the region file, kept in its own .mcc file. */
+  external: boolean;
+  /** Changed by edits not saved yet. */
+  staged: boolean;
+  sections: number;
+  blockEntities: number;
+}
+
+/** What is known about a place: its chunk, its column's highest block, its biome. */
+export interface PlaceInfo {
+  /** Null where the game has not generated the chunk. */
+  chunk: ChunkInfo | null;
+  top: number | null;
+  /** Null before 1.18, whose chunks name biomes by number. */
+  biome: string | null;
+}
+
 /** The block a ray from the camera hit first. */
 export interface PickHit {
   block: [number, number, number];
@@ -502,6 +532,8 @@ export interface CubitApi {
     palette(): Promise<Palette>;
     /** The first block along a ray within `maxDistance` blocks; fluids stop it only when asked. */
     pick(origin: [number, number, number], direction: [number, number, number], maxDistance: number, fluids: boolean): Promise<PickHit | null>;
+    /** What is known about the place at block x, y, z. */
+    placeInfo(x: number, y: number, z: number): Promise<PlaceInfo>;
     close(): Promise<void>;
     onProgress(listener: (progress: ViewerProgress) => void): () => void;
   };

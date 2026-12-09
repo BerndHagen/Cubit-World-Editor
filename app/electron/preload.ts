@@ -91,6 +91,7 @@ const api: CubitApi = {
     pastePreview: (quarters, mirror) => invoke('viewer:paste-preview', quarters, mirror),
     palette: () => invoke('viewer:palette'),
     pick: (origin, direction, maxDistance, fluids) => invoke('viewer:pick', origin, direction, maxDistance, fluids),
+    placeInfo: (x, y, z) => invoke('viewer:place-info', x, y, z),
     close: () => invoke('viewer:close'),
     onProgress: (listener) => {
       const wrapped = (_event: IpcRendererEvent, progress: ViewerProgress) => listener(progress);

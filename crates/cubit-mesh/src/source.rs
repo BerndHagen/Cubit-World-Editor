@@ -65,6 +65,31 @@ pub struct CacheStats {
     pub regions: usize,
 }
 
+/// What a chunk's file says about it, apart from its blocks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChunkFacts {
+    pub data_version: i32,
+    /// How far the game generated it, such as `minecraft:full`.
+    pub status: Option<String>,
+    /// Ticks players have spent near it, all together.
+    pub inhabited_ticks: Option<i64>,
+    /// Game time in ticks when it was last saved.
+    pub last_update: Option<i64>,
+    /// Seconds since the Unix epoch when the game last wrote it, from the
+    /// region file's header; `None` for a staged chunk.
+    pub written: Option<u32>,
+    /// Its size in the region file, compressed; `None` for a staged chunk.
+    pub stored_bytes: Option<usize>,
+    /// Such as `zlib`; `None` for a staged chunk.
+    pub compression: Option<String>,
+    /// Kept in its own `.mcc` file, too large for the region file.
+    pub external: bool,
+    /// Changed by edits not saved yet: the facts are of the staged chunk.
+    pub staged: bool,
+    pub sections: usize,
+    pub block_entities: usize,
+}
+
 /// Chunks that stand in for the world's own, such as staged edits: the
 /// chunk's NBT document, or `None` where the world's own chunk shows.
 pub type Overlay = Arc<dyn Fn(i32, i32) -> Option<Vec<u8>> + Send + Sync>;
@@ -143,6 +168,42 @@ impl WorldSource {
         decoded
     }
 
+    /// What the chunk's file says about it; `None` when it does not exist
+    /// or cannot be read.
+    pub fn facts(&self, cx: i32, cz: i32) -> Option<ChunkFacts> {
+        let of = |chunk: &Chunk| ChunkFacts {
+            data_version: chunk.data_version(),
+            status: chunk.status().map(str::to_owned),
+            inhabited_ticks: chunk.inhabited_ticks(),
+            last_update: chunk.last_update(),
+            written: None,
+            stored_bytes: None,
+            compression: None,
+            external: false,
+            staged: false,
+            sections: chunk.sections().iter().filter(|s| s.blocks.is_some()).count(),
+            block_entities: chunk.block_entities().count(),
+        };
+        if let Some(nbt) = self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
+            let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
+            return Chunk::from_nbt(doc).ok().map(|chunk| ChunkFacts { staged: true, ..of(&chunk) });
+        }
+        let region = self.region(cx.div_euclid(32), cz.div_euclid(32))?;
+        let local = |v: i32| usize::try_from(v.rem_euclid(32)).unwrap_or(0);
+        let index = ChunkIndex::new(local(cx), local(cz))?;
+        let stored = region.chunk(index).ok()??;
+        let raw = stored.decompress().ok()?;
+        let doc = cubit_nbt::from_slice_prefix(&raw, cubit_nbt::Flavor::Java).ok()?.0;
+        let chunk = Chunk::from_nbt(doc).ok()?;
+        Some(ChunkFacts {
+            written: Some(region.timestamp(index)).filter(|&t| t > 0),
+            stored_bytes: Some(stored.data.len()),
+            compression: Some(format!("{:?}", stored.compression).to_lowercase()),
+            external: stored.external,
+            ..of(&chunk)
+        })
+    }
+
     fn read(&self, cx: i32, cz: i32) -> Option<Arc<ViewChunk>> {
         if let Some(nbt) = self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
             let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
@@ -179,5 +240,98 @@ impl WorldSource {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::borrow::Cow;
+
+    use cubit_anvil::{Compression, RegionBuilder, StoredChunk};
+    use cubit_nbt::{Compound, Flavor, List, NamedTag, Tag};
+
+    use super::*;
+
+    fn chunk_nbt(cx: i32, stone_at: Option<usize>) -> Vec<u8> {
+        let mut c = Compound::new();
+        let palette: Vec<Tag> = ["minecraft:air", "minecraft:stone"]
+            .iter()
+            .map(|n| {
+                let mut s = Compound::new();
+                s.insert("Name", Tag::String((*n).into()));
+                Tag::Compound(s)
+            })
+            .collect();
+        let mut states = Compound::new();
+        let mut indices = vec![0u16; 4096];
+        if let Some(i) = stone_at {
+            indices[i] = 1;
+            states.insert("palette", Tag::List(List::from_items(palette).unwrap()));
+            states.insert(
+                "data",
+                Tag::LongArray(
+                    cubit_chunk::packed::pack(&indices, 4, cubit_chunk::packed::Packing::Aligned).unwrap(),
+                ),
+            );
+        } else {
+            states.insert("palette", Tag::List(List::from_items(palette[..1].to_vec()).unwrap()));
+        }
+        let mut section = Compound::new();
+        section.insert("Y", Tag::Byte(4));
+        section.insert("block_states", Tag::Compound(states));
+        for (k, v) in [
+            ("DataVersion", Tag::Int(4671)),
+            ("xPos", Tag::Int(cx)),
+            ("zPos", Tag::Int(0)),
+            ("yPos", Tag::Int(-4)),
+            ("Status", Tag::String("minecraft:full".into())),
+            ("InhabitedTime", Tag::Long(1200)),
+            ("LastUpdate", Tag::Long(99_000)),
+            ("sections", Tag::List(List::from_items(vec![Tag::Compound(section)]).unwrap())),
+            ("block_entities", Tag::List(List::empty(cubit_nbt::TagKind::End))),
+            ("Heightmaps", Tag::Compound(Compound::new())),
+        ] {
+            c.insert(k, v);
+        }
+        cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(c)), Flavor::Java).unwrap()
+    }
+
+    #[test]
+    fn facts_come_from_the_chunk_and_its_region_header_or_the_overlay() {
+        let dir = std::env::temp_dir().join(format!("cubit-mesh-facts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = Compression::Zlib.compress(&chunk_nbt(0, Some((5 * 16 + 2) * 16 + 3))).unwrap();
+        let stored_len = data.len();
+        let mut builder = RegionBuilder::new();
+        builder.insert(
+            ChunkIndex::new(0, 0).unwrap(),
+            StoredChunk {
+                compression: Compression::Zlib,
+                external: false,
+                data: Cow::Owned(data),
+                timestamp: 1_700_000_000,
+            },
+        );
+        std::fs::write(dir.join("r.0.0.mca"), builder.build().unwrap().region).unwrap();
+
+        let source = WorldSource::new(&dir);
+        let f = source.facts(0, 0).unwrap();
+        assert_eq!(f.status.as_deref(), Some("minecraft:full"));
+        assert_eq!((f.inhabited_ticks, f.last_update), (Some(1200), Some(99_000)));
+        assert_eq!(
+            (f.written, f.stored_bytes, f.compression.as_deref()),
+            (Some(1_700_000_000), Some(stored_len), Some("zlib"))
+        );
+        assert!(!f.staged);
+        assert_eq!(source.chunk(0, 0).unwrap().top(3, 2), Some(64 + 5), "the stone is the column's top");
+        assert!(source.facts(1, 0).is_none(), "not generated");
+
+        // A staged chunk stands in for the world's.
+        let overlay: Overlay = Arc::new(|cx, _| (cx == 0).then(|| chunk_nbt(0, None)));
+        let staged = WorldSource::with_overlay(&dir, overlay);
+        let f = staged.facts(0, 0).unwrap();
+        assert!(f.staged && f.written.is_none() && f.stored_bytes.is_none());
+        assert_eq!(staged.chunk(0, 0).unwrap().top(3, 2), None, "all air once staged");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

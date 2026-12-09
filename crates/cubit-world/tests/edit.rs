@@ -101,3 +101,28 @@ fn the_game_is_asked_to_fit_the_block_and_its_neighbours_across_chunk_and_region
     let changes = set_block(&world, Dimension::Overworld, [8, 64, 0], &state).unwrap();
     assert_eq!(changes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["region/r.0.0.mca"]);
 }
+
+#[test]
+fn a_block_given_by_its_id_is_stored_with_every_property_as_the_game_writes_it() {
+    let dir = TempDir::new("full-states");
+    let world = world(&dir.0);
+
+    // A pattern names blocks by id; before 26.3 the game stores every property.
+    set(&world, 7, "oak_log");
+    set(&world, 8, "oak_stairs[facing=east]");
+    set(&world, 9, "stone");
+
+    let c = chunk(&world);
+    assert_eq!(c.block(7, 64, 0).unwrap(), &"minecraft:oak_log[axis=y]".parse::<BlockState>().unwrap());
+    let stairs = c.block(8, 64, 0).unwrap();
+    assert_eq!(
+        (
+            stairs.property("facing"),
+            stairs.property("half"),
+            stairs.property("shape"),
+            stairs.properties.len()
+        ),
+        (Some("east"), Some("bottom"), Some("straight"), 4)
+    );
+    assert_eq!(c.block(9, 64, 0).unwrap(), &"minecraft:stone".parse::<BlockState>().unwrap());
+}

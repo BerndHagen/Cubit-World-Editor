@@ -127,41 +127,49 @@ pub fn default_properties(data_version: i32, id: &str) -> Option<&'static [(&'st
     blocks(data_version).get(id).map(|b| b.defaults.as_slice()).filter(|d| !d.is_empty())
 }
 
-/// The state with every property: a state stored by its id alone in a chunk
-/// at `data_version` gets its block's default properties. Other states, and
-/// every state before 26.3, are returned as they are.
+/// The state with every property, as the game reads it: properties the
+/// state does not give take their block's default. Since 26.3 the game
+/// stores default states by their id alone; before, it always stores every
+/// property, but a chunk written by another tool may leave some out, and
+/// the game fills those in the same way. Unknown blocks and states that
+/// give every property are returned as they are.
 pub fn complete(state: &BlockState, data_version: i32) -> Cow<'_, BlockState> {
-    if data_version < ID_PALETTE || !state.properties.is_empty() {
+    let Some(defaults) = default_properties(data_version, &state.name) else {
+        return Cow::Borrowed(state);
+    };
+    if defaults.iter().all(|(k, _)| state.property(k).is_some()) {
         return Cow::Borrowed(state);
     }
-    match default_properties(data_version, &state.name) {
-        Some(props) => Cow::Owned(BlockState {
-            name: state.name.clone(),
-            properties: props.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
-        }),
-        None => Cow::Borrowed(state),
-    }
+    Cow::Owned(with_defaults(state, defaults))
 }
 
-/// The state as the game writes it at `data_version`, for an edit: since
-/// 26.3, properties not given take their default, and the default state is
-/// the id alone. Before 26.3 the state is returned as it is.
+/// The state as the game writes it at `data_version`, for an edit: every
+/// property, those not given at their default, and since 26.3 the default
+/// state as the id alone. A state that gives every property keeps its order.
 pub fn for_storage(state: &BlockState, data_version: i32) -> BlockState {
-    if data_version < ID_PALETTE {
-        return state.clone();
-    }
     let Some(defaults) = default_properties(data_version, &state.name) else {
         return state.clone();
     };
     let value = |key: &str| state.property(key);
-    if defaults.iter().all(|(k, v)| value(k).is_none_or(|given| given == *v))
+    if data_version >= ID_PALETTE
+        && defaults.iter().all(|(k, v)| value(k).is_none_or(|given| given == *v))
         && state.properties.iter().all(|(k, _)| defaults.iter().any(|(d, _)| d == k))
     {
         return BlockState::new(state.name.clone());
     }
+    // A state that gives every property is written as given, in its own order.
+    if defaults.iter().all(|(k, _)| value(k).is_some()) {
+        return state.clone();
+    }
+    with_defaults(state, defaults)
+}
+
+/// Every property of the block in the registry's order, given values kept,
+/// the others at their default; properties the registry does not know stay
+/// at the end, so the game can report them.
+fn with_defaults(state: &BlockState, defaults: &[(&str, &str)]) -> BlockState {
     let mut properties: Vec<(String, String)> =
-        defaults.iter().map(|(k, v)| ((*k).to_owned(), value(k).unwrap_or(v).to_owned())).collect();
-    // Properties the registry does not know stay, so the game can report them.
+        defaults.iter().map(|(k, v)| ((*k).to_owned(), state.property(k).unwrap_or(v).to_owned())).collect();
     properties
         .extend(state.properties.iter().filter(|(k, _)| !defaults.iter().any(|(d, _)| d == k)).cloned());
     BlockState { name: state.name.clone(), properties }
@@ -480,13 +488,20 @@ mod tests {
     }
 
     #[test]
-    fn ids_alone_complete_to_the_default_state_since_26_3() {
+    fn states_complete_to_every_property_as_the_game_reads_them() {
         assert_eq!(complete(&state("oak_log"), V26_3).into_owned(), state("oak_log[axis=y]"));
         assert_eq!(complete(&state("water"), V26_3).into_owned(), state("water[level=0]"));
-        // A block without properties, an unknown block, and every block before 26.3 stay as they are.
+        // Before 26.3 the game stores every property, but reads a state missing some with their defaults.
+        assert_eq!(complete(&state("oak_log"), ID_PALETTE - 1).into_owned(), state("oak_log[axis=y]"));
+        let partial = complete(&state("oak_stairs[facing=east]"), ID_PALETTE - 1).into_owned();
+        assert_eq!(
+            (partial.property("facing"), partial.property("half"), partial.properties.len()),
+            (Some("east"), Some("bottom"), 4)
+        );
+        // A complete state is not copied; a block without properties and an unknown block stay as they are.
+        assert!(matches!(complete(&state("oak_log[axis=x]"), ID_PALETTE - 1), Cow::Borrowed(_)));
         assert_eq!(complete(&state("stone"), V26_3).into_owned(), state("stone"));
         assert_eq!(complete(&state("mymod:thing"), V26_3).into_owned(), state("mymod:thing"));
-        assert_eq!(complete(&state("oak_log"), ID_PALETTE - 1).into_owned(), state("oak_log"));
     }
 
     #[test]
@@ -500,8 +515,15 @@ mod tests {
         assert_eq!(stairs.property("shape"), Some("straight"));
         assert_eq!(stairs.property("waterlogged"), Some("false"));
         assert_eq!(stairs.properties.len(), 4);
-        // Before 26.3 nothing changes.
+        // Before 26.3 the game writes every property: an id alone, as a pattern gives it, gets its defaults.
         assert_eq!(for_storage(&state("oak_log[axis=y]"), ID_PALETTE - 1), state("oak_log[axis=y]"));
+        assert_eq!(for_storage(&state("oak_log"), ID_PALETTE - 1), state("oak_log[axis=y]"));
+        assert_eq!(for_storage(&state("stone"), ID_PALETTE - 1), state("stone"));
+        let old_stairs = for_storage(&state("oak_stairs[facing=east]"), ID_PALETTE - 1);
+        assert_eq!(
+            (old_stairs.property("facing"), old_stairs.property("shape"), old_stairs.properties.len()),
+            (Some("east"), Some("straight"), 4)
+        );
     }
 
     #[test]

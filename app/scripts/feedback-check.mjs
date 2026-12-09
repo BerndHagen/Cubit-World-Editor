@@ -93,7 +93,7 @@ try {
   const { page, consoleErrors } = harness;
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
   await resize(page, 1440, 900);
-  await page.locator('.world-body .world-row').first().click();
+  await page.locator('[data-world]').first().click();
   await page.locator('.details-open').click();
   await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
   await page.waitForFunction(() => document.querySelector('.world-view-canvas')?.dataset.pending === '0', null, { timeout: 180000, polling: 'raf' });
@@ -189,7 +189,7 @@ try {
   const add = page.locator('.app-toolbar').getByRole('button', { name: 'Add world' });
   check('The library has an Add world button beside the list', await add.isVisible());
   check('The corner picture is gone', (await page.locator('.sidebar-art, .cubit-island').count()) === 0);
-  const rows = () => page.locator('.world-body .world-row').count();
+  const rows = () => page.locator('[data-world]').count();
   check('It starts with the one world of the saves folder', (await rows()) === 1);
 
   await page.evaluate(() => {
@@ -213,8 +213,8 @@ try {
   await page.waitForFunction(() => /is in the library/.test(document.querySelector('.app-note')?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
   const said = await page.locator('.app-note').innerText().catch(() => '');
   check('Add world adds the world inside a server folder and says so', /is in the library\./.test(said) && (await rows()) === 2, said);
-  const selected = await page.locator('.world-body .world-row[aria-selected="true"]').innerText().catch(() => '');
-  check('The added world is selected', selected.length > 0 && (await page.locator('.world-stage').innerText()).includes(selected.split('\n')[0].trim()), selected.split('\n')[0]);
+  const selected = await page.locator('[data-world][aria-selected="true"]').getAttribute('data-world').catch(() => '');
+  check('The added world is selected', (selected ?? '').endsWith(`Server${path.sep}world`) && (await page.locator('.details-name h2').innerText()) === worldFolder, selected ?? '');
   const r2 = await page.evaluate((p) => window.cubit.library.addPaths(p), [zip, empty]);
   check('An archive and a folder without worlds say why they add nothing', r2.added.length === 0 && /archive\. Unpack it first/.test(r2.problems[0] ?? '') && /holds no Minecraft world/.test(r2.problems[1] ?? ''), r2.problems.join(' | '));
   const r3 = await page.evaluate((p) => window.cubit.library.addPaths(p), [path.join(savesOnly, worldFolder)]);

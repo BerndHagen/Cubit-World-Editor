@@ -10,7 +10,7 @@ use common::{TempDir, apply, chunk_at, world};
 use cubit_chunk::{BlockState, Chunk};
 use cubit_nbt::{Flavor, NamedTag, Tag};
 use cubit_world::Dimension;
-use cubit_world::stage::{Mask, Operation, Pattern, Selection, Stage};
+use cubit_world::stage::{Mask, Operation, Pattern, Selection, Stage, staged_changes_in};
 
 fn state(s: &str) -> BlockState {
     s.parse().unwrap()
@@ -322,4 +322,29 @@ fn an_operation_that_fails_midway_is_rolled_back_and_the_next_one_starts_clean()
     assert_eq!(name_at(&staged(&stage, &world, 0), 0, 65, 2), "minecraft:stone");
     stage.undo().unwrap();
     assert_eq!(stage.staged_chunk(Dimension::Overworld, 0, 0).unwrap(), staged_before);
+}
+
+#[test]
+fn a_library_reads_what_is_staged_without_opening_the_stage() {
+    let (dir, world, stage_dir) = setup("stage-peek");
+    assert_eq!(staged_changes_in(&stage_dir, &world), None, "no stage yet");
+    assert!(!stage_dir.exists(), "reading creates nothing");
+    {
+        let mut stage = Stage::open(&stage_dir, &world).unwrap();
+        stage.apply(&stone_box()).unwrap();
+        stage.apply(&fill("Glass", [6, 64, 6], [7, 64, 7], Pattern::single(state("glass")), None)).unwrap();
+        stage.undo().unwrap();
+    }
+    let peek = staged_changes_in(&stage_dir, &world).unwrap();
+    assert_eq!(peek.names, vec!["Fill stone".to_owned()], "the undone operation is not counted");
+    assert!(peek.modified.is_some());
+    // Another world's stage is not this one's.
+    let other = world.with_file_name("Other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::copy(world.join("level.dat"), other.join("level.dat")).unwrap();
+    assert_eq!(staged_changes_in(&stage_dir, &other), None);
+    // Everything undone: nothing staged.
+    Stage::open(&stage_dir, &world).unwrap().undo().unwrap();
+    assert_eq!(staged_changes_in(&stage_dir, &world), None);
+    drop(dir);
 }

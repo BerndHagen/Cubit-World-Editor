@@ -8,7 +8,7 @@
 
 .world-row {
   display: grid;
-  grid-template-columns: 40px minmax(180px, 3fr) 90px 100px minmax(110px, 1.2fr) 84px 84px;
+  grid-template-columns: 64px minmax(180px, 3fr) 90px 100px minmax(110px, 1.2fr) 84px 84px;
   align-items: center;
   height: var(--row-height);
   padding: 0 12px;
@@ -51,6 +51,7 @@
 }
 
 .world-body .world-row {
+  height: 46px;
   margin: 0 6px;
   padding: 0 6px;
   border-radius: var(--radius);
@@ -118,7 +119,7 @@
 /* Narrow lists drop Mode and Chunks, which the details panel also shows. */
 @container world-table (max-width: 780px) {
   .world-row {
-    grid-template-columns: 40px minmax(140px, 1fr) 72px minmax(96px, 120px) 76px;
+    grid-template-columns: 64px minmax(140px, 1fr) 72px minmax(96px, 120px) 76px;
   }
 
   .col-mode,
@@ -131,6 +132,15 @@
 /* The narrowest list, at the smallest window: tighter columns leave the name its room. */
 @container world-table (max-width: 560px) {
   .world-row {
-    grid-template-columns: 32px minmax(150px, 1fr) 56px 92px 64px;
+    grid-template-columns: 56px minmax(150px, 1fr) 56px 92px 64px;
   }
+}
+
+/* Each world's picture from its spawn, small, where the library has one. */
+.world-row-picture {
+  display: block;
+  width: 56px;
+  height: 35px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
 }

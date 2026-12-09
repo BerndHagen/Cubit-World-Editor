@@ -31,7 +31,7 @@ const check = (name, ok, detail = '') => {
 async function openWorld(page) {
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
   await resize(page, 1440, 900);
-  const rows = page.locator('.world-body .world-row');
+  const rows = page.locator('[data-world]');
   await rows.first().click();
   await page.locator('.details-open').click();
   await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });

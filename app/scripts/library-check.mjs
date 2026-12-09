@@ -95,7 +95,7 @@ try {
   const { page, consoleErrors, userData } = harness;
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
   await resize(page, 1440, 900);
-  await page.locator('.world-body .world-row').first().click();
+  await page.locator('[data-world]').first().click();
   await page.locator('.details-open').click();
   await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
 

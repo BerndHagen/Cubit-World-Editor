@@ -1,0 +1,147 @@
+/* The library without worlds: bringing one in on the left, what Cubit does on the right. */
+.welcome {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 384px;
+}
+
+.welcome-main {
+  align-self: center;
+  justify-self: center;
+  width: min(640px, calc(100% - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 0;
+}
+
+.welcome-main h2 {
+  margin: 0;
+  font-family: var(--font-pixel);
+  font-weight: 700;
+  font-size: 28px;
+  line-height: 34px;
+  font-kerning: none;
+  font-variant-ligatures: none;
+}
+
+.welcome-lead {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--text-md);
+  line-height: 20px;
+}
+
+.welcome-drop {
+  min-height: 190px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 2px dashed var(--accent-line);
+  border-radius: var(--radius-lg);
+  background: var(--accent-surface);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.welcome-drop strong {
+  color: var(--text);
+  font-size: var(--text-lg);
+}
+
+.welcome-plus,
+.welcome-icon {
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
+.welcome-plus {
+  width: 48px;
+  height: 48px;
+}
+
+.welcome-ways,
+.welcome-side ul {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.welcome-ways li,
+.welcome-side li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.welcome-ways li > svg {
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+.welcome-ways li.warning > svg {
+  color: var(--warning);
+}
+
+.welcome-ways strong,
+.welcome-side strong {
+  display: block;
+  font-weight: 600;
+}
+
+.welcome-ways span,
+.welcome-side li span,
+.welcome-side p {
+  color: var(--text-muted);
+  line-height: 18px;
+}
+
+.welcome-ways .mono {
+  overflow-wrap: anywhere;
+}
+
+.welcome-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 16px;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  overflow-y: auto;
+}
+
+.welcome-side h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.welcome-side li {
+  grid-template-columns: 30px minmax(0, 1fr);
+}
+
+.welcome-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius);
+}
+
+.welcome-side p {
+  margin: 0;
+}
+
+@media (max-width: 1279px) {
+  .welcome {
+    grid-template-columns: minmax(0, 1fr) 336px;
+  }
+}

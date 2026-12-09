@@ -1859,6 +1859,41 @@ impl Stage {
     }
 }
 
+/// What a world's stage holds, read without opening it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StagedChanges {
+    /// The names of the operations in effect, oldest first; undone ones are left out.
+    pub names: Vec<String>,
+    /// When the stage last changed.
+    pub modified: Option<std::time::SystemTime>,
+}
+
+/// The changes staged for `world` in the stage folder `dir` (see
+/// [`Stage::location_for`]), read without opening the stage, so nothing is
+/// created, recovered or locked: for a library that lists worlds. `None`
+/// when nothing is staged that the world does not have. A stage that
+/// belongs to another world, or a damaged one, reads as nothing staged.
+pub fn staged_changes_in(dir: &Path, world: &Path) -> Option<StagedChanges> {
+    let meta = dir.join("stage.dat");
+    let root = read_nbt(&meta).ok()?;
+    let world = std::fs::canonicalize(world).ok()?;
+    if std::fs::canonicalize(root.get_str("World")?).ok()? != world {
+        return None;
+    }
+    let applied = usize::try_from(root.get_i64("Applied")?).ok()?;
+    if applied == 0 {
+        return None;
+    }
+    let names = (1..=applied)
+        .map(|n| {
+            let op = read_nbt(&dir.join("ops").join(n.to_string()).join("op.dat")).ok()?;
+            record_from_nbt(&op).map(|r| r.summary.name)
+        })
+        .collect::<Option<Vec<String>>>()?;
+    let modified = std::fs::metadata(&meta).and_then(|m| m.modified()).ok();
+    Some(StagedChanges { names, modified })
+}
+
 fn chunk_path_in(dir: &Path, area: Area, cx: i32, cz: i32) -> PathBuf {
     dir.join("chunks").join(area.name()).join(format!("c.{cx}.{cz}.z"))
 }

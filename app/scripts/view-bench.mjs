@@ -94,7 +94,7 @@ try {
   report.devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
   report.memoryBefore = processMemory(app.pid);
 
-  await page.locator('.world-row', { has: page.locator('.world-name', { hasText: new RegExp(`^${worldName}$`) }) }).first().click();
+  await page.locator('[data-world]', { has: page.locator('.world-card-name, .world-name', { hasText: new RegExp(`^${worldName}$`) }) }).first().click();
   await page.locator('.details-open').click();
   await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
   report.canvas = await page.evaluate(() => {

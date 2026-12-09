@@ -4,6 +4,7 @@ import type { LibraryEntry } from '../shared/api';
 import { baseName, formatBytes, formatCount, formatRelative } from '../lib/format';
 import { entryName, type Sort, type SortKey } from '../lib/library';
 import { Icon } from './Icon';
+import type { WorldPicture } from './useWorldPictures';
 import { WorldIcon } from './WorldIcon';
 import './WorldTable.css';
 
@@ -13,6 +14,10 @@ interface Props {
   onSelect(folder: string): void;
   sort: Sort;
   onSort(key: SortKey): void;
+  /** Opens a world, as a double-click or Enter on its row does. */
+  onOpen(folder: string): void;
+  picture(e: LibraryEntry): WorldPicture | undefined;
+  want(e: LibraryEntry): void;
 }
 
 const COLUMNS: { key: SortKey | null; label: string; className: string }[] = [
@@ -30,9 +35,27 @@ const rowId = (folder: string) => `world-${encodeURIComponent(folder)}`;
  * The world list. It is one focus stop: arrow keys, Home and End move the
  * selection, and the selected row is announced through aria-activedescendant.
  */
-export function WorldTable({ entries, selected, onSelect, sort, onSort }: Props) {
+export function WorldTable({ entries, selected, onSelect, sort, onSort, onOpen, picture, want }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const index = entries.findIndex((e) => e.folder === selected);
+
+  // Rows ask for their pictures as they come near the view.
+  useEffect(() => {
+    const box = body.current;
+    if (!box) return;
+    const byFolder = new Map(entries.map((e) => [e.folder, e]));
+    const observer = new IntersectionObserver(
+      (seen) => {
+        for (const s of seen) {
+          const e = s.isIntersecting ? byFolder.get((s.target as HTMLElement).dataset['world'] ?? '') : undefined;
+          if (e) want(e);
+        }
+      },
+      { root: box, rootMargin: '300px 0px' },
+    );
+    for (const row of box.querySelectorAll<HTMLElement>('[data-world]')) observer.observe(row);
+    return () => observer.disconnect();
+  }, [entries, want]);
 
   useEffect(() => {
     if (selected) document.getElementById(rowId(selected))?.scrollIntoView({ block: 'nearest' });
@@ -40,6 +63,11 @@ export function WorldTable({ entries, selected, onSelect, sort, onSort }: Props)
 
   const onKeyDown = (event: KeyboardEvent) => {
     const last = entries.length - 1;
+    if (event.key === 'Enter' && index >= 0) {
+      event.preventDefault();
+      if (entries[index]?.world) onOpen(entries[index].folder);
+      return;
+    }
     const next = {
       ArrowDown: Math.min(index + 1, last),
       ArrowUp: Math.max(index - 1, 0),
@@ -57,7 +85,7 @@ export function WorldTable({ entries, selected, onSelect, sort, onSort }: Props)
   return (
     <div className="world-table" role="grid" aria-label="Worlds" aria-rowcount={entries.length + 1}>
       <div className="world-row world-head" role="row">
-        <span className="col-icon" role="columnheader" aria-label="Icon" />
+        <span className="col-icon" role="columnheader" aria-label="Picture" />
         {COLUMNS.map((c) => {
           const active = c.key !== null && sort.key === c.key;
           return (
@@ -93,18 +121,28 @@ export function WorldTable({ entries, selected, onSelect, sort, onSort }: Props)
             <div
               key={e.folder}
               id={rowId(e.folder)}
+              data-world={e.folder}
               className="world-row"
               role="row"
               aria-selected={e.folder === selected}
               onMouseDown={() => onSelect(e.folder)}
+              onDoubleClick={() => w && onOpen(e.folder)}
             >
               <span className="col-icon" role="gridcell">
-                <WorldIcon folder={e.folder} hasIcon={Boolean(w?.icon)} size={24} />
+                {(() => {
+                  const p = picture(e);
+                  return p?.kind === 'done' ? <img className="world-row-picture" src={p.url} alt="" draggable={false} /> : <WorldIcon folder={e.folder} hasIcon={Boolean(w?.icon)} size={24} />;
+                })()}
               </span>
               <span className="col-name" role="gridcell">
                 <span className="world-name">{entryName(e)}</span>
                 {w?.hardcore && <span className="badge danger">Hardcore</span>}
                 {e.error && <span className="badge warning">Can't be read</span>}
+                {(e.staged?.names.length ?? 0) > 0 && (
+                  <span className="badge accent" title={`Edited in Cubit and not saved: ${e.staged!.names.join(', ')}`}>
+                    {e.staged!.names.length} not saved
+                  </span>
+                )}
                 {e.inUse && (
                   <span className="badge warning" title="Minecraft or a server has this world open">
                     Open in game

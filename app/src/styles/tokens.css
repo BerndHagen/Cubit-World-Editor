@@ -22,6 +22,8 @@
   --accent-strong: #c3e39a;
   --accent-tint: #31422b;
   --accent-line: #56733f;
+  /* A chosen item's ground, such as the selected world's card */
+  --accent-surface: #232a20;
   --on-accent: #151719;
 
   /* Primary: the olive of the one main button on a screen */

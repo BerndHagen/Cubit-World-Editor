@@ -1,11 +1,14 @@
 import type { LibraryEntry, ViewStart } from '../shared/api';
-import { baseName, formatBytes, formatCount, formatDate, formatQuantity } from '../lib/format';
+import { DIMENSIONS } from '../lib/dimensions';
+import { baseName, formatBytes, formatCount, formatDate, formatQuantity, formatRelative } from '../lib/format';
 import type { CheckState } from '../lib/check';
 import { BackupsPanel } from './BackupsPanel';
+import { BlockGlyph } from './BlockGlyph';
 import { CheckPanel } from './CheckPanel';
 import { Icon } from './Icon';
 import { PlayersPanel } from './PlayersPanel';
 import { WorldIcon } from './WorldIcon';
+import { WorldPreview } from './WorldPreview';
 import './WorldDetails.css';
 
 interface Props {
@@ -19,6 +22,8 @@ interface Props {
   onCheck(): void;
   onCancelCheck(): void;
   onShowInFolder(): void;
+  /** Drops the edits staged in Cubit, after asking. */
+  onDiscardStaged(): void;
 }
 
 const IN_USE = "Open in Minecraft or a server. Close it there to check or back it up.";
@@ -32,7 +37,7 @@ function Fact({ label, children, mono = false }: { label: string; children: Reac
   );
 }
 
-export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, onShowInFolder }: Props) {
+export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, onShowInFolder, onDiscardStaged }: Props) {
   if (!entry) {
     return (
       <aside className="details details-empty" aria-label="World details">
@@ -42,9 +47,36 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
   }
   const w = entry.world;
   const running = check?.status === 'running';
+  const staged = entry.staged?.names ?? [];
+  const facts = w
+    ? [`Java Edition ${w.version ?? '(version unknown)'}`, w.gameMode, w.lastPlayed ? `played ${formatRelative(w.lastPlayed)}` : null].filter(Boolean).join(', ')
+    : '';
 
   return (
     <aside className="details" aria-label="World details">
+      {w && (
+        <div className="details-hero">
+          {/* The world turning around its spawn, with the dimensions it has chunks in. */}
+          <div className="details-preview">
+            <WorldPreview folder={entry.folder} hasIcon={Boolean(w.icon)} />
+            <ul className="details-dims" aria-label="Dimensions">
+              {DIMENSIONS.map((d) => {
+                const chunks = d.chunks(w);
+                return (
+                  <li key={d.id} className={chunks > 0 ? 'has' : 'none'} title={chunks > 0 ? `${formatCount(chunks)} chunks in the ${d.label}` : `No chunks in the ${d.label} yet`}>
+                    <BlockGlyph faces={d.glyph} />
+                    {d.label}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <div className="details-name">
+            <h2 title={w.name}>{w.name}</h2>
+            <span>{facts}</span>
+          </div>
+        </div>
+      )}
       {!w && (
         <div className="details-head">
           <WorldIcon folder={entry.folder} hasIcon={false} size={48} />
@@ -91,6 +123,27 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
           </button>
         </div>
       </div>
+
+      {staged.length > 0 && (
+        <section className="details-staged" aria-labelledby="staged-heading">
+          <h3 id="staged-heading">
+            {staged.length === 1 ? '1 change not saved yet' : `${formatCount(staged.length)} changes not saved yet`}
+          </h3>
+          <p>
+            {staged.slice(-3).join(', ')}
+            {staged.length > 3 ? ` and ${formatCount(staged.length - 3)} more` : ''}
+            {entry.staged?.modified ? `, the last ${formatRelative(entry.staged.modified)}` : ''}. They are kept apart from the world until you save them in the world; the game does not see them.
+          </p>
+          <div className="details-staged-actions">
+            <button className="button primary" onClick={onOpen} disabled={!w}>
+              Continue editing
+            </button>
+            <button className="button" onClick={onDiscardStaged}>
+              Discard
+            </button>
+          </div>
+        </section>
+      )}
 
       {w && (
         <section className="details-section" aria-labelledby="details-heading">

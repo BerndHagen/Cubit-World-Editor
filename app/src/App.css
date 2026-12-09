@@ -15,43 +15,96 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px;
+  container: library-main / inline-size;
 }
 
-/* The list of worlds, as a panel under the stage. */
-.app-shelf {
+/* Over the worlds: the folders as tabs, then filter, order, view, reload and Add world. */
+.app-toolbar {
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.app-toolbar-spacer {
+  flex: 1;
+}
+
+.app-filter {
+  flex: 0 1 220px;
+  min-width: 150px;
+}
+
+.app-sort {
+  flex: none;
+}
+
+.app-sort .select {
+  width: 190px;
+}
+
+.app-view {
+  flex: none;
+}
+
+.app-view button {
+  width: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.app-add {
+  flex: none;
+}
+
+/* Narrow: the folders get a row of their own above the controls. */
+@container library-main (max-width: 900px) {
+  .app-toolbar {
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-bottom: 10px;
+  }
+
+  .app-toolbar .source-tabs,
+  .app-toolbar .app-toolbar-spacer {
+    flex: 1 0 100%;
+    height: 42px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .app-filter {
+    flex: 1 1 180px;
+  }
+}
+
+/* The list view: the table in a panel, as the grid's cards are. */
+.app-list {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  margin: 12px;
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line);
   overflow: hidden;
 }
 
-.app-toolbar {
-  height: 48px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.app-filter {
-  width: 340px;
-}
-
-.app-count {
-  margin-left: auto;
+.app-loading,
+.app-filtered {
+  margin: 0;
+  padding: 24px;
   color: var(--text-muted);
 }
 
-.app-add {
-  flex: none;
+.app-filtered p {
+  margin: 0;
 }
 
 /* What adding worlds did, over the list until dismissed. */
@@ -85,32 +138,6 @@
   background: var(--danger-tint);
   border: 1px solid var(--danger-line);
   color: var(--danger);
-}
-
-.app-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 24px;
-  text-align: center;
-}
-
-.app-empty h2 {
-  margin: 0;
-  font-family: var(--font-pixel);
-  font-kerning: none;
-  font-size: 22px;
-  color: var(--text);
-}
-
-.app-empty p {
-  max-width: 420px;
-  margin: 0;
-  color: var(--text-soft);
-  line-height: 18px;
 }
 
 .statusbar {

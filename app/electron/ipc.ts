@@ -8,12 +8,13 @@ import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
 import type { BiomeMap, BiomeOperation, PlaceInfo } from '../src/shared/api';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPreviewResult } from '../src/shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
 import { Skins } from './skins';
-import type { WorldLibrary } from './library';
+import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
+import type { WorldPictures } from './worldPictures';
 import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
@@ -28,7 +29,7 @@ function requireString(value: unknown, name: string): string {
   return value;
 }
 
-export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, structures: StructureLibrary, isTrustedUrl: (url: string) => boolean): void {
+export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, structures: StructureLibrary, pictures: WorldPictures, isTrustedUrl: (url: string) => boolean): void {
   const trusted = (event: IpcMainInvokeEvent) => {
     const frame = event.senderFrame;
     if (!frame || frame !== win.webContents.mainFrame || !isTrustedUrl(frame.url)) {
@@ -329,6 +330,28 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   const PREVIEW_RADIUS = 8;
   /** A standing player's eyes above the block they stand on. */
   const EYE = 1.62;
+  // The library's pictures of worlds: kept for each world as it is now, drawn by the page from `world:preview`.
+  handle('world:picture', async (_e, value): Promise<WorldPictureResult> => {
+    const folder = world(value);
+    const info = library.entry(folder)?.world;
+    if (!info) return { unavailable: "This world can't be read." };
+    const jars = await localJarsFor(info.version);
+    if (jars.length === 0) return { unavailable: `Opening the world downloads the game files for ${info.version ?? 'its version'}; its picture follows.` };
+    const picture = await pictures.cached(folder, jars.map((j) => j.jar).join('|'));
+    return picture ? { picture } : { draw: true };
+  });
+  handle('world:store-picture', async (_e, value, png) => {
+    const folder = world(value);
+    const jars = await localJarsFor(library.entry(folder)?.world?.version);
+    if (jars.length === 0) throw new Error('No game files to draw this world with');
+    await pictures.store(folder, jars.map((j) => j.jar).join('|'), png);
+  });
+  handle('world:discard-staged', async (_e, value) => {
+    const folder = world(value);
+    if (editor && editorFolder && pathKey(editorFolder) === pathKey(folder)) throw new Error('This world is open for editing; discard its changes there');
+    await native.discardStaged(folder);
+    return library.load();
+  });
   handle('world:preview', async (_e, value, key): Promise<WorldPreviewResult> => {
     const folder = world(value);
     const info = library.entry(folder)?.world;

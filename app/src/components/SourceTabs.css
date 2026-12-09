@@ -1,0 +1,72 @@
+/* Folders as tabs over the worlds; past the room there is, they scroll sideways. */
+.source-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.source-tab-wrap {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.source-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.source-tab:hover {
+  color: var(--text-soft);
+}
+
+.source-tab[aria-pressed='true'] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.source-label {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.source-count {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+/* A user's folder can be removed; the button shows with the pointer or focus on the tab. */
+.source-remove {
+  align-self: center;
+  width: 20px;
+  height: 20px;
+  margin: 0 4px 0 -6px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  opacity: 0;
+}
+
+.source-tab-wrap:hover .source-remove,
+.source-remove:focus-visible,
+.source-tab:focus-visible + .source-remove {
+  opacity: 1;
+}
+
+.source-remove:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}

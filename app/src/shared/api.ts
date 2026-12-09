@@ -53,6 +53,8 @@ export interface LibraryEntry {
   error?: string | undefined;
   /** True while Minecraft, a server or another Cubit window has the world open. */
   inUse: boolean;
+  /** Edits made in Cubit and not saved: the operations in effect, oldest first, and when the last was made. */
+  staged?: { names: string[]; modified?: number | undefined } | undefined;
 }
 
 /** One backup of a world, as Cubit's backup store keeps it. */
@@ -68,6 +70,8 @@ export interface BackupInfo {
 export interface Library {
   sources: WorldSource[];
   entries: LibraryEntry[];
+  /** Where Cubit looks for the game's worlds, found or not. */
+  savesFolder: string;
 }
 
 export interface VerifyTally {
@@ -138,6 +142,9 @@ export interface WorldPreview {
 
 /** A world preview, or why there is none. */
 export type WorldPreviewResult = { preview: WorldPreview } | { unavailable: string };
+
+/** A world's picture for the library: kept from before, to be drawn now (from `preview`), or why there can be none. */
+export type WorldPictureResult = { picture: Uint8Array } | { draw: true } | { unavailable: string };
 
 /** A player the world has saved. */
 export interface PlayerInfo {
@@ -605,6 +612,11 @@ export interface CubitApi {
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;
     /** The world around its spawn as a player sees it, to turn in the library, from game files already on this computer; never downloads. */
     preview(folder: string, texturesKey: string | null): Promise<WorldPreviewResult>;
+    /** The world's picture for the library, kept for the world as it is now; `draw` when the page is to draw it from `preview` and `storePicture` it. */
+    picture(folder: string): Promise<WorldPictureResult>;
+    storePicture(folder: string, png: Uint8Array): Promise<void>;
+    /** Drops the edits staged for the world in Cubit; the world on disk never had them. Resolves to the library. */
+    discardStaged(folder: string): Promise<Library>;
     /** The players the world has saved, most recently seen first. */
     players(folder: string): Promise<PlayerList>;
     /** Each player's face: their own skin from Mojang where they have an account, else the game's default face for them; with the account's name. */

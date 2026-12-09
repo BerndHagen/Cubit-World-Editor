@@ -1,0 +1,146 @@
+/* The worlds as pictures: as many columns of at least 260 px as fit. */
+.world-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  /* Rows as tall as their cards: in a box of fixed height they would shrink to fit and cut the text. */
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 16px;
+  padding: 18px 20px;
+  outline: none;
+}
+
+.world-grid:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent-line);
+}
+
+.world-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+  cursor: default;
+}
+
+.world-card:hover {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.world-card.selected {
+  background: var(--accent-surface);
+  box-shadow: inset 0 0 0 2px var(--accent-line);
+}
+
+.world-grid:focus-visible .world-card.selected {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.world-card-picture {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  background: var(--bg);
+}
+
+.world-card-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+
+.world-card-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.world-card-badges {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  pointer-events: auto;
+}
+
+.world-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px 12px;
+}
+
+.world-card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-pixel);
+  font-weight: 700;
+  font-size: 17px;
+  line-height: 22px;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  letter-spacing: 0.02em;
+}
+
+.world-card-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.world-card-line > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.world-card-where .mono {
+  font-size: var(--text-xs);
+}
+
+/* The last tile: add worlds, by button or by dropping on the window. */
+.world-add-tile {
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  border: 2px dashed var(--line-strong);
+  border-radius: var(--radius-lg);
+  color: var(--text-muted);
+  text-align: center;
+  line-height: 18px;
+}
+
+.world-add-tile strong {
+  color: var(--text);
+  font-size: var(--text-md);
+}
+
+.world-add-plus {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--accent);
+}

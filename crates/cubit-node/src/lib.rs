@@ -77,6 +77,29 @@ pub struct ScanEntry {
     pub error: Option<String>,
     /// True while the game, a server or another Cubit has the world open.
     pub in_use: bool,
+    /// Edits staged in Cubit that the world does not have yet.
+    pub staged: Option<StagedInfo>,
+}
+
+/// Edits staged for a world and not saved: what the library says about them.
+#[napi(object)]
+#[derive(Debug)]
+pub struct StagedInfo {
+    /// The operations in effect, oldest first.
+    pub names: Vec<String>,
+    /// When the stage last changed, in milliseconds since the Unix epoch.
+    pub modified: Option<f64>,
+}
+
+/// What is staged for `world`, read without opening its stage.
+fn staged_info(world: &std::path::Path) -> Option<StagedInfo> {
+    let dir = cubit_world::stage::Stage::location_for(world).ok()?;
+    let s = cubit_world::stage::staged_changes_in(&dir, world)?;
+    let modified = s
+        .modified
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64() * 1000.0);
+    Some(StagedInfo { names: s.names, modified })
 }
 
 fn io_error(e: impl std::fmt::Display) -> Error {
@@ -97,9 +120,12 @@ impl Task for ScanTask {
             .map(|(path, result)| {
                 let folder = path.display().to_string();
                 let in_use = cubit_session::WorldLock::is_held(&path).unwrap_or(false);
+                let staged = staged_info(&path);
                 match result {
-                    Ok(summary) => ScanEntry { folder, world: Some(summary.into()), error: None, in_use },
-                    Err(e) => ScanEntry { folder, world: None, error: Some(e.to_string()), in_use },
+                    Ok(summary) => {
+                        ScanEntry { folder, world: Some(summary.into()), error: None, in_use, staged }
+                    }
+                    Err(e) => ScanEntry { folder, world: None, error: Some(e.to_string()), in_use, staged },
                 }
             })
             .collect())
@@ -130,6 +156,36 @@ impl Task for SummaryTask {
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output)
     }
+}
+
+/// Drops the edits staged for a world, which the world on disk never had.
+#[derive(Debug)]
+pub struct DiscardTask(PathBuf);
+
+impl Task for DiscardTask {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let dir = cubit_world::stage::Stage::location_for(&self.0).map_err(io_error)?;
+        if !dir.join("stage.dat").is_file() {
+            return Ok(());
+        }
+        cubit_world::stage::Stage::open(&dir, &self.0)
+            .and_then(cubit_world::stage::Stage::close)
+            .map_err(io_error)
+    }
+
+    fn resolve(&mut self, _env: Env, (): Self::Output) -> Result<Self::JsValue> {
+        Ok(())
+    }
+}
+
+/// Discards the edits staged for the world in `folder` without opening it
+/// in an editor. The world itself is not touched.
+#[napi]
+pub fn discard_staged(folder: String) -> AsyncTask<DiscardTask> {
+    AsyncTask::new(DiscardTask(PathBuf::from(folder)))
 }
 
 /// Reads one world's summary.

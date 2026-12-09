@@ -127,6 +127,8 @@ try {
   check('Every font the page uses loads', fonts.failed.length === 0 && fonts.ui, fonts.failed.join(', ') || (fonts.ui ? '' : 'IBM Plex Sans did not load'));
   await page.screenshot({ path: path.join(out, '1-library.png') });
 
+  // The table: the list view, which stays chosen for the rest of the run.
+  await page.getByRole('radio', { name: 'List' }).click();
   const rows = page.locator('.world-body .world-row');
   const count = await rows.count();
   check('Every world folder is listed', count >= 3, `${count} rows`);
@@ -140,7 +142,7 @@ try {
   await page.keyboard.press('Control+f');
   await page.keyboard.type('new');
   check('Filter narrows the list', (await rows.count()) === 1);
-  await page.fill('input[aria-label="Filter worlds"]', '');
+  await page.fill('input[placeholder="Filter worlds"]', '');
 
   await rows.filter({ hasText: 'BuildMuseum2' }).click();
   // The world the game holds: marked, and nothing that reads or copies it can start.
@@ -459,8 +461,14 @@ try {
   offline = await launchApp({ saves, port: 9341, env: { CUBIT_MINECRAFT: emptyGame } });
   const { page } = offline;
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
-  await page.locator('.world-body .world-row').filter({ has: page.locator('.world-name', { hasText: /^BuildMuseum$/ }) }).first().click();
+  await page.locator('[data-world]').filter({ has: page.locator('.world-card-name, .world-name', { hasText: /^BuildMuseum$/ }) }).first().click();
+  await page.waitForFunction(() => document.querySelector('.details-name h2')?.textContent === 'BuildMuseum', null, { timeout: 10000 }).catch(() => {});
   const said = await page.waitForSelector('.world-preview.unavailable', { timeout: 30000 }).then(() => true, () => false);
+  // The cards' pictures need game files too: without them a card shows the world's icon.
+  await page.waitForFunction(() => document.querySelectorAll('.world-card-fallback span').length >= 1, null, { timeout: 30000 }).catch(() => {});
+  const pictures = await page.locator('.world-card-picture > img').count();
+  const fallbacks = await page.locator('.world-card-fallback').count();
+  check('Without game files the cards show the world\'s icon, not a picture', pictures === 0 && fallbacks >= 3, `${pictures} pictures, ${fallbacks} icons`);
   const text = said ? (await page.locator('.world-preview').innerText()).replace(/\s+/g, ' ') : '';
   const gameCache = path.join(offline.userData, 'game');
   const downloaded = existsSync(gameCache) ? readdirSync(gameCache).filter((f) => f.endsWith('.jar')) : [];

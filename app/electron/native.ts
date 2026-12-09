@@ -32,6 +32,8 @@ export interface NativeScanEntry {
   world?: NativeWorldInfo | null;
   error?: string | null;
   inUse: boolean;
+  /** Edits staged in Cubit and not saved. */
+  staged?: { names: string[]; modified?: number | null } | null;
 }
 
 export interface NativeBackup {
@@ -259,6 +261,8 @@ export interface NativeEditor {
 
 export interface Native {
   scanWorlds(folder: string): Promise<NativeScanEntry[]>;
+  /** Drops the edits staged for a world; the world is not touched. */
+  discardStaged(folder: string): Promise<void>;
   readWorld(folder: string): Promise<NativeWorldInfo>;
   VerifyJob: new (folder: string) => NativeVerifyJob;
   listBackups(folder: string): Promise<NativeBackup[]>;

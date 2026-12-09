@@ -115,6 +115,7 @@ export class WorldLibrary {
             world: e.world ? toWorldInfo(e.world) : undefined,
             error: e.error ?? undefined,
             inUse: e.inUse,
+            staged: e.staged ? { names: e.staged.names, modified: e.staged.modified ?? undefined } : undefined,
           });
         }
       } catch (err) {
@@ -123,7 +124,7 @@ export class WorldLibrary {
     }
     this.known = known;
     this.entries = new Map(entries.map((e) => [pathKey(e.folder), e]));
-    return { sources, entries };
+    return { sources, entries, savesFolder: defaultSavesFolder() };
   }
 
   /** A world's entry from the latest scan. */

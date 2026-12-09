@@ -9,15 +9,18 @@ import path from 'node:path';
 export interface SettingsData {
   /** Extra folders the library scans, in the order they were added. */
   sources: string[];
+  /** The schematic library's folder, once chosen. */
+  structureFolder?: string;
 }
 
 const DEFAULTS: SettingsData = { sources: [] };
 
 function sanitize(value: unknown): SettingsData {
   if (typeof value !== 'object' || value === null) return { ...DEFAULTS };
-  const sources = (value as { sources?: unknown }).sources;
+  const { sources, structureFolder } = value as { sources?: unknown; structureFolder?: unknown };
   return {
     sources: Array.isArray(sources) ? sources.filter((s): s is string => typeof s === 'string') : [],
+    ...(typeof structureFolder === 'string' && structureFolder.length > 0 ? { structureFolder } : {}),
   };
 }
 

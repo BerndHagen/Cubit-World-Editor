@@ -25,7 +25,7 @@ fn error(e: impl std::fmt::Display) -> Error {
     Error::new(Status::GenericFailure, e.to_string())
 }
 
-fn to_f64(n: u64) -> f64 {
+pub(crate) fn to_f64(n: u64) -> f64 {
     // Counts stay far below 2^53.
     #[allow(clippy::cast_precision_loss)]
     let v = n as f64;

@@ -58,6 +58,12 @@ async function openWorld(page) {
   await page.waitForFunction(() => document.querySelector('.world-view-canvas')?.dataset.pending === '0', null, { timeout: 180000, polling: 'raf' });
 }
 const notice = (page) => page.locator('.history-notice').innerText().catch(() => '');
+/** Ctrl+O opens the schematic library; its last link hands over to the system's file dialog, which the test variable answers. */
+async function browseFile(page) {
+  await page.keyboard.press('Control+o');
+  await page.getByRole('dialog', { name: 'Schematic library' }).waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Browse other files…' }).click();
+}
 const badge = (page) => page.locator('.world-view-edit-state .badge').innerText();
 
 let pasteAt = null;
@@ -68,10 +74,10 @@ try {
   await openWorld(page);
   const save = page.getByRole('button', { name: 'Save copy as file' });
   check('Save copy as file waits for a clipboard', await save.isDisabled());
-  await page.keyboard.press('Control+o');
+  await browseFile(page);
   await page.waitForFunction(() => /Opened top\.nbt/.test(document.querySelector('.history-notice')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
   const opened = await notice(page);
-  check('Ctrl+O opens the file and says what it holds', /Opened top\.nbt: 7 x 5 x 8, [\d.,]+ blocks/.test(opened), opened);
+  check('Ctrl+O, Browse other files opens the file and says what it holds', /Opened top\.nbt: 7 x 5 x 8, [\d.,]+ blocks/.test(opened), opened);
   check('It starts pasting', (await page.getByRole('button', { name: 'Paste' }).getAttribute('aria-pressed')) === 'true');
   const clip = (await page.locator('[aria-labelledby="edit-clipboard"]').innerText()).replace(/\s+/g, ' ');
   check('The clipboard names the file', /7 x 5 x 8 from top\.nbt/.test(clip), clip);
@@ -134,7 +140,7 @@ harness = await launchApp({ saves: copy, env: { CUBIT_TEST_OPEN_FILE: refused } 
 try {
   const { page, consoleErrors } = harness;
   await openWorld(page);
-  await page.keyboard.press('Control+o');
+  await browseFile(page);
   await page.waitForFunction(() => /holds no blocks/.test(document.querySelector('.history-notice')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
   const why = await notice(page);
   check('A file Cubit refuses says why', /cannot be used: it holds no blocks/.test(why), why);

@@ -13,6 +13,7 @@ import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
 import { Skins } from './skins';
 import type { WorldLibrary } from './library';
+import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
@@ -27,7 +28,7 @@ function requireString(value: unknown, name: string): string {
   return value;
 }
 
-export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, isTrustedUrl: (url: string) => boolean): void {
+export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, structures: StructureLibrary, isTrustedUrl: (url: string) => boolean): void {
   const trusted = (event: IpcMainInvokeEvent) => {
     const frame = event.senderFrame;
     if (!frame || frame !== win.webContents.mainFrame || !isTrustedUrl(frame.url)) {
@@ -145,6 +146,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   // The 3D viewer: one world at a time, read-only.
   let viewer: NativeViewer | null = null;
   let textures: NativeViewerTextures | null = null;
+  /** What the open viewer draws structure pictures with: its game files and its world's version. */
+  let viewerKey = '';
   const MAX_COLUMNS = 1024;
 
   handle('viewer:open', async (event, value, dim, at): Promise<ViewerInfo> => {
@@ -154,6 +157,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const info = library.entry(folder)?.world;
     viewer = null;
     textures = null;
+    viewerKey = '';
     const jars = await jarsFor(info?.version, (progress) => {
       if (!event.sender.isDestroyed()) event.sender.send('viewer:progress', progress);
     });
@@ -180,6 +184,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     }
     textures = opened.textures();
     viewer = opened;
+    viewerKey = `${jars.map((j) => j.jar).join('|')}#${info?.dataVersion ?? ''}`;
     return {
       textureSize: textures.size,
       textureLayers: textures.layers,
@@ -201,6 +206,47 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     }
     return viewer.pastePreview(quarters as number, mirror as string);
   });
+  // The schematic library: files of one folder, pictures drawn in the open world's version.
+  handle('structures:list', (_e, value) => structures.list(value === null || value === undefined ? null : requireString(value, 'folder')));
+  handle('structures:choose-folder', async () => {
+    const current = await structures.defaultFolder();
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choose the folder that holds your schematics',
+      ...(current ? { defaultPath: current } : {}),
+      properties: ['openDirectory'],
+    });
+    const folder = r.canceled ? undefined : r.filePaths[0];
+    if (!folder) return null;
+    const listed = await structures.list(folder);
+    await structures.choose(folder);
+    return listed;
+  });
+  handle('structures:use-folder', async (_e, value) => {
+    const listed = await structures.list(requireString(value, 'folder'));
+    await structures.choose(listed.folder!);
+    return listed;
+  });
+  handle('structures:open-folder', async () => {
+    const folder = structures.current;
+    if (!folder) throw new Error('No schematic folder is open');
+    const failure = await shell.openPath(folder);
+    if (failure) throw new Error(failure);
+  });
+  handle('structures:cached', (_e, value) => {
+    if (!viewer) return null;
+    return structures.cached(structures.file(value), viewerKey);
+  });
+  handle('structures:store', (_e, value, info, picture) => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    return structures.store(structures.file(value), viewerKey, info, picture);
+  });
+  handle('structures:preview', async (_e, value) => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    const p = await viewer.structurePreview(structures.file(value));
+    const c = p.content?.length === 6 ? (p.content as [number, number, number, number, number, number]) : null;
+    return { mesh: p.mesh ?? null, size: [p.size[0] ?? 0, p.size[1] ?? 0, p.size[2] ?? 0], content: c, blocks: p.blocks, dataVersion: p.dataVersion, unknown: p.unknown, tooLarge: p.tooLarge };
+  });
+
   handle('viewer:mesh', (_e, value) => {
     if (!viewer) throw new Error('No world is open for viewing');
     if (!Array.isArray(value) || value.length % 2 !== 0 || value.length > MAX_COLUMNS * 2) {
@@ -605,13 +651,14 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       title: 'Open a structure file',
       ...(structureFolder ? { defaultPath: structureFolder } : {}),
       properties: ['openFile'],
-      filters: [{ name: 'Structure files', extensions: ['schem', 'nbt', 'litematic'] }, ...STRUCTURE_FORMATS.map(({ name, extensions }) => ({ name, extensions }))],
+      filters: [{ name: 'Structure files', extensions: [...STRUCTURE_EXTENSIONS] }, ...STRUCTURE_FORMATS.map(({ name, extensions }) => ({ name, extensions }))],
     });
     const file = r.canceled ? undefined : r.filePaths[0];
     if (!file) return null;
     structureFolder = path.dirname(file);
     return clipboardInfo(await native.importStructure(file));
   });
+  handle('editor:import-structure', async (_e, value) => clipboardInfo(await native.importStructure(structures.file(value))));
   handle('editor:save-structure', async () => {
     const c = native.clipboard();
     if (!c) throw new Error('Nothing has been copied yet');

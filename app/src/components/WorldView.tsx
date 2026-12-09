@@ -30,11 +30,13 @@ import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as 
 import { formatBytes, formatCount } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
+import { drawnBounds } from '../view/picture';
 import { OUTLINE_PAD, parseBatch, WorldRenderer, type BoxKind, type Camera, type FrameStats } from '../view/renderer';
 import { ConfirmDialog } from './ConfirmDialog';
+import { PICTURE_BACKGROUND, PICTURE_HEIGHT, PICTURE_WIDTH, StructureLibrary } from './StructureLibrary';
 import { EditPanel, editProblem } from './EditPanel';
 import { ActivityPanel, type ActivityTab } from './ActivityPanel';
 import { PlacesPanel, type PlaceRow } from './PlacesPanel';
@@ -118,6 +120,8 @@ interface ViewControl {
   goTo(position: Vec3, yaw?: number, pitch?: number): void;
   /** Leaves out blocks above height `y`; null draws them all. */
   setCut(y: number | null): void;
+  /** Draws a meshed structure file as a picture for the schematic library; null when it cannot. */
+  drawStructure(preview: StructurePreview): Promise<Blob | null>;
 }
 
 type Phase =
@@ -174,6 +178,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [editNote, setEditNote] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  /** The schematic library dialog. */
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const closeLibrary = useCallback(() => setLibraryOpen(false), []);
   const [palette, setPalette] = useState<{ entries: PaletteEntry[]; tabs: PaletteTab[]; sheet: IconSheet | null; version: string | null } | null>(null);
   const [activeRow, setActiveRow] = useState(0);
   const [recent, setRecent] = useState<string[]>(loadRecent);
@@ -887,13 +894,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       current = false;
     };
   }, [clipboard, editorReady]);
-  /** Opens a structure file as the clipboard and starts pasting it. */
-  const doOpenStructure = async () => {
+  /** Opens a structure file as the clipboard and starts pasting it: one the system's dialog asks for, or one of the schematic library. */
+  const doOpenStructure = async (file?: string) => {
     if (!editorReady) return;
     setEditError(null);
     setEditNote(null);
     try {
-      const c = await api.editor.openStructure();
+      const c = file ? await api.editor.importStructure(file) : await api.editor.openStructure();
       if (!c) return;
       setClipboard(c);
       setQuarters(0);
@@ -1055,7 +1062,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   // Shortcuts, as the prototype lists them; never while typing or looking around.
   const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcuts.current = (e: KeyboardEvent) => {
-    if (confirmDiscard) return;
+    if (confirmDiscard || libraryOpen) return;
     const target = e.target as HTMLElement | null;
     const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
     const ctrl = e.ctrlKey || e.metaKey;
@@ -1078,7 +1085,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (ctrl && (key === 'y' || (key === 'z' && e.shiftKey))) doRedo();
     else if (ctrl && key === 's' && e.shiftKey) void doSaveStructure();
     else if (ctrl && key === 's') void doSave();
-    else if (ctrl && key === 'o') void doOpenStructure();
+    else if (ctrl && key === 'o') setLibraryOpen(editorReady);
     else if (ctrl && key === 'c') void doCopy(false);
     else if (ctrl && key === 'x') void doCopy(true);
     else if (ctrl && key === 'v') startPaste();
@@ -1194,6 +1201,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         })
         .catch((e: Error) => !disposed && setNotice({ text: `The block palette is not available: ${e.message}`, error: true }));
       const drawn = renderer;
+      /** The schematic library's pictures are drawn on a canvas of their own, made on first use. */
+      let pictureContext: GPUCanvasContext | null = null;
+      let pictureProbe: OffscreenCanvasRenderingContext2D | null = null;
       const redraw = (columns: [number, number][]) => {
         const wanted = columns.filter(([x, z]) => drawn.has(x, z));
         for (let i = 0; i < wanted.length; i += BATCH) {
@@ -1224,6 +1234,32 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           velocity.fill(0);
         },
         setCut: (y) => drawn.setCut(y),
+        drawStructure: (preview) => {
+          if (!pictureContext) {
+            const canvas = document.createElement('canvas');
+            canvas.width = PICTURE_WIDTH;
+            canvas.height = PICTURE_HEIGHT;
+            pictureContext = drawn.mapContext(canvas);
+          }
+          const context = pictureContext;
+          if (!context || !preview.mesh) return Promise.resolve(null);
+          // Framed on its blocks, not the air the file may hold around them;
+          // then measured and drawn again, cropped to what shows.
+          const c = preview.content ?? [0, 0, 0, ...preview.size];
+          const columns = parseBatch(preview.mesh);
+          const canvas = context.canvas as HTMLCanvasElement;
+          const ground = PICTURE_BACKGROUND.map((v) => Math.round(v * 255)) as [number, number, number];
+          drawn.renderStill(context, PICTURE_WIDTH, PICTURE_HEIGHT, columns, [c[0], c[1], c[2]], [c[3], c[4], c[5]], PICTURE_BACKGROUND);
+          // Read in the same task as the draw, before the canvas presents and clears.
+          pictureProbe ??= new OffscreenCanvas(PICTURE_WIDTH, PICTURE_HEIGHT).getContext('2d', { willReadFrequently: true });
+          if (pictureProbe) {
+            pictureProbe.clearRect(0, 0, PICTURE_WIDTH, PICTURE_HEIGHT);
+            pictureProbe.drawImage(canvas, 0, 0);
+            const crop = drawnBounds(pictureProbe.getImageData(0, 0, PICTURE_WIDTH, PICTURE_HEIGHT).data, PICTURE_WIDTH, PICTURE_HEIGHT, ground);
+            if (crop) drawn.renderStill(context, PICTURE_WIDTH, PICTURE_HEIGHT, columns, [c[0], c[1], c[2]], [c[3], c[4], c[5]], PICTURE_BACKGROUND, crop);
+          }
+          return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        },
       };
       overlaysRef.current();
 
@@ -1740,7 +1776,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="copy" label="Copy" keys="Ctrl+C" disabled={!canCopy} onClick={() => void doCopy(false)} />
         <ToolButton icon="cut" label="Cut" keys="Ctrl+X" disabled={!canCopy} onClick={() => void doCopy(true)} />
         <ToolButton icon="paste" label="Paste" keys="Ctrl+V" pressed={!inspectsTool && mode === 'paste'} disabled={!clipboard} onClick={startPaste} />
-        <ToolButton icon="openFile" label="Open structure file" keys="Ctrl+O" detail=".schem (WorldEdit), .nbt (structure blocks) or .litematic, from any game version" disabled={!editorReady} onClick={() => void doOpenStructure()} />
+        <ToolButton icon="openFile" label="Schematic library" keys="Ctrl+O" detail="Your .schem (WorldEdit), .nbt (structure block) and .litematic files as pictures, from any game version" disabled={!editorReady} onClick={() => setLibraryOpen(true)} />
         <ToolButton icon="saveFile" label="Save copy as file" keys="Ctrl+Shift+S" detail="As .schem, .nbt or .litematic" disabled={!clipboard} onClick={() => void doSaveStructure()} />
         <span className="world-view-tools-sep" />
         <ToolButton icon="pencil" label="Pencil" keys="P" pressed={tool === 'pencil'} onClick={() => setTool('pencil')} />
@@ -2012,6 +2048,20 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <span className="statusbar-spacer" />
         {viewing && <span>Drawn with the {viewing.assets.join(' and ')} game files</span>}
       </footer>
+      {libraryOpen && (
+        <StructureLibrary
+          draw={(preview) => control.current?.drawStructure(preview) ?? Promise.resolve(null)}
+          onImport={(file) => {
+            setLibraryOpen(false);
+            void doOpenStructure(file);
+          }}
+          onBrowse={() => {
+            setLibraryOpen(false);
+            void doOpenStructure();
+          }}
+          onClose={closeLibrary}
+        />
+      )}
       {confirmDiscard && (
         <ConfirmDialog title="Discard the staged changes?" confirm="Discard" danger onConfirm={() => void doDiscard()} onCancel={() => setConfirmDiscard(false)}>
           {staged === 0

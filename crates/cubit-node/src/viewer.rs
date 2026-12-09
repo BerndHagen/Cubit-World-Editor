@@ -8,6 +8,8 @@ use cubit_assets::{Archive, Assets};
 use cubit_chunk::BlockState;
 use cubit_mesh::{IconLayer, Mesher, PaletteIcon, PickOptions, ViewChunk, WorldSource};
 use cubit_world::Dimension;
+use cubit_world::clipboard::{Clipboard, is_air};
+use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -176,68 +178,196 @@ impl Task for PreviewTask {
         if size.iter().map(|&s| u64::from(s)).product::<u64>() > PREVIEW_MAX {
             return Ok(None);
         }
-        let t = self.transform;
-        let out = t.size(size);
-        let inverse = t.inverse();
-        let states: Vec<BlockState> = clip.palette().iter().map(|s| t.state(s)).collect();
-        let span = |n: u32| i32::try_from(n.div_ceil(16)).unwrap_or(0);
-        let (nx, ny, nz) = (span(out[0]), span(out[1]), span(out[2]));
-        let limit = out.map(|v| i32::try_from(v).unwrap_or(i32::MAX));
-        let column = |cx: i32, cz: i32| -> ViewChunk {
-            let mut sections = Vec::new();
-            for sy in 0..ny {
-                // Air first; the copy's states as the section meets them.
-                let mut palette = vec![BlockState::new("minecraft:air")];
-                let mut local: Vec<Option<u16>> = vec![None; states.len()];
-                let mut indices = vec![0u16; 4096];
-                for y in 0..16 {
-                    for z in 0..16 {
-                        for x in 0..16 {
-                            let target = [cx * 16 + x, sy * 16 + y, cz * 16 + z];
-                            if (0..3).any(|i| target[i] >= limit[i]) {
-                                continue;
-                            }
-                            let Some(i) = clip.palette_index(inverse.in_box(target, size)) else { continue };
-                            let id = *local[i].get_or_insert_with(|| {
-                                palette.push(states[i].clone());
-                                u16::try_from(palette.len() - 1).unwrap_or(0)
-                            });
-                            indices[usize::try_from((y * 16 + z) * 16 + x).unwrap_or(0)] = id;
-                        }
-                    }
-                }
-                sections.push((sy, palette, indices));
-            }
-            ViewChunk::from_blocks(sections)
-        };
-        let positions: Vec<(i32, i32)> = (0..nz).flat_map(|z| (0..nx).map(move |x| (x, z))).collect();
-        let chunks: Vec<Arc<ViewChunk>> = parallel_map(&positions, |&(x, z)| Arc::new(column(x, z)));
-        let at = |x: i32, z: i32| -> Option<Arc<ViewChunk>> {
-            if x < 0 || z < 0 || x >= nx || z >= nz {
-                return None;
-            }
-            chunks.get(usize::try_from(z * nx + x).ok()?).cloned()
-        };
-        let meshes: Vec<Vec<u8>> = parallel_map(&positions, |&(cx, cz)| {
-            let around: [Option<Arc<ViewChunk>>; 9] = std::array::from_fn(|i| {
-                let i = i32::try_from(i).unwrap_or(0);
-                at(cx + i % 3 - 1, cz + i / 3 - 1)
-            });
-            self.mesher.mesh(&around, cx, cz).to_bytes()
-        });
-        let mut bytes = Vec::new();
-        for ((x, z), mesh) in positions.iter().zip(meshes) {
-            bytes.extend_from_slice(&x.to_le_bytes());
-            bytes.extend_from_slice(&z.to_le_bytes());
-            bytes.extend_from_slice(&u32::try_from(mesh.len()).unwrap_or(0).to_le_bytes());
-            bytes.extend_from_slice(&mesh);
-        }
-        Ok(Some(bytes))
+        Ok(Some(mesh_clip(&self.mesher, &clip, self.transform)))
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output.map(Buffer::from))
     }
+}
+
+/// A structure file drawn for a library: what [`Viewer::structure_preview`] gives.
+#[napi(object)]
+#[allow(missing_debug_implementations)] // napi's Buffer has no Debug.
+pub struct StructurePreview {
+    /// The blocks as meshes in the world's version, in the batch format of
+    /// [`Viewer::mesh`]; absent when there are none or the box is too large.
+    pub mesh: Option<Buffer>,
+    /// The box's size in blocks along x, y and z.
+    pub size: Vec<u32>,
+    /// Where its blocks other than air are, as the lowest corner and the
+    /// highest plus one along x, y and z: what a picture frames. Absent
+    /// without such blocks.
+    pub content: Option<Vec<i32>>,
+    /// Blocks other than air.
+    pub blocks: f64,
+    /// The data version the file was saved by.
+    pub data_version: i32,
+    /// Kinds of block this world's version does not have, left out of the picture.
+    pub unknown: u32,
+    /// True when the box holds more than [`PREVIEW_MAX`] positions and was not meshed.
+    pub too_large: bool,
+}
+
+#[derive(Debug)]
+pub struct StructurePreviewTask {
+    mesher: Arc<Mesher>,
+    data_version: i32,
+    path: PathBuf,
+}
+
+#[derive(Debug)]
+pub struct StructurePreviewOutput {
+    mesh: Option<Vec<u8>>,
+    size: [u32; 3],
+    content: Option<[i32; 6]>,
+    blocks: u64,
+    data_version: i32,
+    unknown: usize,
+    too_large: bool,
+}
+
+impl Task for StructurePreviewTask {
+    type Output = StructurePreviewOutput;
+    type JsValue = StructurePreview;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let bytes = std::fs::read(&self.path)
+            .map_err(|e| error(format!("{} cannot be read: {e}", self.path.display())))?;
+        let clip = structure::read(&bytes).map_err(error)?;
+        let size = clip.size();
+        let (blocks, _) = clip.counts();
+        let data_version = clip.data_version();
+        if size.iter().map(|&s| u64::from(s)).product::<u64>() > PREVIEW_MAX {
+            return Ok(StructurePreviewOutput {
+                mesh: None,
+                size,
+                content: None,
+                blocks,
+                data_version,
+                unknown: 0,
+                too_large: true,
+            });
+        }
+        // In the world's version, as a paste would put it: its textures draw it.
+        let (fitted, translation) = clip.for_version(self.data_version);
+        let content = content_bounds(&fitted);
+        let mesh = (blocks > 0).then(|| {
+            mesh_clip(&self.mesher, &fitted, Transform::new(Rotation::from_quarters(0), Mirror::None))
+        });
+        Ok(StructurePreviewOutput {
+            mesh,
+            size,
+            content,
+            blocks,
+            data_version,
+            unknown: translation.unknown.len(),
+            too_large: false,
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, o: Self::Output) -> Result<Self::JsValue> {
+        Ok(StructurePreview {
+            mesh: o.mesh.map(Buffer::from),
+            size: o.size.to_vec(),
+            content: o.content.map(|c| c.to_vec()),
+            blocks: crate::editor::to_f64(o.blocks),
+            data_version: o.data_version,
+            unknown: u32::try_from(o.unknown).unwrap_or(u32::MAX),
+            too_large: o.too_large,
+        })
+    }
+}
+
+/// The box around `clip`'s blocks other than air: lowest corner, then
+/// highest plus one; `None` without any.
+fn content_bounds(clip: &Clipboard) -> Option<[i32; 6]> {
+    let air: Vec<bool> = clip.palette().iter().map(is_air).collect();
+    let [sx, sy, sz] = clip.size().map(|v| i32::try_from(v).unwrap_or(i32::MAX));
+    let mut b = [i32::MAX, i32::MAX, i32::MAX, i32::MIN, i32::MIN, i32::MIN];
+    for y in 0..sy {
+        for z in 0..sz {
+            for x in 0..sx {
+                let Some(i) = clip.palette_index([x, y, z]) else { continue };
+                if air[i] {
+                    continue;
+                }
+                b = [
+                    b[0].min(x),
+                    b[1].min(y),
+                    b[2].min(z),
+                    b[3].max(x + 1),
+                    b[4].max(y + 1),
+                    b[5].max(z + 1),
+                ];
+            }
+        }
+    }
+    (b[3] > b[0]).then_some(b)
+}
+
+/// `clip` turned and mirrored by `t` as meshes, in a frame of its own: the
+/// box's lowest corner at 0, 0, 0, columns numbered from 0. The same batch
+/// format as [`Viewer::mesh`]. The caller keeps the size within
+/// [`PREVIEW_MAX`].
+fn mesh_clip(mesher: &Mesher, clip: &Clipboard, t: Transform) -> Vec<u8> {
+    let size = clip.size();
+    let out = t.size(size);
+    let inverse = t.inverse();
+    let states: Vec<BlockState> = clip.palette().iter().map(|s| t.state(s)).collect();
+    let span = |n: u32| i32::try_from(n.div_ceil(16)).unwrap_or(0);
+    let (nx, ny, nz) = (span(out[0]), span(out[1]), span(out[2]));
+    let limit = out.map(|v| i32::try_from(v).unwrap_or(i32::MAX));
+    let column = |cx: i32, cz: i32| -> ViewChunk {
+        let mut sections = Vec::new();
+        for sy in 0..ny {
+            // Air first; the copy's states as the section meets them.
+            let mut palette = vec![BlockState::new("minecraft:air")];
+            let mut local: Vec<Option<u16>> = vec![None; states.len()];
+            let mut indices = vec![0u16; 4096];
+            for y in 0..16 {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        let target = [cx * 16 + x, sy * 16 + y, cz * 16 + z];
+                        if (0..3).any(|i| target[i] >= limit[i]) {
+                            continue;
+                        }
+                        let Some(i) = clip.palette_index(inverse.in_box(target, size)) else { continue };
+                        let id = *local[i].get_or_insert_with(|| {
+                            palette.push(states[i].clone());
+                            u16::try_from(palette.len() - 1).unwrap_or(0)
+                        });
+                        indices[usize::try_from((y * 16 + z) * 16 + x).unwrap_or(0)] = id;
+                    }
+                }
+            }
+            sections.push((sy, palette, indices));
+        }
+        ViewChunk::from_blocks(sections)
+    };
+    let positions: Vec<(i32, i32)> = (0..nz).flat_map(|z| (0..nx).map(move |x| (x, z))).collect();
+    let chunks: Vec<Arc<ViewChunk>> = parallel_map(&positions, |&(x, z)| Arc::new(column(x, z)));
+    let at = |x: i32, z: i32| -> Option<Arc<ViewChunk>> {
+        if x < 0 || z < 0 || x >= nx || z >= nz {
+            return None;
+        }
+        chunks.get(usize::try_from(z * nx + x).ok()?).cloned()
+    };
+    let meshes: Vec<Vec<u8>> = parallel_map(&positions, |&(cx, cz)| {
+        let around: [Option<Arc<ViewChunk>>; 9] = std::array::from_fn(|i| {
+            let i = i32::try_from(i).unwrap_or(0);
+            at(cx + i % 3 - 1, cz + i / 3 - 1)
+        });
+        mesher.mesh(&around, cx, cz).to_bytes()
+    });
+    let mut bytes = Vec::new();
+    for ((x, z), mesh) in positions.iter().zip(meshes) {
+        bytes.extend_from_slice(&x.to_le_bytes());
+        bytes.extend_from_slice(&z.to_le_bytes());
+        bytes.extend_from_slice(&u32::try_from(mesh.len()).unwrap_or(0).to_le_bytes());
+        bytes.extend_from_slice(&mesh);
+    }
+    bytes
 }
 
 /// `f` over the items on all cores, results in the items' order.
@@ -828,6 +958,17 @@ impl Viewer {
             data_version: self.data_version,
             transform: Transform::new(Rotation::from_quarters(quarters), mirror),
         }))
+    }
+
+    /// A structure file (`.schem`, `.nbt` or `.litematic`) meshed in this
+    /// world's version for a picture of it, without touching the clipboard.
+    #[napi]
+    pub fn structure_preview(&self, path: String) -> AsyncTask<StructurePreviewTask> {
+        AsyncTask::new(StructurePreviewTask {
+            mesher: self.mesher.clone(),
+            data_version: self.data_version,
+            path: PathBuf::from(path),
+        })
     }
 
     /// The world around block `x`, `y`, `z` as the player would see it

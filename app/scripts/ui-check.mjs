@@ -257,7 +257,8 @@ try {
     }
   };
   const moveTo = (fx, fy) => page.mouse.move(canvasBox.x + canvasBox.width * fx, canvasBox.y + canvasBox.height * fy);
-  const named = /^minecraft:\S+ at -?\d+ -?\d+ -?\d+, (down|up|north|south|west|east) side$/;
+  // The block, the side the cursor is on, and the biome there when the world has one.
+  const named = /^minecraft:\S+ at -?\d+ -?\d+ -?\d+, (down|up|north|south|west|east) side(, [^,]+)?$/;
   const centreClip = { x: canvasBox.x + canvasBox.width / 2 - 60, y: canvasBox.y + canvasBox.height / 2 - 60, width: 120, height: 120 };
   const bareCentre = async () => {
     await page.mouse.move(5, 5);
@@ -352,7 +353,7 @@ try {
     if ((await radio.getAttribute('aria-disabled')) === 'true' && (await radio.getAttribute('title'))?.includes('no chunks')) empty.push(name);
   }
   check('Dimensions without chunks are unavailable and say why', empty.length === 2, empty.join(', '));
-  await page.getByRole('button', { name: 'Library' }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
   check('Library returns from the 3D view', (await rows.count()) === count);
 
   // Since 26.1 the dimensions live in dimensions/minecraft/, and since 26.3
@@ -378,7 +379,7 @@ try {
     `${netherPixels.distinct} colours, the commonest covers ${(netherPixels.dominant * 100).toFixed(0)}%`,
   );
   await page.screenshot({ path: path.join(out, '6-nether-26.3.png') });
-  await page.getByRole('button', { name: 'Library' }).click();
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
 
   // The library's turning preview: the selected world around its spawn as a
   // cut-out, judged on its pixels, over time, and stopped.
@@ -437,7 +438,7 @@ try {
     const atEyes = cam.length === 3 && Math.floor(cam[0]) === stood[0] && Math.floor(cam[1] - 1.62) === stood[1] && Math.floor(cam[2]) === stood[2];
     check('Open here starts the view at their eyes', atEyes, `camera ${cam.join(' ')}, stood at ${stood.join(' ')}`);
     await page.screenshot({ path: path.join(out, '9-open-here.png') });
-    await page.getByRole('button', { name: 'Library' }).click();
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
   }
 
   check('The page logged no errors', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));

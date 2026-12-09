@@ -4,7 +4,8 @@
  * draws the opaque lists, then the translucent ones back to front.
  */
 import { type Allocation, BufferArena } from './arena';
-import { boxVisible, frustumPlanes, multiply, perspective, view } from './math';
+import { basis, boxVisible, forward, frustumPlanes, multiply, perspective, STILL_MARGIN, stillFraming, view } from './math';
+import { cropFraming } from './picture';
 import { BufferUsage, ShaderStage, TextureUsage } from './gpu';
 import { OUTLINE_SHADER, SHADER } from './shaders';
 
@@ -148,6 +149,7 @@ export class WorldRenderer {
   /** Blocks above this height are not drawn; null draws every block. */
   private cut: number | null = null;
   private mapDepth: GPUTexture | null = null;
+  private stillDepth: GPUTexture | null = null;
 
   /** `onError` hears the first GPU error after setup, and the device's loss. */
   constructor(
@@ -521,6 +523,88 @@ export class WorldRenderer {
     return inside.length;
   }
 
+  /**
+   * Draws `columns`, meshed in a frame of their own (lowest corner at 0, 0,
+   * 0), as a picture: seen from the south-east and above at the isometric
+   * angle, the box from `min` to `max` fitted to the frame, on `background`
+   * (RGB, 0 to 1). `crop` (left, bottom, right, top in the device
+   * coordinates of that framing) narrows it to what an earlier draw showed.
+   * For a canvas set up with `mapContext`. The columns stay on the GPU only
+   * for this one draw.
+   */
+  renderStill(
+    target: GPUCanvasContext,
+    width: number,
+    height: number,
+    columns: readonly ColumnData[],
+    min: readonly [number, number, number],
+    max: readonly [number, number, number],
+    background: readonly [number, number, number],
+    crop: readonly [number, number, number, number] | null = null,
+  ): void {
+    if (!this.device) return;
+    if (!this.stillDepth || this.stillDepth.width !== width || this.stillDepth.height !== height) {
+      this.stillDepth?.destroy();
+      this.stillDepth = this.device.createTexture({ size: [width, height], format: 'depth32float', usage: TextureUsage.RENDER_ATTACHMENT });
+    }
+    const framing = stillFraming(min, max, width / height);
+    const { yaw, pitch, radius } = framing;
+    let { halfWidth, halfHeight, centre } = framing;
+    if (crop) {
+      const c = cropFraming(crop, halfWidth, halfHeight, STILL_MARGIN);
+      const { right, up } = basis(yaw, pitch);
+      centre = [0, 1, 2].map((i) => centre[i]! + right[i]! * c.right + up[i]! * c.up) as [number, number, number];
+      ({ halfWidth, halfHeight } = c);
+    }
+    const f = forward(yaw, pitch);
+    // The camera stands outside the box, looking at its centre.
+    const camera = [0, 1, 2].map((i) => centre[i]! - f[i]! * (radius + 2)) as [number, number, number];
+    const eye = camera.map(Math.floor) as [number, number, number];
+    const range = 2 * radius + 4;
+    // Orthographic with reversed depth: depth 1 at the camera, 0 at `range`.
+    // prettier-ignore
+    const ortho = new Float32Array([
+      1 / halfWidth, 0, 0, 0,
+      0, 1 / halfHeight, 0, 0,
+      0, 0, 1 / range, 0,
+      0, 0, 1, 1,
+    ]);
+    const data = new ArrayBuffer(128);
+    new Float32Array(data, 0, 16).set(multiply(ortho, view(yaw, pitch)));
+    new Int32Array(data, 64, 4).set([eye[0], eye[1], eye[2], 0]);
+    // No fog and no cut on a picture.
+    new Float32Array(data, 80, 12).set([camera[0] - eye[0], camera[1] - eye[1], camera[2] - eye[2], 0, 1e9, 2e9, this.cutValue(null), 0, ...this.sky, 1]);
+    this.device.queue.writeBuffer(this.cameraBuffer, 0, data);
+
+    const placed = columns.map((c) => this.place(c, [c.x * 16, c.baseY, c.z * 16])).filter((c): c is Column => c !== null);
+    // Translucent faces draw far to near along the view.
+    const depth = (c: Column) => (c.x * 16 + 8) * f[0] + (c.z * 16 + 8) * f[2];
+    const nearToFar = [...placed].sort((a, b) => depth(a) - depth(b));
+    const farToNear = [...nearToFar].reverse();
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: target.getCurrentTexture().createView(), clearValue: { r: background[0], g: background[1], b: background[2], a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+      depthStencilAttachment: { view: this.stillDepth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+    });
+    pass.setBindGroup(0, this.globals);
+    for (const list of [0, 1, 2, 3]) {
+      pass.setPipeline(this.pipelines[list]!);
+      for (const c of list < 2 ? nearToFar : farToNear) {
+        const n = c.counts[list]!;
+        if (n === 0) continue;
+        pass.setBindGroup(1, c.bindGroup, [c.slot * SLOT_BYTES]);
+        pass.draw(6, n);
+      }
+    }
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+    // Later writes to the freed ranges queue behind this draw.
+    for (const c of placed) {
+      this.meshes.free(c.mesh);
+      this.freeSlots.push(c.slot);
+    }
+  }
+
   /** Sets up a canvas to draw maps on, with this renderer's device. */
   mapContext(canvas: HTMLCanvasElement): GPUCanvasContext | null {
     if (!this.device) return null;
@@ -726,6 +810,7 @@ export class WorldRenderer {
     this.ghost.clear();
     this.depth?.destroy();
     this.mapDepth?.destroy();
+    this.stillDepth?.destroy();
     this.device?.destroy();
   }
 }

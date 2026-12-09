@@ -98,3 +98,30 @@ export function boxVisible(planes: Float32Array[], min: number[], max: number[])
   }
   return true;
 }
+
+/** The isometric angle: looking down the diagonal of a cube. */
+export const STILL_PITCH = -Math.atan(1 / Math.SQRT2);
+/** Looking north-west, so the south and east faces show, lit as the game lights them. */
+export const STILL_YAW = Math.PI / 4;
+/** Room around a picture's box, as a share of its half extent. */
+export const STILL_MARGIN = 1.06;
+
+/**
+ * How `renderStill` frames the box from `min` to `max` (in blocks) in a
+ * frame of `aspect` (width over height): the view's half extents in
+ * blocks, the box's centre and the radius of the sphere around it.
+ */
+export function stillFraming(min: readonly [number, number, number], max: readonly [number, number, number], aspect: number) {
+  const { right, up } = basis(STILL_YAW, STILL_PITCH);
+  const centre = [0, 1, 2].map((k) => (min[k]! + max[k]!) / 2) as [number, number, number];
+  let across = 0;
+  let tall = 0;
+  for (let i = 0; i < 8; i++) {
+    const corner = [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]].map((v, k) => v - centre[k]!);
+    across = Math.max(across, Math.abs(corner[0]! * right[0] + corner[1]! * right[1] + corner[2]! * right[2]));
+    tall = Math.max(tall, Math.abs(corner[0]! * up[0] + corner[1]! * up[1] + corner[2]! * up[2]));
+  }
+  const halfWidth = Math.max(across, tall * aspect, 0.5) * STILL_MARGIN;
+  const radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2;
+  return { yaw: STILL_YAW, pitch: STILL_PITCH, halfWidth, halfHeight: halfWidth / aspect, centre, radius };
+}

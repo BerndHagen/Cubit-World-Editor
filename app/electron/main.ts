@@ -11,6 +11,7 @@ import { logError } from './log';
 import { WorldLibrary } from './library';
 import { loadNative } from './native';
 import { Settings } from './settings';
+import { StructureLibrary } from './structures';
 
 const devServer = process.env['VITE_DEV_SERVER_URL'];
 /** The app folder; compiled files live in `dist-electron/electron`. */
@@ -81,7 +82,8 @@ async function createWindow(): Promise<void> {
   });
   win.webContents.on('unresponsive', () => logError('window unresponsive', 'the page stopped answering'));
 
-  registerIpc(win, native, library, isTrustedUrl);
+  const structures = new StructureLibrary(settings, path.join(app.getPath('userData'), 'structure-pictures'));
+  registerIpc(win, native, library, structures, isTrustedUrl);
 
   if (devServer) await win.loadURL(devServer);
   else await win.loadFile(indexFile);

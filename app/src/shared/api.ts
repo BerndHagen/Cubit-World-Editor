@@ -507,6 +507,64 @@ export interface ViewerProgress {
   total: number;
 }
 
+/** A structure file in the schematic library's folder. */
+export interface StructureEntry {
+  path: string;
+  /** The file name without its extension. */
+  name: string;
+  /** The folder it is in, relative to the library's folder; empty at the top. */
+  folder: string;
+  format: 'schem' | 'nbt' | 'litematic';
+  bytes: number;
+  /** Last changed, in milliseconds since 1970. */
+  modified: number;
+}
+
+/** The schematic library's folder and its files, by name. */
+export interface StructureFolder {
+  /** Null when no folder was chosen and none of the mods' folders exists. */
+  folder: string | null;
+  files: StructureEntry[];
+  /** True when the folder holds more files than are listed. */
+  truncated: boolean;
+  /** Where the mods keep schematics, offered when there is no folder yet. */
+  suggested: string[];
+}
+
+/** What a structure file's picture shows, kept with it. */
+export interface StructurePictureInfo {
+  size: [number, number, number];
+  /** Blocks other than air. */
+  blocks: number;
+  /** The data version the file was saved by. */
+  dataVersion: number;
+  /** Kinds of block the open world's version does not have. */
+  unknown: number;
+  /** Too many positions to draw. */
+  tooLarge: boolean;
+  /** False when there is no picture: no blocks, or too large. */
+  drawn: boolean;
+}
+
+export interface StructureCached {
+  info: StructurePictureInfo;
+  /** PNG bytes; null when `info.drawn` is false. */
+  picture: Uint8Array | null;
+}
+
+/** A structure file meshed in the open world's version. */
+export interface StructurePreview {
+  /** Meshes in the batch format of `viewer.mesh`, lowest corner at 0, 0, 0; null without blocks or when too large. */
+  mesh: Uint8Array | null;
+  size: [number, number, number];
+  /** Where its blocks other than air are: lowest corner and highest plus one, x, y, z each; what a picture frames. */
+  content: [number, number, number, number, number, number] | null;
+  blocks: number;
+  dataVersion: number;
+  unknown: number;
+  tooLarge: boolean;
+}
+
 export interface CubitApi {
   version: string;
   platform: 'win32' | 'darwin' | 'linux' | string;
@@ -567,6 +625,22 @@ export interface CubitApi {
    * Staged editing of one world: edits are kept apart from it, with undo and
    * redo, and written only by `save`. The viewer shows the staged world.
    */
+  structures: {
+    /** The structure files of `folder`, or of the library's own folder when null. */
+    list(folder: string | null): Promise<StructureFolder>;
+    /** Asks for a folder, makes it the library's and lists it; null when cancelled. */
+    chooseFolder(): Promise<StructureFolder | null>;
+    /** Makes a suggested folder the library's and lists it. */
+    useFolder(folder: string): Promise<StructureFolder>;
+    /** Opens the library's folder in the file manager. */
+    openFolder(): Promise<void>;
+    /** A file's picture drawn earlier in the open world's version; null when there is none or the file changed. */
+    cached(path: string): Promise<StructureCached | null>;
+    /** Keeps a file's picture for next time. */
+    store(path: string, info: StructurePictureInfo, picture: Uint8Array | null): Promise<void>;
+    /** Meshes a file in the open world's version, for its picture. */
+    preview(path: string): Promise<StructurePreview>;
+  };
   editor: {
     /** Opens the world's stage, with what an earlier session staged; resolves to its history. */
     open(folder: string): Promise<HistoryEntry[]>;
@@ -610,6 +684,8 @@ export interface CubitApi {
     clipboardFit(): Promise<ClipboardFit | null>;
     /** Asks for a structure file (.schem, .nbt, .litematic) and opens it as the clipboard; null when none was chosen. */
     openStructure(): Promise<ClipboardInfo | null>;
+    /** Opens a file of the schematic library as the clipboard. */
+    importStructure(path: string): Promise<ClipboardInfo | null>;
     /** Asks where to save the clipboard as a structure file and saves it; null when cancelled. */
     saveStructure(): Promise<SavedStructure | null>;
     /** Stops a running preview or apply before its next chunk; it resolves as cancelled, having changed nothing. */

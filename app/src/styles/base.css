@@ -202,6 +202,15 @@ button:disabled {
   color: var(--text);
 }
 
+/* The field shows the focus ring, once, around itself rather than its input. */
+.field input:focus-visible {
+  box-shadow: none;
+}
+
+.field:has(input:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+
 .field input::placeholder {
   color: var(--text-muted);
 }

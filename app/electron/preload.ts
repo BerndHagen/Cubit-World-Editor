@@ -48,6 +48,15 @@ const api: CubitApi = {
       return () => ipcRenderer.off('world:verify-progress', wrapped);
     },
   },
+  structures: {
+    list: (folder) => invoke('structures:list', folder),
+    chooseFolder: () => invoke('structures:choose-folder'),
+    useFolder: (folder) => invoke('structures:use-folder', folder),
+    openFolder: () => invoke('structures:open-folder'),
+    cached: (file) => invoke('structures:cached', file),
+    store: (file, info, picture) => invoke('structures:store', file, info, picture),
+    preview: (file) => invoke('structures:preview', file),
+  },
   editor: {
     open: (folder) => invoke('editor:open', folder),
     preview: (op) => invoke('editor:preview', op),
@@ -78,6 +87,7 @@ const api: CubitApi = {
     clipboard: () => invoke('editor:clipboard'),
     clipboardFit: () => invoke('editor:clipboard-fit'),
     openStructure: () => invoke('editor:open-structure'),
+    importStructure: (file) => invoke('editor:import-structure', file),
     saveStructure: () => invoke('editor:save-structure'),
     close: () => invoke('editor:close'),
     onProgress: (listener) => {

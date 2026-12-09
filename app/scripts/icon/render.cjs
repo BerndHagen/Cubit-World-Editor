@@ -1,4 +1,4 @@
-// Electron main for make-icon.mjs: draws the SVG once per size, side by side
+// Electron main for make-icon.mjs: draws each size's SVG, side by side
 // on one transparent offscreen page, takes one painted frame and cuts each
 // size out of it as <size>.png. Not part of the app.
 const { app, BrowserWindow } = require('electron');
@@ -20,7 +20,7 @@ app.whenReady().then(async () => {
     const width = x;
     const height = Math.max(...job.sizes) + 2 * GAP;
     const body = slots
-      .map((s) => job.svg.replace('<svg ', `<svg width="${s.size}" height="${s.size}" style="position:absolute;left:${s.x}px;top:${s.y}px" `))
+      .map((s) => job.svgs[s.size].replace('<svg ', `<svg width="${s.size}" height="${s.size}" style="position:absolute;left:${s.x}px;top:${s.y}px" `))
       .join('');
     const page = path.join(job.out, 'sizes.html');
     fs.writeFileSync(page, `<!doctype html><html><body style="margin:0;background:transparent;overflow:hidden">${body}</body></html>`);

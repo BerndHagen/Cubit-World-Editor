@@ -1,6 +1,4 @@
-import { ICON_PROJECTION, markFaces } from '../lib/mark';
-
-const MARK_FACES = markFaces(ICON_PROJECTION);
+import { MARK_VIEWBOX, markStyleFor, markSvg, type MarkStyle } from '../lib/mark';
 
 /** Stroke icons drawn on a 16-unit grid. They take the surrounding text colour. */
 const paths = {
@@ -62,13 +60,11 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   );
 }
 
-/** Cubit's mark: the block with its corner cut out (lib/mark.ts). */
-export function CubitMark({ size = 20 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      {MARK_FACES.map((f, i) => (
-        <polygon key={i} points={f.points} fill={f.fill} stroke={f.fill} strokeWidth="0.2" strokeLinejoin="round" />
-      ))}
-    </svg>
-  );
+/**
+ * Cubit's mark (lib/mark.ts): textured from 40 px, flat below, where the
+ * texture would only blur. The markup is the module's own, made once.
+ */
+export function CubitMark({ size = 20, style }: { size?: number; style?: MarkStyle }) {
+  const chosen = style ?? markStyleFor(size);
+  return <svg width={size} height={size} viewBox={MARK_VIEWBOX} aria-hidden="true" focusable="false" dangerouslySetInnerHTML={{ __html: markSvg(chosen) }} />;
 }

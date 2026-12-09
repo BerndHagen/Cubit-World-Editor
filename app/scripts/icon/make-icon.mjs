@@ -1,7 +1,8 @@
 // Draws the window icon from the mark's own geometry (src/lib/mark.ts):
 // resources/icon.ico with 16 to 256 px images, and resources/icon.png at
 // 256 px for platforms that take a PNG. Each size is drawn from the vector
-// by Electron's renderer, not scaled down from a larger picture.
+// by Electron's renderer, not scaled down from a larger picture: the flat
+// mark up to 32 px, the textured one from 40 px, as markStyleFor says.
 //
 //   node scripts/icon/make-icon.mjs
 import { spawnSync } from 'node:child_process';
@@ -10,21 +11,18 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ICON_PROJECTION, markFaces } from '../../src/lib/mark.ts';
+import { MARK_VIEWBOX, markStyleFor, markSvg } from '../../src/lib/mark.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = path.join(here, '..', '..');
 const SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
-const polygons = markFaces(ICON_PROJECTION)
-  .map((f) => `<polygon points="${f.points}" fill="${f.fill}" stroke="${f.fill}" stroke-width="0.2" stroke-linejoin="round"/>`)
-  .join('');
-// The block fills 14 x 16 of the 20 x 20 box; the icon box trims the margin to 1 unit each side.
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 1 16 18">${polygons}</svg>`;
+/** Each size's SVG, in the style that size calls for. */
+const svgFor = (size) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${MARK_VIEWBOX}" shape-rendering="geometricPrecision">${markSvg(markStyleFor(size))}</svg>`;
 
 const temp = mkdtempSync(path.join(os.tmpdir(), 'cubit-icon-'));
 try {
-  writeFileSync(path.join(temp, 'job.json'), JSON.stringify({ svg, sizes: SIZES, out: temp }));
+  writeFileSync(path.join(temp, 'job.json'), JSON.stringify({ svgs: Object.fromEntries(SIZES.map((s) => [s, svgFor(s)])), sizes: SIZES, out: temp }));
   const electron = createRequire(import.meta.url)('electron');
   const run = spawnSync(electron, [path.join(here, 'render.cjs'), path.join(temp, 'job.json')], { stdio: 'inherit' });
   if (run.status !== 0) throw new Error(`the renderer exited with ${run.status}`);

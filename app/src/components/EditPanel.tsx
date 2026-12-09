@@ -18,7 +18,7 @@ import {
 import { pastedSize, type MirrorChoice, type Quarters } from '../lib/paste';
 import { HEIGHT_MAX, RADIUS_MAX, RADIUS_MIN, type BrushSettings } from '../lib/brush';
 import { measure as measured, PASSES_MAX, selectionBounds, STACK_DIRECTIONS, STACK_MAX, type Shape, type StackDirection } from '../lib/selection';
-import type { BrushShape, ClipboardInfo, EditSummary, PaletteEntry, PaletteTab } from '../shared/api';
+import type { BrushShape, ClipboardFit, ClipboardInfo, EditSummary, PaletteEntry, PaletteTab } from '../shared/api';
 import type { Tool } from './WorldView';
 import type { IconSheet } from '../view/icons';
 import { cancellable, jobShare, progressText, runningLabel, type Job } from '../lib/jobs';
@@ -64,6 +64,10 @@ interface Props {
   /** Why the operation cannot run yet, or null. */
   problem: string | null;
   clipboard: ClipboardInfo | null;
+  /** How the clipboard fits this world when made in another game version, or null. */
+  clipboardFit: ClipboardFit | null;
+  /** The open world's game version, such as `1.21.11`, when its files name it. */
+  worldVersion: string | null;
   /** The pasted box's lowest corner. */
   pasteAt: Vec3 | null;
   onPasteAt(at: Vec3): void;
@@ -174,6 +178,39 @@ function NumberField({ value, label, onCommit, min = -30_000_000, max = 30_000_0
 }
 
 /** The inspector: what the tool in hand or the operation on the selection does, with its preview. */
+/** What pasting a clipboard made in another game version does: translated, left out, carried over as written. */
+function FitNotes({ fit, worldVersion }: { fit: ClipboardFit; worldVersion: string | null }) {
+  const shown = fit.unknown.slice(0, 6);
+  const more = fit.unknown.length - shown.length;
+  const made = fit.fromName ? `Minecraft ${fit.fromName}` : `another game version (data version ${fit.fromVersion})`;
+  const here = worldVersion ? `this world is ${worldVersion}` : `this world is data version ${fit.toVersion}`;
+  return (
+    <>
+      <p className="edit-hint edit-fit">
+        Made in {made}; {here}.{' '}
+        {fit.changed > 0 ? `${formatCount(fit.changed)} ${fit.changed === 1 ? 'kind' : 'kinds'} of block take this version's form.` : 'Every block keeps its form.'}
+      </p>
+      {shown.length > 0 && (
+        <p className="edit-hint edit-fit">
+          Not in this version, so left as the world has them:{' '}
+          {shown.map((u, i) => (
+            <span key={u.block}>
+              {i > 0 && ', '}
+              {formatCount(u.positions)} <span className="mono">{u.block.replace(/^minecraft:/, '')}</span>
+            </span>
+          ))}
+          {more > 0 && ` and ${formatCount(more)} more`}.
+        </p>
+      )}
+      {fit.foreignData > 0 && (
+        <p className="edit-hint edit-fit">
+          Block data and entities keep what the other version wrote, and the game may not read all of it: items do not carry over between versions before and after 1.20.5.
+        </p>
+      )}
+    </>
+  );
+}
+
 export function EditPanel(props: Props) {
   const { tool, mode, corners, shape, rows, mask, busy, job, preview, error, note, activeRow, brush } = props;
   const painting = tool === 'pencil' || tool === 'brush';
@@ -369,6 +406,7 @@ export function EditPanel(props: Props) {
           {clip.blockEntities > 0 && `, ${formatCount(clip.blockEntities)} with data`}
           {clip.entities > 0 && `, ${formatCount(clip.entities)} ${clip.entities === 1 ? 'entity' : 'entities'}`}
         </p>
+        {props.clipboardFit && <FitNotes fit={props.clipboardFit} worldVersion={props.worldVersion} />}
       </section>
       <section className="edit-section" aria-labelledby="edit-paste-at">
         <div className="edit-section-head">

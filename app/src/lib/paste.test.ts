@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { ClipboardInfo } from '../shared/api';
 import { pasteAtClick, pasteBox, pasteName, pasteProblem, pastedSize, turnedAt } from './paste.ts';
 
-const clip: ClipboardInfo = { size: [5, 2, 3], blocks: 3, positions: 30, blockEntities: 3, entities: 1, dataVersion: 4671, source: 'BuildMuseum' };
+const clip: ClipboardInfo = { size: [5, 2, 3], blocks: 3, positions: 30, blockEntities: 3, entities: 1, dataVersion: 4671, source: 'BuildMuseum', fromFile: false };
 
 test('a quarter turn swaps the footprint', () => {
   assert.deepEqual(pastedSize([5, 2, 3], 1), [3, 2, 5]);
@@ -29,8 +29,9 @@ test('turning keeps the centre', () => {
 test('names and problems', () => {
   assert.equal(pasteName(clip, 0, 'none'), 'Paste 5 x 2 x 3');
   assert.equal(pasteName(clip, 1, 'north_south'), 'Paste 5 x 2 x 3, turned 90°, mirrored north to south');
-  assert.match(pasteProblem(null, null, 4671) ?? '', /Copy a box first/);
-  assert.match(pasteProblem(clip, [0, 0, 0], 5023) ?? '', /another game version/);
-  assert.match(pasteProblem(clip, null, 4671) ?? '', /Click a block/);
-  assert.equal(pasteProblem(clip, [0, 0, 0], 4671), null);
+  assert.match(pasteProblem(null, null) ?? '', /Copy a box first.*open a structure file/);
+  assert.match(pasteProblem(clip, null) ?? '', /Click a block/);
+  // A copy from a world of another game version is translated, not refused.
+  assert.equal(pasteProblem({ ...clip, dataVersion: 2586 }, [0, 0, 0]), null);
+  assert.equal(pasteProblem(clip, [0, 0, 0]), null);
 });

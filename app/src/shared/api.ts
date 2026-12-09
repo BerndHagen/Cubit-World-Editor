@@ -309,10 +309,33 @@ export interface ClipboardInfo {
   blockEntities: number;
   /** Entities copied with the blocks: mobs, item frames, paintings, armor stands. */
   entities: number;
-  /** Pastes go only into worlds of this data version. */
+  /** The game version it was made in; a paste into a world of another one is translated (see ClipboardFit). */
   dataVersion: number;
-  /** The name of the world copied from. */
+  /** The name of the world copied from, or of the structure file opened. */
   source: string;
+  /** Whether it was opened from a structure file rather than copied from a world. */
+  fromFile: boolean;
+}
+
+/** How the clipboard fits the open world when it was made in another game version. */
+export interface ClipboardFit {
+  fromVersion: number;
+  toVersion: number;
+  /** The release it was made in, such as `1.16.5`, when known exactly; else only its data version is. */
+  fromName: string | null;
+  /** Kinds of block that change form: renamed, or properties fitted. */
+  changed: number;
+  /** Blocks the world's version lacks; a paste leaves those positions as they are. */
+  unknown: { block: string; positions: number }[];
+  /** Block entities and entities whose data comes along as the other version wrote it; the game may not read all of it. */
+  foreignData: number;
+}
+
+/** A structure file saved from the clipboard. */
+export interface SavedStructure {
+  file: string;
+  /** Such as `Sponge schematic`. */
+  format: string;
 }
 
 /** A paste of the clipboard with its lowest corner at `at`: mirrored, then turned clockwise by `quarters` quarter turns, seen from above. */
@@ -465,6 +488,12 @@ export interface CubitApi {
     paste(op: PasteOperation): Promise<EditResult>;
     /** What the clipboard holds; null before the first copy. */
     clipboard(): Promise<ClipboardInfo | null>;
+    /** How the clipboard fits the open world when made in another game version; null without one or when the versions match. */
+    clipboardFit(): Promise<ClipboardFit | null>;
+    /** Asks for a structure file (.schem, .nbt, .litematic) and opens it as the clipboard; null when none was chosen. */
+    openStructure(): Promise<ClipboardInfo | null>;
+    /** Asks where to save the clipboard as a structure file and saves it; null when cancelled. */
+    saveStructure(): Promise<SavedStructure | null>;
     /** Stops a running preview or apply before its next chunk; it resolves as cancelled, having changed nothing. */
     cancel(): Promise<void>;
     close(): Promise<void>;

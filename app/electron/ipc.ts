@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPreviewResult } from '../src/shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
 import { Skins } from './skins';
@@ -496,12 +496,67 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   });
   handle('editor:cancel', () => editor?.cancel());
 
-  // The clipboard is the core's, shared by every world; the main process
-  // remembers which world it came from.
+  // The clipboard is the core's, shared by every world; the core names the
+  // file it was opened from, and the main process remembers which world a
+  // copy came from.
   let clipboardSource = '';
   let editorFolder = '';
   const clipboardInfo = (c: NativeClipboardInfo | null | undefined): ClipboardInfo | null =>
-    c ? { size: [c.size[0] ?? 0, c.size[1] ?? 0, c.size[2] ?? 0], blocks: c.blocks, positions: c.positions, blockEntities: c.blockEntities, entities: c.entities, dataVersion: c.dataVersion, source: clipboardSource } : null;
+    c
+      ? {
+          size: [c.size[0] ?? 0, c.size[1] ?? 0, c.size[2] ?? 0],
+          blocks: c.blocks,
+          positions: c.positions,
+          blockEntities: c.blockEntities,
+          entities: c.entities,
+          dataVersion: c.dataVersion,
+          source: c.source ?? clipboardSource,
+          fromFile: Boolean(c.source),
+        }
+      : null;
+  // Structure files: the folder last used, for the next dialog.
+  let structureFolder = '';
+  const STRUCTURE_FORMATS = [
+    { name: 'Sponge schematic, for WorldEdit', label: 'Sponge schematic', extensions: ['schem'] },
+    { name: 'Structure block file', label: 'Structure block file', extensions: ['nbt'] },
+    { name: 'Litematica schematic', label: 'Litematica schematic', extensions: ['litematic'] },
+  ];
+  // Automated checks drive the page through DevTools and cannot answer a
+  // native file dialog; they name the files in these variables instead.
+  const testOpen = process.env['CUBIT_TEST_OPEN_FILE'];
+  const testSave = process.env['CUBIT_TEST_SAVE_FILE'];
+  handle('editor:open-structure', async () => {
+    const r = testOpen ? { canceled: false, filePaths: [testOpen] } : await dialog.showOpenDialog(win, {
+      title: 'Open a structure file',
+      ...(structureFolder ? { defaultPath: structureFolder } : {}),
+      properties: ['openFile'],
+      filters: [{ name: 'Structure files', extensions: ['schem', 'nbt', 'litematic'] }, ...STRUCTURE_FORMATS.map(({ name, extensions }) => ({ name, extensions }))],
+    });
+    const file = r.canceled ? undefined : r.filePaths[0];
+    if (!file) return null;
+    structureFolder = path.dirname(file);
+    return clipboardInfo(await native.importStructure(file));
+  });
+  handle('editor:save-structure', async () => {
+    const c = native.clipboard();
+    if (!c) throw new Error('Nothing has been copied yet');
+    // The copy's own name, without characters Windows refuses in a file name.
+    const stem = (c.source ? path.parse(c.source).name : clipboardSource || 'Copy').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'Copy';
+    const r = testSave
+      ? { canceled: false, filePath: testSave }
+      : await dialog.showSaveDialog(win, {
+          title: 'Save the copy as a structure file',
+          defaultPath: path.join(structureFolder, `${stem}.schem`),
+          filters: STRUCTURE_FORMATS.map(({ name, extensions }) => ({ name, extensions })),
+        });
+    if (r.canceled || !r.filePath) return null;
+    const ext = path.extname(r.filePath).slice(1).toLowerCase();
+    const format = STRUCTURE_FORMATS.find((f) => f.extensions.includes(ext));
+    if (!format) throw new Error('The file name must end in .schem, .nbt or .litematic');
+    await native.exportStructure(r.filePath);
+    structureFolder = path.dirname(r.filePath);
+    return { file: path.basename(r.filePath), format: format.label };
+  });
 
   const copied = (r: NativeCopyResult, e: NativeEditor): CopyResult => {
     if (r.clipboard) clipboardSource = path.basename(editorFolder);
@@ -577,6 +632,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return tracked(event, e, e.paste(pasteOperation(op)));
   });
   handle('editor:clipboard', () => clipboardInfo(native.clipboard()));
+  handle('editor:clipboard-fit', (): ClipboardFit | null => {
+    const f = editor?.clipboardFit();
+    return f ? { fromVersion: f.fromVersion, toVersion: f.toVersion, fromName: f.fromName ?? null, changed: f.changed, unknown: f.unknown, foreignData: f.foreignData } : null;
+  });
   handle('editor:save', async () => {
     const saved = await requireEditor().save();
     // The world's files changed and nothing is staged now.

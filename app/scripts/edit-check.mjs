@@ -109,15 +109,28 @@ try {
   }
   // Arrow keys: move a block, Ctrl grows, Alt shrinks; the inspector's corners follow.
   await page.locator('.world-view-canvas').focus();
+  // All six fields read at once, after the key's change has rendered: read
+  // one by one, a render between them gives a box that never was.
+  const FIELDS = ['From X', 'From Y', 'From Z', 'To X', 'To Y', 'To Z'];
+  const cornerAfter = async (key, before) => {
+    await page.keyboard.press(key);
+    const changed = await page
+      .waitForFunction(
+        ({ names, was }) => {
+          const now = names.map((n) => Number(document.querySelector(`input[aria-label="${n}"]`)?.value));
+          return JSON.stringify(now) !== was ? now : null;
+        },
+        { names: FIELDS, was: JSON.stringify(before) },
+        { timeout: 5000 },
+      )
+      .then((h) => h.jsonValue(), () => null);
+    return changed ?? before;
+  };
   const beforeKeys = await corner();
-  await page.keyboard.press('PageUp');
-  const movedUp = await corner();
-  await page.keyboard.press('Control+PageUp');
-  const grown = await corner();
-  await page.keyboard.press('Alt+PageUp');
-  const shrunk = await corner();
-  await page.keyboard.press('PageDown');
-  const back = await corner();
+  const movedUp = await cornerAfter('PageUp', beforeKeys);
+  const grown = await cornerAfter('Control+PageUp', movedUp);
+  const shrunk = await cornerAfter('Alt+PageUp', grown);
+  const back = await cornerAfter('PageDown', shrunk);
   check(
     'Page Up moves the box a block, Ctrl grows it and Alt shrinks it back',
     movedUp[1] === beforeKeys[1] + 1 && movedUp[4] === beforeKeys[4] + 1 && grown[4] === movedUp[4] + 1 && grown[1] === movedUp[1] && shrunk[4] === movedUp[4] && JSON.stringify(back) === JSON.stringify(beforeKeys),
@@ -412,7 +425,7 @@ try {
   check('Esc cancels and keeps the staged change', (await dialog.count()) === 0 && /1 unsaved change/.test(await badge(page)));
 
   // Save writes it into the world.
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.waitForFunction(() => /No unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 });
   const notice = await page.locator('.history-notice').innerText();
   check('Save writes it and says a backup was taken', /Saved 1 operation/.test(notice) && /backup/.test(notice), notice);

@@ -120,6 +120,11 @@
   line-height: 18px;
 }
 
+/* Notes under the clipboard on another game version: one fact each, apart. */
+.edit-fit {
+  margin-top: 6px;
+}
+
 .edit-section .field {
   height: 28px;
 }

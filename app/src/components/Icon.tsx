@@ -9,6 +9,8 @@ const paths = {
   warning: 'M8 2.5 14.5 13.5h-13zM8 6.5v3.5M8 12v.01',
   shield: 'M8 1.8 13.5 4v4c0 3.2-2.4 5.4-5.5 6.2C4.9 13.4 2.5 11.2 2.5 8V4z',
   copy: 'M5 5h8v8H5zM3 11V3h8',
+  openFile: 'M2 4.5h4l1.5 1.5H14v6.5H2zM8 11V7.5M6.5 9 8 7.5 9.5 9',
+  saveFile: 'M4 1.5h5.5l3 3v10H4zM9.5 1.5v3h3M8.25 6.5v5M6.25 9.5l2 2 2-2',
   arrowUp: 'M8 13V3M4 7l4-4 4 4',
   arrowDown: 'M8 3v10M4 9l4 4 4-4',
   chevron: 'M6 4l4 4-4 4',

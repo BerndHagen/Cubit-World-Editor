@@ -10,7 +10,7 @@ import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as 
 import { formatBytes, formatCount } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { OUTLINE_PAD, parseBatch, WorldRenderer, type BoxKind, type Camera, type FrameStats } from '../view/renderer';
@@ -154,6 +154,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [measure, setMeasure] = useState<Corners | null>(null);
   // Pasting.
   const [clipboard, setClipboard] = useState<ClipboardInfo | null>(null);
+  /** How the clipboard fits this world when it was made in another game version. */
+  const [clipboardFit, setClipboardFit] = useState<ClipboardFit | null>(null);
   const [pasteAt, setPasteAt] = useState<Vec3 | null>(null);
   const [quarters, setQuarters] = useState<Quarters>(0);
   const [mirror, setMirror] = useState<MirrorChoice>('none');
@@ -388,7 +390,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
 
   const ready = editorReady && dimension !== null && !busy;
   const problem =
-    mode === 'paste' ? pasteProblem(clipboard, pasteAt, world.dataVersion) : editProblem(mode, region !== null, rows, mask, ground);
+    mode === 'paste' ? pasteProblem(clipboard, pasteAt) : editProblem(mode, region !== null, rows, mask, ground);
   const canRun = ready && problem === null;
   /** The operation the inspector describes, as the step that previews it and the one that applies it. */
   const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult> } | null => {
@@ -457,6 +459,53 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const chooseMode = (m: Mode) => {
     setMode(m);
     if (inspectsTool) setTool('select');
+  };
+  // A clipboard from another game version is translated for this world; the panel says what that does.
+  useEffect(() => {
+    if (!editorReady || !clipboard) {
+      setClipboardFit(null);
+      return;
+    }
+    let current = true;
+    api.editor
+      .clipboardFit()
+      .then((fit) => current && setClipboardFit(fit))
+      .catch(() => current && setClipboardFit(null));
+    return () => {
+      current = false;
+    };
+  }, [clipboard, editorReady]);
+  /** Opens a structure file as the clipboard and starts pasting it. */
+  const doOpenStructure = async () => {
+    if (!editorReady) return;
+    setEditError(null);
+    setEditNote(null);
+    try {
+      const c = await api.editor.openStructure();
+      if (!c) return;
+      setClipboard(c);
+      setQuarters(0);
+      setMirror('none');
+      setPasteAt(null);
+      // A click places it, which Box select does.
+      setMode('paste');
+      setTool('select');
+      const mobs = c.entities;
+      const withEntities = mobs > 0 ? ` and ${formatCount(mobs)} ${mobs === 1 ? 'entity' : 'entities'}` : '';
+      setNotice({ text: `Opened ${c.source}: ${c.size.join(' x ')}, ${formatCount(c.blocks)} blocks${withEntities}. Click a block to paste onto it.`, error: false });
+    } catch (e) {
+      setNotice({ text: (e as Error).message, error: true });
+    }
+  };
+  /** Saves the clipboard as a structure file. */
+  const doSaveStructure = async () => {
+    if (!clipboard) return;
+    try {
+      const saved = await api.editor.saveStructure();
+      if (saved) setNotice({ text: `Saved ${saved.file} (${saved.format}).`, error: false });
+    } catch (e) {
+      setNotice({ text: (e as Error).message, error: true });
+    }
   };
   /** Paste mode, starting beside the selection when no place is set. */
   const startPaste = () => {
@@ -597,7 +646,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const key = e.key.toLowerCase();
     if (ctrl && key === 'z' && !e.shiftKey) doUndo();
     else if (ctrl && (key === 'y' || (key === 'z' && e.shiftKey))) doRedo();
+    else if (ctrl && key === 's' && e.shiftKey) void doSaveStructure();
     else if (ctrl && key === 's') void doSave();
+    else if (ctrl && key === 'o') void doOpenStructure();
     else if (ctrl && key === 'c') void doCopy(false);
     else if (ctrl && key === 'x') void doCopy(true);
     else if (ctrl && key === 'v') startPaste();
@@ -1193,6 +1244,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="copy" label="Copy" keys="Ctrl+C" disabled={!canCopy} onClick={() => void doCopy(false)} />
         <ToolButton icon="cut" label="Cut" keys="Ctrl+X" disabled={!canCopy} onClick={() => void doCopy(true)} />
         <ToolButton icon="paste" label="Paste" keys="Ctrl+V" pressed={!inspectsTool && mode === 'paste'} disabled={!clipboard} onClick={startPaste} />
+        <ToolButton icon="openFile" label="Open structure file" keys="Ctrl+O" detail=".schem (WorldEdit), .nbt (structure blocks) or .litematic, from any game version" disabled={!editorReady} onClick={() => void doOpenStructure()} />
+        <ToolButton icon="saveFile" label="Save copy as file" keys="Ctrl+Shift+S" detail="As .schem, .nbt or .litematic" disabled={!clipboard} onClick={() => void doSaveStructure()} />
         <span className="world-view-tools-sep" />
         <ToolButton icon="pencil" label="Pencil" keys="P" pressed={tool === 'pencil'} onClick={() => setTool('pencil')} />
         <ToolButton icon="brush" label="Brush" keys="U" pressed={tool === 'brush'} onClick={() => setTool('brush')} />
@@ -1273,6 +1326,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         busy={busy || !editorReady}
         problem={problem}
         clipboard={clipboard}
+        clipboardFit={clipboardFit}
+        worldVersion={world.version ?? null}
         pasteAt={pasteAt}
         onPasteAt={setPasteAt}
         quarters={quarters}

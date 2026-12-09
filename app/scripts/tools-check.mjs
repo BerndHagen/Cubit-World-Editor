@@ -321,7 +321,7 @@ try {
   check('At 1080 x 660 the tool row and the inspector fit', [brushFit, stackFit].every((f) => f.toolbar <= 0 && f.tools <= 0 && f.panel <= 0), JSON.stringify([brushFit, stackFit]));
   await resize(page, 1440, 900);
 
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.waitForFunction(() => /No unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 });
   check('Save writes the brush stroke', /Saved 1 operation/.test(await page.locator('.history-notice').innerText()));
   check('The page logged no errors', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));

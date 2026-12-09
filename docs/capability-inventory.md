@@ -1,6 +1,6 @@
 # Capability inventory: Cubit against WorldEdit and Amulet
 
-Status on 2026-12-08, at commit 3fd546d. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
+Status on 2026-12-08, at commit 3fd546d; structure files and pasting across versions updated on 2026-12-09. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
 
 Sources, read in full on 2026-12-08:
 
@@ -79,9 +79,9 @@ Sources, read in full on 2026-12-08:
 |---|---|---|
 | Copy, cut, paste with turn, mirror and air; see-through preview | WorldEdit `//copy`, `//cut`, `//paste`, `//rotate`, `//flip`; Amulet copy and paste | **Have** |
 | Entities and block data come with the copy | WorldEdit `-e`, `-b` | **Have** |
-| Paste into a world of another version | Amulet: across versions and editions | **Missing** (same data version only) |
+| Paste into a world of another version | Amulet: across versions and editions | **Partial**: blocks translated between Java versions 1.13 to 26.3 (renames, changed properties; blocks a version lacks are named and left out); block entity and entity data kept as written, which the game does not upgrade (items do not load intact across 1.20.5); no Bedrock |
 | Revolve a copy around an axis | WorldEdit `//revolve` | **Missing** |
-| Save and load structure files: `.schem` (Sponge), `.schematic` (MCEdit), `.nbt` (game structures), `.litematic`, `.mcstructure` (Bedrock) | WorldEdit `/schematic`; Amulet "various structure formats" | **Missing** |
+| Save and load structure files: `.schem` (Sponge), `.schematic` (MCEdit), `.nbt` (game structures), `.litematic`, `.mcstructure` (Bedrock) | WorldEdit `/schematic`; Amulet "various structure formats" | **Partial**: `.schem` (Sponge 1 to 3), `.nbt` and `.litematic` read and written, in the app and the command line; `.schematic` refused with a reason; `.mcstructure` missing. Not yet checked in WorldEdit or Litematica themselves |
 | A library of saved copies | WorldEdit `/schematic list` | **Missing** |
 
 ## Tools and brushes

@@ -127,6 +127,18 @@ export interface NativeClipboardInfo {
   blockEntities: number;
   entities: number;
   dataVersion: number;
+  /** The structure file it was opened from; absent for a copy from a world. */
+  source?: string | null;
+}
+
+/** How the clipboard fits a world of another game version. */
+export interface NativeClipboardFit {
+  fromVersion: number;
+  toVersion: number;
+  fromName?: string | null;
+  changed: number;
+  unknown: { block: string; positions: number }[];
+  foreignData: number;
 }
 
 export interface NativePasteOperation {
@@ -175,6 +187,8 @@ export interface NativeStackOperation {
 }
 
 export interface NativeEditor {
+  /** How the clipboard fits this world when it comes from another game version; null otherwise. */
+  clipboardFit(): NativeClipboardFit | null;
   preview(op: NativeEditOperation): Promise<NativeEditResult>;
   previewPaste(op: NativePasteOperation): Promise<NativeEditResult>;
   paste(op: NativePasteOperation): Promise<NativeEditResult>;
@@ -216,6 +230,10 @@ export interface Native {
   openEditor(world: string): Promise<NativeEditor>;
   /** What the clipboard, shared by every world of the session, holds. */
   clipboard(): NativeClipboardInfo | null;
+  /** Opens a structure file (.schem, .nbt, .litematic) as the clipboard. */
+  importStructure(path: string): Promise<NativeClipboardInfo>;
+  /** Saves the clipboard as a structure file, in the format its extension names. */
+  exportStructure(path: string): Promise<void>;
   /** A lasso's outline (corners as x, z pairs), nine numbers an edge; null past 16 million columns. */
   lassoOutline(points: number[], minY: number, maxY: number): { outline: number[]; step: number } | null;
 }

@@ -55,12 +55,9 @@ export function pasteOperation(clipboard: ClipboardInfo, dimension: Dimension, a
   return { name: pasteName(clipboard, quarters, mirror), dimension, at: [...at], quarters, mirror, includeAir };
 }
 
-/** Why the clipboard cannot be pasted here yet, or null. */
-export function pasteProblem(clipboard: ClipboardInfo | null, at: Vec3 | null, worldDataVersion: number | undefined): string | null {
-  if (!clipboard) return 'Copy a box first: select it, then Copy (Ctrl+C).';
-  if (worldDataVersion !== undefined && clipboard.dataVersion !== worldDataVersion) {
-    return `The copy is from ${clipboard.source}, a world of another game version; Cubit pastes only between worlds of one version.`;
-  }
+/** Why the clipboard cannot be pasted here yet, or null. A clipboard of another game version is translated, so the version is no reason. */
+export function pasteProblem(clipboard: ClipboardInfo | null, at: Vec3 | null): string | null {
+  if (!clipboard) return 'Copy a box first (select it, then Copy, Ctrl+C), or open a structure file (Ctrl+O).';
   if (!at) return 'Click a block in the view to paste onto it, or type where.';
   return null;
 }

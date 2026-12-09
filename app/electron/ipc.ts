@@ -7,12 +7,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPreviewResult } from '../src/shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
 import { Skins } from './skins';
 import type { WorldLibrary } from './library';
-import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -359,6 +359,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   let editor: NativeEditor | null = null;
   const BLOCK = /^[a-z0-9_.:-]+(\[[a-z0-9_]+=[a-z0-9_]+(,[a-z0-9_]+=[a-z0-9_]+)*\])?$/;
   const MAX_SPAN = 30_000_000;
+  /** The largest radius, height or size of a shape, as the core allows. */
+  const SHAPE_MAX = 512;
   /** An operation from the page, checked field by field, as the core takes it. */
   const operation = (value: unknown): NativeEditOperation => {
     const v = value as Partial<EditOperation> | null;
@@ -420,8 +422,30 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       }
       case 'wand':
         return { kind: 'wand' };
+      case 'shell':
+        if (corner(r.from) && corner(r.to) && typeof r.faces === 'boolean' && Number.isInteger(r.thickness) && (r.thickness as number) >= 1 && (r.thickness as number) <= 64) {
+          return { kind: 'shell', from: r.from as number[], to: r.to as number[], faces: r.faces, thickness: r.thickness as number };
+        }
+        break;
+      case 'shape': {
+        const radii = r.radii;
+        const count = { ellipsoid: 3, cylinder: 2, cone: 2, pyramid: 0 }[r.shape as string];
+        const radiiOk = Array.isArray(radii) && radii.length === count && radii.every((v) => typeof v === 'number' && v >= 0 && v <= SHAPE_MAX);
+        const levelsOk = r.shape === 'ellipsoid' || (Number.isInteger(r.levels) && r.levels !== 0 && Math.abs(r.levels as number) <= SHAPE_MAX);
+        if (count !== undefined && corner(r.from) && radiiOk && levelsOk && typeof r.hollow === 'boolean') {
+          return { kind: 'shape', shape: r.shape as string, from: r.from as number[], radii: radii as number[], levels: r.shape === 'ellipsoid' ? 1 : (r.levels as number), hollow: r.hollow };
+        }
+        break;
+      }
+      case 'line': {
+        const points = r.points;
+        if (Array.isArray(points) && points.length >= 1 && points.length <= 4096 && points.every(corner) && typeof r.radius === 'number' && r.radius >= 0 && r.radius <= 16) {
+          return { kind: 'line', points: points.flat(), radius: r.radius };
+        }
+        break;
+      }
     }
-    throw new Error('That selection is not one Cubit knows: a box, a lasso, a brush stroke or a magic wand selection');
+    throw new Error('That selection is not one Cubit knows: a box, a lasso, a brush stroke, a magic wand selection, a box side, a shape or a line');
   };
   const maskOf = (m: unknown): string[] | undefined => {
     if (m === null || m === undefined) return undefined;
@@ -445,6 +469,28 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       throw new Error('A stack needs a name, 1 to 256 copies, a direction and whether air is included');
     }
     return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), count: v.count as number, direction: d, includeAir: v.includeAir };
+  };
+  const patternOf = (p: unknown, allowEmpty: boolean): { block: string; weight: number }[] => {
+    if (!Array.isArray(p) || (!allowEmpty && p.length === 0) || p.length > 64 || !p.every((e) => e && typeof e.block === 'string' && BLOCK.test(e.block.replace(/\s+/g, '')) && Number.isInteger(e.weight) && e.weight >= 0)) {
+      throw new Error('A pattern is up to 64 blocks with whole-number weights');
+    }
+    return p.map((e: { block: string; weight: number }) => ({ block: e.block.replace(/\s+/g, ''), weight: e.weight }));
+  };
+  const overlayOf = (value: unknown): NativeOverlayOperation => {
+    const v = value as Partial<OverlayOperation> | null;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || !Number.isInteger(v.layers) || (v.layers as number) < 1 || (v.layers as number) > 64) {
+      throw new Error('An overlay needs a name and 1 to 64 layers');
+    }
+    const mask = maskOf(v.mask);
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), pattern: patternOf(v.pattern, false), layers: v.layers as number, ...(mask ? { mask } : {}) };
+  };
+  const moveOf = (value: unknown): NativeMoveOperation => {
+    const v = value as Partial<MoveOperation> | null;
+    const by = v?.by;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || !Array.isArray(by) || by.length !== 3 || !by.every(coordinate) || typeof v.includeAir !== 'boolean') {
+      throw new Error('A move needs a name, how far along x, y and z, and whether air moves too');
+    }
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), by, includeAir: v.includeAir, leave: patternOf(v.leave, true) };
   };
   const requireEditor = () => {
     if (!editor) throw new Error('No world is open for editing');
@@ -623,6 +669,31 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const e = requireEditor();
     return tracked(event, e, e.stack(stackOf(op)));
   });
+  handle('editor:preview-overlay', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewOverlay(overlayOf(op)));
+  });
+  handle('editor:overlay', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.overlay(overlayOf(op)));
+  });
+  handle('editor:preview-move', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewMove(moveOf(op)));
+  });
+  handle('editor:move', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.moveRegion(moveOf(op)));
+  });
+  handle('editor:height-range', (_e, dimension, x, z) => {
+    if (!coordinate(x) || !coordinate(z)) throw new Error('A height range needs a column, x and z');
+    const r = requireEditor().heightRange(dimensionOf(dimension), x as number, z as number);
+    return r ? [r[0], r[1]] : null;
+  });
+  handle('editor:region-outline', (_e, region) => {
+    const r = native.regionOutline(regionOf(region));
+    return r ? { outline: r.outline, step: r.step, blocks: r.blocks, from: r.from as [number, number, number], to: r.to as [number, number, number] } : null;
+  });
   handle('editor:preview-paste', (event, op) => {
     const e = requireEditor();
     return tracked(event, e, e.previewPaste(pasteOperation(op)));
@@ -634,7 +705,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:clipboard', () => clipboardInfo(native.clipboard()));
   handle('editor:clipboard-fit', (): ClipboardFit | null => {
     const f = editor?.clipboardFit();
-    return f ? { fromVersion: f.fromVersion, toVersion: f.toVersion, fromName: f.fromName ?? null, changed: f.changed, unknown: f.unknown, foreignData: f.foreignData } : null;
+    return f ? { fromVersion: f.fromVersion, toVersion: f.toVersion, fromName: f.fromName ?? null, changed: f.changed, unknown: f.unknown, dataChanged: f.dataChanged, dataLost: f.dataLost } : null;
   });
   handle('editor:save', async () => {
     const saved = await requireEditor().save();

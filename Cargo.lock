@@ -60,6 +60,7 @@ version = "0.1.0"
 dependencies = [
  "cubit-anvil",
  "cubit-chunk",
+ "cubit-json",
  "cubit-nbt",
  "cubit-registry",
  "cubit-world",
@@ -83,6 +84,19 @@ dependencies = [
  "cubit-session",
  "cubit-world",
 ]
+
+[[package]]
+name = "cubit-datafix"
+version = "0.1.0"
+dependencies = [
+ "cubit-json",
+ "cubit-nbt",
+ "cubit-registry",
+]
+
+[[package]]
+name = "cubit-json"
+version = "0.1.0"
 
 [[package]]
 name = "cubit-mesh"
@@ -135,6 +149,7 @@ version = "0.1.0"
 dependencies = [
  "cubit-anvil",
  "cubit-chunk",
+ "cubit-datafix",
  "cubit-nbt",
  "cubit-registry",
  "cubit-session",

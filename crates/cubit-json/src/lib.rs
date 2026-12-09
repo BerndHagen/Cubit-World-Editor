@@ -1,5 +1,5 @@
-//! A strict JSON parser (RFC 8259) for the game's model and block state files.
-//! Objects keep their key order.
+//! A strict JSON reader (RFC 8259) for the game's model and block state
+//! files and its text components, and a writer. Objects keep their key order.
 
 /// A JSON value.
 #[derive(Clone, Debug, PartialEq)]
@@ -231,6 +231,57 @@ impl Parser<'_> {
     }
 }
 
+impl std::fmt::Display for Json {
+    /// Compact JSON, as the game writes text components: no spaces, strings
+    /// escaped where JSON requires it, whole numbers without a fraction.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Null => f.write_str("null"),
+            Self::Bool(b) => write!(f, "{b}"),
+            Self::Number(n) if n.fract() == 0.0 && n.abs() < 1e15 => write!(f, "{n:.0}"),
+            Self::Number(n) => write!(f, "{n}"),
+            Self::String(s) => write_string(f, s),
+            Self::Array(items) => {
+                f.write_str("[")?;
+                for (i, v) in items.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(",")?;
+                    }
+                    write!(f, "{v}")?;
+                }
+                f.write_str("]")
+            }
+            Self::Object(entries) => {
+                f.write_str("{")?;
+                for (i, (k, v)) in entries.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(",")?;
+                    }
+                    write_string(f, k)?;
+                    write!(f, ":{v}")?;
+                }
+                f.write_str("}")
+            }
+        }
+    }
+}
+
+fn write_string(f: &mut std::fmt::Formatter<'_>, s: &str) -> std::fmt::Result {
+    f.write_str("\"")?;
+    for c in s.chars() {
+        match c {
+            '"' => f.write_str("\\\"")?,
+            '\\' => f.write_str("\\\\")?,
+            '\n' => f.write_str("\\n")?,
+            '\r' => f.write_str("\\r")?,
+            '\t' => f.write_str("\\t")?,
+            c if u32::from(c) < 0x20 => write!(f, "\\u{:04x}", u32::from(c))?,
+            c => write!(f, "{c}")?,
+        }
+    }
+    f.write_str("\"")
+}
+
 /// Parses a whole JSON document. A UTF-8 byte order mark is skipped.
 pub fn parse(bytes: &[u8]) -> Result<Json, String> {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
@@ -255,6 +306,15 @@ mod tests {
         assert_eq!(doc.get("uv").and_then(Json::as_array).map(<[Json]>::len), Some(4));
         assert_eq!(doc.get("s").and_then(Json::as_str), Some("a\"é😀"));
         assert_eq!(doc.get("ok").and_then(Json::as_bool), Some(true));
+    }
+
+    #[test]
+    fn writes_what_it_reads() {
+        for text in [r#"{"text":"a\"b\\c\n","extra":[1,2.5,true,null,{"x":[]}]}"#, r#""plain""#, "[]"] {
+            let doc = parse(text.as_bytes()).unwrap();
+            assert_eq!(doc.to_string(), text);
+            assert_eq!(parse(doc.to_string().as_bytes()).unwrap(), doc);
+        }
     }
 
     #[test]

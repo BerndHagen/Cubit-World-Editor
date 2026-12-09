@@ -80,11 +80,15 @@ export const forceload = (version, [x1, z1, x2, z2]) => (version.startsWith('1.1
  * Starts the server on the prepared folder and sends `commands` once it is
  * up: the first four at 3 s (forceload and a marker), the rest at 9 s, when
  * forced chunks are loaded; then saves and stops. Resolves with its log,
- * also written to run.log.
+ * also written to run.log. `args` go to the server before `nogui`, such as
+ * `--forceUpgrade`, which rewrites every chunk in the server's version
+ * before it starts.
  */
-export function runServer(dir, java, commands) {
+export function runServer(dir, java, commands, args = []) {
   return new Promise((resolve, reject) => {
-    const server = spawn(java, ['-Xmx2G', '-jar', 'server.jar', 'nogui'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
+    // 2 GB is not enough for the 1.20.6 server to upgrade a 1.19.4 world: its DataFixer runs out of memory.
+    const heap = process.env.CUBIT_GATE_HEAP ?? '4G';
+    const server = spawn(java, [`-Xmx${heap}`, '-jar', 'server.jar', ...args, 'nogui'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     let started = false;
     const onData = (d) => {
@@ -99,7 +103,7 @@ export function runServer(dir, java, commands) {
     };
     server.stdout.on('data', onData);
     server.stderr.on('data', onData);
-    const timer = setTimeout(() => server.kill(), 300000);
+    const timer = setTimeout(() => server.kill(), 600000);
     server.on('exit', (code) => {
       clearTimeout(timer);
       writeFileSync(path.join(dir, 'run.log'), out);

@@ -2,13 +2,16 @@
 
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
 use cubit_world::clipboard::Clipboard;
 use cubit_world::edit::set_block;
-use cubit_world::stage::{Mask, Operation, Pattern, Selection, Stage, Summary};
+use cubit_world::region::Region;
+use cubit_world::shape::{SHAPE_MAX, Shape, ShapeKind, Shell, line};
+use cubit_world::stage::{Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection, Stage, Summary};
 use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
 use cubit_world::{Finding, VerifyReport, read_summary, verify_world};
@@ -53,7 +56,26 @@ Usage:
                                 paste a structure file with its lowest corner
                                 at x y z; blocks are translated to the world's
                                 game version and those it lacks are named
-      preview fill|replace|paste|import ...  count what it would change
+      walls|faces <x1> <y1> <z1> <x2> <y2> <z2> <pattern> [thickness] [nether|end]
+                                the box's four walls, or all six faces
+      sphere <x> <y> <z> <r|rx,ry,rz> <pattern> [hollow] [nether|end]
+      cyl|cone <x> <y> <z> <r|rx,rz> <height> <pattern> [hollow] [nether|end]
+      pyramid <x> <y> <z> <size> <pattern> [hollow] [nether|end]
+                                a shape centred on x y z (a cylinder, cone or
+                                pyramid standing on it; down for a negative
+                                height or size), with WorldEdit's blocks
+      line <pattern> <thickness> <x1> <y1> <z1> <x2> <y2> <z2> [<x> <y> <z>...] [nether|end]
+                                a line through the points, thickness 0 for
+                                one block
+      overlay <x1> <y1> <z1> <x2> <y2> <z2> <pattern> [layers] [mask] [nether|end]
+                                lay the pattern on the surface of each
+                                column, only where it is in the mask when one
+                                is given
+      move <x1> <y1> <z1> <x2> <y2> <z2> <dx> <dy> <dz> [noair] [leave] [nether|end]
+                                move the box, block data and entities, by dx
+                                dy dz, leaving air or the pattern given
+      preview <command> ...     count what fill, replace, paste, import or
+                                one of the commands above would change
       history | undo | redo
       save                      write the staged changes into the world
       discard                   drop them
@@ -321,6 +343,21 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let op = parse_import(&stage, Path::new(file), rest)?;
             print_summary("Staged", &stage.apply(&op)?);
         }
+        [
+            kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"),
+            rest @ ..,
+        ] => {
+            let op = parse_region_operation(&stage, kind, rest)?;
+            print_summary("Staged", &stage.apply(&op)?);
+        }
+        [
+            "preview",
+            kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"),
+            rest @ ..,
+        ] => {
+            let op = parse_region_operation(&stage, kind, rest)?;
+            print_summary("Would change", &stage.preview(&op)?);
+        }
         ["preview", "import", file, rest @ ..] => {
             let op = parse_import(&stage, Path::new(file), rest)?;
             print_summary("Would change", &stage.preview(&op)?);
@@ -430,6 +467,188 @@ impl PasteOptions {
     }
 }
 
+/// A shape, the sides of a box, a line, an overlay or a move, from its
+/// arguments after the command word; see the usage text.
+fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Operation> {
+    let is_dimension = |w: &str| matches!(w, "overworld" | "nether" | "end");
+    let dimension_in = |words: &[&str]| parse_dimension(words.iter().find(|w| is_dimension(w)));
+    let radii = |text: &str| -> Result<Vec<f64>> {
+        text.split(',')
+            .map(|v| match v.trim().parse::<f64>() {
+                Ok(r) if (0.0..=f64::from(SHAPE_MAX)).contains(&r) => Ok(r),
+                _ => Err(format!("{v} is not a radius from 0 to {SHAPE_MAX}").into()),
+            })
+            .collect()
+    };
+    let none_left = |words: &[&str], allowed: &[&str]| -> Result<()> {
+        match words.iter().find(|w| !is_dimension(w) && !allowed.contains(w)) {
+            Some(w) => Err(format!("{w} is not understood here; see cubit help").into()),
+            None => Ok(()),
+        }
+    };
+    let shape_op = |name: String,
+                    kind: ShapeKind,
+                    at: [i32; 3],
+                    pattern: &str,
+                    rest: &[&str]|
+     -> Result<Operation> {
+        none_left(rest, &["hollow"])?;
+        let shape = Shape { kind, at, hollow: rest.contains(&"hollow") };
+        Operation::fill_region(name, dimension_in(rest)?, Region::Shape(shape), parse_pattern(pattern)?, None)
+            .ok_or_else(|| "the shape holds no blocks".into())
+    };
+    match kind {
+        "walls" | "faces" => {
+            let v: [i32; 6] = whole_numbers(args)?;
+            let pattern = args.get(6).ok_or("walls and faces need a pattern")?;
+            let rest = &args[7..];
+            let thickness = match rest.iter().find(|w| !is_dimension(w)) {
+                Some(t) => t.parse::<u32>().map_err(|_| format!("{t} is not a thickness"))?,
+                None => 1,
+            };
+            let selection = Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
+            let shell = Shell { selection, faces: kind == "faces", thickness };
+            let name = format!("{} of {pattern}", if kind == "faces" { "Faces" } else { "Walls" });
+            Operation::fill_region(
+                name,
+                dimension_in(rest)?,
+                Region::Shell(shell),
+                parse_pattern(pattern)?,
+                None,
+            )
+            .ok_or_else(|| "the box holds no blocks".into())
+        }
+        "sphere" => {
+            let at: [i32; 3] = whole_numbers(args)?;
+            let (Some(r), Some(pattern)) = (args.get(3), args.get(4)) else {
+                return Err("sphere needs a centre, a radius and a pattern".into());
+            };
+            let r = radii(r)?;
+            let radius = match r.as_slice() {
+                [r] => [*r; 3],
+                [x, y, z] => [*x, *y, *z],
+                _ => return Err("a sphere has one radius or three (x, y, z)".into()),
+            };
+            shape_op(format!("Sphere of {pattern}"), ShapeKind::Ellipsoid { radius }, at, pattern, &args[5..])
+        }
+        "cyl" | "cone" => {
+            let at: [i32; 3] = whole_numbers(args)?;
+            let (Some(r), Some(h), Some(pattern)) = (args.get(3), args.get(4), args.get(5)) else {
+                return Err(format!("{kind} needs a centre, a radius, a height and a pattern").into());
+            };
+            let r = radii(r)?;
+            let radius = match r.as_slice() {
+                [r] => [*r; 2],
+                [x, z] => [*x, *z],
+                _ => return Err(format!("a {kind} has one radius or two (x, z)").into()),
+            };
+            let height: i32 = h.parse().map_err(|_| format!("{h} is not a whole-number height"))?;
+            if height == 0 || height.abs() > SHAPE_MAX {
+                return Err(format!("the height is 1 to {SHAPE_MAX}, or negative to go down").into());
+            }
+            let (name, shape) = if kind == "cyl" {
+                ("Cylinder", ShapeKind::Cylinder { radius, height })
+            } else {
+                ("Cone", ShapeKind::Cone { radius, height })
+            };
+            shape_op(format!("{name} of {pattern}"), shape, at, pattern, &args[6..])
+        }
+        "pyramid" => {
+            let v: [i32; 4] = whole_numbers(args)?;
+            let pattern = args.get(4).ok_or("pyramid needs a centre, a size and a pattern")?;
+            if v[3] == 0 || v[3].abs() > SHAPE_MAX {
+                return Err(format!("the size is 1 to {SHAPE_MAX}, or negative for upside down").into());
+            }
+            shape_op(
+                format!("Pyramid of {pattern}"),
+                ShapeKind::Pyramid { size: v[3] },
+                [v[0], v[1], v[2]],
+                pattern,
+                &args[5..],
+            )
+        }
+        "line" => {
+            let (Some(pattern), Some(thickness)) = (args.first(), args.get(1)) else {
+                return Err("line needs a pattern, a thickness and two points or more".into());
+            };
+            let radius: f64 = thickness.parse().map_err(|_| format!("{thickness} is not a thickness"))?;
+            if !(0.0..=16.0).contains(&radius) {
+                return Err("a line's thickness is 0 to 16".into());
+            }
+            let (numbers, rest): (Vec<&str>, Vec<&str>) = args[2..].iter().partition(|w| !is_dimension(w));
+            if numbers.len() < 6 || numbers.len() % 3 != 0 {
+                return Err("a line needs two points or more, each x y z".into());
+            }
+            let points = numbers.chunks(3).map(whole_numbers::<3>).collect::<Result<Vec<[i32; 3]>>>()?;
+            let blocks = line(&points, radius).ok_or("the line would take more than 4 million blocks")?;
+            Operation::fill_region(
+                format!("Line of {pattern}"),
+                dimension_in(&rest)?,
+                Region::Blocks(Arc::new(blocks)),
+                parse_pattern(pattern)?,
+                None,
+            )
+            .ok_or_else(|| "the line holds no blocks".into())
+        }
+        "overlay" => {
+            let v: [i32; 6] = whole_numbers(args)?;
+            let pattern = args.get(6).ok_or("overlay needs a box and a pattern")?;
+            let (mut layers, mut mask) = (1, None);
+            for &w in &args[7..] {
+                if is_dimension(w) {
+                    continue;
+                }
+                if let Ok(n) = w.parse::<u32>() {
+                    if !(1..=OVERLAY_MAX).contains(&n) {
+                        return Err(format!("layers are 1 to {OVERLAY_MAX}").into());
+                    }
+                    layers = n;
+                } else {
+                    let states = split_list(w)
+                        .into_iter()
+                        .map(str::parse)
+                        .collect::<std::result::Result<Vec<BlockState>, _>>()?;
+                    mask = Some(Mask::new(states));
+                }
+            }
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            Operation::overlay(
+                format!("Overlay {pattern}"),
+                dimension_in(&args[7..])?,
+                region,
+                parse_pattern(pattern)?,
+                layers,
+                mask,
+            )
+            .ok_or_else(|| "the box holds no blocks".into())
+        }
+        "move" => {
+            let v: [i32; 9] = whole_numbers(args)?;
+            let rest = &args[9..];
+            let include_air = !rest.contains(&"noair");
+            let leave = match rest.iter().find(|w| !is_dimension(w) && **w != "noair") {
+                Some(p) => parse_pattern(p)?,
+                None => Pattern::single(BlockState::new("minecraft:air")),
+            };
+            let dimension = dimension_in(rest)?;
+            let from = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            let clipboard = stage.copy_region(dimension, &from, &Progress::new())?;
+            let by = [v[6], v[7], v[8]];
+            Operation::move_region(
+                format!("Move by {} {} {}", by[0], by[1], by[2]),
+                dimension,
+                from,
+                Arc::new(clipboard),
+                by,
+                include_air,
+                leave,
+            )
+            .ok_or_else(|| "the box holds no blocks".into())
+        }
+        _ => Err(format!("{kind} is not a command; see cubit help").into()),
+    }
+}
+
 fn whole_numbers<const N: usize>(texts: &[&str]) -> Result<[i32; N]> {
     let mut v = [0i32; N];
     if texts.len() < N {
@@ -496,11 +715,16 @@ fn parse_import(stage: &Stage, file: &Path, args: &[&str]) -> Result<Operation> 
             translation.changed
         );
     }
-    if translation.foreign_data > 0 {
+    if translation.data_changed > 0 {
         println!(
-            "  {} block entities and entities keep the data the other version wrote; the game may not read all of it.",
-            translation.foreign_data
+            "  {} block entities and entities brought into this version's form.",
+            translation.data_changed
         );
+    }
+    if !translation.data_lost.is_empty() {
+        let list: Vec<String> =
+            translation.data_lost.iter().map(|(what, n)| format!("{n} x {what}")).collect();
+        println!("  Not carried over: {}.", list.join(", "));
     }
     if !translation.unknown.is_empty() {
         let list: Vec<String> = translation.unknown.iter().map(|(id, n)| format!("{n} {id}")).collect();

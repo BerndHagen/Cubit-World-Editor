@@ -76,7 +76,8 @@ try {
   const clip = (await page.locator('[aria-labelledby="edit-clipboard"]').innerText()).replace(/\s+/g, ' ');
   check('The clipboard names the file', /7 x 5 x 8 from top\.nbt/.test(clip), clip);
   check('It names the release the file is from and this world\'s', /Made in Minecraft 1\.16\.5; this world is 1\.21\.11\. Every block keeps its form\./.test(clip), clip);
-  check('It warns that block data keeps the other version\'s form', /Block data and entities keep what the other version wrote/.test(clip), clip);
+  // The igloo's furnace changes form (1.21.4 renamed its fields); its two beds hold only their id.
+  check('It says the block data takes this version\'s form', /1 with data \(chests and their items, signs, entities\) takes this version's form/.test(clip), clip);
 
   await page.keyboard.press('Control+Shift+S');
   await page.waitForFunction(() => /Saved saved\.litematic/.test(document.querySelector('.history-notice')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});

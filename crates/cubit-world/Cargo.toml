@@ -13,6 +13,7 @@ cubit-nbt.workspace = true
 cubit-anvil.workspace = true
 cubit-chunk.workspace = true
 cubit-registry.workspace = true
+cubit-datafix.workspace = true
 cubit-session.workspace = true
 flate2.workspace = true
 

@@ -12,7 +12,10 @@ use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
 use cubit_world::clipboard::{Clipboard, Translation};
 use cubit_world::region::{BrushShape, Edge, Region, fitted_outline, prism_outline};
-use cubit_world::stage::{ChunkKey, Mask, Operation, Pattern, Progress, Selection, Stage, Summary};
+use cubit_world::shape::{SHAPE_MAX, Shape, ShapeKind, Shell, line};
+use cubit_world::stage::{
+    ChunkKey, Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection, Stage, Summary,
+};
 use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
 use napi::bindgen_prelude::*;
@@ -59,8 +62,12 @@ pub struct EditOperation {
 
 /// A region as the app gives it: `box` (from, to), `prism` (points as x, z
 /// pairs, min y, max y), `brush` (points as x, y, z triples, radius, shape
-/// `sphere`, `cylinder` with height, or `cube`) or `wand` (the blocks the
-/// last magic wand selected).
+/// `sphere`, `cylinder` with height, or `cube`), `wand` (the blocks the last
+/// magic wand selected), `shell` (the box from, to: its walls, or with
+/// `faces` all six sides, `thickness` deep), `shape` (shape `ellipsoid` with
+/// three radii, `cylinder` or `cone` with two radii and levels, `pyramid`
+/// with levels; at from; `hollow`) or `line` (points as x, y, z triples,
+/// `radius` thick, 0 for one block).
 #[napi(object)]
 #[derive(Clone, Debug)]
 pub struct RegionSpec {
@@ -73,6 +80,13 @@ pub struct RegionSpec {
     pub radius: Option<f64>,
     pub shape: Option<String>,
     pub height: Option<u32>,
+    pub faces: Option<bool>,
+    pub thickness: Option<u32>,
+    /// A shape's radii: x, y, z for an ellipsoid, x, z for a cylinder or cone.
+    pub radii: Option<Vec<f64>>,
+    /// A cylinder's or cone's height, a pyramid's size; negative goes down.
+    pub levels: Option<i32>,
+    pub hollow: Option<bool>,
 }
 
 /// What a magic wand selected.
@@ -179,8 +193,139 @@ fn region(spec: &RegionSpec, wand: &Wand) -> Result<Region> {
                 .clone()
                 .ok_or_else(|| error("nothing is selected with the magic wand"))?,
         ),
-        other => return Err(error(format!("{other:?} is not box, prism, brush or wand"))),
+        "shell" => Region::Shell(Shell {
+            selection: Selection::between(
+                corner(spec.from.as_deref().unwrap_or(&[]), "from")?,
+                corner(spec.to.as_deref().unwrap_or(&[]), "to")?,
+            ),
+            faces: spec.faces.unwrap_or(false),
+            thickness: spec.thickness.unwrap_or(1).clamp(1, 64),
+        }),
+        "shape" => Region::Shape(shape(spec)?),
+        "line" => {
+            let p = points()?;
+            if p.len() % 3 != 0 || p.len() < 3 || p.len() > 3 * 4096 {
+                return Err(error("a line needs up to 4096 x, y, z points"));
+            }
+            let radius = spec.radius.unwrap_or(0.0);
+            if !(0.0..=16.0).contains(&radius) {
+                return Err(error("a line's thickness is 0 to 16"));
+            }
+            let blocks = line(p.as_chunks::<3>().0, radius)
+                .ok_or_else(|| error("the line would take more than 4 million blocks"))?;
+            Region::Blocks(Arc::new(blocks))
+        }
+        other => {
+            return Err(error(format!("{other:?} is not box, prism, brush, wand, shell, shape or line")));
+        }
     })
+}
+
+fn shape(spec: &RegionSpec) -> Result<Shape> {
+    let at = corner(spec.from.as_deref().unwrap_or(&[]), "from")?;
+    let radii = spec.radii.clone().unwrap_or_default();
+    if radii.iter().any(|r| !(0.0..=f64::from(SHAPE_MAX)).contains(r)) {
+        return Err(error(format!("a radius is 0 to {SHAPE_MAX}")));
+    }
+    let levels = || match spec.levels {
+        Some(l) if l != 0 && l.abs() <= SHAPE_MAX => Ok(l),
+        _ => Err(error(format!("a height or size is 1 to {SHAPE_MAX}, negative to go down"))),
+    };
+    let two = || {
+        <[f64; 2]>::try_from(radii.as_slice()).map_err(|_| error("a cylinder or cone has two radii, x and z"))
+    };
+    let kind = match spec.shape.as_deref() {
+        Some("ellipsoid") => ShapeKind::Ellipsoid {
+            radius: <[f64; 3]>::try_from(radii.as_slice())
+                .map_err(|_| error("an ellipsoid has three radii"))?,
+        },
+        Some("cylinder") => ShapeKind::Cylinder { radius: two()?, height: levels()? },
+        Some("cone") => ShapeKind::Cone { radius: two()?, height: levels()? },
+        Some("pyramid") => ShapeKind::Pyramid { size: levels()? },
+        other => return Err(error(format!("{other:?} is not ellipsoid, cylinder, cone or pyramid"))),
+    };
+    Ok(Shape { kind, at, hollow: spec.hollow.unwrap_or(false) })
+}
+
+/// The most blocks a shape or line preview is outlined from.
+const OUTLINE_BLOCKS: u64 = 8_000_000;
+
+/// The outline of a shape or a line, for a view to show where it goes
+/// before it is applied: as [`lasso_outline`], with the number of blocks.
+/// Absent past 8 million blocks.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct RegionOutline {
+    pub outline: Vec<i32>,
+    pub step: u32,
+    pub blocks: f64,
+    pub from: Vec<i32>,
+    pub to: Vec<i32>,
+}
+
+#[napi]
+pub fn region_outline(spec: RegionSpec) -> Result<Option<RegionOutline>> {
+    let set = match spec.kind.as_str() {
+        "shape" => {
+            let shape = shape(&spec)?;
+            let Some(b) = shape.bounds() else { return Ok(None) };
+            if Selection::volume(&b) > OUTLINE_BLOCKS {
+                return Ok(None);
+            }
+            let mut set = HashSet::new();
+            for y in b.min[1]..=b.max[1] {
+                for z in b.min[2]..=b.max[2] {
+                    for x in b.min[0]..=b.max[0] {
+                        if shape.contains([x, y, z]) {
+                            set.insert([x, y, z]);
+                        }
+                    }
+                }
+            }
+            set
+        }
+        "line" => match region(&spec, &Wand::default())? {
+            Region::Blocks(set) => Arc::unwrap_or_clone(set),
+            _ => return Ok(None),
+        },
+        other => return Err(error(format!("{other:?} has no outline here; only shapes and lines"))),
+    };
+    let Some(bounds) = Region::Blocks(Arc::new(set.clone())).bounds() else { return Ok(None) };
+    Ok(fitted_outline(&set, OUTLINE_SEGMENTS).map(|(edges, step)| RegionOutline {
+        outline: flat_edges(&edges),
+        step: step.unsigned_abs(),
+        blocks: to_f64(set.len() as u64),
+        from: bounds.min.to_vec(),
+        to: bounds.max.to_vec(),
+    }))
+}
+
+/// Layers of a pattern on the surface of each column of a region.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct OverlayOperation {
+    pub name: String,
+    pub dimension: String,
+    pub region: RegionSpec,
+    pub pattern: Vec<PatternEntry>,
+    pub layers: u32,
+    /// The surface blocks to lay on, such as `grass_block`; every block but air without.
+    pub mask: Option<Vec<String>>,
+}
+
+/// A region moved, its block data and entities with it.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct MoveOperation {
+    pub name: String,
+    pub dimension: String,
+    pub region: RegionSpec,
+    /// How far, x, y, z.
+    pub by: Vec<i32>,
+    /// Whether the moved air replaces what is at the new place.
+    pub include_air: bool,
+    /// What the region is left as where the moved blocks do not land; air when empty.
+    pub leave: Vec<PatternEntry>,
 }
 
 /// What an operation changed, or would change.
@@ -357,6 +502,15 @@ pub struct UnknownBlock {
     pub positions: f64,
 }
 
+/// Data a paste into another game version cannot carry over.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct LostData {
+    /// Such as `the back of a sign`.
+    pub what: String,
+    pub count: f64,
+}
+
 /// How the clipboard fits a world of another game version: what pasting it
 /// there translates, leaves out, and carries over as written.
 #[napi(object)]
@@ -370,9 +524,10 @@ pub struct ClipboardFit {
     pub changed: u32,
     /// Blocks the world's version lacks; the paste leaves those positions as they are.
     pub unknown: Vec<UnknownBlock>,
-    /// Block entities and entities whose data comes along as the other
-    /// version wrote it, which the game may not read in full.
-    pub foreign_data: u32,
+    /// Block entities and entities whose data was brought into this version's form.
+    pub data_changed: u32,
+    /// What this version cannot hold, with how often.
+    pub data_lost: Vec<LostData>,
 }
 
 /// What a copy or cut did: the clipboard afterwards, and for a cut the edit.
@@ -632,6 +787,11 @@ enum Step {
         spec: StackSpec,
         apply: bool,
     },
+    /// A move, built once its region is copied.
+    Move {
+        spec: MoveSpec,
+        apply: bool,
+    },
     Undo,
     Redo,
 }
@@ -644,6 +804,33 @@ struct StackSpec {
     count: u32,
     direction: [i32; 3],
     include_air: bool,
+}
+
+#[derive(Debug)]
+struct MoveSpec {
+    name: String,
+    dimension: Dimension,
+    region: Region,
+    by: [i32; 3],
+    include_air: bool,
+    leave: Pattern,
+}
+
+impl MoveSpec {
+    /// The move as an operation: the region copied as the stage has it now.
+    fn operation(&self, stage: &Stage, progress: &Progress) -> cubit_world::Result<Operation> {
+        let clipboard = Arc::new(stage.copy_region(self.dimension, &self.region, progress)?);
+        Operation::move_region(
+            self.name.clone(),
+            self.dimension,
+            self.region.clone(),
+            clipboard,
+            self.by,
+            self.include_air,
+            self.leave.clone(),
+        )
+        .ok_or_else(|| cubit_world::Error::Edit { reason: "the region holds no blocks".into() })
+    }
 }
 
 impl StackSpec {
@@ -710,10 +897,14 @@ impl Task for EditTask {
                     let op = spec.operation(&stage, &progress)?;
                     if apply { Step::Apply(op) } else { Step::Preview(op) }
                 }
+                Step::Move { spec, apply } => {
+                    let op = spec.operation(&stage, &progress)?;
+                    if apply { Step::Apply(op) } else { Step::Preview(op) }
+                }
                 other => other,
             };
             Ok(match step {
-                Step::Stack { .. } => none(),
+                Step::Stack { .. } | Step::Move { .. } => none(),
                 Step::Preview(op) => EditResult {
                     summary: Some((&stage.preview_with(&op, &progress)?).into()),
                     changed: Vec::new(),
@@ -942,6 +1133,41 @@ impl Editor {
         })
     }
 
+    fn overlay_operation(&self, op: &OverlayOperation) -> Result<Operation> {
+        let entries =
+            op.pattern.iter().map(|e| Ok((parse_state(&e.block)?, e.weight))).collect::<Result<Vec<_>>>()?;
+        Operation::overlay(
+            op.name.clone(),
+            dimension(&op.dimension)?,
+            region(&op.region, &self.wand)?,
+            Pattern::weighted(entries).map_err(error)?,
+            op.layers.clamp(1, OVERLAY_MAX),
+            masks(op.mask.as_ref())?,
+        )
+        .ok_or_else(|| error("the region holds no blocks"))
+    }
+
+    fn move_spec(&self, op: &MoveOperation) -> Result<MoveSpec> {
+        let leave = if op.leave.is_empty() {
+            Pattern::single(BlockState::new("minecraft:air"))
+        } else {
+            let entries = op
+                .leave
+                .iter()
+                .map(|e| Ok((parse_state(&e.block)?, e.weight)))
+                .collect::<Result<Vec<_>>>()?;
+            Pattern::weighted(entries).map_err(error)?
+        };
+        Ok(MoveSpec {
+            name: op.name.clone(),
+            dimension: dimension(&op.dimension)?,
+            region: region(&op.region, &self.wand)?,
+            by: corner(&op.by, "by")?,
+            include_air: op.include_air,
+            leave,
+        })
+    }
+
     fn task(&self, step: Step) -> AsyncTask<EditTask> {
         AsyncTask::new(EditTask {
             stage: self.stage.clone(),
@@ -1006,6 +1232,44 @@ impl Editor {
         Ok(self.task(Step::Stack { spec: self.stack_spec(&op)?, apply: true }))
     }
 
+    /// The lowest and highest heights blocks can be at in the chunk that
+    /// holds x, z; absent where the game has not generated it. Refused while
+    /// an operation runs.
+    #[napi]
+    pub fn height_range(&self, dimension_name: String, x: i32, z: i32) -> Result<Option<Vec<i32>>> {
+        // Called on the app's main thread: refused, not waited for, while an operation holds the stage.
+        let stage = match self.stage.try_lock() {
+            Ok(stage) => stage,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err(error("an operation is running")),
+        };
+        Ok(stage.height_range(dimension(&dimension_name)?, x, z).map_err(error)?.map(|(lo, hi)| vec![lo, hi]))
+    }
+
+    /// Counts what an overlay would change.
+    #[napi]
+    pub fn preview_overlay(&self, op: OverlayOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Preview(self.overlay_operation(&op)?)))
+    }
+
+    /// Stages an overlay: layers of the pattern on the surface.
+    #[napi]
+    pub fn overlay(&self, op: OverlayOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Apply(self.overlay_operation(&op)?)))
+    }
+
+    /// Counts what a move would change.
+    #[napi]
+    pub fn preview_move(&self, op: MoveOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Move { spec: self.move_spec(&op)?, apply: false }))
+    }
+
+    /// Stages a move of the region.
+    #[napi(js_name = "moveRegion")]
+    pub fn move_region(&self, op: MoveOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Move { spec: self.move_spec(&op)?, apply: true }))
+    }
+
     /// Selects with the magic wand: the blocks joined to `at` that are the
     /// same block, or with `exact` the same state, kept for operations on
     /// the `wand` region.
@@ -1042,7 +1306,8 @@ impl Editor {
                 .into_iter()
                 .map(|(block, n)| UnknownBlock { block, positions: to_f64(n) })
                 .collect(),
-            foreign_data: u32::try_from(t.foreign_data).unwrap_or(u32::MAX),
+            data_changed: u32::try_from(t.data_changed).unwrap_or(u32::MAX),
+            data_lost: t.data_lost.into_iter().map(|(what, n)| LostData { what, count: to_f64(n) }).collect(),
         })
     }
 

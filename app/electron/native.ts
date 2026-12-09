@@ -138,7 +138,8 @@ export interface NativeClipboardFit {
   fromName?: string | null;
   changed: number;
   unknown: { block: string; positions: number }[];
-  foreignData: number;
+  dataChanged: number;
+  dataLost: { what: string; count: number }[];
 }
 
 export interface NativePasteOperation {
@@ -167,6 +168,29 @@ export interface NativeRegion {
   radius?: number;
   shape?: string;
   height?: number;
+  faces?: boolean;
+  thickness?: number;
+  radii?: number[];
+  levels?: number;
+  hollow?: boolean;
+}
+
+export interface NativeOverlayOperation {
+  name: string;
+  dimension: Dimension;
+  region: NativeRegion;
+  pattern: { block: string; weight: number }[];
+  layers: number;
+  mask?: string[];
+}
+
+export interface NativeMoveOperation {
+  name: string;
+  dimension: Dimension;
+  region: NativeRegion;
+  by: number[];
+  includeAir: boolean;
+  leave: { block: string; weight: number }[];
 }
 
 export interface NativeSmoothOperation {
@@ -199,6 +223,12 @@ export interface NativeEditor {
   smooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
   previewStack(op: NativeStackOperation): Promise<NativeEditResult>;
   stack(op: NativeStackOperation): Promise<NativeEditResult>;
+  previewOverlay(op: NativeOverlayOperation): Promise<NativeEditResult>;
+  overlay(op: NativeOverlayOperation): Promise<NativeEditResult>;
+  previewMove(op: NativeMoveOperation): Promise<NativeEditResult>;
+  moveRegion(op: NativeMoveOperation): Promise<NativeEditResult>;
+  /** The lowest and highest heights blocks can be at in the chunk holding x, z; null where it is not generated. */
+  heightRange(dimension: Dimension, x: number, z: number): number[] | null;
   apply(op: NativeEditOperation): Promise<NativeEditResult>;
   undo(): Promise<NativeEditResult>;
   redo(): Promise<NativeEditResult>;
@@ -236,6 +266,7 @@ export interface Native {
   exportStructure(path: string): Promise<void>;
   /** A lasso's outline (corners as x, z pairs), nine numbers an edge; null past 16 million columns. */
   lassoOutline(points: number[], minY: number, maxY: number): { outline: number[]; step: number } | null;
+  regionOutline(region: NativeRegion): { outline: number[]; step: number; blocks: number; from: number[]; to: number[] } | null;
 }
 
 export function loadNative(): Native {

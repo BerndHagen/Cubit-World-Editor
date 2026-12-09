@@ -14,6 +14,7 @@ mod layout;
 pub mod place;
 pub mod players;
 pub mod region;
+pub mod shape;
 pub mod stage;
 pub mod structure;
 mod summary;

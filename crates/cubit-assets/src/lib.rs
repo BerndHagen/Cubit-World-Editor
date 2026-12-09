@@ -14,7 +14,7 @@
 // Block state files store numbers as JSON doubles: small rotations and weights.
 #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
-mod json;
+use cubit_json as json;
 mod model;
 mod png;
 pub mod skins;

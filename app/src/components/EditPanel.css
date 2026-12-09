@@ -240,6 +240,28 @@
   margin-bottom: 8px;
 }
 
+/* The box by amounts: the amount and its sides, then what to do with them. */
+.edit-amount {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.edit-amount .select {
+  grid-column: span 2;
+  min-width: 0;
+}
+
+.edit-amount .button {
+  padding: 0 6px;
+}
+
+.edit-amount .link-button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
 .edit-turn-value {
   min-width: 36px;
   text-align: center;

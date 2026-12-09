@@ -1,0 +1,217 @@
+//! Region operations on the small fixture world: shapes, box sides, lines,
+//! overlays and moves. Chunk 0, 0 has chests at x 1 to 3, y 64, z 0, and
+//! chunk -1, 0 is all air; both store section 4 only (y 64 to 79).
+
+mod common;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use common::{TempDir, chunk_at, world};
+use cubit_chunk::{BlockState, Chunk};
+use cubit_nbt::Flavor;
+use cubit_world::Dimension;
+use cubit_world::region::Region;
+use cubit_world::shape::{Shape, ShapeKind, Shell, line};
+use cubit_world::stage::{Mask, Operation, Pattern, Progress, Selection, Stage};
+
+fn setup(name: &str) -> (TempDir, std::path::PathBuf, Stage) {
+    let dir = TempDir::new(name);
+    let world = world(&dir.0);
+    let stage = Stage::open(&dir.0.join("stage"), &world).unwrap();
+    (dir, world, stage)
+}
+
+fn staged(stage: &Stage, world: &Path, cx: i32) -> Chunk {
+    match stage.staged_chunk(Dimension::Overworld, cx, 0).unwrap() {
+        Some(nbt) => Chunk::from_nbt(cubit_nbt::from_slice_prefix(&nbt, Flavor::Java).unwrap().0).unwrap(),
+        None => chunk_at(world, cx),
+    }
+}
+
+fn name(chunk: &Chunk, [x, y, z]: [i32; 3]) -> String {
+    chunk
+        .block(x.rem_euclid(16) as usize, y, z.rem_euclid(16) as usize)
+        .map(|b| b.name.clone())
+        .unwrap_or_default()
+}
+
+fn single(id: &str) -> Pattern {
+    Pattern::single(BlockState::new(id))
+}
+
+fn fill(stage: &mut Stage, region: Region, id: &str) -> u64 {
+    stage
+        .apply(&Operation::fill_region("Fill", Dimension::Overworld, region, single(id), None).unwrap())
+        .unwrap()
+        .blocks
+}
+
+#[test]
+fn shapes_fill_exactly_their_blocks() {
+    let (_dir, world, mut stage) = setup("regions-shapes");
+    let sphere = Shape { kind: ShapeKind::Ellipsoid { radius: [2.0; 3] }, at: [8, 70, 8], hollow: false };
+    assert_eq!(fill(&mut stage, Region::Shape(sphere), "minecraft:stone"), 81);
+    // Hollow, a block further out, around the first: only its shell changes.
+    let shell = Shape { kind: ShapeKind::Ellipsoid { radius: [3.0; 3] }, hollow: true, ..sphere };
+    let shell_blocks = fill(&mut stage, Region::Shape(shell), "minecraft:glass");
+    let c = staged(&stage, &world, 0);
+    assert_eq!(name(&c, [8, 70, 8]), "minecraft:stone", "the inside is left alone");
+    assert_eq!(name(&c, [11, 70, 8]), "minecraft:glass");
+    // The shell lies wholly outside the first sphere, so each of its blocks changes.
+    let b = shell.bounds().unwrap();
+    let expected = (b.min[1]..=b.max[1])
+        .flat_map(|y| (b.min[2]..=b.max[2]).flat_map(move |z| (b.min[0]..=b.max[0]).map(move |x| [x, y, z])))
+        .filter(|p| shell.contains(*p))
+        .count();
+    assert_eq!(shell_blocks, expected as u64);
+    // A pyramid across the chunk border: 25 + 9 + 1 blocks in two chunks.
+    let pyramid = Shape { kind: ShapeKind::Pyramid { size: 3 }, at: [0, 74, 12], hollow: false };
+    let s = stage
+        .apply(
+            &Operation::fill_region(
+                "Pyramid",
+                Dimension::Overworld,
+                Region::Shape(pyramid),
+                single("minecraft:sandstone"),
+                None,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!((s.blocks, s.chunks), (35, 2));
+    assert_eq!(name(&staged(&stage, &world, -1), [-2, 74, 14]), "minecraft:sandstone");
+}
+
+#[test]
+fn walls_faces_and_lines() {
+    let (_dir, world, mut stage) = setup("regions-sides");
+    let s = Selection::between([2, 66, 2], [6, 69, 6]);
+    assert_eq!(
+        fill(
+            &mut stage,
+            Region::Shell(Shell { selection: s, faces: false, thickness: 1 }),
+            "minecraft:bricks"
+        ),
+        64
+    );
+    let c = staged(&stage, &world, 0);
+    assert_eq!(name(&c, [4, 66, 4]), "minecraft:air", "walls have no floor");
+    let floor_and_roof = fill(
+        &mut stage,
+        Region::Shell(Shell { selection: s, faces: true, thickness: 1 }),
+        "minecraft:bricks",
+    );
+    assert_eq!(floor_and_roof, 18, "the walls are there already: the 9 inside blocks of floor and ceiling");
+    let l = line(&[[-6, 72, 1], [6, 76, 9]], 0.0).unwrap();
+    let n = l.len() as u64;
+    let s = stage
+        .apply(
+            &Operation::fill_region(
+                "Line",
+                Dimension::Overworld,
+                Region::Blocks(Arc::new(l)),
+                single("minecraft:stone"),
+                None,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!((s.blocks, s.chunks), (n, 2));
+    assert_eq!(n, 13, "12 steps along x, both ends");
+}
+
+#[test]
+fn an_overlay_lays_layers_on_the_surface() {
+    let (_dir, world, mut stage) = setup("regions-overlay");
+    fill(&mut stage, Region::Box(Selection::between([0, 66, 0], [7, 66, 7])), "minecraft:grass_block");
+    fill(&mut stage, Region::Box(Selection::between([4, 67, 4], [4, 70, 4])), "minecraft:oak_log");
+    let region = Region::Box(Selection::between([0, 64, 0], [7, 72, 7]));
+    let op = Operation::overlay(
+        "Snow",
+        Dimension::Overworld,
+        region.clone(),
+        single("minecraft:snow_block"),
+        2,
+        None,
+    )
+    .unwrap();
+    assert_eq!(op.selection.max[1], 74, "two layers may rise above the region");
+    let s = stage.preview(&op).unwrap();
+    assert_eq!(s.blocks, 64 * 2);
+    // Only where the surface is grass: not on the log.
+    let grass = Mask::new(vec![BlockState::new("minecraft:grass_block")]);
+    let op = Operation::overlay(
+        "Snow on grass",
+        Dimension::Overworld,
+        region,
+        single("minecraft:snow_block"),
+        1,
+        Some(grass),
+    )
+    .unwrap();
+    assert_eq!(stage.apply(&op).unwrap().blocks, 63);
+    let c = staged(&stage, &world, 0);
+    assert_eq!(name(&c, [0, 67, 0]), "minecraft:snow_block");
+    assert_eq!(name(&c, [4, 71, 4]), "minecraft:air", "the log is not grass");
+    assert_eq!(name(&c, [1, 65, 0]), "minecraft:air", "under the grass nothing changes");
+}
+
+#[test]
+fn a_move_takes_blocks_and_their_data_and_leaves_air() {
+    let (_dir, world, mut stage) = setup("regions-move");
+    let from = Region::Box(Selection::between([1, 64, 0], [3, 64, 0]));
+    let copy = |stage: &Stage, region: &Region| {
+        Arc::new(stage.copy_region(Dimension::Overworld, region, &Progress::new()).unwrap())
+    };
+    // One block east: the copy lands half on itself.
+    let op = Operation::move_region(
+        "Move",
+        Dimension::Overworld,
+        from.clone(),
+        copy(&stage, &from),
+        [1, 0, 0],
+        true,
+        single("minecraft:air"),
+    )
+    .unwrap();
+    assert_eq!(op.selection, Selection::between([1, 64, 0], [4, 64, 0]));
+    stage.apply(&op).unwrap();
+    let c = staged(&stage, &world, 0);
+    assert_eq!(name(&c, [1, 64, 0]), "minecraft:air");
+    for x in 2..=4 {
+        assert_eq!(name(&c, [x, 64, 0]), "minecraft:chest", "x {x}");
+        assert!(c.block_entity_at([x, 64, 0]).is_some(), "x {x} has its data");
+    }
+    assert!(c.block_entity_at([1, 64, 0]).is_none(), "nothing is left where it came from");
+    // Far into the other chunk, leaving glass; then undone.
+    let from = Region::Box(Selection::between([2, 64, 0], [4, 64, 0]));
+    let op = Operation::move_region(
+        "Away",
+        Dimension::Overworld,
+        from.clone(),
+        copy(&stage, &from),
+        [-12, 3, 5],
+        true,
+        single("minecraft:glass"),
+    )
+    .unwrap();
+    let s = stage.apply(&op).unwrap();
+    assert_eq!((s.blocks, s.chunks), (6, 2));
+    assert!(s.removed.is_empty(), "chests moved into another chunk are not removed: {:?}", s.removed);
+    assert_eq!(name(&staged(&stage, &world, -1), [-10, 67, 5]), "minecraft:chest");
+    assert!(staged(&stage, &world, -1).block_entity_at([-10, 67, 5]).is_some());
+    assert_eq!(name(&staged(&stage, &world, 0), [3, 64, 0]), "minecraft:glass");
+    stage.undo().unwrap();
+    assert_eq!(name(&staged(&stage, &world, 0), [3, 64, 0]), "minecraft:chest");
+    assert_eq!(name(&staged(&stage, &world, -1), [-10, 67, 5]), "minecraft:air");
+}
+
+#[test]
+fn the_height_range_is_the_sections_that_hold_blocks() {
+    let (_dir, _world, stage) = setup("regions-height");
+    // The fixture's chunks store section 4 only.
+    assert_eq!(stage.height_range(Dimension::Overworld, 5, 5).unwrap(), Some((64, 79)));
+    assert_eq!(stage.height_range(Dimension::Overworld, -3, 9).unwrap(), Some((64, 79)));
+    assert_eq!(stage.height_range(Dimension::Overworld, 100, 100).unwrap(), None, "not generated");
+}

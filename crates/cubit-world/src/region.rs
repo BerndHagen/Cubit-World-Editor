@@ -1,7 +1,7 @@
 //! Regions: the blocks an operation works on. A box, a polygon drawn on the
 //! ground and extruded between two heights (lasso), brush strokes (a brush,
-//! or with the smallest radius a pencil), or an exact set of blocks (the
-//! magic wand).
+//! or with the smallest radius a pencil), an exact set of blocks (the magic
+//! wand, a line), a shape placed at a block, or the sides of a box.
 //!
 //! An operation visits the chunks of a region's bounds and, in each, asks a
 //! [`ChunkTest`] built once for that chunk whether a block is inside, so the
@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::shape::{Shape, Shell};
 use crate::stage::Selection;
 
 /// The shape of a brush's tip.
@@ -46,6 +47,10 @@ pub enum Region {
     },
     /// Exactly these blocks.
     Blocks(Arc<HashSet<[i32; 3]>>),
+    /// An ellipsoid, cylinder, cone or pyramid, filled or hollow.
+    Shape(Shape),
+    /// The walls or all faces of a box.
+    Shell(Shell),
 }
 
 impl Region {
@@ -83,6 +88,8 @@ impl Region {
                 }
                 Some(Selection { min, max })
             }
+            Self::Shape(shape) => shape.bounds(),
+            Self::Shell(shell) => Some(shell.selection),
         }
     }
 
@@ -134,8 +141,19 @@ impl Region {
                 ChunkTest::Brush { segments, radius: *radius, shape: *shape, bounds: b }
             }
             Self::Blocks(set) => ChunkTest::Blocks(Arc::clone(set)),
+            Self::Shape(shape) => match shape.bounds() {
+                Some(b) if touches(b, cx, cz) => ChunkTest::Shape(*shape),
+                _ => ChunkTest::Nothing,
+            },
+            Self::Shell(shell) if touches(shell.selection, cx, cz) => ChunkTest::Shell(*shell),
+            Self::Shell(_) => ChunkTest::Nothing,
         }
     }
+}
+
+/// Whether a box reaches into a chunk.
+pub(crate) fn touches(b: Selection, cx: i32, cz: i32) -> bool {
+    b.max[0] >= cx * 16 && b.min[0] <= cx * 16 + 15 && b.max[2] >= cz * 16 && b.min[2] <= cz * 16 + 15
 }
 
 fn centre(p: [i32; 3]) -> [f64; 3] {
@@ -189,6 +207,8 @@ pub enum ChunkTest {
     Columns { columns: Box<[bool; 256]>, min_y: i32, max_y: i32, cx: i32, cz: i32 },
     Brush { segments: Vec<([f64; 3], [f64; 3])>, radius: f64, shape: BrushShape, bounds: Selection },
     Blocks(Arc<HashSet<[i32; 3]>>),
+    Shape(Shape),
+    Shell(Shell),
 }
 
 impl ChunkTest {
@@ -229,6 +249,8 @@ impl ChunkTest {
                 })
             }
             Self::Blocks(set) => set.contains(&p),
+            Self::Shape(shape) => shape.contains(p),
+            Self::Shell(shell) => shell.contains(p),
         }
     }
 }

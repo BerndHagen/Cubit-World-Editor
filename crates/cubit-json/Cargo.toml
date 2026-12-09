@@ -1,0 +1,12 @@
+[package]
+name = "cubit-json"
+description = "A strict JSON reader and writer for Minecraft's model, block state and text files"
+license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true

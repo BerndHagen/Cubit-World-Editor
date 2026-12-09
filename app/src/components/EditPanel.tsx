@@ -18,7 +18,22 @@ import {
 import { pastedSize, type MirrorChoice, type Quarters } from '../lib/paste';
 import { HEIGHT_MAX, RADIUS_MAX, RADIUS_MIN, type BrushSettings } from '../lib/brush';
 import { measure as measured, PASSES_MAX, selectionBounds, STACK_DIRECTIONS, STACK_MAX, type Shape, type StackDirection } from '../lib/selection';
-import type { BrushShape, ClipboardFit, ClipboardInfo, EditSummary, PaletteEntry, PaletteTab } from '../shared/api';
+import {
+  AMOUNT_MAX,
+  AMOUNT_SIDES,
+  LAYERS_MAX,
+  LINE_THICKNESS_MAX,
+  movedBox,
+  PART_THICKNESS_MAX,
+  partVolume,
+  SHAPE_MAX,
+  SHAPE_NAMES,
+  type AmountAction,
+  type AmountSide,
+  type BoxPart,
+  type ShapeSettings,
+} from '../lib/regions';
+import type { BrushShape, ClipboardFit, ClipboardInfo, EditSummary, PaletteEntry, PaletteTab, ShapeKind } from '../shared/api';
 import type { Tool } from './WorldView';
 import type { IconSheet } from '../view/icons';
 import { cancellable, jobShare, progressText, runningLabel, type Job } from '../lib/jobs';
@@ -55,6 +70,40 @@ interface Props {
   /** The ruler's two ends; the second is absent until clicked. */
   measure: Corners | null;
   onMeasure(m: Corners | null): void;
+  /** The part of a box selection a fill or replace changes, and how thick its walls or faces are. */
+  part: BoxPart;
+  onPart(part: BoxPart): void;
+  partThickness: number;
+  onPartThickness(n: number): void;
+  /** Grows, shrinks or shifts the box selection by an amount. */
+  onBoxBy(action: AmountAction, side: AmountSide, n: number): void;
+  /** Stretches the box selection from the world's lowest height to its highest. */
+  onFullHeight(): void;
+  overlayLayers: number;
+  onOverlayLayers(n: number): void;
+  /** The surface blocks an overlay covers; empty for any. */
+  overlayOn: string;
+  onOverlayOn(on: string): void;
+  moveBy: Vec3;
+  onMoveBy(by: Vec3): void;
+  moveAir: boolean;
+  onMoveAir(include: boolean): void;
+  /** What a move leaves behind; empty for air. */
+  moveLeave: string;
+  onMoveLeave(leave: string): void;
+  moveFollow: boolean;
+  onMoveFollow(follow: boolean): void;
+  shapeSettings: ShapeSettings;
+  onShapeSettings(s: ShapeSettings): void;
+  /** The block the shape is placed at, once clicked. */
+  shapeAt: Vec3 | null;
+  onShapeAt(at: Vec3 | null): void;
+  /** How many blocks the shape or line placed now holds, when known. */
+  placedBlocks: number | null;
+  linePoints: Vec3[];
+  onLinePoints(points: Vec3[]): void;
+  lineThickness: number;
+  onLineThickness(n: number): void;
   rows: PatternRow[];
   onRows(rows: PatternRow[]): void;
   mask: string;
@@ -108,10 +157,12 @@ const paletteId = (block: string) => {
 };
 
 /** Why the operation on the selection cannot run yet, or null. Paste has its own (pasteProblem). */
-export function editProblem(mode: Mode, selected: boolean, rows: PatternRow[], mask: string, ground: string): string | null {
+export function editProblem(mode: Mode, selected: boolean, rows: PatternRow[], mask: string, ground: string, on = '', leave = ''): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
   if (mode === 'smooth') return ground.trim() ? maskProblem(ground) : null;
   if (mode === 'stack') return null;
+  if (mode === 'move') return leave.trim() ? maskProblem(leave) : null;
+  if (mode === 'overlay') return (on.trim() ? maskProblem(on) : null) ?? patternProblem(rows);
   return (mode === 'replace' ? maskProblem(mask) : null) ?? patternProblem(rows);
 }
 
@@ -119,7 +170,9 @@ const MODE_TITLE: Record<Mode, [string, string]> = {
   fill: ['Fill', 'Shift F'],
   replace: ['Replace', 'R'],
   smooth: ['Smooth', 'G'],
+  overlay: ['Overlay', 'T'],
   stack: ['Stack', 'K'],
+  move: ['Move', 'V'],
   paste: ['Paste', 'Ctrl V'],
 };
 const DIRECTION_LABEL: Record<StackDirection, [string, string]> = {
@@ -130,6 +183,19 @@ const DIRECTION_LABEL: Record<StackDirection, [string, string]> = {
   west: ['W', 'West'],
   east: ['E', 'East'],
 };
+const SIDE_LABEL: Record<AmountSide, string> = {
+  all: 'Every side',
+  around: 'The four around',
+  up: 'Up',
+  down: 'Down',
+  north: 'North',
+  south: 'South',
+  west: 'West',
+  east: 'East',
+};
+const SHAPE_KINDS: readonly (readonly [ShapeKind, string, string])[] = (['ellipsoid', 'cylinder', 'cone', 'pyramid'] as const).map(
+  (k) => [k, SHAPE_NAMES[k], { ellipsoid: 'A sphere, or an ellipsoid with three radii', cylinder: 'Standing on the block, or hanging down from it', cone: 'Narrowing to a tip', pyramid: 'Narrowing a block a level' }[k]] as const,
+);
 const SHAPES: [BrushShape, string][] = [
   ['sphere', 'Sphere'],
   ['cylinder', 'Cylinder'],
@@ -202,9 +268,14 @@ function FitNotes({ fit, worldVersion }: { fit: ClipboardFit; worldVersion: stri
           {more > 0 && ` and ${formatCount(more)} more`}.
         </p>
       )}
-      {fit.foreignData > 0 && (
+      {fit.dataChanged > 0 && (
         <p className="edit-hint edit-fit">
-          Block data and entities keep what the other version wrote, and the game may not read all of it: items do not carry over between versions before and after 1.20.5.
+          {formatCount(fit.dataChanged)} with data (chests and their items, signs, entities) {fit.dataChanged === 1 ? 'takes' : 'take'} this version's form.
+        </p>
+      )}
+      {fit.dataLost.length > 0 && (
+        <p className="edit-hint edit-fit">
+          This version cannot hold, so the paste leaves out: {fit.dataLost.map((l) => `${formatCount(l.count)} x ${l.what}`).join(', ')}.
         </p>
       )}
     </>
@@ -214,6 +285,7 @@ function FitNotes({ fit, worldVersion }: { fit: ClipboardFit; worldVersion: stri
 export function EditPanel(props: Props) {
   const { tool, mode, corners, shape, rows, mask, busy, job, preview, error, note, activeRow, brush } = props;
   const painting = tool === 'pencil' || tool === 'brush';
+  const placing = tool === 'shape' || tool === 'line';
   const pencil = tool === 'pencil';
   const ruler = tool === 'ruler';
   const smoothing = tool === 'brush' && brush.action === 'smooth';
@@ -237,7 +309,19 @@ export function EditPanel(props: Props) {
   };
   const setRow = (i: number, row: Partial<PatternRow>) => props.onRows(rows.map((r, j) => (j === i ? { ...r, ...row } : r)));
   const setBrush = (b: Partial<BrushSettings>) => props.onBrush({ ...brush, ...b });
-  const [title, keys] = painting ? (pencil ? ['Pencil', 'P'] : ['Brush', 'U']) : ruler ? ['Ruler', 'I'] : MODE_TITLE[mode];
+  const [title, keys] = painting
+    ? pencil
+      ? ['Pencil', 'P']
+      : ['Brush', 'U']
+    : ruler
+      ? ['Ruler', 'I']
+      : tool === 'shape'
+        ? ['Shape', 'H']
+        : tool === 'line'
+          ? ['Line', 'N']
+          : MODE_TITLE[mode];
+  const [amount, setAmount] = useState(1);
+  const [side, setSide] = useState<AmountSide>('up');
   const short = (id: string) => id.replace(/^minecraft:/, '');
 
   const blocksField = (id: string, heading: string, value: string, onChange: (v: string) => void, placeholder: string) => (
@@ -382,6 +466,30 @@ export function EditPanel(props: Props) {
             {boxSize(box).join(' x ')} = {formatCount(boxVolume(box))} blocks, {formatCount(boxChunks(box))} {boxChunks(box) === 1 ? 'chunk' : 'chunks'}
             {!corners?.b && <span className="edit-note"> - click a block for the second corner</span>}
           </p>
+          {corners?.b && (
+            <div className="edit-amount" role="group" aria-label="Change the box by an amount">
+              <NumberField label="Amount" value={amount} min={1} max={AMOUNT_MAX} onCommit={setAmount} />
+              <select className="select" aria-label="Sides" value={side} onChange={(e) => setSide(e.target.value as AmountSide)}>
+                {AMOUNT_SIDES.map((s) => (
+                  <option key={s} value={s}>
+                    {SIDE_LABEL[s]}
+                  </option>
+                ))}
+              </select>
+              <button className="button" title={`Grow the box ${amount} on that side`} onClick={() => props.onBoxBy('expand', side, amount)}>
+                Expand
+              </button>
+              <button className="button" title={`Shrink the box ${amount} on that side`} onClick={() => props.onBoxBy('contract', side, amount)}>
+                Contract
+              </button>
+              <button className="button" title={`Move the box ${amount} that way, not its blocks`} onClick={() => props.onBoxBy('shift', side, amount)}>
+                Shift
+              </button>
+              <button className="link-button edit-link" disabled={busy} title="From the lowest height of the world to its highest" onClick={props.onFullHeight}>
+                Full height
+              </button>
+            </div>
+          )}
         </>
       ) : (
         <p className="edit-hint">{selectionHint()}</p>
@@ -511,6 +619,190 @@ export function EditPanel(props: Props) {
         </p>
       )}
     </section>
+  );
+
+  const partSection = box && corners?.b && !shape && (
+    <section className="edit-section" aria-labelledby="edit-part">
+      <div className="edit-section-head">
+        <h3 id="edit-part">Part of the box</h3>
+      </div>
+      <Choice
+        label="Part of the box"
+        className="edit-wide"
+        value={props.part}
+        onChange={props.onPart}
+        options={[
+          ['all', 'Whole box', 'Every block of the box'],
+          ['walls', 'Walls', 'The four sides, without floor or ceiling'],
+          ['faces', 'Faces', 'All six sides: the walls, the floor and the ceiling'],
+        ]}
+      />
+      {props.part !== 'all' && (
+        <div className="edit-field-row">
+          <span>Thickness</span>
+          <NumberField label="Thickness" value={props.partThickness} min={1} max={PART_THICKNESS_MAX} onCommit={props.onPartThickness} />
+        </div>
+      )}
+      {props.part !== 'all' && <p className="edit-meta">{formatCount(partVolume(box, props.part, props.partThickness))} blocks of the box</p>}
+    </section>
+  );
+
+  const overlaySection = (
+    <>
+      {blocksField('edit-on', 'Lay on', props.overlayOn, props.onOverlayOn, 'any block but air')}
+      <section className="edit-section" aria-labelledby="edit-layers">
+        <div className="edit-section-head">
+          <h3 id="edit-layers">Layers</h3>
+        </div>
+        <div className="edit-field-row" title="On top of each column's highest block in the selection; the layers may rise above it.">
+          <span>Layers</span>
+          <NumberField label="Layers" value={props.overlayLayers} min={1} max={LAYERS_MAX} onCommit={props.onOverlayLayers} />
+        </div>
+      </section>
+    </>
+  );
+
+  const by = props.moveBy;
+  const moveSection = (
+    <>
+      <section className="edit-section" aria-labelledby="edit-move">
+        <div className="edit-section-head">
+          <h3 id="edit-move">Move by</h3>
+        </div>
+        <div className="edit-coords edit-coords-one" role="group" aria-label="Move by">
+          <span />
+          <span className="edit-axis">X</span>
+          <span className="edit-axis">Y</span>
+          <span className="edit-axis">Z</span>
+          <span className="edit-coord-label">Blocks</span>
+          {[0, 1, 2].map((i) => (
+            <NumberField key={i} label={`Move by ${'XYZ'[i]}`} value={by[i]!} onCommit={(v) => props.onMoveBy(by.map((c, j) => (j === i ? v : c)) as Vec3)} />
+          ))}
+        </div>
+        {bounds && by.some((v) => v !== 0) && <p className="edit-meta">To {movedBox(bounds, by).min.join(' ')}, the amber box</p>}
+        <label className="checkbox edit-option">
+          <input type="checkbox" checked={props.moveAir} onChange={(e) => props.onMoveAir(e.target.checked)} />
+          Move air too, clearing what is there
+        </label>
+        <label className="checkbox">
+          <input type="checkbox" checked={props.moveFollow} onChange={(e) => props.onMoveFollow(e.target.checked)} />
+          The selection follows the blocks
+        </label>
+      </section>
+      {blocksField('edit-leave', 'Leave behind', props.moveLeave, props.onMoveLeave, 'air')}
+    </>
+  );
+
+  const s = props.shapeSettings;
+  const setShape = (next: Partial<ShapeSettings>) => props.onShapeSettings({ ...s, ...next });
+  const setRadius = (i: number, v: number) => setShape({ radius: s.radius.map((r, j) => (j === i ? v : r)) as Vec3 });
+  const radiusAxes = s.kind === 'ellipsoid' ? [0, 1, 2] : s.kind === 'pyramid' ? [] : [0, 2];
+  const shapeView = (
+    <>
+      <section className="edit-section" aria-labelledby="edit-shape">
+        <div className="edit-section-head">
+          <h3 id="edit-shape">Shape</h3>
+        </div>
+        <Choice label="Shape" className="edit-wide" value={s.kind} onChange={(kind) => setShape({ kind })} options={SHAPE_KINDS} />
+        {radiusAxes.length > 0 && (
+          <div className="edit-coords edit-coords-one" role="group" aria-label="Radius">
+            <span />
+            {[0, 1, 2].map((i) => (
+              <span key={i} className="edit-axis">
+                {radiusAxes.includes(i) ? 'XYZ'[i] : ''}
+              </span>
+            ))}
+            <span className="edit-coord-label">Radius</span>
+            {[0, 1, 2].map((i) =>
+              radiusAxes.includes(i) ? <NumberField key={i} label={`Radius ${'XYZ'[i]}`} value={s.radius[i]!} min={0} max={SHAPE_MAX} onCommit={(v) => setRadius(i, v)} /> : <span key={i} />,
+            )}
+          </div>
+        )}
+        {s.kind !== 'ellipsoid' && (
+          <div className="edit-field-row" title="Negative to go down from the block">
+            <span>{s.kind === 'pyramid' ? 'Size' : 'Height'}</span>
+            <NumberField label={s.kind === 'pyramid' ? 'Size' : 'Height'} value={s.levels} min={-SHAPE_MAX} max={SHAPE_MAX} onCommit={(levels) => setShape({ levels: levels === 0 ? s.levels : levels })} />
+          </div>
+        )}
+        <label className="checkbox edit-option">
+          <input type="checkbox" checked={s.hollow} onChange={(e) => setShape({ hollow: e.target.checked })} />
+          Hollow{s.kind === 'cylinder' ? ', open at both ends' : s.kind === 'cone' || s.kind === 'pyramid' ? ', open at the base' : ''}
+        </label>
+      </section>
+      <section className="edit-section" aria-labelledby="edit-placed">
+        <div className="edit-section-head">
+          <h3 id="edit-placed">Placed at</h3>
+          {props.shapeAt && (
+            <button className="link-button edit-link" onClick={() => props.onShapeAt(null)}>
+              Clear
+            </button>
+          )}
+        </div>
+        {props.shapeAt ? (
+          <>
+            <div className="edit-coords edit-coords-one" role="group" aria-label="Placed at">
+              <span />
+              <span className="edit-axis">X</span>
+              <span className="edit-axis">Y</span>
+              <span className="edit-axis">Z</span>
+              <span className="edit-coord-label">{s.kind === 'ellipsoid' ? 'Centre' : 'Base'}</span>
+              {[0, 1, 2].map((i) => (
+                <NumberField key={i} label={`Placed at ${'XYZ'[i]}`} value={props.shapeAt![i]!} onCommit={(v) => props.onShapeAt(props.shapeAt!.map((c, j) => (j === i ? v : c)) as Vec3)} />
+              ))}
+            </div>
+            {props.placedBlocks !== null && props.placedBlocks > 0 && <p className="edit-meta">{formatCount(props.placedBlocks)} blocks, the amber outline</p>}
+          </>
+        ) : (
+          <p className="edit-muted">Not placed yet.</p>
+        )}
+      </section>
+      {blocksField('edit-only', 'Only change', mask, props.onMask, 'every block')}
+      {patternSection('Make of')}
+    </>
+  );
+
+  const points = props.linePoints;
+  const lineView = (
+    <>
+      <section className="edit-section" aria-labelledby="edit-line">
+        <div className="edit-section-head">
+          <h3 id="edit-line">Line</h3>
+          {points.length > 0 && (
+            <button className="link-button edit-link" onClick={() => props.onLinePoints([])}>
+              Clear
+            </button>
+          )}
+        </div>
+        {points.length > 0 ? (
+          <dl className="edit-facts" aria-label="Line points">
+            <dt>From</dt>
+            <dd>{points[0]!.join(' ')}</dd>
+            <dt>To</dt>
+            <dd className={points.length > 1 ? undefined : 'edit-muted'}>{points.length > 1 ? points[points.length - 1]!.join(' ') : 'Click another block'}</dd>
+            {points.length > 2 && (
+              <>
+                <dt>Points</dt>
+                <dd>{points.length}</dd>
+              </>
+            )}
+            {props.placedBlocks !== null && props.placedBlocks > 0 && points.length > 1 && (
+              <>
+                <dt>Blocks</dt>
+                <dd>{formatCount(props.placedBlocks)}</dd>
+              </>
+            )}
+          </dl>
+        ) : (
+          <p className="edit-muted">No points yet.</p>
+        )}
+        <div className="edit-field-row" title="0 for one block wide; else every block within this many of the line">
+          <span>Thickness</span>
+          <NumberField label="Thickness" value={props.lineThickness} min={0} max={LINE_THICKNESS_MAX} onCommit={props.onLineThickness} />
+        </div>
+      </section>
+      {blocksField('edit-only', 'Only change', mask, props.onMask, 'every block')}
+      {patternSection('Make of')}
+    </>
   );
 
   const brushView = (
@@ -643,15 +935,22 @@ export function EditPanel(props: Props) {
         brushView
       ) : ruler ? (
         rulerView
+      ) : tool === 'shape' ? (
+        shapeView
+      ) : tool === 'line' ? (
+        lineView
       ) : mode === 'paste' && clip ? (
         pasteView
       ) : (
         <>
           {selectionSection}
           {mode === 'replace' && blocksField('edit-mask', 'Replace only', mask, props.onMask, 'stone, andesite, oak_log[axis=y]')}
+          {(mode === 'fill' || mode === 'replace') && partSection}
           {mode === 'smooth' && smoothSection(props.smoothPasses, props.onSmoothPasses)}
+          {mode === 'overlay' && overlaySection}
           {mode === 'stack' && stackSection}
-          {(mode === 'fill' || mode === 'replace') && patternSection(mode === 'fill' ? 'Fill with' : 'Replace with')}
+          {mode === 'move' && moveSection}
+          {(mode === 'fill' || mode === 'replace' || mode === 'overlay') && patternSection(mode === 'fill' ? 'Fill with' : mode === 'replace' ? 'Replace with' : 'Lay with')}
         </>
       )}
 
@@ -718,7 +1017,7 @@ export function EditPanel(props: Props) {
           )}
         </div>
       )}
-      {props.palette && (painting ? !smoothing : mode === 'fill' || mode === 'replace') && (
+      {props.palette && (painting ? !smoothing : placing || (!ruler && (mode === 'fill' || mode === 'replace' || mode === 'overlay'))) && (
         <BlockPalette
           entries={props.palette.entries}
           tabs={props.palette.tabs}

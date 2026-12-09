@@ -29,7 +29,7 @@ const corpus = path.resolve(
       : path.join(os.homedir(), '.local', 'share', 'cubit', 'corpus')),
 );
 
-/** Worlds in the corpus: the last release of each major version, and format variants. */
+/** Worlds in the corpus: the last release of each major version, releases that changed how data is stored, and format variants. */
 const WORLDS = [
   { id: '1.13.2', version: '1.13.2' },
   { id: '1.14.4', version: '1.14.4' },
@@ -39,6 +39,12 @@ const WORLDS = [
   { id: '1.18.2', version: '1.18.2' },
   { id: '1.19.4', version: '1.19.4' },
   { id: '1.20.6', version: '1.20.6' },
+  // Releases between 1.20.6 and 1.21.11 that changed how data is stored
+  // (attributes, furnaces, text, equipment), for the data upgrade gate.
+  { id: '1.21.1', version: '1.21.1' },
+  { id: '1.21.3', version: '1.21.3' },
+  { id: '1.21.4', version: '1.21.4' },
+  { id: '1.21.5', version: '1.21.5' },
   { id: '1.21.11', version: '1.21.11' },
   { id: '1.21.11-lz4', version: '1.21.11', properties: { 'region-file-compression': 'lz4' } },
   // Year-numbered releases: 26.1 moved the dimensions into dimensions/,

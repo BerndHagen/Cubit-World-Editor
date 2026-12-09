@@ -187,15 +187,15 @@ pub struct Translation {
     pub unknown: Vec<(String, u64)>,
     /// Distinct states that changed form: a rename or properties fitted.
     pub changed: usize,
-    /// Block entities and entities whose data comes along as the other
-    /// version wrote it, when the versions differ. The game upgrades data
-    /// only in chunks saved by an older version, never in a chunk already at
-    /// its own, so such data may not load in full. Measured on the servers
-    /// (`tools/gate/structures.mjs`): items written before 1.20.5 do not load
-    /// intact from 1.20.5 on, and later items do not load in older versions;
-    /// between versions on the same side of 1.20.5 they do. Entities load,
-    /// but older versions ignore attribute names of other versions.
-    pub foreign_data: usize,
+    /// Block entities and entities whose data was brought into the target's
+    /// form ([`cubit_datafix`]): the game upgrades data only in chunks saved
+    /// by an older version, never in a chunk already at its own, so a paste
+    /// must write it as the target version stores it.
+    pub data_changed: usize,
+    /// What the target version cannot hold, with how often: parts of
+    /// newer data dropped when going to an older version, and item data
+    /// whose upgrade Cubit does not know, kept where the game will not read it.
+    pub data_lost: Vec<(String, u64)>,
 }
 
 /// The state in the form the game at `target` has it; `None` when that
@@ -268,8 +268,8 @@ impl Clipboard {
     /// The copy in the form the game at `target` has its blocks, for pasting
     /// into a world of that version, and what changed. Positions holding a
     /// block the target lacks become positions the paste leaves alone; their
-    /// block entities go with them. Block entity and entity data stay as
-    /// they are, and [`Translation::foreign_data`] counts them.
+    /// block entities go with them. Block entity and entity data, and the
+    /// items in them, are converted to the target's form.
     pub fn for_version(&self, target: i32) -> (Clipboard, Translation) {
         let mut translation = Translation::default();
         let mut palette: Vec<BlockState> = Vec::with_capacity(self.palette.len());
@@ -322,21 +322,34 @@ impl Clipboard {
         });
         translation.unknown = unknown;
         let index_of = |p: [i32; 3]| -> Option<usize> { self.index(p) };
+        let mut report = cubit_datafix::Report::default();
         let block_entities: Vec<([i32; 3], Compound)> = self
             .block_entities
             .iter()
             .filter(|(p, _)| index_of(*p).and_then(|i| indices.get(i)).is_some_and(|&v| v != NOTHING))
-            .cloned()
+            .map(|(p, data)| {
+                let mut data = data.clone();
+                cubit_datafix::block_entity(&mut data, self.data_version, target, &mut report);
+                (*p, data)
+            })
             .collect();
-        if target != self.data_version {
-            translation.foreign_data = block_entities.len() + self.entities.len();
-        }
+        let entities = self
+            .entities
+            .iter()
+            .map(|e| {
+                let mut e = e.clone();
+                cubit_datafix::entity(&mut e, self.data_version, target, &mut report);
+                e
+            })
+            .collect();
+        translation.data_changed = report.changed;
+        translation.data_lost = report.lost.into_iter().collect();
         let clip = Clipboard {
             size: self.size,
             palette,
             indices,
             block_entities,
-            entities: self.entities.clone(),
+            entities,
             origin: self.origin,
             data_version: target,
         };
@@ -411,15 +424,33 @@ mod tests {
         assert_eq!(out.block([1, 0, 0]), None);
         assert_eq!(t.unknown, vec![("minecraft:copper_golem_statue".to_owned(), 2)]);
         assert_eq!(out.block_entity_count(), 0, "the unknown block's data goes with it");
-        assert_eq!(t.foreign_data, 0, "no data came along");
+        assert_eq!(t.data_changed, 0, "no data came along");
+        // An armor stand's equipment, from 1.21.4 (4189) to 1.21.5 and back.
         let mut stand = Compound::new();
         stand.insert("id", Tag::String("minecraft:armor_stand".into()));
-        let with_entity = Clipboard { entities: vec![stand], ..clip.clone() };
-        assert_eq!(with_entity.for_version(2586).1.foreign_data, 1);
-        assert_eq!(
-            with_entity.for_version(4671).1.foreign_data,
-            0,
-            "the same version brings nothing foreign"
+        let mut stick = Compound::new();
+        stick.insert("id", Tag::String("minecraft:stick".into()));
+        stick.insert("count", Tag::Int(1));
+        stand.insert(
+            "HandItems",
+            Tag::List(
+                cubit_nbt::List::from_items(vec![Tag::Compound(stick), Tag::Compound(Compound::new())])
+                    .unwrap(),
+            ),
         );
+        let old = Clipboard { entities: vec![stand], data_version: 4189, ..clip.clone() };
+        let (new, t) = old.for_version(4325);
+        assert_eq!(t.data_changed, 1);
+        let e = &new.entities()[0];
+        assert!(!e.contains_key("HandItems"));
+        assert_eq!(
+            e.get_compound("equipment")
+                .and_then(|q| q.get_compound("mainhand"))
+                .and_then(|m| m.get_str("id")),
+            Some("minecraft:stick")
+        );
+        let (back, _) = new.for_version(4189);
+        assert_eq!(back.entities()[0].get_list("HandItems").map(cubit_nbt::List::len), Some(2));
+        assert_eq!(old.for_version(4189).1.data_changed, 0, "the same version changes nothing");
     }
 }

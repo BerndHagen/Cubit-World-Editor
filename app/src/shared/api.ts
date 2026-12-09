@@ -245,7 +245,35 @@ export type RegionSpec =
   | { kind: 'box'; from: [number, number, number]; to: [number, number, number] }
   | { kind: 'prism'; points: [number, number][]; minY: number; maxY: number }
   | { kind: 'brush'; points: [number, number, number][]; radius: number; shape: BrushShape; height?: number }
-  | { kind: 'wand' };
+  | { kind: 'wand' }
+  /** The four walls of a box, or with `faces` all six sides, `thickness` blocks deep. */
+  | { kind: 'shell'; from: [number, number, number]; to: [number, number, number]; faces: boolean; thickness: number }
+  /** A shape at a block: see `ShapeSpec`. */
+  | ({ kind: 'shape' } & ShapeSpec)
+  /** A line through the points, `radius` thick (0 for one block wide). */
+  | { kind: 'line'; points: [number, number, number][]; radius: number };
+
+/** A shape placed at a block: an ellipsoid centred there (three radii), or a
+ * cylinder, cone (two radii, x and z) or pyramid standing on it, `levels` high
+ * (a pyramid's size; negative goes down). */
+export interface ShapeSpec {
+  shape: ShapeKind;
+  from: [number, number, number];
+  radii: number[];
+  levels: number;
+  hollow: boolean;
+}
+
+export type ShapeKind = 'ellipsoid' | 'cylinder' | 'cone' | 'pyramid';
+
+/** The outline of a shape or line before it is applied, as a wand selection's, with its size. */
+export interface RegionOutline {
+  outline: number[];
+  step: number;
+  blocks: number;
+  from: [number, number, number];
+  to: [number, number, number];
+}
 
 export type BrushShape = 'sphere' | 'cylinder' | 'cube';
 
@@ -282,6 +310,26 @@ export interface StackOperation {
   count: number;
   direction: [number, number, number];
   includeAir: boolean;
+}
+
+/** Layers of a pattern on the surface of each column of a region: its highest block that is not air, where it is in the mask when there is one. */
+export interface OverlayOperation {
+  name: string;
+  dimension: Dimension;
+  region: RegionSpec;
+  pattern: PatternEntry[];
+  layers: number;
+  mask: string[] | null;
+}
+
+/** A region moved `by` blocks with its block data and entities, what it leaves set to `leave` (air when empty). */
+export interface MoveOperation {
+  name: string;
+  dimension: Dimension;
+  region: RegionSpec;
+  by: [number, number, number];
+  includeAir: boolean;
+  leave: PatternEntry[];
 }
 
 export interface EditOperation {
@@ -327,8 +375,10 @@ export interface ClipboardFit {
   changed: number;
   /** Blocks the world's version lacks; a paste leaves those positions as they are. */
   unknown: { block: string; positions: number }[];
-  /** Block entities and entities whose data comes along as the other version wrote it; the game may not read all of it. */
-  foreignData: number;
+  /** Block entities and entities whose data is brought into this version's form. */
+  dataChanged: number;
+  /** What this version cannot hold, such as the back of a sign going to a version before 1.20, with how often. */
+  dataLost: { what: string; count: number }[];
 }
 
 /** A structure file saved from the clipboard. */
@@ -483,6 +533,14 @@ export interface CubitApi {
     smooth(op: SmoothOperation): Promise<EditResult>;
     previewStack(op: StackOperation): Promise<EditResult>;
     stack(op: StackOperation): Promise<EditResult>;
+    previewOverlay(op: OverlayOperation): Promise<EditResult>;
+    overlay(op: OverlayOperation): Promise<EditResult>;
+    previewMove(op: MoveOperation): Promise<EditResult>;
+    move(op: MoveOperation): Promise<EditResult>;
+    /** The lowest and highest heights blocks can be at where x, z is, as the world stores them; null where the game has not generated it. */
+    heightRange(dimension: Dimension, x: number, z: number): Promise<[number, number] | null>;
+    /** The outline of a shape or line before it is applied; null past 8 million blocks. */
+    regionOutline(region: RegionSpec): Promise<RegionOutline | null>;
     /** Counts what a paste would change. */
     previewPaste(op: PasteOperation): Promise<EditResult>;
     paste(op: PasteOperation): Promise<EditResult>;

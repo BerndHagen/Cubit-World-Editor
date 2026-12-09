@@ -1,6 +1,6 @@
 # Capability inventory: Cubit against WorldEdit and Amulet
 
-Status on 2026-12-08, at commit 3fd546d; structure files and pasting across versions updated on 2026-12-09. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
+Status on 2026-12-08, at commit 3fd546d; structure files, pasting across versions, region operations, shapes, lines and selection amounts updated on 2026-12-09. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
 
 Sources, read in full on 2026-12-08:
 
@@ -40,7 +40,7 @@ Sources, read in full on 2026-12-08:
 |---|---|---|
 | Box by two picks; corners as numbers | WorldEdit `//pos1`, `//pos2`, `//hpos1`, `//hpos2` | **Have** |
 | Resize and move the box in the view (face handles, arrow keys) | Amulet, MCEdit | **Have** |
-| Expand, contract, shift, outset, inset by an amount in a direction | WorldEdit `//expand`, `//contract`, `//shift`, `//outset`, `//inset`, `//expand vert` | **Partial**: one block at a time by keys; no amounts, no "all directions", no full height |
+| Expand, contract, shift, outset, inset by an amount in a direction | WorldEdit `//expand`, `//contract`, `//shift`, `//outset`, `//inset`, `//expand vert` | **Have**: an amount on one side, the four around or every side; full height from the world's own sections |
 | Polygon (columns) selection | WorldEdit `//sel poly` | **Have** (lasso) |
 | Flood selection of joined blocks of one kind | (WorldEdit tool floodfill is a fill, not a selection) | **Have** (magic wand) |
 | Sphere, ellipsoid, cylinder, convex selections | WorldEdit `//sel` selectors | **Missing** |
@@ -57,10 +57,10 @@ Sources, read in full on 2026-12-08:
 | Replace with a mask | WorldEdit `//replace`; Amulet replace | **Have** |
 | Smooth terrain | WorldEdit `//smooth` | **Have** |
 | Stack copies in a direction | WorldEdit `//stack` | **Have** |
-| Move region contents | WorldEdit `//move` | **Partial**: cut and paste do it in two steps |
-| Walls, faces (outline), hollow | WorldEdit `//walls`, `//faces`, `//hollow` | **Missing** |
-| Overlay the surface, naturalize, green, snow, thaw | WorldEdit `//overlay`, `//naturalize`, `/green`, `/snow`, `/thaw` | **Missing** |
-| Lines and curves between points | WorldEdit `//line`, `//curve` | **Missing** |
+| Move region contents | WorldEdit `//move` | **Have**: one operation with block data and entities, air moved or not, what is left behind chosen, the selection follows |
+| Walls, faces (outline), hollow | WorldEdit `//walls`, `//faces`, `//hollow` | **Partial**: walls and faces of a box, any thickness; `//hollow` (hollowing what is built) missing, as it needs to know which blocks are solid |
+| Overlay the surface, naturalize, green, snow, thaw | WorldEdit `//overlay`, `//naturalize`, `/green`, `/snow`, `/thaw` | **Partial**: overlay with layers, only on chosen surface blocks; the others missing |
+| Lines and curves between points | WorldEdit `//line`, `//curve` | **Partial**: lines through any number of points, WorldEdit's steps, any thickness; curves missing |
 | Forest and flora, Minecraft features and structures | WorldEdit `//forest`, `//flora`, `//feature`, `//structure` | **Missing** |
 | Regenerate a region from the seed | WorldEdit `//regen` | **Missing** |
 | Deform or generate from an expression | WorldEdit `//deform`, `//generate` | **Missing** |
@@ -71,7 +71,7 @@ Sources, read in full on 2026-12-08:
 
 | Capability | Reference | Cubit |
 |---|---|---|
-| Sphere, cylinder, cone, pyramid, filled or hollow, placed at a point | WorldEdit `//sphere`, `//cyl`, `//cone`, `//pyramid` and hollow forms | **Missing** (the brush paints spheres and cylinders) |
+| Sphere, cylinder, cone, pyramid, filled or hollow, placed at a point | WorldEdit `//sphere`, `//cyl`, `//cone`, `//pyramid` and hollow forms | **Have**: WorldEdit's blocks for spheres, ellipsoids, cylinders and pyramids (checked against its own algorithm); cones by Cubit's own rule; up or down; the exact outline shown before applying |
 
 ## Clipboard and structure files
 
@@ -79,7 +79,7 @@ Sources, read in full on 2026-12-08:
 |---|---|---|
 | Copy, cut, paste with turn, mirror and air; see-through preview | WorldEdit `//copy`, `//cut`, `//paste`, `//rotate`, `//flip`; Amulet copy and paste | **Have** |
 | Entities and block data come with the copy | WorldEdit `-e`, `-b` | **Have** |
-| Paste into a world of another version | Amulet: across versions and editions | **Partial**: blocks translated between Java versions 1.13 to 26.3 (renames, changed properties; blocks a version lacks are named and left out); block entity and entity data kept as written, which the game does not upgrade (items do not load intact across 1.20.5); no Bedrock |
+| Paste into a world of another version | Amulet: across versions and editions | **Partial**: blocks translated between Java versions 1.13 to 26.3 (renames, changed properties; blocks a version lacks are named and left out); block entities, entities and the items in them brought into the target's form, step by step as the game's DataFixer does, checked against the game's own upgrade (going down, what the older form cannot hold is named and left out); no Bedrock |
 | Revolve a copy around an axis | WorldEdit `//revolve` | **Missing** |
 | Save and load structure files: `.schem` (Sponge), `.schematic` (MCEdit), `.nbt` (game structures), `.litematic`, `.mcstructure` (Bedrock) | WorldEdit `/schematic`; Amulet "various structure formats" | **Partial**: `.schem` (Sponge 1 to 3), `.nbt` and `.litematic` read and written, in the app and the command line; `.schematic` refused with a reason; `.mcstructure` missing. Not yet checked in WorldEdit or Litematica themselves |
 | A library of saved copies | WorldEdit `/schematic list` | **Missing** |
@@ -123,9 +123,9 @@ Sources, read in full on 2026-12-08:
 
 Cubit's base is strong where the two references are weak: exact writing with a check, backups, game-lock safety, staged undo across sessions, and a fast real 3D view. Against WorldEdit's breadth, the clear gaps are, in the order that would help users most:
 
-1. Structure files: `.schem`, `.nbt`, `.litematic`, `.schematic`, `.mcstructure` import and export, with a library.
-2. Region operations: walls, faces, hollow, overlay, move, line; selection amounts (expand, contract, shift, outset, inset, full height).
-3. Shapes: sphere, cylinder, cone, pyramid, filled and hollow.
+1. Structure files: `.schematic`, `.mcstructure`, and a library (`.schem`, `.nbt`, `.litematic` done).
+2. Region operations: hollow, naturalize, curves (walls, faces, overlay, move, line and selection amounts done).
+3. Shapes: done.
 4. Navigation: go to coordinates, spawn and players; bookmarks; the map; the chunk grid.
 5. Biomes: show, set, replace, brush.
 6. World data: `level.dat` settings, players, entities, block entities, an NBT editor.

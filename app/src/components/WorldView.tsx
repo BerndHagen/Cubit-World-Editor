@@ -6,11 +6,31 @@ import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type Mi
 import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeLines, tipAt, tipLines, type BrushSettings } from '../lib/brush';
 import { lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
+import {
+  boxBy,
+  DEFAULT_SHAPE,
+  fullHeight,
+  lineAdd,
+  lineOperation,
+  movedBox,
+  movedRegion,
+  moveOperation,
+  moveProblem,
+  overlayOperation,
+  partRegion,
+  shapeOperation,
+  shapeProblem,
+  shapeSpec,
+  type AmountAction,
+  type AmountSide,
+  type BoxPart,
+  type ShapeSettings,
+} from '../lib/regions';
 import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as resizeBox, type Face } from '../lib/handles';
 import { formatBytes, formatCount } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, RegionSpec, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { OUTLINE_PAD, parseBatch, WorldRenderer, type BoxKind, type Camera, type FrameStats } from '../view/renderer';
@@ -48,8 +68,10 @@ const STROKE_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
 const MEASURE_COLOR = [0x6c / 255, 0xb8 / 255, 0xf0 / 255, 1];
 
 /** What a click in the view does. */
-export type Tool = 'look' | 'select' | 'lasso' | 'wand' | 'pencil' | 'brush' | 'ruler';
+export type Tool = 'look' | 'select' | 'lasso' | 'wand' | 'pencil' | 'brush' | 'ruler' | 'shape' | 'line';
 const PAINTING = (t: Tool) => t === 'pencil' || t === 'brush';
+/** Tools that place what the inspector describes where blocks are clicked. */
+const PLACING = (t: Tool) => t === 'shape' || t === 'line';
 
 const RECENT_KEY = 'cubit.recentBlocks';
 const RECENT_MAX = 8;
@@ -152,6 +174,19 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [stackDirection, setStackDirection] = useState<StackDirection>('up');
   const [stackAir, setStackAir] = useState(true);
   const [measure, setMeasure] = useState<Corners | null>(null);
+  // Region operations: the part of a box filled, overlays, moves, shapes and lines.
+  const [part, setPart] = useState<BoxPart>('all');
+  const [partThickness, setPartThickness] = useState(1);
+  const [overlayLayers, setOverlayLayers] = useState(1);
+  const [overlayOn, setOverlayOn] = useState('');
+  const [moveBy, setMoveBy] = useState<Vec3>([0, 0, 0]);
+  const [moveAir, setMoveAir] = useState(true);
+  const [moveLeave, setMoveLeave] = useState('');
+  const [moveFollow, setMoveFollow] = useState(true);
+  const [shapeSettings, setShapeSettings] = useState<ShapeSettings>(DEFAULT_SHAPE);
+  const [shapeAt, setShapeAt] = useState<Vec3 | null>(null);
+  const [linePoints, setLinePoints] = useState<Vec3[]>([]);
+  const [lineThickness, setLineThickness] = useState(0);
   // Pasting.
   const [clipboard, setClipboard] = useState<ClipboardInfo | null>(null);
   /** How the clipboard fits this world when it was made in another game version. */
@@ -236,6 +271,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setShape(null);
     setPasteAt(null);
     setMeasure(null);
+    setShapeAt(null);
+    setLinePoints([]);
   }, [dimension]);
   const bounds = selectionBounds(corners, shape);
   /** A finished box selection whose faces can be dragged, with Box select in hand. */
@@ -265,6 +302,35 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     };
   }, [shape]);
 
+  // What the shape or line tool would place: its region, and the core's
+  // outline of exactly its blocks (null past the size it outlines, where
+  // its box is drawn). The last one stays drawn until the next arrives.
+  const placedRegion: RegionSpec | null =
+    tool === 'shape' && shapeAt && !shapeProblem(shapeSettings)
+      ? { kind: 'shape', ...shapeSpec(shapeSettings, shapeAt) }
+      : tool === 'line' && linePoints.length > 0
+        ? { kind: 'line', points: linePoints, radius: lineThickness }
+        : null;
+  const placedKey = placedRegion ? JSON.stringify(placedRegion) : '';
+  // `key` names the region it was made for: the outline may lag a step behind, its count may not.
+  const [placed, setPlaced] = useState<{ key: string; points: Vec3[] | null; blocks: number; bounds: Box | null } | null>(null);
+  useEffect(() => {
+    if (!placedRegion) {
+      setPlaced(null);
+      return;
+    }
+    let stale = false;
+    api.editor
+      .regionOutline(placedRegion)
+      .then((r) => !stale && setPlaced(r ? { key: placedKey, points: outlinePoints(r.outline, OUTLINE_PAD), blocks: r.blocks, bounds: { min: r.from, max: r.to } } : { key: placedKey, points: null, blocks: 0, bounds: null }))
+      .catch(() => !stale && setPlaced(null));
+    return () => {
+      stale = true;
+    };
+    // The key stands for the region.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placedKey]);
+
   /**
    * Draws the outlines: the selection (box, lasso or the wand's bounds),
    * where a paste or a stack goes, the ruler, and the brush's tip at the
@@ -281,9 +347,29 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     c.setSelection(outlined ? null : bounds);
     c.setLines('shape', outlined, SELECTION_COLOR);
     // While corners are placed, lines reach from the lasso to the block under the cursor.
-    c.setLines('reach', tool === 'lasso' && shape?.kind === 'lasso' && hover ? lassoReach(shape, [...hover.block] as Vec3, OUTLINE_PAD) : null, REACH_COLOR);
+    const lastPoint = linePoints[linePoints.length - 1];
+    c.setLines(
+      'reach',
+      tool === 'lasso' && shape?.kind === 'lasso' && hover
+        ? lassoReach(shape, [...hover.block] as Vec3, OUTLINE_PAD)
+        : tool === 'line' && lastPoint && hover
+          ? strokeLines([lastPoint, [...hover.block] as Vec3])
+          : null,
+      REACH_COLOR,
+    );
+    // What a shape or line places: its outline, or past the size the core outlines, its box (below).
+    c.setLines('placed', PLACING(tool) ? (placed?.points ?? null) : null, PASTE_COLOR);
+    const onSelection = bounds && !PAINTING(tool) && !PLACING(tool) && tool !== 'ruler';
     c.setPasteBox(
-      mode === 'paste' && clipboard && pasteAt ? pasteBox(pasteAt, clipboard.size, quarters) : mode === 'stack' && bounds && !PAINTING(tool) ? stackBox(bounds, stackDirection, stackCount) : null,
+      mode === 'paste' && clipboard && pasteAt
+        ? pasteBox(pasteAt, clipboard.size, quarters)
+        : mode === 'stack' && onSelection
+          ? stackBox(bounds, stackDirection, stackCount)
+          : mode === 'move' && onSelection && moveBy.some((v) => v !== 0)
+            ? movedBox(bounds, moveBy)
+            : PLACING(tool) && placed && !placed.points
+              ? placed.bounds
+              : null,
     );
     const ends = measure ? [measure.a, measure.b ?? measure.a] : [];
     c.setLines(
@@ -296,7 +382,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab]);
+  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -329,7 +415,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   useEffect(() => {
     setPreview(null);
     setEditNote(null);
-  }, [mode, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir]);
+  }, [mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -389,12 +475,34 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
 
   const ready = editorReady && dimension !== null && !busy;
-  const problem =
-    mode === 'paste' ? pasteProblem(clipboard, pasteAt) : editProblem(mode, region !== null, rows, mask, ground);
+  const placingProblem = (): string | null => {
+    if (tool === 'shape') {
+      if (!shapeAt) return 'Click a block to place the shape against it.';
+      return shapeProblem(shapeSettings) ?? (mask.trim() ? maskProblem(mask) : null) ?? patternProblem(rows);
+    }
+    if (linePoints.length < 2) return linePoints.length === 0 ? 'Click a block where the line starts.' : 'Click a block where the line goes.';
+    return (mask.trim() ? maskProblem(mask) : null) ?? patternProblem(rows);
+  };
+  const problem = PLACING(tool)
+    ? placingProblem()
+    : mode === 'paste'
+      ? pasteProblem(clipboard, pasteAt)
+      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, moveLeave) ?? (mode === 'move' ? moveProblem(moveBy) : null));
   const canRun = ready && problem === null;
-  /** The operation the inspector describes, as the step that previews it and the one that applies it. */
-  const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult> } | null => {
+  /** The operation the inspector describes, as the step that previews it and the one that applies it, and what follows applying it. */
+  const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult>; after?(): void } | null => {
     if (!dimension) return null;
+    if (tool === 'shape') {
+      if (!shapeAt) return null;
+      const op = shapeOperation(dimension, shapeAt, shapeSettings, rows, mask);
+      return { name: op.name, preview: () => api.editor.preview(op), apply: () => api.editor.apply(op) };
+    }
+    if (tool === 'line') {
+      if (linePoints.length < 2) return null;
+      const op = lineOperation(dimension, linePoints, lineThickness, rows, mask);
+      // A line applied is done; the next one starts afresh.
+      return { name: op.name, preview: () => api.editor.preview(op), apply: () => api.editor.apply(op), after: () => setLinePoints([]) };
+    }
     if (mode === 'paste') {
       if (!clipboard || !pasteAt) return null;
       const op = pasteOperation(clipboard, dimension, pasteAt, quarters, mirror, includeAir);
@@ -409,8 +517,28 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       const op = stackOperation(dimension, region, stackDirection, stackCount, stackAir);
       return { name: op.name, preview: () => api.editor.previewStack(op), apply: () => api.editor.stack(op) };
     }
-    const op = operation(mode, dimension, bounds, rows, mask, region);
-    return { name: op.name, preview: () => api.editor.preview(op), apply: () => api.editor.apply(op) };
+    if (mode === 'overlay') {
+      const op = overlayOperation(dimension, region, rows, overlayLayers, overlayOn);
+      return { name: op.name, preview: () => api.editor.previewOverlay(op), apply: () => api.editor.overlay(op) };
+    }
+    if (mode === 'move') {
+      const op = moveOperation(dimension, region, moveBy, moveAir, moveLeave);
+      const by = moveBy;
+      // The selection follows the blocks; the wand's cannot (the core keeps its blocks), so it is cleared.
+      const after = () => {
+        if (!moveFollow) return;
+        const moved = movedRegion(region, by);
+        if (moved?.kind === 'box') setCorners({ a: moved.from, b: moved.to });
+        else if (moved?.kind === 'prism') setShape({ kind: 'lasso', points: moved.points, minY: moved.minY, maxY: moved.maxY });
+        else setShape(null);
+      };
+      return { name: op.name, preview: () => api.editor.previewMove(op), apply: () => api.editor.move(op), after };
+    }
+    // A box's walls or faces when the fill asks for a part of it.
+    const filled = region.kind === 'box' && part !== 'all' ? partRegion(bounds, part, partThickness) : region;
+    const op = operation(mode === 'replace' ? 'replace' : 'fill', dimension, bounds, rows, mask, filled);
+    const named = filled.kind === 'shell' ? { ...op, name: `${op.name}, ${filled.faces ? 'faces' : 'walls'}${filled.thickness > 1 ? ` ${filled.thickness} thick` : ''}` } : op;
+    return { name: named.name, preview: () => api.editor.preview(named), apply: () => api.editor.apply(named) };
   };
   const doPreview = () => {
     const steps = canRun ? currentSteps() : null;
@@ -418,7 +546,34 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   const doApply = () => {
     const steps = canRun ? currentSteps() : null;
-    if (steps) void run('apply', steps.name, steps.apply, () => setPreview(null));
+    if (steps)
+      void run('apply', steps.name, steps.apply, () => {
+        setPreview(null);
+        steps.after?.();
+      });
+  };
+  /** The box grown, shrunk or shifted by an amount, from the inspector. */
+  const doBoxBy = (action: AmountAction, side: AmountSide, n: number) => {
+    if (!bounds || shape) return;
+    const next = boxBy(bounds, action, side, n);
+    setCorners({ a: next.min, b: next.max });
+  };
+  /** The box from the world's lowest height to its highest. */
+  const doFullHeight = async () => {
+    if (!bounds || shape || !dimension || busy) return;
+    const x = Math.floor((bounds.min[0] + bounds.max[0]) / 2);
+    const z = Math.floor((bounds.min[2] + bounds.max[2]) / 2);
+    try {
+      const range = await api.editor.heightRange(dimension, x, z);
+      if (!range) {
+        setEditNote('The game has not generated the chunk there, so its height is not known.');
+        return;
+      }
+      const next = fullHeight(bounds, range);
+      setCorners({ a: next.min, b: next.max });
+    } catch (e) {
+      setEditError((e as Error).message);
+    }
   };
   const canCopy = ready && region !== null && bounds !== null;
   /** Copies the selection, or cuts it: copies, then clears it as one operation. */
@@ -451,10 +606,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       setEditError((e as Error).message);
     }
   };
-  /** The painting tools and the ruler have their own inspector; the modes work on the selection. */
-  const inspectsTool = PAINTING(tool) || tool === 'ruler';
+  /** The painting and placing tools and the ruler have their own inspector; the modes work on the selection. */
+  const inspectsTool = PAINTING(tool) || PLACING(tool) || tool === 'ruler';
   /** The tool or operation places blocks from the pattern, so the hotbar shows. */
-  const usesBlocks = tool === 'pencil' || (tool === 'brush' && brush.action !== 'smooth') || (!inspectsTool && (mode === 'fill' || mode === 'replace'));
+  const usesBlocks = tool === 'pencil' || PLACING(tool) || (tool === 'brush' && brush.action !== 'smooth') || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay'));
   /** A mode for the selection, leaving a tool whose inspector would hide it. */
   const chooseMode = (m: Mode) => {
     setMode(m);
@@ -581,6 +736,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       void doWand(hit);
     } else if (t === 'ruler') {
       setMeasure((m) => (m && !m.b ? { a: m.a, b: block } : { a: block, b: null }));
+    } else if (t === 'shape') {
+      // Against the face clicked: a cylinder, cone or pyramid stands on the block, a sphere sits at its side.
+      setShapeAt(tipAt(block, hit.face, 'against'));
+    } else if (t === 'line') {
+      setLinePoints((p) => lineAdd(p, block));
     }
   };
   const clickRef = useRef(onBlockClick);
@@ -669,11 +829,18 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'p') setTool('pencil');
     else if (key === 'u') setTool('brush');
     else if (key === 'i') setTool('ruler');
+    else if (key === 'h') setTool('shape');
+    else if (key === 'n') setTool('line');
     else if (key === 'f' && e.shiftKey) chooseMode('fill');
     else if (key === 'r' && !e.shiftKey) chooseMode('replace');
     else if (key === 'g') chooseMode('smooth');
     else if (key === 'k') chooseMode('stack');
+    else if (key === 't') chooseMode('overlay');
+    else if (key === 'v') chooseMode('move');
     else if (e.key === 'Backspace' && tool === 'lasso' && shape?.kind === 'lasso') setShape(lassoUndo(shape));
+    else if (e.key === 'Backspace' && tool === 'line' && linePoints.length > 0) setLinePoints(linePoints.slice(0, -1));
+    else if (e.key === 'Escape' && tool === 'line') setLinePoints([]);
+    else if (e.key === 'Escape' && tool === 'shape') setShapeAt(null);
     else if (e.key === 'Escape' && tool === 'ruler') setMeasure(null);
     else if (e.key === 'Escape' && (tool === 'select' || tool === 'lasso' || tool === 'wand')) clearSelection();
     else return;
@@ -1239,7 +1406,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="fill" label="Fill" keys="Shift+F" pressed={!inspectsTool && mode === 'fill'} onClick={() => chooseMode('fill')} />
         <ToolButton icon="replace" label="Replace" keys="R" pressed={!inspectsTool && mode === 'replace'} onClick={() => chooseMode('replace')} />
         <ToolButton icon="smooth" label="Smooth" keys="G" pressed={!inspectsTool && mode === 'smooth'} onClick={() => chooseMode('smooth')} />
+        <ToolButton icon="overlay" label="Overlay" keys="T" detail="Lays blocks on top of the ground in the selection." pressed={!inspectsTool && mode === 'overlay'} onClick={() => chooseMode('overlay')} />
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
+        <ToolButton icon="move" label="Move" keys="V" detail="Moves the selection's blocks, block data and entities." pressed={!inspectsTool && mode === 'move'} onClick={() => chooseMode('move')} />
         <span className="world-view-tools-sep" />
         <ToolButton icon="copy" label="Copy" keys="Ctrl+C" disabled={!canCopy} onClick={() => void doCopy(false)} />
         <ToolButton icon="cut" label="Cut" keys="Ctrl+X" disabled={!canCopy} onClick={() => void doCopy(true)} />
@@ -1249,6 +1418,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <span className="world-view-tools-sep" />
         <ToolButton icon="pencil" label="Pencil" keys="P" pressed={tool === 'pencil'} onClick={() => setTool('pencil')} />
         <ToolButton icon="brush" label="Brush" keys="U" pressed={tool === 'brush'} onClick={() => setTool('brush')} />
+        <ToolButton icon="sphere" label="Shape" keys="H" detail="A sphere, cylinder, cone or pyramid, placed with a click." pressed={tool === 'shape'} onClick={() => setTool('shape')} />
+        <ToolButton icon="line" label="Line" keys="N" detail="A line through the blocks clicked." pressed={tool === 'line'} onClick={() => setTool('line')} />
         <ToolButton icon="ruler" label="Ruler" keys="I" pressed={tool === 'ruler'} onClick={() => setTool('ruler')} />
       </div>
       <div className="world-view-work">
@@ -1319,6 +1490,33 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onStackAir={setStackAir}
         measure={measure}
         onMeasure={setMeasure}
+        part={part}
+        onPart={setPart}
+        partThickness={partThickness}
+        onPartThickness={setPartThickness}
+        onBoxBy={doBoxBy}
+        onFullHeight={() => void doFullHeight()}
+        overlayLayers={overlayLayers}
+        onOverlayLayers={setOverlayLayers}
+        overlayOn={overlayOn}
+        onOverlayOn={setOverlayOn}
+        moveBy={moveBy}
+        onMoveBy={setMoveBy}
+        moveAir={moveAir}
+        onMoveAir={setMoveAir}
+        moveLeave={moveLeave}
+        onMoveLeave={setMoveLeave}
+        moveFollow={moveFollow}
+        onMoveFollow={setMoveFollow}
+        shapeSettings={shapeSettings}
+        onShapeSettings={setShapeSettings}
+        shapeAt={shapeAt}
+        onShapeAt={setShapeAt}
+        placedBlocks={placed && placed.key === placedKey ? placed.blocks : null}
+        linePoints={linePoints}
+        onLinePoints={setLinePoints}
+        lineThickness={lineThickness}
+        onLineThickness={setLineThickness}
         rows={rows}
         onRows={setRows}
         mask={mask}
@@ -1411,6 +1609,10 @@ function toolHint(tool: Tool, mode: Mode): string {
       return 'Hold the left button and paint; [ and ] change the size. Each stroke is one operation.';
     case 'ruler':
       return 'Click a block, then another, to measure between them; Esc clears.';
+    case 'shape':
+      return 'Click a block to place the shape against its face; click again to move it. Esc clears.';
+    case 'line':
+      return 'Click blocks for the points of the line; Backspace takes the last one back, Esc clears.';
     default:
       return '';
   }

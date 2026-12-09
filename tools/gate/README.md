@@ -16,6 +16,7 @@ back exactly before and after the game saved the world.
 | `datafix.mjs` | Block entities, entities and items an older version built, exported, imported into the world after the newer server upgraded it, and compared with the game's own upgrade of the same box (pairs such as `1.16.5:26.3`) |
 | `biomes.mjs` | Biomes set, and replaced only where they are one biome; the game says which is where (`execute if biome` from 1.19.3, a data pack's predicates from 1.15), and before 1.15 Cubit reads back what the game wrote |
 | `structures.mjs` | The game's igloo and end city ship imported from its jar and compared with the game's own placement; Cubit's `.nbt` loaded by a structure block; each version's export translated into the others (blocks required, chest contents and entities across versions reported) |
+| `bukkit.mjs` | Paper makes the world (its own build per version from fill.papermc.io, SHA-256 checked): before 26.1 the Nether and End in `world_nether/DIM-1` and `world_the_end/DIM1`. A fill in each dimension is saved in one commit, nothing lands in the main world's own `DIM-1` or `DIM1`, and Paper finds each fill; from 26.1 it checks that Paper keeps the game's layout |
 
 ```
 node tools/gate/tools.mjs 1.13.2 1.16.5 1.21.11 26.3

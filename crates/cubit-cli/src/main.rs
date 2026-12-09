@@ -148,6 +148,7 @@ fn info(world: &Path) -> Result<bool> {
     println!("DataVersion   {}", s.data_version.map_or_else(unknown, |v| v.to_string()));
     println!("Game mode     {}", s.game_mode.map_or_else(unknown, |m| m.label().to_owned()));
     println!("Seed          {}", s.seed.map_or_else(unknown, |v| v.to_string()));
+    println!("Spawn         {}", s.spawn.map_or_else(unknown, |[x, y, z]| format!("{x} {y} {z}")));
     println!("Folder        {}", s.folder.display());
     println!("Size          {:.1} MB", s.size_bytes as f64 / 1_000_000.0);
     println!(

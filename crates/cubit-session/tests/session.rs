@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use cubit_session::hash::digest;
 use cubit_session::journal::{self, Base, Change};
-use cubit_session::{BackupStore, CommitStep, Session, SessionError, WorldLock};
+use cubit_session::{BackupStore, CommitStep, Session, SessionError, WorldFolders, WorldLock};
 
 struct TempDir(PathBuf);
 
@@ -193,7 +193,7 @@ fn a_session_backs_up_before_its_first_change_and_after_each_commit() {
     let new_file = Change::write("data/raids.dat", Base::Absent, b"raids".to_vec());
     session.commit(&[edit, new_file], "Edited a region").unwrap();
 
-    let snapshots = store.snapshots(&world).unwrap();
+    let snapshots = store.snapshots(&WorldFolders::single(&world)).unwrap();
     let labels: Vec<_> = snapshots.iter().map(|s| s.label.as_str()).collect();
     assert_eq!(labels, ["Before the first change", "Changed the level", "Edited a region"]);
     assert_eq!(snapshots[0].files.len(), 2, "the full backup holds every file");
@@ -225,18 +225,19 @@ fn a_restore_first_backs_up_the_world_as_it_was_by_name() {
         )
         .unwrap();
     drop(session);
-    let first = store.snapshots(&world).unwrap()[0].clone();
+    let first = store.snapshots(&WorldFolders::single(&world)).unwrap()[0].clone();
 
     // A new session, as the app opens one for a restore: the world as it is now is kept first.
     let mut session = Session::edit(&world, store.clone()).unwrap();
     session.restore(&first).unwrap();
     drop(session);
-    let labels: Vec<_> = store.snapshots(&world).unwrap().iter().map(|s| s.label.clone()).collect();
+    let labels: Vec<_> =
+        store.snapshots(&WorldFolders::single(&world)).unwrap().iter().map(|s| s.label.clone()).collect();
     assert_eq!(
         labels[labels.len() - 2..],
         ["Before restoring Before the first change", "Restored Before the first change"]
     );
-    let before = &store.snapshots(&world).unwrap()[labels.len() - 2];
+    let before = &store.snapshots(&WorldFolders::single(&world)).unwrap()[labels.len() - 2];
     assert!(
         before.files.iter().any(|f| f.path == "level.dat" && f.digest == digest(b"level-2")),
         "it holds the world as it was"
@@ -246,7 +247,11 @@ fn a_restore_first_backs_up_the_world_as_it_was_by_name() {
     // Restoring what is already there changes nothing and keeps no backup for it.
     let count = labels.len();
     assert!(Session::edit(&world, store.clone()).unwrap().restore(&first).unwrap().is_empty());
-    assert_eq!(store.snapshots(&world).unwrap().len(), count, "no backup for a restore that changes nothing");
+    assert_eq!(
+        store.snapshots(&WorldFolders::single(&world)).unwrap().len(),
+        count,
+        "no backup for a restore that changes nothing"
+    );
 }
 
 fn walk_count(dir: &Path) -> usize {
@@ -305,18 +310,120 @@ fn later_snapshots_see_every_change_without_rereading_unchanged_files() {
     let dir = TempDir::new("incremental");
     let world = world(&dir.0);
     let store = BackupStore::new(dir.0.join("backups"));
-    let first = store.snapshot(&world, "one").unwrap();
-    let second = store.snapshot(&world, "two").unwrap();
+    let first = store.snapshot(&WorldFolders::single(&world), "one").unwrap();
+    let second = store.snapshot(&WorldFolders::single(&world), "two").unwrap();
     assert_eq!(first.files, second.files);
 
     // Same size, different contents, newer time: the snapshot must notice.
     std::thread::sleep(Duration::from_millis(20));
     std::fs::write(world.join("level.dat"), b"level-9").unwrap();
     std::fs::write(world.join("new.dat"), b"new").unwrap();
-    let third = store.snapshot(&world, "three").unwrap();
+    let third = store.snapshot(&WorldFolders::single(&world), "three").unwrap();
     let level = third.files.iter().find(|f| f.path == "level.dat").unwrap();
     assert_eq!(level.digest, digest(b"level-9"));
     assert!(third.files.iter().any(|f| f.path == "new.dat"));
     let region = |s: &cubit_session::Snapshot| s.files.iter().find(|f| f.path == "region/r.0.0.mca").cloned();
     assert_eq!(region(&third), region(&first));
+}
+
+/// A server of the Bukkit family before 26.1: the main world and one world
+/// per dimension beside it, each with its own level.dat and lock.
+fn server(dir: &Path) -> WorldFolders {
+    let root = dir.join("server");
+    for (member, region) in
+        [("world", "region"), ("world_nether", "DIM-1/region"), ("world_the_end", "DIM1/region")]
+    {
+        std::fs::create_dir_all(root.join(member).join(region)).unwrap();
+        std::fs::write(root.join(member).join("level.dat"), format!("level of {member}")).unwrap();
+        std::fs::write(root.join(member).join(region).join("r.0.0.mca"), vec![1u8; 5_000]).unwrap();
+    }
+    std::fs::write(root.join("server.properties"), b"level-name=world").unwrap();
+    std::fs::create_dir_all(root.join("plugins")).unwrap();
+    std::fs::write(root.join("plugins").join("Some.jar"), b"plugin").unwrap();
+    WorldFolders::split(root, vec!["world".into(), "world_nether".into(), "world_the_end".into()])
+}
+
+#[test]
+fn a_world_in_several_folders_is_locked_committed_and_backed_up_as_one() {
+    let dir = TempDir::new("split");
+    let folders = server(&dir.0);
+    let root = folders.root().to_owned();
+    let store = BackupStore::new(dir.0.join("backups"));
+    let mut session = Session::edit_folders(&folders, store.clone()).unwrap();
+    assert_eq!(session.world(), root.join("world"));
+
+    // Every member is locked, as the server locks each of its worlds.
+    for member in ["world", "world_nether", "world_the_end"] {
+        let err = WorldLock::acquire(&root.join(member)).unwrap_err();
+        assert!(matches!(err, SessionError::InUse { .. }), "{member} is locked: {err}");
+    }
+
+    // One commit across two folders.
+    let nether = root.join("world_nether/DIM-1/region/r.0.0.mca");
+    let changes = [
+        Change::write("world/level.dat", Base::Is(digest(b"level of world")), b"changed".to_vec()),
+        Change::write(
+            "world_nether/DIM-1/region/r.0.0.mca",
+            Base::Is(digest(&[1u8; 5_000])),
+            vec![2u8; 6_000],
+        ),
+    ];
+    session.commit(&changes, "Edited two dimensions").unwrap();
+    assert_eq!(std::fs::read(&nether).unwrap(), vec![2u8; 6_000]);
+    assert!(!root.join(".cubit").exists(), "the journal is gone after the commit");
+
+    // A lock file is never a change, in any member.
+    let lock = Change::write("world_nether/session.lock", Base::Absent, b"x".to_vec());
+    assert!(matches!(session.commit(&[lock], "Lock").unwrap_err(), SessionError::BadPath { .. }));
+
+    // The backup holds the three worlds and nothing else of the server.
+    let snapshots = store.snapshots(&folders).unwrap();
+    let first = &snapshots[0];
+    assert_eq!(first.folders, ["world", "world_nether", "world_the_end"]);
+    let paths: Vec<_> = first.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths.len(), 6, "{paths:?}");
+    assert!(
+        paths
+            .iter()
+            .all(|p| !p.starts_with("plugins") && *p != "server.properties" && !p.ends_with("session.lock"))
+    );
+
+    // Restoring it puts both folders back.
+    session.restore(first).unwrap();
+    assert_eq!(std::fs::read(&nether).unwrap(), vec![1u8; 5_000]);
+    assert_eq!(std::fs::read(root.join("world/level.dat")).unwrap(), b"level of world");
+    assert!(root.join("plugins/Some.jar").is_file(), "the server's own files are left alone");
+}
+
+#[test]
+fn a_backup_of_the_main_folder_alone_restores_only_that_folder() {
+    let dir = TempDir::new("legacy");
+    let folders = server(&dir.0);
+    let root = folders.root().to_owned();
+    let store = BackupStore::new(dir.0.join("backups"));
+    // As Cubit backed the main world up before it saw the other folders.
+    let old = store.snapshot(&WorldFolders::single(root.join("world")), "Main folder only").unwrap();
+    assert_eq!(old.folders, [""]);
+    std::fs::write(root.join("world/level.dat"), b"later").unwrap();
+    std::fs::write(root.join("world/new.dat"), b"new").unwrap();
+    std::fs::write(root.join("world_nether/DIM-1/region/r.0.0.mca"), vec![3u8; 10]).unwrap();
+
+    // The world, seen in all its folders now, lists that backup and restores it into its main folder.
+    let listed = store.snapshots(&folders).unwrap();
+    assert_eq!(listed.len(), 1);
+    let mut session = Session::edit_folders(&folders, store.clone()).unwrap();
+    session.restore(&listed[0]).unwrap();
+    assert_eq!(std::fs::read(root.join("world/level.dat")).unwrap(), b"level of world");
+    assert!(!root.join("world/new.dat").exists());
+    assert_eq!(
+        std::fs::read(root.join("world_nether/DIM-1/region/r.0.0.mca")).unwrap(),
+        vec![3u8; 10],
+        "the Nether stays as it is"
+    );
+    drop(session);
+
+    // A backup of the three folders cannot be restored into a world in one folder.
+    let split = store.snapshots(&folders).unwrap().into_iter().find(|s| s.folders.len() == 3).unwrap();
+    let mut single = Session::edit(&root.join("world"), store).unwrap();
+    assert!(matches!(single.restore(&split).unwrap_err(), SessionError::Corrupt { .. }));
 }

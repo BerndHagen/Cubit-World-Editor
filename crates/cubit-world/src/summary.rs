@@ -6,7 +6,7 @@ use cubit_anvil::Region;
 use cubit_nbt::{Compound, Flavor};
 
 use crate::files::{read_dir, walk};
-use crate::{Dimension, RegionKind, Result, level_data, read_nbt_bytes, region_files};
+use crate::{Layout, RegionKind, Result, level_data, read_nbt_bytes, region_files};
 
 /// The game mode a world starts players in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -73,15 +73,23 @@ pub struct WorldSummary {
     pub spawn: Option<[i32; 3]>,
     /// `icon.png`, when the world has one.
     pub icon: Option<PathBuf>,
-    /// Total size of all files in the folder.
+    /// Total size of all files in the world's folders.
     pub size_bytes: u64,
     pub regions: RegionCounts,
+    /// For a server world before 26.1, the folders beside it that hold its
+    /// Nether and End, such as `world_nether`; empty for a world in one folder.
+    pub dimension_folders: Vec<PathBuf>,
 }
 
 /// Reads a world's summary. Reads only `level.dat`, since 26.1 also the
 /// world generation settings, and region headers.
 pub fn read_summary(folder: &Path) -> Result<WorldSummary> {
     let data = &level_data(folder)?;
+    let layout = Layout::of(folder)?;
+    let mut size_bytes = 0;
+    for member in layout.member_dirs() {
+        size_bytes += folder_size(&member)?;
+    }
 
     let folder_name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let icon = folder.join("icon.png");
@@ -96,8 +104,9 @@ pub fn read_summary(folder: &Path) -> Result<WorldSummary> {
         seed: seed(folder, data),
         spawn: spawn(data),
         icon: icon.is_file().then_some(icon),
-        size_bytes: folder_size(folder)?,
-        regions: region_counts(folder)?,
+        size_bytes,
+        regions: region_counts(&layout)?,
+        dimension_folders: layout.member_dirs().into_iter().skip(1).collect(),
     })
 }
 
@@ -149,9 +158,13 @@ fn folder_size(folder: &Path) -> Result<u64> {
     Ok(total)
 }
 
-fn region_counts(folder: &Path) -> Result<RegionCounts> {
+fn region_counts(layout: &Layout) -> Result<RegionCounts> {
     let mut counts = RegionCounts::default();
-    for (kind, path) in region_files(folder)? {
+    let mut files = Vec::new();
+    for member in layout.member_dirs() {
+        files.extend(region_files(&member)?);
+    }
+    for (kind, path) in files {
         match kind {
             RegionKind::Blocks => {
                 counts.block_files += 1;
@@ -161,14 +174,14 @@ fn region_counts(folder: &Path) -> Result<RegionCounts> {
                 // The game's dimensions by their folder in either layout; others,
                 // such as those of data packs, count only in the total.
                 let parent = path.parent().and_then(Path::parent);
-                let relative = parent.and_then(|p| p.strip_prefix(folder).ok());
+                let relative = parent.and_then(|p| p.strip_prefix(layout.root()).ok());
                 let relative = relative.map(|p| {
                     p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
                 });
-                match relative.as_deref().and_then(Dimension::from_folder) {
-                    Some(Dimension::Overworld) => counts.overworld_chunks += n,
-                    Some(Dimension::Nether) => counts.nether_chunks += n,
-                    Some(Dimension::End) => counts.end_chunks += n,
+                match relative.as_deref().and_then(|r| layout.dimension_of(r)) {
+                    Some(crate::Dimension::Overworld) => counts.overworld_chunks += n,
+                    Some(crate::Dimension::Nether) => counts.nether_chunks += n,
+                    Some(crate::Dimension::End) => counts.end_chunks += n,
                     None => {}
                 }
             }
@@ -184,13 +197,18 @@ fn region_counts(folder: &Path) -> Result<RegionCounts> {
 /// `level.dat`), that world alone.
 ///
 /// Each entry is the world folder with its summary or the reason it could
-/// not be read. Subfolders without a `level.dat` are skipped.
+/// not be read. Subfolders without a `level.dat` are skipped, and so are a
+/// server's Nether and End folders: they are part of their main world. Such
+/// a folder given on its own stands for its main world.
 pub fn scan_folder(folder: &Path) -> Result<Vec<(PathBuf, Result<WorldSummary>)>> {
     if folder.join("level.dat").is_file() {
-        return Ok(vec![(folder.to_path_buf(), read_summary(folder))]);
+        let main = Layout::of(folder).map_or_else(|_| folder.to_path_buf(), |l| l.main());
+        let summary = read_summary(&main);
+        return Ok(vec![(main, summary)]);
     }
     let mut worlds: Vec<PathBuf> =
         read_dir(folder)?.into_iter().filter(|p| p.is_dir() && p.join("level.dat").is_file()).collect();
+    worlds.retain(|w| Layout::of(w).map_or(true, |l| l.main() == *w));
     worlds.sort();
     Ok(worlds
         .into_iter()

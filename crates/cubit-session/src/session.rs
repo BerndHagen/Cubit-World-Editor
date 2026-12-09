@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::backup::{BackupStore, Snapshot};
+use crate::folders::WorldFolders;
 use crate::journal::{self, Change, Recovery, Written};
 use crate::lock::WorldLock;
 use crate::{Result, SessionError};
@@ -18,12 +19,14 @@ pub enum CommitStep {
 
 /// A world opened for reading or for editing.
 ///
-/// An editing session holds the world's `session.lock` until it is dropped,
+/// An editing session holds the world's `session.lock` (each of them, for a
+/// world kept in several folders) until it is dropped,
 /// completes any commit an earlier session left unfinished, backs the world
 /// up before its first change and records a snapshot after every commit.
 #[derive(Debug)]
 pub struct Session {
     world: PathBuf,
+    folders: WorldFolders,
     edit: Option<Editing>,
     recovery: Recovery,
     interrupted: bool,
@@ -31,7 +34,7 @@ pub struct Session {
 
 #[derive(Debug)]
 struct Editing {
-    _lock: WorldLock,
+    _locks: Vec<WorldLock>,
     backups: BackupStore,
     /// The latest snapshot of this session, once the first backup is taken.
     snapshot: Option<Snapshot>,
@@ -41,11 +44,22 @@ impl Session {
     /// Opens a world for editing. Fails with [`SessionError::InUse`] while
     /// the game, a server or another session has it open.
     pub fn edit(world: &Path, backups: BackupStore) -> Result<Self> {
-        let lock = WorldLock::acquire(world)?;
-        let recovery = journal::recover(world)?;
+        Self::edit_folders(&WorldFolders::single(world), backups)
+    }
+
+    /// Opens a world kept in the given folders for editing, holding the lock
+    /// of each. Fails with [`SessionError::InUse`] while any is open.
+    pub fn edit_folders(folders: &WorldFolders, backups: BackupStore) -> Result<Self> {
+        let locks = folders
+            .members()
+            .iter()
+            .map(|m| WorldLock::acquire(&folders.member_dir(m)))
+            .collect::<Result<Vec<_>>>()?;
+        let recovery = journal::recover(folders.root())?;
         Ok(Self {
-            world: world.to_owned(),
-            edit: Some(Editing { _lock: lock, backups, snapshot: None }),
+            world: folders.main(),
+            folders: folders.clone(),
+            edit: Some(Editing { _locks: locks, backups, snapshot: None }),
             recovery,
             interrupted: false,
         })
@@ -54,19 +68,32 @@ impl Session {
     /// Opens a world for reading only. Nothing is written, not even to
     /// finish an interrupted commit; [`Session::interrupted`] reports one.
     pub fn read_only(world: &Path) -> Result<Self> {
+        Self::read_only_folders(&WorldFolders::single(world))
+    }
+
+    /// [`Session::read_only`] for a world kept in the given folders.
+    pub fn read_only_folders(folders: &WorldFolders) -> Result<Self> {
+        let world = folders.main();
         if !world.join("level.dat").is_file() {
             return Err(SessionError::BadPath { path: world.display().to_string() });
         }
         Ok(Self {
-            world: world.to_owned(),
+            world,
+            folders: folders.clone(),
             edit: None,
             recovery: Recovery::default(),
-            interrupted: journal::needs_recovery(world)?,
+            interrupted: journal::needs_recovery(folders.root())?,
         })
     }
 
+    /// The main world folder.
     pub fn world(&self) -> &Path {
         &self.world
+    }
+
+    /// The world's folders; change paths are relative to their root.
+    pub fn folders(&self) -> &WorldFolders {
+        &self.folders
     }
 
     pub fn is_read_only(&self) -> bool {
@@ -103,12 +130,12 @@ impl Session {
         let base = match edit.snapshot.take() {
             Some(snapshot) => snapshot,
             None => {
-                edit.backups.snapshot_with(&self.world, "Before the first change", &mut |done, total| {
+                edit.backups.snapshot_with(&self.folders, "Before the first change", &mut |done, total| {
                     report(CommitStep::BackingUp, done, total);
                 })?
             }
         };
-        let written = match journal::commit_with(&self.world, changes, &mut |done, total| {
+        let written = match journal::commit_with(self.folders.root(), changes, &mut |done, total| {
             report(CommitStep::Writing, done, total);
         }) {
             Ok(written) => written,
@@ -118,7 +145,7 @@ impl Session {
             }
         };
         edit.snapshot = Some(edit.backups.snapshot_after_with(
-            &self.world,
+            &self.folders,
             &base,
             &written,
             label,
@@ -136,14 +163,14 @@ impl Session {
     /// left alone, with no commit.
     pub fn restore(&mut self, snapshot: &Snapshot) -> Result<Vec<Written>> {
         let edit = self.edit.as_mut().ok_or(SessionError::ReadOnly)?;
-        let changes = edit.backups.restore_changes(&self.world, snapshot)?;
+        let changes = edit.backups.restore_changes(&self.folders, snapshot)?;
         // The world is as it was then already: nothing to write, nothing to back up.
         if changes.is_empty() {
             return Ok(Vec::new());
         }
         if edit.snapshot.is_none() {
             edit.snapshot =
-                Some(edit.backups.snapshot(&self.world, &format!("Before restoring {}", snapshot.label))?);
+                Some(edit.backups.snapshot(&self.folders, &format!("Before restoring {}", snapshot.label))?);
         }
         self.commit(&changes, &format!("Restored {}", snapshot.label))
     }

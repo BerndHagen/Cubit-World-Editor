@@ -70,6 +70,7 @@ function toWorldInfo(w: NativeWorldInfo): WorldInfo {
     overworldChunks: w.overworldChunks,
     netherChunks: w.netherChunks,
     endChunks: w.endChunks,
+    dimensionFolders: w.dimensionFolders,
   };
 }
 

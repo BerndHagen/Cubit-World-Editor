@@ -15,6 +15,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::folders::{WorldFolders, in_member, prefixed};
 use crate::hash::{Digest, Sha256, digest, digest_file};
 use crate::journal::{Base, Change, Contents, Written, base_of};
 use crate::{Result, SessionError};
@@ -43,6 +44,9 @@ pub struct Snapshot {
     pub created: u64,
     /// What led to it, such as "Before the first change".
     pub label: String,
+    /// The world's folders its paths start with, as [`WorldFolders::members`]:
+    /// `[""]` for a world in one folder.
+    pub folders: Vec<String>,
     /// Every file, sorted by path.
     pub files: Vec<SnapshotFile>,
 }
@@ -60,9 +64,9 @@ pub struct BackupStore {
     root: PathBuf,
 }
 
-/// Files of a world folder that belong in a backup: everything except the
-/// lock file and Cubit's own journal.
-pub(crate) fn world_files(world: &Path) -> Result<Vec<String>> {
+/// Files of a world that belong in a backup: everything in its folders
+/// except their lock files and Cubit's own journal, relative to its root.
+pub(crate) fn world_files(folders: &WorldFolders) -> Result<Vec<String>> {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<()> {
         let entries = fs::read_dir(dir).map_err(|e| SessionError::io(dir, e))?;
         for entry in entries {
@@ -84,7 +88,11 @@ pub(crate) fn world_files(world: &Path) -> Result<Vec<String>> {
         Ok(())
     }
     let mut out = Vec::new();
-    walk(world, "", &mut out)?;
+    for member in folders.members() {
+        let mut files = Vec::new();
+        walk(&folders.member_dir(member), "", &mut files)?;
+        out.extend(files.into_iter().map(|f| prefixed(member, &f)));
+    }
     out.sort();
     Ok(out)
 }
@@ -190,7 +198,13 @@ impl BackupStore {
         Ok((digest, size))
     }
 
-    fn write_snapshot(&self, dir: &Path, label: &str, files: Vec<SnapshotFile>) -> Result<Snapshot> {
+    fn write_snapshot(
+        &self,
+        dir: &Path,
+        label: &str,
+        folders: &[String],
+        files: Vec<SnapshotFile>,
+    ) -> Result<Snapshot> {
         let created = now_ms();
         let snapshots = dir.join("snapshots");
         fs::create_dir_all(&snapshots).map_err(|e| SessionError::io(&snapshots, e))?;
@@ -200,6 +214,12 @@ impl BackupStore {
         }
         let label = label.replace(['\n', '\r'], " ");
         let mut text = format!("{SNAPSHOT_HEADER}\ncreated {created}\nlabel {label}\n");
+        // A world in one folder writes no folder lines, as snapshots did before.
+        if folders.iter().any(|f| !f.is_empty()) {
+            for f in folders {
+                text.push_str(&format!("folder {f}\n"));
+            }
+        }
         for f in &files {
             text.push_str(&format!("{} {} {} {}\n", f.digest.to_hex(), f.size, f.modified, f.path));
         }
@@ -211,34 +231,34 @@ impl BackupStore {
             .map_err(|e| SessionError::io(&tmp, e))?;
         drop(file);
         fs::rename(&tmp, &path).map_err(|e| SessionError::io(&path, e))?;
-        Ok(Snapshot { id, created, label, files })
+        Ok(Snapshot { id, created, label, folders: folders.to_vec(), files })
     }
 
     /// Backs up the whole world. The first snapshot copies every file;
     /// later ones copy only contents the store does not have yet, and do
     /// not read files whose size and modification time match the latest
     /// snapshot, as git does for its index.
-    pub fn snapshot(&self, world: &Path, label: &str) -> Result<Snapshot> {
-        self.snapshot_with(world, label, &mut |_, _| {})
+    pub fn snapshot(&self, folders: &WorldFolders, label: &str) -> Result<Snapshot> {
+        self.snapshot_with(folders, label, &mut |_, _| {})
     }
 
     /// [`BackupStore::snapshot`], telling `report` how many of the world's
     /// files it has backed up.
     pub fn snapshot_with(
         &self,
-        world: &Path,
+        folders: &WorldFolders,
         label: &str,
         report: &mut dyn FnMut(usize, usize),
     ) -> Result<Snapshot> {
-        let dir = self.world_dir(world)?;
-        let latest = self.snapshots(world)?.pop();
+        let dir = self.world_dir(&folders.main())?;
+        let latest = self.snapshots(folders)?.pop().filter(|s| s.folders == folders.members());
         let known = |path: &str| latest.as_ref().and_then(|s| s.files.iter().find(|f| f.path == path));
         let mut files = Vec::new();
-        let paths = world_files(world)?;
+        let paths = world_files(folders)?;
         let total = paths.len();
         report(0, total);
         for path in paths {
-            let file = world.join(&path);
+            let file = folders.root().join(&path);
             let (size, modified) = size_and_time(&file)?;
             let unchanged = known(&path).filter(|f| {
                 f.size == size
@@ -256,38 +276,44 @@ impl BackupStore {
             files.push(entry);
             report(files.len(), total);
         }
-        self.write_snapshot(&dir, label, files)
+        self.write_snapshot(&dir, label, folders.members(), files)
     }
 
     /// Records the world after a commit: `base` with the written files
     /// replaced, copying only those files.
     pub fn snapshot_after(
         &self,
-        world: &Path,
+        folders: &WorldFolders,
         base: &Snapshot,
         written: &[Written],
         label: &str,
     ) -> Result<Snapshot> {
-        self.snapshot_after_with(world, base, written, label, &mut |_, _| {})
+        self.snapshot_after_with(folders, base, written, label, &mut |_, _| {})
     }
 
     /// [`BackupStore::snapshot_after`], telling `report` how many of the
     /// written files it has recorded.
     pub fn snapshot_after_with(
         &self,
-        world: &Path,
+        folders: &WorldFolders,
         base: &Snapshot,
         written: &[Written],
         label: &str,
         report: &mut dyn FnMut(usize, usize),
     ) -> Result<Snapshot> {
-        let dir = self.world_dir(world)?;
+        if base.folders != folders.members() {
+            return Err(SessionError::corrupt(
+                &folders.main(),
+                "the backup to record against is of other folders",
+            ));
+        }
+        let dir = self.world_dir(&folders.main())?;
         let mut files = base.files.clone();
         report(0, written.len());
         for (done, w) in written.iter().enumerate() {
             files.retain(|f| f.path != w.path);
             if let Some(expected) = w.digest {
-                let file = world.join(&w.path);
+                let file = folders.root().join(&w.path);
                 let (_, modified) = size_and_time(&file)?;
                 let (digest, size) = self.store_file(&dir, &file)?;
                 if digest != expected {
@@ -298,12 +324,12 @@ impl BackupStore {
             report(done + 1, written.len());
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        self.write_snapshot(&dir, label, files)
+        self.write_snapshot(&dir, label, folders.members(), files)
     }
 
     /// The world's snapshots, oldest first.
-    pub fn snapshots(&self, world: &Path) -> Result<Vec<Snapshot>> {
-        let dir = self.world_dir(world)?.join("snapshots");
+    pub fn snapshots(&self, folders: &WorldFolders) -> Result<Vec<Snapshot>> {
+        let dir = self.world_dir(&folders.main())?.join("snapshots");
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -322,11 +348,29 @@ impl BackupStore {
 
     /// The changes that turn the world as it is now into `snapshot`. Commit
     /// them through a session to restore it.
-    pub fn restore_changes(&self, world: &Path, snapshot: &Snapshot) -> Result<Vec<Change>> {
-        let dir = self.world_dir(world)?;
+    ///
+    /// A snapshot of the main folder alone, taken before Cubit saw the
+    /// world's other folders, restores that folder and leaves the others
+    /// alone. A snapshot of folders the world no longer has is refused.
+    pub fn restore_changes(&self, folders: &WorldFolders, snapshot: &Snapshot) -> Result<Vec<Change>> {
+        let dir = self.world_dir(&folders.main())?;
+        // The folders the snapshot covers, and the folder its paths start in, relative to the root now.
+        let (scope, prefix): (&[String], &str) = if snapshot.folders == folders.members() {
+            (folders.members(), "")
+        } else if snapshot.folders.iter().all(String::is_empty) {
+            (&folders.members()[..1], &folders.members()[0])
+        } else {
+            return Err(SessionError::corrupt(
+                &folders.main(),
+                "the backup holds folders the world is no longer kept in",
+            ));
+        };
         let mut changes = Vec::new();
+        let mut kept = Vec::with_capacity(snapshot.files.len());
         for file in &snapshot.files {
-            let current = base_of(&world.join(&file.path))?;
+            let path = prefixed(prefix, &file.path);
+            let current = base_of(&folders.root().join(&path))?;
+            kept.push(path.clone());
             if current == Base::Is(file.digest) {
                 continue;
             }
@@ -334,15 +378,12 @@ impl BackupStore {
             if digest_file(&object).map_err(|e| SessionError::io(&object, e))? != file.digest {
                 return Err(SessionError::corrupt(&object, "the backup copy is damaged"));
             }
-            changes.push(Change {
-                path: file.path.clone(),
-                base: current,
-                contents: Some(Contents::CopyOf(object)),
-            });
+            changes.push(Change { path, base: current, contents: Some(Contents::CopyOf(object)) });
         }
-        for path in world_files(world)? {
-            if snapshot.files.binary_search_by(|f| f.path.as_str().cmp(&path)).is_err() {
-                let current = base_of(&world.join(&path))?;
+        kept.sort();
+        for path in world_files(folders)? {
+            if scope.iter().any(|m| in_member(m, &path)) && kept.binary_search(&path).is_err() {
+                let current = base_of(&folders.root().join(&path))?;
                 changes.push(Change::delete(path, current));
             }
         }
@@ -365,7 +406,13 @@ fn read_snapshot(path: &Path) -> Result<Snapshot> {
     let label =
         lines.next().and_then(|l| l.strip_prefix("label ")).ok_or_else(|| bad("no label"))?.to_owned();
     let mut files = Vec::new();
+    let mut folders = Vec::new();
     for line in lines {
+        // Folder lines come before the files; a digest never starts with "folder ".
+        if let Some(folder) = line.strip_prefix("folder ") {
+            folders.push(folder.to_owned());
+            continue;
+        }
         let mut parts = line.splitn(4, ' ');
         let (Some(digest), Some(size), Some(modified), Some(file)) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -380,5 +427,8 @@ fn read_snapshot(path: &Path) -> Result<Snapshot> {
         });
     }
     let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(Snapshot { id, created, label, files })
+    if folders.is_empty() {
+        folders.push(String::new());
+    }
+    Ok(Snapshot { id, created, label, folders, files })
 }

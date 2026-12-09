@@ -14,7 +14,7 @@ use cubit_session::hash::digest;
 use cubit_session::{Base, Change};
 
 use crate::place::place_in_chunk;
-use crate::{Dimension, Error, Result, data_version};
+use crate::{Dimension, Error, Layout, Result, data_version};
 
 fn edit_error(reason: impl Into<String>) -> Error {
     Error::Edit { reason: reason.into() }
@@ -40,6 +40,9 @@ fn edit_error(reason: impl Into<String>) -> Error {
 /// Block entities and stored states follow the game's own rules; see
 /// [`place_in_chunk`]. Setting a block to the state it has changes nothing
 /// and returns no changes.
+///
+/// The changes are relative to [`Layout::root`]: commit them through a
+/// session opened on the layout's folders.
 pub fn set_block(
     world: &Path,
     dimension: Dimension,
@@ -47,9 +50,12 @@ pub fn set_block(
     state: &BlockState,
 ) -> Result<Vec<Change>> {
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
-    let world_version = data_version(world)?
-        .ok_or_else(|| edit_error("level.dat has no data version; Cubit edits worlds from 1.13 on"))?;
-    let mut edits = RegionEdits::new(world, dimension.region_folder(world_version));
+    if data_version(world)?.is_none() {
+        return Err(edit_error("level.dat has no data version; Cubit edits worlds from 1.13 on"));
+    }
+    // Changes are relative to the layout's root: the world, or for a server world the folder of its worlds.
+    let layout = Layout::of(world)?;
+    let mut edits = RegionEdits::new(layout.root(), layout.region_folder(dimension));
     let mut outside = Vec::new();
     edits.edit(cx, cz, Need::Generated, |chunk| {
         let placed = place_in_chunk(chunk, [([x, y, z], state)])?;

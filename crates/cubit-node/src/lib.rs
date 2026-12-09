@@ -40,6 +40,8 @@ pub struct WorldInfo {
     pub overworld_chunks: u32,
     pub nether_chunks: u32,
     pub end_chunks: u32,
+    /// A server world's folders beside it that hold its Nether and End.
+    pub dimension_folders: Vec<String>,
 }
 
 impl From<cubit_world::WorldSummary> for WorldInfo {
@@ -64,6 +66,7 @@ impl From<cubit_world::WorldSummary> for WorldInfo {
             overworld_chunks: s.regions.overworld_chunks,
             nether_chunks: s.regions.nether_chunks,
             end_chunks: s.regions.end_chunks,
+            dimension_folders: s.dimension_folders.iter().map(|p| p.display().to_string()).collect(),
         }
     }
 }
@@ -453,6 +456,11 @@ fn store() -> cubit_session::BackupStore {
     cubit_session::BackupStore::new(cubit_session::BackupStore::default_location())
 }
 
+/// The world's folders: a server world's Nether and End folders too.
+fn folders_of(world: &std::path::Path) -> Result<cubit_session::WorldFolders> {
+    Ok(cubit_world::Layout::of(world).map_err(io_error)?.folders().clone())
+}
+
 #[derive(Debug)]
 pub struct BackupsTask {
     folder: PathBuf,
@@ -466,12 +474,18 @@ impl Task for BackupsTask {
 
     fn compute(&mut self) -> Result<Self::Output> {
         let store = store();
+        let folders = folders_of(&self.folder)?;
         if self.back_up {
-            // Holding the lock keeps the game from opening the world halfway through.
-            let _lock = cubit_session::WorldLock::acquire(&self.folder).map_err(io_error)?;
-            store.snapshot(&self.folder, "Backed up by hand").map_err(io_error)?;
+            // Holding the locks keeps the game from opening the world halfway through.
+            let _locks = folders
+                .members()
+                .iter()
+                .map(|m| cubit_session::WorldLock::acquire(&folders.member_dir(m)))
+                .collect::<cubit_session::Result<Vec<_>>>()
+                .map_err(io_error)?;
+            store.snapshot(&folders, "Backed up by hand").map_err(io_error)?;
         }
-        let snapshots = store.snapshots(&self.folder).map_err(io_error)?;
+        let snapshots = store.snapshots(&folders).map_err(io_error)?;
         Ok(snapshots.iter().rev().map(BackupInfo::from).collect())
     }
 
@@ -519,14 +533,15 @@ impl Task for RestoreTask {
 
     fn compute(&mut self) -> Result<Self::Output> {
         let store = store();
+        let folders = folders_of(&self.folder)?;
         let snapshot = store
-            .snapshots(&self.folder)
+            .snapshots(&folders)
             .map_err(io_error)?
             .into_iter()
             .find(|s| s.id == self.id)
             .ok_or_else(|| io_error("that backup is not one of this world's"))?;
         // A session holds the world's lock and keeps the state before as a backup.
-        let mut session = cubit_session::Session::edit(&self.folder, store).map_err(io_error)?;
+        let mut session = cubit_session::Session::edit_folders(&folders, store).map_err(io_error)?;
         let written = session.restore(&snapshot).map_err(io_error)?;
         drop(session);
         let mut dropped_staged = false;
@@ -539,7 +554,7 @@ impl Task for RestoreTask {
                 dropped_staged = true;
             }
         }
-        let snapshots = self::store().snapshots(&self.folder).map_err(io_error)?;
+        let snapshots = self::store().snapshots(&folders).map_err(io_error)?;
         Ok(RestoreResult {
             backups: snapshots.iter().rev().map(BackupInfo::from).collect(),
             changed: to_u32(written.len()),

@@ -21,7 +21,7 @@ use cubit_anvil::{ChunkIndex, Region, RegionBuilder, parse_region_name};
 use cubit_chunk::{Chunk, ChunkError, Encode, EntityChunk};
 use cubit_nbt::{Flavor, NamedTag};
 
-use crate::{Error, RegionKind, Result, data_files, read_nbt_bytes, region_files};
+use crate::{Error, Layout, RegionKind, Result, data_files, read_nbt_bytes, region_files};
 
 /// Counts for one kind of file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,8 +120,12 @@ pub fn verify_world(world: &Path, mut progress: impl FnMut(VerifyProgress) -> bo
     }
     let started = Instant::now();
     let mut report = VerifyReport::default();
-    let data = data_files(world)?;
-    let regions = region_files(world)?;
+    // A server world's Nether and End folders are checked with it.
+    let (mut data, mut regions) = (Vec::new(), Vec::new());
+    for folder in Layout::of(world)?.member_dirs() {
+        data.extend(data_files(&folder)?);
+        regions.extend(region_files(&folder)?);
+    }
     let total = data.len() + regions.len();
 
     let mut steps =

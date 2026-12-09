@@ -25,6 +25,7 @@ export interface NativeWorldInfo {
   overworldChunks: number;
   netherChunks: number;
   endChunks: number;
+  dimensionFolders: string[];
 }
 
 export interface NativeScanEntry {

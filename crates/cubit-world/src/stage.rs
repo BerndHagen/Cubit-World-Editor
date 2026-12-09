@@ -48,7 +48,7 @@ use crate::entity::Placer;
 use crate::place::place_in_chunk;
 use crate::region::{Region, touches};
 use crate::transform::Transform;
-use crate::{Dimension, Error, Result, data_version};
+use crate::{Dimension, Error, Layout, Result, data_version};
 
 fn stage_error(reason: impl Into<String>) -> Error {
     Error::Edit { reason: reason.into() }
@@ -265,17 +265,6 @@ impl Area {
         match name.strip_suffix(".entities") {
             Some(d) => Dimension::from_name(d).map(Self::entities),
             None => Dimension::from_name(name).map(Self::blocks),
-        }
-    }
-
-    /// The folder of its region files in a world saved at `data_version`.
-    pub fn region_folder(self, data_version: i32) -> String {
-        if !self.entities {
-            return self.dimension.region_folder(data_version);
-        }
-        match self.dimension.folder(data_version) {
-            "" => "entities".to_owned(),
-            folder => format!("{folder}/entities"),
         }
     }
 }
@@ -580,7 +569,10 @@ enum Pending {
 #[derive(Debug)]
 pub struct Stage {
     dir: PathBuf,
+    /// The main world folder, canonical.
     world: PathBuf,
+    /// Where each dimension is; region paths are relative to its root.
+    layout: Layout,
     world_version: i32,
     applied: usize,
     pending: Pending,
@@ -627,10 +619,19 @@ impl Stage {
         let world = &std::fs::canonicalize(world).map_err(|e| Error::io(world, e))?;
         let world_version = data_version(world)?
             .ok_or_else(|| stage_error("level.dat has no data version; Cubit edits worlds from 1.13 on"))?;
+        let layout = Layout::of(world)?;
+        if layout.main() != *world {
+            return Err(stage_error(format!(
+                "{} is a dimension of the server world {}; open that instead",
+                world.display(),
+                layout.main().display()
+            )));
+        }
         std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
         let mut stage = Self {
             dir: dir.to_owned(),
             world: world.to_owned(),
+            layout,
             world_version,
             applied: 0,
             pending: Pending::None,
@@ -650,6 +651,20 @@ impl Stage {
     /// are in effect, the rest were undone and can be redone.
     pub fn history(&self) -> &[Record] {
         &self.history
+    }
+
+    /// Where the world keeps each dimension; [`Stage::changes`] are relative to its root.
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// The folder of an area's region files, relative to the layout's root.
+    fn area_folder(&self, area: Area) -> String {
+        if area.entities {
+            self.layout.folder(area.dimension, "entities")
+        } else {
+            self.layout.region_folder(area.dimension)
+        }
     }
 
     /// The data version of the world the stage edits; a paste must come in
@@ -1080,9 +1095,9 @@ impl Stage {
         let total = by_region.len();
         report(0, total);
         for (done, ((area, rx, rz), chunks)) in by_region.into_iter().enumerate() {
-            let folder = area.region_folder(self.world_version);
+            let folder = self.area_folder(area);
             let path = format!("{folder}/r.{rx}.{rz}.mca");
-            let file = self.world.join(&path);
+            let file = self.layout.root().join(&path);
             // An entity region a paste puts the first entities into may not exist yet.
             let bytes = match std::fs::read(&file) {
                 Ok(bytes) => Some(bytes),
@@ -1121,7 +1136,7 @@ impl Stage {
                 };
                 replaced.insert(index, replacement);
             }
-            changes.extend(rewrite_region(&self.world, &folder, path, base, &region, &replaced)?);
+            changes.extend(rewrite_region(self.layout.root(), &folder, path, base, &region, &replaced)?);
             report(done + 1, total);
         }
         Ok(changes)
@@ -1558,8 +1573,8 @@ impl Stage {
         let nbt = match self.staged_chunk(dimension, cx, cz)? {
             Some(nbt) => nbt,
             None => match regions.world_chunk(
-                &self.world,
-                &dimension.region_folder(self.world_version),
+                self.layout.root(),
+                &self.layout.region_folder(dimension),
                 cx,
                 cz,
             )? {
@@ -1659,8 +1674,8 @@ impl Stage {
         let nbt = match self.staged_entities(dimension, cx, cz)? {
             Some(nbt) => nbt,
             None => match regions.world_chunk(
-                &self.world,
-                &Area::entities(dimension).region_folder(self.world_version),
+                self.layout.root(),
+                &self.area_folder(Area::entities(dimension)),
                 cx,
                 cz,
             )? {
@@ -1721,10 +1736,10 @@ impl Stage {
             write_side(&writer.dir.join("before"), key, &before)?;
             // The digest the commit will check: the region as it is now, read
             // by the first operation in effect to stage from it.
-            let folder = area.region_folder(self.world_version);
+            let folder = self.area_folder(area);
             let path = format!("{folder}/r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32));
             if !staged_regions.contains_key(&path) {
-                let digest = regions.digest(&self.world, &path)?;
+                let digest = regions.digest(self.layout.root(), &path)?;
                 writer.regions.lock().unwrap_or_else(PoisonError::into_inner).entry(path).or_insert(digest);
             }
         }
@@ -1844,6 +1859,8 @@ impl Stage {
         let mut root = Compound::new();
         root.insert("Version", Tag::Int(1));
         root.insert("World", Tag::String(self.world.to_string_lossy().as_ref().into()));
+        // What staged region paths are relative to: the world folder, or for a server world the folder of its worlds.
+        root.insert("Root", Tag::String(self.layout.root().to_string_lossy().as_ref().into()));
         root.insert("Applied", Tag::Int(i32::try_from(self.applied).unwrap_or(i32::MAX)));
         let pending = match self.pending {
             Pending::None => "",
@@ -1882,6 +1899,17 @@ impl Stage {
         }
         if self.applied > self.history.len() {
             return Err(bad());
+        }
+        // Stages from before Cubit read a server's dimension folders have no root: the world folder was.
+        let staged_root = root.get_str("Root").map_or_else(|| world.to_owned(), PathBuf::from);
+        if std::fs::canonicalize(&staged_root).unwrap_or(staged_root) != self.layout.root() {
+            if !self.history.is_empty() {
+                return Err(stage_error(
+                    "these unsaved edits were made before Cubit read this server world's Nether and End folders; \
+                     save or discard them with the Cubit they were made with, or discard them here",
+                ));
+            }
+            self.write_meta()?;
         }
         Ok(())
     }
@@ -1948,11 +1976,17 @@ pub fn staged_chunk_in(dir: &Path, dimension: Dimension, cx: i32, cz: i32) -> Re
 /// Reads only: no stage is opened or made.
 pub fn biome_at(world: &Path, dimension: Dimension, [x, y, z]: [i32; 3]) -> Result<Option<String>> {
     let version = data_version(world)?.ok_or_else(|| stage_error("level.dat has no data version"))?;
+    let layout = Layout::of(world)?;
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
     let staged = staged_chunk_in(&Stage::location_for(world)?, dimension, cx, cz)?;
     let nbt = match staged {
         Some(nbt) => nbt,
-        None => match RegionCache::default().world_chunk(world, &dimension.region_folder(version), cx, cz)? {
+        None => match RegionCache::default().world_chunk(
+            layout.root(),
+            &layout.region_folder(dimension),
+            cx,
+            cz,
+        )? {
             Some(nbt) => nbt,
             None => return Ok(None),
         },

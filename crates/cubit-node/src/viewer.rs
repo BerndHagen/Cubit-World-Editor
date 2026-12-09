@@ -567,7 +567,9 @@ impl Task for OpenTask {
         let data_version = cubit_world::data_version(&self.world)
             .map_err(error)?
             .ok_or_else(|| error("level.dat has no data version; Cubit reads worlds from 1.13 on"))?;
-        let region_folder = self.world.join(self.dimension.region_folder(data_version));
+        // A server world before 26.1 keeps the Nether and the End in folders of their own.
+        let layout = cubit_world::Layout::of(&self.world).map_err(error)?;
+        let region_folder = layout.root().join(layout.region_folder(self.dimension));
         let mesher = mesher_for(&self.jars)?;
         // The view shows the world as staged: a staged chunk stands in for the
         // world's own (see cubit_world::stage).

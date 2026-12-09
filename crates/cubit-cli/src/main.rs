@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
-use cubit_world::Dimension;
 use cubit_world::clipboard::Clipboard;
 use cubit_world::edit::set_block;
 use cubit_world::region::Region;
@@ -14,6 +13,7 @@ use cubit_world::shape::{SHAPE_MAX, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection, Stage, Summary};
 use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
+use cubit_world::{Dimension, Layout};
 use cubit_world::{Finding, VerifyReport, read_summary, verify_world};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -154,6 +154,15 @@ fn info(world: &Path) -> Result<bool> {
         "Regions       {} block ({} chunks), {} entity, {} POI",
         s.regions.block_files, s.regions.chunks, s.regions.entity_files, s.regions.poi_files
     );
+    println!(
+        "Dimensions    Overworld {} chunks, Nether {}, End {}",
+        s.regions.overworld_chunks, s.regions.nether_chunks, s.regions.end_chunks
+    );
+    if !s.dimension_folders.is_empty() {
+        let names: Vec<_> =
+            s.dimension_folders.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect();
+        println!("Kept beside   {} (the server's Nether and End)", names.join(", "));
+    }
     Ok(true)
 }
 
@@ -210,7 +219,7 @@ fn set_block_command(world: &Path, xyz: [&str; 3], block: &str, dimension: Optio
         Some("end") => Dimension::End,
         Some(other) => return Err(format!("{other} is not overworld, nether or end").into()),
     };
-    let mut session = Session::edit(world, BackupStore::new(BackupStore::default_location()))?;
+    let mut session = edit_session(world)?;
     report_recovery(&session);
     let changes = set_block(world, dimension, position, &state)?;
     let [x, y, z] = position;
@@ -406,7 +415,10 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
                 return Ok(true);
             }
             let changes = stage.changes()?;
-            let mut session = Session::edit(world, BackupStore::new(BackupStore::default_location()))?;
+            let mut session = Session::edit_folders(
+                stage.layout().folders(),
+                BackupStore::new(BackupStore::default_location()),
+            )?;
             report_recovery(&session);
             let applied = stage.applied();
             session.commit(&changes, &format!("Save {applied} staged operation(s)"))?;
@@ -788,8 +800,17 @@ fn report_recovery(session: &Session) {
     }
 }
 
+/// Opens the world for editing in all of its folders: a server world's
+/// Nether and End folders too.
+fn edit_session(world: &Path) -> Result<Session> {
+    Ok(Session::edit_folders(
+        Layout::of(world)?.folders(),
+        BackupStore::new(BackupStore::default_location()),
+    )?)
+}
+
 fn recover(world: &Path) -> Result<bool> {
-    let session = Session::edit(world, BackupStore::new(BackupStore::default_location()))?;
+    let session = edit_session(world)?;
     report_recovery(&session);
     if session.recovery() == cubit_session::Recovery::default() {
         println!("Nothing to recover.");
@@ -818,7 +839,7 @@ fn time_label(ms: u64) -> String {
 
 fn backups(world: &Path) -> Result<bool> {
     let store = BackupStore::default_location();
-    let snapshots = BackupStore::new(&store).snapshots(world)?;
+    let snapshots = BackupStore::new(&store).snapshots(Layout::of(world)?.folders())?;
     if snapshots.is_empty() {
         println!("No backups of {} in {}.", world.display(), store.display());
     }
@@ -835,13 +856,14 @@ fn backups(world: &Path) -> Result<bool> {
 }
 
 fn restore(world: &Path, id: &str) -> Result<bool> {
+    let layout = Layout::of(world)?;
     let store = BackupStore::new(BackupStore::default_location());
     let snapshot = store
-        .snapshots(world)?
+        .snapshots(layout.folders())?
         .into_iter()
         .find(|s| s.id == id)
         .ok_or_else(|| format!("{id} is not a backup of this world; cubit backups lists them"))?;
-    let mut session = Session::edit(world, store)?;
+    let mut session = Session::edit_folders(layout.folders(), store)?;
     report_recovery(&session);
     let written = session.restore(&snapshot)?;
     println!("Restored \"{}\" ({} files changed).", snapshot.label, written.len());

@@ -778,7 +778,6 @@ type Running = Arc<Mutex<Option<Arc<Progress>>>>;
 #[napi]
 #[derive(Debug)]
 pub struct Editor {
-    world: PathBuf,
     /// The world's data version, which pastes are translated to.
     version: i32,
     stage: Arc<Mutex<Stage>>,
@@ -797,7 +796,6 @@ impl Task for OpenEditorTask {
         let dir = Stage::location_for(&self.0).map_err(error)?;
         let stage = Stage::open(&dir, &self.0).map_err(error)?;
         Ok(Editor {
-            world: self.0.clone(),
             version: stage.world_version(),
             stage: Arc::new(Mutex::new(stage)),
             running: Running::default(),
@@ -1103,7 +1101,6 @@ impl Task for WandTask {
 
 #[derive(Debug)]
 pub struct SaveTask {
-    world: PathBuf,
     stage: Arc<Mutex<Stage>>,
     running: Running,
     /// Save when true; discard when false.
@@ -1125,7 +1122,7 @@ impl Task for SaveTask {
                 .map_err(error)?;
             // Refuses while the game has the world open, and backs it up first.
             let store = BackupStore::new(BackupStore::default_location());
-            let mut session = Session::edit(&self.world, store).map_err(error)?;
+            let mut session = Session::edit_folders(stage.layout().folders(), store).map_err(error)?;
             let label = format!("Saved {operations} edit(s) from Cubit");
             session
                 .commit_with(&changes, &label, &mut |step, done, total| {
@@ -1452,22 +1449,12 @@ impl Editor {
     /// the game changed a region file since its chunks were staged.
     #[napi]
     pub fn save(&self) -> AsyncTask<SaveTask> {
-        AsyncTask::new(SaveTask {
-            world: self.world.clone(),
-            stage: self.stage.clone(),
-            running: self.running.clone(),
-            save: true,
-        })
+        AsyncTask::new(SaveTask { stage: self.stage.clone(), running: self.running.clone(), save: true })
     }
 
     /// Drops the staged edits and starts a new, empty stage.
     #[napi]
     pub fn discard(&self) -> AsyncTask<SaveTask> {
-        AsyncTask::new(SaveTask {
-            world: self.world.clone(),
-            stage: self.stage.clone(),
-            running: self.running.clone(),
-            save: false,
-        })
+        AsyncTask::new(SaveTask { stage: self.stage.clone(), running: self.running.clone(), save: false })
     }
 }

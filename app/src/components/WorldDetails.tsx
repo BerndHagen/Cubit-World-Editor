@@ -177,6 +177,13 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
                 {entry.folder}
               </span>
             </Fact>
+            {w.dimensionFolders.length > 0 && (
+              <Fact label="Nether and End" mono>
+                <span className="details-path" title={`The server keeps them in folders of their own beside the world:\n${w.dimensionFolders.join('\n')}`}>
+                  {w.dimensionFolders.map(baseName).join(', ')}
+                </span>
+              </Fact>
+            )}
           </dl>
         </section>
       )}

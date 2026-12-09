@@ -105,7 +105,8 @@ fn crash_point(name: &str) {
 fn crash_point(_name: &str) {}
 
 /// The file a change path names, after checking it stays inside the world
-/// and avoids the journal and the lock file.
+/// and avoids the journal and the lock files: a world kept in several
+/// folders has a `session.lock` in each.
 pub(crate) fn target(world: &Path, path: &str) -> Result<PathBuf> {
     let bad = || SessionError::BadPath { path: path.to_owned() };
     if path.is_empty() || path.contains(['\\', '\n', '\r']) {
@@ -116,7 +117,8 @@ pub(crate) fn target(world: &Path, path: &str) -> Result<PathBuf> {
         return Err(bad());
     }
     let first = relative.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase());
-    if matches!(first.as_deref(), Some(".cubit" | "session.lock")) {
+    let name = relative.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    if first.as_deref() == Some(".cubit") || name.as_deref() == Some("session.lock") {
         return Err(bad());
     }
     Ok(world.join(relative))

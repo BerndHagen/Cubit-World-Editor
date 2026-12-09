@@ -26,6 +26,8 @@ export interface WorldInfo {
   overworldChunks: number;
   netherChunks: number;
   endChunks: number;
+  /** A server world's folders beside it that hold its Nether and End, such as world_nether; empty for a world in one folder. */
+  dimensionFolders: string[];
 }
 
 /** A folder the library scans for worlds. */

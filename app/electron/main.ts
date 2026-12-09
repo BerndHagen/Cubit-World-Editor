@@ -16,6 +16,8 @@ const devServer = process.env['VITE_DEV_SERVER_URL'];
 /** The app folder; compiled files live in `dist-electron/electron`. */
 const appRoot = path.join(__dirname, '..', '..');
 const indexFile = path.join(appRoot, 'dist', 'index.html');
+/** The window and taskbar icon, drawn from the mark by scripts/icon/make-icon.mjs. */
+const iconFile = path.join(appRoot, 'resources', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 
 /** Paths compare without regard to case where the file system ignores it, such as drive letters. */
 function samePath(a: string, b: string): boolean {
@@ -47,6 +49,7 @@ async function createWindow(): Promise<void> {
     minHeight: 680,
     show: false,
     title: 'Cubit',
+    icon: iconFile,
     backgroundColor: '#151719',
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin'

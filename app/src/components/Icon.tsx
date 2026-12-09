@@ -1,3 +1,7 @@
+import { ICON_PROJECTION, markFaces } from '../lib/mark';
+
+const MARK_FACES = markFaces(ICON_PROJECTION);
+
 /** Stroke icons drawn on a 16-unit grid. They take the surrounding text colour. */
 const paths = {
   folder: 'M2 4.5h4l1.5 1.5H14v6.5H2z',
@@ -57,14 +61,13 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   );
 }
 
-/** The Cubit mark: a grass block with ruler ticks. */
+/** Cubit's mark: the block with its corner cut out (lib/mark.ts). */
 export function CubitMark({ size = 20 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      <path d="M10 2 17 6 10 10 3 6z" fill="#7fcf68" />
-      <path d="M3 6l7 4v8l-7-4z" fill="#8a6a48" />
-      <path d="M17 6l-7 4v8l7-4z" fill="#6b5236" />
-      <path d="M12 13v3M14.2 11.8v2" stroke="#e9d9b8" strokeWidth="1.2" />
+      {MARK_FACES.map((f, i) => (
+        <polygon key={i} points={f.points} fill={f.fill} stroke={f.fill} strokeWidth="0.2" strokeLinejoin="round" />
+      ))}
     </svg>
   );
 }

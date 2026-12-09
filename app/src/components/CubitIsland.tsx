@@ -1,17 +1,20 @@
 /**
  * A small island drawn for Cubit: grass over dirt, a pond, a tree and the
- * Cubit block with its ruler ticks. Flat faces, as the mark and the block
- * icons have them. Decoration only, so it is hidden from screen readers.
+ * Cubit block, the mark itself (lib/mark.ts). Flat faces, as the mark and
+ * the block icons have them. Decoration only, so it is hidden from screen
+ * readers.
  */
-type Material = 'grass' | 'dirt' | 'water' | 'log' | 'leaves' | 'cubit';
+import { markFaces } from '../lib/mark';
 
-const FACES: Record<Material, [string, string, string]> = {
+type Material = 'grass' | 'dirt' | 'water' | 'log' | 'leaves' | 'cubit';
+type Painted = Exclude<Material, 'cubit'>;
+
+const FACES: Record<Painted, [string, string, string]> = {
   grass: ['#6aa84f', '#6e5232', '#584026'],
   dirt: ['#7a5434', '#6e4b2e', '#5a3d25'],
   water: ['#4a7fe0', '#3a68c4', '#2f57a8'],
   log: ['#9c7a4a', '#6e5232', '#584026'],
   leaves: ['#4f9a38', '#3e7f2c', '#326a23'],
-  cubit: ['#7fcf68', '#8a6a48', '#6b5236'],
 };
 
 /** Cubes as x, y, z (y up) and their material. */
@@ -37,14 +40,24 @@ export function CubitIsland({ width = 160 }: { width?: number }) {
   const shapes = cubes().map(([x, y, z, m], i) => {
     const sx = 70 + (x - z) * a;
     const sy = 44 + ((x + z) * a) / 2 - y * a;
-    const [top, left, right] = FACES[m];
     const p = (pts: number[][]) => pts.map((v) => v.join(',')).join(' ');
+    if (m === 'cubit') {
+      // The mark in this cube's place: half-block units onto the island's projection.
+      const faces = markFaces(([u, v, w]) => [sx + ((u - w) * a) / 2, sy + ((u + w) * a) / 4 + ((2 - v) * a) / 2]);
+      return (
+        <g key={i}>
+          {faces.map((f, j) => (
+            <polygon key={j} points={f.points} fill={f.fill} stroke={f.fill} strokeWidth="0.4" strokeLinejoin="round" />
+          ))}
+        </g>
+      );
+    }
+    const [top, left, right] = FACES[m];
     return (
       <g key={i}>
         <polygon points={p([[sx, sy], [sx + a, sy + a / 2], [sx, sy + a], [sx - a, sy + a / 2]])} fill={top} stroke={top} strokeWidth="0.4" />
         <polygon points={p([[sx - a, sy + a / 2], [sx, sy + a], [sx, sy + 2 * a], [sx - a, sy + 1.5 * a]])} fill={left} stroke={left} strokeWidth="0.4" />
         <polygon points={p([[sx + a, sy + a / 2], [sx, sy + a], [sx, sy + 2 * a], [sx + a, sy + 1.5 * a]])} fill={right} stroke={right} strokeWidth="0.4" />
-        {m === 'cubit' && <path d={`M${sx + 3} ${sy + a + 2.5}v3M${sx + 6.5} ${sy + a + 0.8}v2.2`} stroke="#e9d9b8" strokeWidth="0.9" />}
       </g>
     );
   });

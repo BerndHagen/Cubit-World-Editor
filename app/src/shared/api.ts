@@ -57,6 +57,16 @@ export interface LibraryEntry {
   staged?: { names: string[]; modified?: number | undefined } | undefined;
 }
 
+/** What restoring a backup did. */
+export interface RestoreResult {
+  /** The backups after it, newest first; the state before the restore is the newest. */
+  backups: BackupInfo[];
+  /** Files written or removed. */
+  changed: number;
+  /** Edits staged in Cubit were dropped. */
+  droppedStaged: boolean;
+}
+
 /** One backup of a world, as Cubit's backup store keeps it. */
 export interface BackupInfo {
   id: string;
@@ -609,6 +619,8 @@ export interface CubitApi {
     backups(folder: string): Promise<BackupInfo[]>;
     /** Backs the world up now; resolves to its backups, newest first. */
     backUp(folder: string): Promise<BackupInfo[]>;
+    /** Puts the world back to one of its backups. The world as it is now is backed up first, so the restore can be taken back; edits staged in Cubit are dropped. Fails while the game has the world open. */
+    restoreBackup(folder: string, id: string): Promise<RestoreResult>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;
     /** The world around its spawn as a player sees it, to turn in the library, from game files already on this computer; never downloads. */
     preview(folder: string, texturesKey: string | null): Promise<WorldPreviewResult>;

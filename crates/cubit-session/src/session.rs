@@ -93,10 +93,22 @@ impl Session {
         Ok(written)
     }
 
-    /// Puts the world back to a snapshot, as one commit.
+    /// Puts the world back to a snapshot, as one commit. The world as it
+    /// was before is backed up first as "Before restoring" the snapshot's
+    /// label, when the session has not backed it up already, so the restore
+    /// can be taken back by name. A world that is as the snapshot already is
+    /// left alone, with no commit.
     pub fn restore(&mut self, snapshot: &Snapshot) -> Result<Vec<Written>> {
-        let edit = self.edit.as_ref().ok_or(SessionError::ReadOnly)?;
+        let edit = self.edit.as_mut().ok_or(SessionError::ReadOnly)?;
         let changes = edit.backups.restore_changes(&self.world, snapshot)?;
+        // The world is as it was then already: nothing to write, nothing to back up.
+        if changes.is_empty() {
+            return Ok(Vec::new());
+        }
+        if edit.snapshot.is_none() {
+            edit.snapshot =
+                Some(edit.backups.snapshot(&self.world, &format!("Before restoring {}", snapshot.label))?);
+        }
         self.commit(&changes, &format!("Restored {}", snapshot.label))
     }
 }

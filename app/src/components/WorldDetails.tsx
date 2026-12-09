@@ -24,6 +24,8 @@ interface Props {
   onShowInFolder(): void;
   /** Drops the edits staged in Cubit, after asking. */
   onDiscardStaged(): void;
+  /** The world on disk changed, as after a restore: the library reads it again. */
+  onChanged(): void;
 }
 
 const IN_USE = "Open in Minecraft or a server. Close it there to check or back it up.";
@@ -37,7 +39,7 @@ function Fact({ label, children, mono = false }: { label: string; children: Reac
   );
 }
 
-export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, onShowInFolder, onDiscardStaged }: Props) {
+export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, onShowInFolder, onDiscardStaged, onChanged }: Props) {
   if (!entry) {
     return (
       <aside className="details details-empty" aria-label="World details">
@@ -183,7 +185,7 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
 
       <CheckPanel folder={entry.folder} check={check} onCancel={onCancelCheck} />
 
-      {w && <BackupsPanel folder={entry.folder} inUse={entry.inUse} />}
+      {w && <BackupsPanel folder={entry.folder} inUse={entry.inUse} staged={staged.length} onRestored={onChanged} />}
     </aside>
   );
 }

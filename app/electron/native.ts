@@ -267,6 +267,8 @@ export interface Native {
   VerifyJob: new (folder: string) => NativeVerifyJob;
   listBackups(folder: string): Promise<NativeBackup[]>;
   backUp(folder: string): Promise<NativeBackup[]>;
+  /** Puts the world back to a backup; the state before is backed up first and staged edits are dropped. */
+  restoreBackup(folder: string, id: string): Promise<{ backups: NativeBackup[]; changed: number; droppedStaged: boolean }>;
   worldInUse(folder: string): Promise<boolean>;
   /** Opens a dimension of a world; the core knows where each version keeps it. */
   openViewer(world: string, dimension: Dimension, jars: string[]): Promise<NativeViewer>;

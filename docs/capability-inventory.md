@@ -16,7 +16,7 @@ Sources, read in full on 2026-12-08:
 | Convert a world to another version or edition | Amulet: converter | **Missing** |
 | Check a world reads and writes back exactly | (neither) | **Have**, Cubit's own |
 | Back up before changing; back up by hand | WorldEdit: snapshots | **Have** |
-| Restore a backup from the app; restore only a selection from a backup | WorldEdit `/restore`, `/snapshot` | **Partial**: list in the app, restore with `cubit restore` only |
+| Restore a backup from the app; restore only a selection from a backup | WorldEdit `/restore`, `/snapshot` | **Partial**: whole backups restore in the app (asked first; the world as it was is kept as a backup by name; staged edits dropped); restoring only a selection is missing |
 | Refuse to write while the game holds the world | (neither documents it) | **Have** |
 | Edit world settings: `level.dat` (spawn, game rules, time, weather, difficulty, game mode) | MCEdit Unified, Amulet's stated aim | **Missing** |
 | Players: list, position, face, open the view there | (neither) | **Have** |
@@ -131,5 +131,5 @@ Cubit's base is strong where the two references are weak: exact writing with a c
 6. World data: `level.dat` settings, players, entities, block entities, an NBT editor.
 7. Chunks: delete and prune.
 8. Brushes: raise, lower, erode, dilate, gravity, features, heightmap.
-9. Restore a backup, or a selection from one, in the app.
+9. Restore a selection from a backup (whole backups done).
 10. Bedrock, conversion between versions, scripting.

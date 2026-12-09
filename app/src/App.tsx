@@ -288,6 +288,7 @@ export function App() {
             onCancelCheck={() => void api.world.cancelVerify()}
             onShowInFolder={() => selected && void api.world.showInFolder(selected)}
             onDiscardStaged={() => entry && setDiscarding(entry)}
+            onChanged={reload}
           />
         )}
       </div>

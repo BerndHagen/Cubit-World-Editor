@@ -42,6 +42,7 @@ const api: CubitApi = {
     cancelVerify: () => invoke('world:cancel-verify'),
     backups: (folder) => invoke('world:backups', folder),
     backUp: (folder) => invoke('world:back-up', folder),
+    restoreBackup: (folder, id) => invoke('world:restore-backup', folder, id),
     preview: (folder, texturesKey) => invoke('world:preview', folder, texturesKey),
     picture: (folder) => invoke('world:picture', folder),
     storePicture: (folder, png) => invoke('world:store-picture', folder, png),

@@ -493,6 +493,73 @@ pub fn back_up(folder: String) -> AsyncTask<BackupsTask> {
     AsyncTask::new(BackupsTask { folder: PathBuf::from(folder), back_up: true })
 }
 
+/// What restoring a backup did.
+#[napi(object)]
+#[derive(Debug)]
+pub struct RestoreResult {
+    /// The world's backups after it, newest first: the state before the
+    /// restore is among them, so the restore can be taken back.
+    pub backups: Vec<BackupInfo>,
+    /// Files written or removed to make the world as it was.
+    pub changed: u32,
+    /// True when edits staged in Cubit were dropped: they were made on the
+    /// world as it was before.
+    pub dropped_staged: bool,
+}
+
+#[derive(Debug)]
+pub struct RestoreTask {
+    folder: PathBuf,
+    id: String,
+}
+
+impl Task for RestoreTask {
+    type Output = RestoreResult;
+    type JsValue = RestoreResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let store = store();
+        let snapshot = store
+            .snapshots(&self.folder)
+            .map_err(io_error)?
+            .into_iter()
+            .find(|s| s.id == self.id)
+            .ok_or_else(|| io_error("that backup is not one of this world's"))?;
+        // A session holds the world's lock and keeps the state before as a backup.
+        let mut session = cubit_session::Session::edit(&self.folder, store).map_err(io_error)?;
+        let written = session.restore(&snapshot).map_err(io_error)?;
+        drop(session);
+        let mut dropped_staged = false;
+        if !written.is_empty() {
+            let dir = cubit_world::stage::Stage::location_for(&self.folder).map_err(io_error)?;
+            if cubit_world::stage::staged_changes_in(&dir, &self.folder).is_some() {
+                cubit_world::stage::Stage::open(&dir, &self.folder)
+                    .and_then(cubit_world::stage::Stage::close)
+                    .map_err(io_error)?;
+                dropped_staged = true;
+            }
+        }
+        let snapshots = self::store().snapshots(&self.folder).map_err(io_error)?;
+        Ok(RestoreResult {
+            backups: snapshots.iter().rev().map(BackupInfo::from).collect(),
+            changed: to_u32(written.len()),
+            dropped_staged,
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Puts the world back to one of its backups, as one commit. Fails while
+/// the game has the world open. The world as it was before is backed up
+/// first, and edits staged in Cubit for it are dropped.
+#[napi]
+pub fn restore_backup(folder: String, id: String) -> AsyncTask<RestoreTask> {
+    AsyncTask::new(RestoreTask { folder: PathBuf::from(folder), id })
+}
+
 #[derive(Debug)]
 pub struct InUseTask(PathBuf);
 

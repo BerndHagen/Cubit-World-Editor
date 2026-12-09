@@ -169,6 +169,43 @@ fn a_session_backs_up_before_its_first_change_and_after_each_commit() {
     assert_eq!(objects, 5);
 }
 
+#[test]
+fn a_restore_first_backs_up_the_world_as_it_was_by_name() {
+    let dir = TempDir::new("restore-named");
+    let world = world(&dir.0);
+    let store = BackupStore::new(dir.0.join("backups"));
+    let mut session = Session::edit(&world, store.clone()).unwrap();
+    session
+        .commit(
+            &[Change::write("level.dat", Base::Is(digest(b"level-1")), b"level-2".to_vec())],
+            "Changed the level",
+        )
+        .unwrap();
+    drop(session);
+    let first = store.snapshots(&world).unwrap()[0].clone();
+
+    // A new session, as the app opens one for a restore: the world as it is now is kept first.
+    let mut session = Session::edit(&world, store.clone()).unwrap();
+    session.restore(&first).unwrap();
+    drop(session);
+    let labels: Vec<_> = store.snapshots(&world).unwrap().iter().map(|s| s.label.clone()).collect();
+    assert_eq!(
+        labels[labels.len() - 2..],
+        ["Before restoring Before the first change", "Restored Before the first change"]
+    );
+    let before = &store.snapshots(&world).unwrap()[labels.len() - 2];
+    assert!(
+        before.files.iter().any(|f| f.path == "level.dat" && f.digest == digest(b"level-2")),
+        "it holds the world as it was"
+    );
+    assert_eq!(std::fs::read(world.join("level.dat")).unwrap(), b"level-1");
+
+    // Restoring what is already there changes nothing and keeps no backup for it.
+    let count = labels.len();
+    assert!(Session::edit(&world, store.clone()).unwrap().restore(&first).unwrap().is_empty());
+    assert_eq!(store.snapshots(&world).unwrap().len(), count, "no backup for a restore that changes nothing");
+}
+
 fn walk_count(dir: &Path) -> usize {
     std::fs::read_dir(dir)
         .unwrap()

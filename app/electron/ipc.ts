@@ -126,6 +126,13 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     await refuseInUse(folder);
     return native.backUp(folder);
   });
+  handle('world:restore-backup', async (_e, value, id) => {
+    const folder = world(value);
+    if (typeof id !== 'string' || !/^[\w.-]{1,80}$/.test(id)) throw new Error('A backup is named by its id');
+    if (editor && editorFolder && pathKey(editorFolder) === pathKey(folder)) throw new Error('This world is open for editing; go back to the library first');
+    await refuseInUse(folder);
+    return native.restoreBackup(folder, id);
+  });
 
   handle('world:verify', async (event, value): Promise<VerifyResult> => {
     const folder = world(value);

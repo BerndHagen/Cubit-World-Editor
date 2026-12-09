@@ -12,6 +12,7 @@ back exactly before and after the game saved the world.
 | `paste.mjs` | A copy pasted turned and mirrored across a region border, block entities included |
 | `entities.mjs` | A copy with an armor stand, item frame and painting the game placed, pasted turned and mirrored both ways |
 | `tools.mjs` | Brush, lasso, magic wand, stack and smoothing, through the app's native module |
+| `structures.mjs` | The game's igloo and end city ship imported from its jar and compared with the game's own placement; Cubit's `.nbt` loaded by a structure block; each version's export translated into the others (blocks required, chest contents and entities across versions reported) |
 
 ```
 node tools/gate/tools.mjs 1.13.2 1.16.5 1.21.11 26.3
@@ -26,6 +27,7 @@ somewhere other than the system's temporary folder. A gate exits non-zero
 when a version fails.
 
 Needs the corpus (`node tools/corpus/build.mjs`, which accepts the Minecraft
-EULA for its local servers), `cargo build --release -p cubit-cli`, and for
+EULA for its local servers; `structures.mjs` also the structures from
+`node tools/structures/fetch.mjs`), `cargo build --release -p cubit-cli`, and for
 `tools.mjs` the native module (`npm run native` in `app/`). Servers listen
 on 127.0.0.1 only, offline.

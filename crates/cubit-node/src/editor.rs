@@ -10,9 +10,10 @@ use std::sync::{Arc, Mutex};
 use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
-use cubit_world::clipboard::Clipboard;
+use cubit_world::clipboard::{Clipboard, Translation};
 use cubit_world::region::{BrushShape, Edge, Region, fitted_outline, prism_outline};
 use cubit_world::stage::{ChunkKey, Mask, Operation, Pattern, Progress, Selection, Stage, Summary};
+use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -343,6 +344,35 @@ pub struct ClipboardInfo {
     /// Entities copied with the blocks: mobs, item frames, paintings, armor stands.
     pub entities: u32,
     pub data_version: i32,
+    /// The structure file it was opened from; absent for a copy from a world.
+    pub source: Option<String>,
+}
+
+/// A block a paste leaves out because the world's version lacks it.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct UnknownBlock {
+    pub block: String,
+    /// How many positions of the clipboard hold it.
+    pub positions: f64,
+}
+
+/// How the clipboard fits a world of another game version: what pasting it
+/// there translates, leaves out, and carries over as written.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct ClipboardFit {
+    pub from_version: i32,
+    pub to_version: i32,
+    /// The release of `from_version`, such as `1.16.5`, when Cubit knows it exactly.
+    pub from_name: Option<String>,
+    /// Kinds of block that change form (renamed, or properties fitted).
+    pub changed: u32,
+    /// Blocks the world's version lacks; the paste leaves those positions as they are.
+    pub unknown: Vec<UnknownBlock>,
+    /// Block entities and entities whose data comes along as the other
+    /// version wrote it, which the game may not read in full.
+    pub foreign_data: u32,
 }
 
 /// What a copy or cut did: the clipboard afterwards, and for a cut the edit.
@@ -357,9 +387,49 @@ pub struct CopyResult {
 
 /// The copy, shared by every world open in this session.
 static CLIPBOARD: Mutex<Option<Arc<Clipboard>>> = Mutex::new(None);
+/// The file name the clipboard was opened from; none for a copy from a world.
+static SOURCE: Mutex<Option<String>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 pub(crate) fn clipboard_now() -> Option<Arc<Clipboard>> {
-    CLIPBOARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    lock(&CLIPBOARD).clone()
+}
+
+fn set_clipboard(clip: Arc<Clipboard>, source: Option<String>) {
+    *lock(&CLIPBOARD) = Some(clip);
+    *lock(&SOURCE) = source;
+}
+
+/// The clipboard translated for a world of `version`, kept for the clipboard it came from.
+struct Fitted {
+    original: Arc<Clipboard>,
+    version: i32,
+    fitted: Arc<Clipboard>,
+    translation: Translation,
+}
+
+static FITTED: Mutex<Option<Fitted>> = Mutex::new(None);
+
+/// The clipboard in the form a world of `version` has its blocks, and what
+/// translating it did; the clipboard itself when the versions match. A
+/// translation is worked out once per clipboard and version.
+pub(crate) fn clipboard_for(version: i32) -> Option<(Arc<Clipboard>, Translation)> {
+    let clip = clipboard_now()?;
+    if clip.data_version() == version {
+        return Some((clip, Translation::default()));
+    }
+    let mut cache = lock(&FITTED);
+    if let Some(f) = cache.as_ref().filter(|f| Arc::ptr_eq(&f.original, &clip) && f.version == version) {
+        return Some((f.fitted.clone(), f.translation.clone()));
+    }
+    let (fitted, translation) = clip.for_version(version);
+    let fitted = Arc::new(fitted);
+    *cache =
+        Some(Fitted { original: clip, version, fitted: fitted.clone(), translation: translation.clone() });
+    Some((fitted, translation))
 }
 
 fn info(c: &Clipboard) -> ClipboardInfo {
@@ -371,7 +441,75 @@ fn info(c: &Clipboard) -> ClipboardInfo {
         block_entities: u32::try_from(c.block_entity_count()).unwrap_or(u32::MAX),
         entities: u32::try_from(c.entity_count()).unwrap_or(u32::MAX),
         data_version: c.data_version(),
+        source: lock(&SOURCE).clone(),
     }
+}
+
+/// Opens a structure file as the clipboard.
+#[derive(Debug)]
+pub struct ImportTask(PathBuf);
+
+impl Task for ImportTask {
+    type Output = ClipboardInfo;
+    type JsValue = ClipboardInfo;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let bytes =
+            std::fs::read(&self.0).map_err(|e| error(format!("{} cannot be read: {e}", self.0.display())))?;
+        let clip = Arc::new(structure::read(&bytes).map_err(error)?);
+        let name = self.0.file_name().map(|n| n.to_string_lossy().into_owned());
+        set_clipboard(clip.clone(), name);
+        Ok(info(&clip))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Opens a structure file (`.schem`, `.nbt` or `.litematic`) as the
+/// clipboard, for pasting into any open world.
+#[napi]
+pub fn import_structure(path: String) -> AsyncTask<ImportTask> {
+    AsyncTask::new(ImportTask(PathBuf::from(path)))
+}
+
+/// Saves the clipboard as a structure file.
+#[derive(Debug)]
+pub struct ExportTask(PathBuf);
+
+impl Task for ExportTask {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let clip = clipboard_now().ok_or_else(|| error("nothing has been copied yet"))?;
+        let file_name = self.0.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let format = structure::Format::for_name(&file_name)
+            .ok_or_else(|| error("the file name must end in .schem, .nbt or .litematic"))?;
+        let name =
+            self.0.file_stem().map_or_else(|| "Cubit".to_owned(), |s| s.to_string_lossy().into_owned());
+        let bytes = structure::write(&clip, format, &name).map_err(error)?;
+        // Written beside the file, then moved over it: a failed write leaves an existing file whole.
+        let partial = self.0.with_file_name(format!(".{file_name}.part"));
+        std::fs::write(&partial, bytes)
+            .map_err(|e| error(format!("{} cannot be written: {e}", self.0.display())))?;
+        std::fs::rename(&partial, &self.0).map_err(|e| {
+            let _ = std::fs::remove_file(&partial);
+            error(format!("{} cannot be written: {e}", self.0.display()))
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, (): Self::Output) -> Result<Self::JsValue> {
+        Ok(())
+    }
+}
+
+/// Saves the clipboard as a structure file, in the format its extension
+/// names and the clipboard's own game version.
+#[napi]
+pub fn export_structure(path: String) -> AsyncTask<ExportTask> {
+    AsyncTask::new(ExportTask(PathBuf::from(path)))
 }
 
 /// What the clipboard holds now; absent before the first copy.
@@ -410,8 +548,9 @@ pub fn clipboard() -> Option<ClipboardInfo> {
     clipboard_now().as_deref().map(info)
 }
 
-fn paste_operation(op: &PasteOperation) -> Result<Operation> {
-    let clipboard = clipboard_now().ok_or_else(|| error("nothing has been copied yet"))?;
+/// The paste of the clipboard into a world of `version`, translated to it.
+fn paste_operation(op: &PasteOperation, version: i32) -> Result<Operation> {
+    let (clipboard, _) = clipboard_for(version).ok_or_else(|| error("nothing has been copied yet"))?;
     let mirror = match op.mirror.as_str() {
         "none" => Mirror::None,
         "north_south" => Mirror::NorthSouth,
@@ -446,6 +585,8 @@ type Running = Arc<Mutex<Option<Arc<Progress>>>>;
 #[derive(Debug)]
 pub struct Editor {
     world: PathBuf,
+    /// The world's data version, which pastes are translated to.
+    version: i32,
     stage: Arc<Mutex<Stage>>,
     running: Running,
     wand: Wand,
@@ -463,6 +604,7 @@ impl Task for OpenEditorTask {
         let stage = Stage::open(&dir, &self.0).map_err(error)?;
         Ok(Editor {
             world: self.0.clone(),
+            version: stage.world_version(),
             stage: Arc::new(Mutex::new(stage)),
             running: Running::default(),
             wand: Wand::default(),
@@ -663,8 +805,8 @@ impl Task for CopyTask {
                 Err(e) => return Err(error(e)),
             }
         }
+        set_clipboard(copy.clone(), None);
         let info = info(&copy);
-        *CLIPBOARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(copy);
         Ok(CopyResult { clipboard: Some(info), edit, cancelled: false })
     }
 
@@ -884,16 +1026,36 @@ impl Editor {
         }))
     }
 
+    /// How the clipboard fits this world when it comes from another game
+    /// version; absent without a clipboard or when the versions match.
+    #[napi]
+    pub fn clipboard_fit(&self) -> Option<ClipboardFit> {
+        let from = clipboard_now()?.data_version();
+        let (_, t) = clipboard_for(self.version).filter(|_| from != self.version)?;
+        Some(ClipboardFit {
+            from_version: from,
+            to_version: self.version,
+            from_name: cubit_registry::version_name(from).map(str::to_owned),
+            changed: u32::try_from(t.changed).unwrap_or(u32::MAX),
+            unknown: t
+                .unknown
+                .into_iter()
+                .map(|(block, n)| UnknownBlock { block, positions: to_f64(n) })
+                .collect(),
+            foreign_data: u32::try_from(t.foreign_data).unwrap_or(u32::MAX),
+        })
+    }
+
     /// Counts what pasting the clipboard would change, staging nothing.
     #[napi]
     pub fn preview_paste(&self, op: PasteOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(paste_operation(&op)?)))
+        Ok(self.task(Step::Preview(paste_operation(&op, self.version)?)))
     }
 
     /// Stages a paste of the clipboard and records it in the history.
     #[napi]
     pub fn paste(&self, op: PasteOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(paste_operation(&op)?)))
+        Ok(self.task(Step::Apply(paste_operation(&op, self.version)?)))
     }
 
     /// Copies a region of the staged world into the clipboard.

@@ -53,8 +53,43 @@ impl Clipboard {
         self.entities.len()
     }
 
-    pub(crate) fn entities(&self) -> &[Compound] {
+    pub fn entities(&self) -> &[Compound] {
         &self.entities
+    }
+
+    /// Each entity's id and position relative to the box's lowest corner.
+    pub fn entity_positions(&self) -> Vec<(String, [f64; 3])> {
+        self.entities
+            .iter()
+            .map(|e| {
+                let id = e.get_str("id").unwrap_or_default().to_owned();
+                let pos = match e.get("Pos") {
+                    Some(Tag::List(l)) => {
+                        let v: Vec<f64> = l
+                            .iter()
+                            .filter_map(|t| if let Tag::Double(d) = t { Some(*d) } else { None })
+                            .collect();
+                        if v.len() == 3 {
+                            [0, 1, 2].map(|i| v[i] - f64::from(self.origin[i]))
+                        } else {
+                            [f64::NAN; 3]
+                        }
+                    }
+                    _ => [f64::NAN; 3],
+                };
+                (id, pos)
+            })
+            .collect()
+    }
+
+    /// The palette index of every position, y then z then x; NOTHING where the copy has no block.
+    pub(crate) fn raw_indices(&self) -> &[u16] {
+        &self.indices
+    }
+
+    /// The block entities with their local positions, in the order copied.
+    pub fn block_entity_list(&self) -> &[([i32; 3], Compound)] {
+        &self.block_entities
     }
 
     pub(crate) fn origin(&self) -> [i32; 3] {
@@ -142,4 +177,249 @@ impl Clipboard {
 /// Air of any kind, which a paste can leave out.
 pub fn is_air(state: &BlockState) -> bool {
     matches!(state.name.as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air")
+}
+
+/// What translating a copy to another game version did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Translation {
+    /// Blocks the target version does not have, with how many positions
+    /// held them; a paste leaves the world as it is there.
+    pub unknown: Vec<(String, u64)>,
+    /// Distinct states that changed form: a rename or properties fitted.
+    pub changed: usize,
+    /// Block entities and entities whose data comes along as the other
+    /// version wrote it, when the versions differ. The game upgrades data
+    /// only in chunks saved by an older version, never in a chunk already at
+    /// its own, so such data may not load in full. Measured on the servers
+    /// (`tools/gate/structures.mjs`): items written before 1.20.5 do not load
+    /// intact from 1.20.5 on, and later items do not load in older versions;
+    /// between versions on the same side of 1.20.5 they do. Entities load,
+    /// but older versions ignore attribute names of other versions.
+    pub foreign_data: usize,
+}
+
+/// The state in the form the game at `target` has it; `None` when that
+/// version has no such block. Renames go whichever way the target needs;
+/// the 1.16 wall sides, the 1.16 jigsaw orientation and the 1.17 water
+/// cauldron are mapped; other properties keep a value the target allows and
+/// take its default otherwise, and properties it lacks are dropped.
+pub fn state_for_version(state: &BlockState, target: i32) -> Option<BlockState> {
+    let knows = |id: &str| cubit_registry::knows(target, id);
+    let mut s = state.clone();
+    for (old, new) in cubit_registry::RENAMES {
+        if s.name == old && !knows(old) && knows(new) {
+            s.name = new.to_owned();
+        } else if s.name == new && !knows(new) && knows(old) {
+            s.name = old.to_owned();
+        }
+    }
+    let blocks = cubit_registry::blocks(target);
+    // The 1.17 split: a filled cauldron became a water cauldron.
+    if s.name == "minecraft:cauldron"
+        && !blocks.get("minecraft:cauldron").is_some_and(|b| b.default_of("level").is_some())
+    {
+        if let Some(level) = s.property("level").filter(|l| *l != "0").map(str::to_owned) {
+            s = BlockState {
+                name: "minecraft:water_cauldron".into(),
+                properties: vec![("level".into(), level)],
+            };
+        }
+    } else if s.name == "minecraft:water_cauldron" && !knows("minecraft:water_cauldron") {
+        let level = s.property("level").unwrap_or("3").to_owned();
+        s = BlockState { name: "minecraft:cauldron".into(), properties: vec![("level".into(), level)] };
+    }
+    let info = blocks.get(s.name.as_str())?;
+    let old_jigsaw = s.property("facing").map(str::to_owned);
+    let properties = info
+        .properties
+        .iter()
+        .map(|(key, _)| {
+            let given = s.property(key).map(str::to_owned);
+            let value = match (given, *key) {
+                (Some(v), k) if info.allows(k, &v) => v,
+                // Wall sides: true / false before 1.16, low / none / tall after.
+                (Some(v), k) if v == "true" && info.allows(k, "low") => "low".into(),
+                (Some(v), k) if v == "false" && info.allows(k, "none") => "none".into(),
+                (Some(v), k) if (v == "low" || v == "tall") && info.allows(k, "true") => "true".into(),
+                (Some(v), k) if v == "none" && info.allows(k, "false") => "false".into(),
+                // The jigsaw's facing became an orientation in 1.16.
+                (None, "orientation") if old_jigsaw.is_some() => {
+                    let f = old_jigsaw.clone().unwrap_or_default();
+                    let o = match f.as_str() {
+                        "up" => "up_north".to_owned(),
+                        "down" => "down_north".to_owned(),
+                        h => format!("{h}_up"),
+                    };
+                    if info.allows("orientation", &o) {
+                        o
+                    } else {
+                        info.default_of(key).unwrap_or_default().to_owned()
+                    }
+                }
+                _ => info.default_of(key).unwrap_or_default().to_owned(),
+            };
+            ((*key).to_owned(), value)
+        })
+        .collect();
+    Some(BlockState { name: s.name, properties })
+}
+
+impl Clipboard {
+    /// The copy in the form the game at `target` has its blocks, for pasting
+    /// into a world of that version, and what changed. Positions holding a
+    /// block the target lacks become positions the paste leaves alone; their
+    /// block entities go with them. Block entity and entity data stay as
+    /// they are, and [`Translation::foreign_data`] counts them.
+    pub fn for_version(&self, target: i32) -> (Clipboard, Translation) {
+        let mut translation = Translation::default();
+        let mut palette: Vec<BlockState> = Vec::with_capacity(self.palette.len());
+        let mut remap: Vec<u16> = Vec::with_capacity(self.palette.len());
+        let mut unknown_slots: Vec<bool> = Vec::with_capacity(self.palette.len());
+        for state in &self.palette {
+            match state_for_version(state, target) {
+                Some(s) => {
+                    if &s != state {
+                        translation.changed += 1;
+                    }
+                    let at = palette.iter().position(|p| *p == s).unwrap_or_else(|| {
+                        palette.push(s);
+                        palette.len() - 1
+                    });
+                    remap.push(u16::try_from(at).unwrap_or(NOTHING));
+                    unknown_slots.push(false);
+                }
+                None => {
+                    remap.push(NOTHING);
+                    unknown_slots.push(true);
+                }
+            }
+        }
+        let mut counts: HashMap<usize, u64> = HashMap::new();
+        let indices: Vec<u16> = self
+            .indices
+            .iter()
+            .map(|&i| {
+                if i == NOTHING {
+                    return NOTHING;
+                }
+                let i = usize::from(i);
+                if unknown_slots[i] {
+                    *counts.entry(i).or_default() += 1;
+                }
+                remap[i]
+            })
+            .collect();
+        let mut unknown: Vec<(String, u64)> =
+            counts.into_iter().map(|(i, n)| (self.palette[i].name.clone(), n)).collect();
+        unknown.sort();
+        unknown.dedup_by(|a, b| {
+            if a.0 == b.0 {
+                b.1 += a.1;
+                true
+            } else {
+                false
+            }
+        });
+        translation.unknown = unknown;
+        let index_of = |p: [i32; 3]| -> Option<usize> { self.index(p) };
+        let block_entities: Vec<([i32; 3], Compound)> = self
+            .block_entities
+            .iter()
+            .filter(|(p, _)| index_of(*p).and_then(|i| indices.get(i)).is_some_and(|&v| v != NOTHING))
+            .cloned()
+            .collect();
+        if target != self.data_version {
+            translation.foreign_data = block_entities.len() + self.entities.len();
+        }
+        let clip = Clipboard {
+            size: self.size,
+            palette,
+            indices,
+            block_entities,
+            entities: self.entities.clone(),
+            origin: self.origin,
+            data_version: target,
+        };
+        (clip, translation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(s: &str) -> BlockState {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn states_translate_between_versions() {
+        let v = |s: &str, target: i32| state_for_version(&state(s), target).map(|b| b.to_string());
+        // Renames both ways.
+        assert_eq!(v("minecraft:grass", 4671).as_deref(), Some("minecraft:short_grass"));
+        assert_eq!(v("minecraft:short_grass", 2586).as_deref(), Some("minecraft:grass"));
+        assert_eq!(
+            v("minecraft:sign[rotation=4,waterlogged=false]", 2586).as_deref(),
+            Some("minecraft:oak_sign[rotation=4,waterlogged=false]")
+        );
+        // Wall sides change their values in 1.16.
+        let old = v("minecraft:cobblestone_wall[east=true,north=false,south=false,up=true,waterlogged=false,west=true]", 4671).unwrap();
+        assert!(old.contains("east=low") && old.contains("north=none") && old.contains("west=low"), "{old}");
+        let new = v(
+            "minecraft:cobblestone_wall[east=tall,north=none,south=low,up=true,waterlogged=false,west=none]",
+            2230,
+        )
+        .unwrap();
+        assert!(
+            new.contains("east=true") && new.contains("north=false") && new.contains("south=true"),
+            "{new}"
+        );
+        // The water cauldron of 1.17 and the old cauldron's level.
+        assert_eq!(
+            v("minecraft:cauldron[level=2]", 4671).as_deref(),
+            Some("minecraft:water_cauldron[level=2]")
+        );
+        assert_eq!(
+            v("minecraft:water_cauldron[level=1]", 2586).as_deref(),
+            Some("minecraft:cauldron[level=1]")
+        );
+        assert_eq!(v("minecraft:cauldron[level=0]", 4671).as_deref(), Some("minecraft:cauldron"));
+        // A property the target lacks goes; a missing one takes its default.
+        assert_eq!(v("minecraft:oak_log", 2586).as_deref(), Some("minecraft:oak_log[axis=y]"));
+        // A block the version does not have is reported, not guessed.
+        assert_eq!(v("minecraft:pale_oak_log[axis=y]", 2586), None);
+    }
+
+    #[test]
+    fn a_copy_translates_and_names_what_the_target_lacks() {
+        let clip = Clipboard::new(
+            [3, 1, 1],
+            vec![
+                state("minecraft:grass"),
+                state("minecraft:copper_golem_statue[facing=north]"),
+                state("minecraft:stone"),
+            ],
+            vec![0, 1, 1],
+            vec![([1, 0, 0], Compound::new())],
+            Vec::new(),
+            [0, 0, 0],
+            4671,
+        );
+        let (out, t) = clip.for_version(2586);
+        assert_eq!(out.data_version(), 2586);
+        assert_eq!(out.block([0, 0, 0]).map(ToString::to_string).as_deref(), Some("minecraft:grass"));
+        assert_eq!(out.block([1, 0, 0]), None);
+        assert_eq!(t.unknown, vec![("minecraft:copper_golem_statue".to_owned(), 2)]);
+        assert_eq!(out.block_entity_count(), 0, "the unknown block's data goes with it");
+        assert_eq!(t.foreign_data, 0, "no data came along");
+        let mut stand = Compound::new();
+        stand.insert("id", Tag::String("minecraft:armor_stand".into()));
+        let with_entity = Clipboard { entities: vec![stand], ..clip.clone() };
+        assert_eq!(with_entity.for_version(2586).1.foreign_data, 1);
+        assert_eq!(
+            with_entity.for_version(4671).1.foreign_data,
+            0,
+            "the same version brings nothing foreign"
+        );
+    }
 }

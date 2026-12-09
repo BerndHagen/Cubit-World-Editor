@@ -157,6 +157,8 @@ const PREVIEW_MAX: u64 = 1 << 22;
 #[derive(Debug)]
 pub struct PreviewTask {
     mesher: Arc<Mesher>,
+    /// The world's data version, which the clipboard is translated to.
+    data_version: i32,
     transform: Transform,
 }
 
@@ -169,7 +171,7 @@ impl Task for PreviewTask {
     /// The same batch format as [`Viewer::mesh`]. `None` without a
     /// clipboard, or for one too large to show.
     fn compute(&mut self) -> Result<Self::Output> {
-        let Some(clip) = crate::editor::clipboard_now() else { return Ok(None) };
+        let Some((clip, _)) = crate::editor::clipboard_for(self.data_version) else { return Ok(None) };
         let size = clip.size();
         if size.iter().map(|&s| u64::from(s)).product::<u64>() > PREVIEW_MAX {
             return Ok(None);
@@ -650,6 +652,7 @@ impl Viewer {
         };
         Ok(AsyncTask::new(PreviewTask {
             mesher: self.mesher.clone(),
+            data_version: self.data_version,
             transform: Transform::new(Rotation::from_quarters(quarters), mirror),
         }))
     }

@@ -531,6 +531,12 @@ impl Stage {
         &self.history
     }
 
+    /// The data version of the world the stage edits; a paste must come in
+    /// this version ([`crate::clipboard::Clipboard::for_version`]).
+    pub fn world_version(&self) -> i32 {
+        self.world_version
+    }
+
     /// How many operations of the history are in effect.
     pub fn applied(&self) -> usize {
         self.applied

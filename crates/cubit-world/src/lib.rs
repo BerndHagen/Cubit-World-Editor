@@ -15,6 +15,7 @@ pub mod place;
 pub mod players;
 pub mod region;
 pub mod stage;
+pub mod structure;
 mod summary;
 pub mod transform;
 mod verify;

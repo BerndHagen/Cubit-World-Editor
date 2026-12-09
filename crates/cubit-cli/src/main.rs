@@ -6,8 +6,10 @@ use std::process::ExitCode;
 use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::Dimension;
+use cubit_world::clipboard::Clipboard;
 use cubit_world::edit::set_block;
 use cubit_world::stage::{Mask, Operation, Pattern, Selection, Stage, Summary};
+use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
 use cubit_world::{Finding, VerifyReport, read_summary, verify_world};
 
@@ -18,6 +20,8 @@ Cubit, a world editor for Minecraft
 
 Usage:
   cubit info <world-folder>     Show the world's name, version and size
+  cubit structure <file>        Show what a structure file holds (.schem,
+                                .nbt or .litematic)
   cubit verify [--all] <world-folder>
                                 Check that every chunk and data file reads and
                                 writes back byte for byte. Never changes the world.
@@ -41,7 +45,15 @@ Usage:
                                 clockwise, mirrored none, north_south or
                                 east_west; noair leaves what is there where
                                 the copy has air
-      preview fill|replace|paste ...  count what it would change
+      export <x1> <y1> <z1> <x2> <y2> <z2> <file> [nether|end]
+                                save the box as a structure file: .schem
+                                (Sponge, for WorldEdit), .nbt (the game's
+                                structure blocks) or .litematic (Litematica)
+      import <file> <x> <y> <z> [turn] [mirror] [noair] [nether|end]
+                                paste a structure file with its lowest corner
+                                at x y z; blocks are translated to the world's
+                                game version and those it lacks are named
+      preview fill|replace|paste|import ...  count what it would change
       history | undo | redo
       save                      write the staged changes into the world
       discard                   drop them
@@ -66,6 +78,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["info", world] => info(Path::new(world)),
+        ["structure", file] => structure_info(Path::new(file)),
         ["verify", world] => verify(Path::new(world), MAX_LISTED),
         ["verify", "--all", world] => verify(Path::new(world), usize::MAX),
         ["set-block", world, x, y, z, block, rest @ ..] if rest.len() <= 1 => {
@@ -301,6 +314,17 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let op = parse_paste(&stage, rest)?;
             print_summary("Would change", &stage.preview(&op)?);
         }
+        ["export", x1, y1, z1, x2, y2, z2, file, rest @ ..] if rest.len() <= 1 => {
+            export(&stage, [x1, y1, z1, x2, y2, z2], Path::new(file), rest.first())?;
+        }
+        ["import", file, rest @ ..] => {
+            let op = parse_import(&stage, Path::new(file), rest)?;
+            print_summary("Staged", &stage.apply(&op)?);
+        }
+        ["preview", "import", file, rest @ ..] => {
+            let op = parse_import(&stage, Path::new(file), rest)?;
+            print_summary("Would change", &stage.preview(&op)?);
+        }
         ["undo"] => match stage.undo()? {
             Some(s) => print_summary("Undone", &s),
             None => println!("Nothing to undo."),
@@ -356,35 +380,133 @@ fn parse_paste(stage: &Stage, args: &[&str]) -> Result<Operation> {
     if args.len() < 9 {
         return Err("paste needs a box (two corners) and where to paste it; see cubit help".into());
     }
-    let mut v = [0i32; 9];
-    for (slot, text) in v.iter_mut().zip(&args[..9]) {
+    let v: [i32; 9] = whole_numbers(args)?;
+    let options = PasteOptions::parse(&args[9..])?;
+    let selection = Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
+    let clipboard = stage
+        .copy(options.dimension, selection, &cubit_world::stage::Progress::new())
+        .map_err(|e| e.to_string())?;
+    Ok(options.paste("Paste", [v[6], v[7], v[8]], clipboard))
+}
+
+/// What may follow a paste's position: `[turn] [mirror] [noair] [nether|end]`.
+struct PasteOptions {
+    transform: Transform,
+    include_air: bool,
+    dimension: Dimension,
+}
+
+impl PasteOptions {
+    fn parse(words: &[&str]) -> Result<Self> {
+        let (mut quarters, mut mirror, mut include_air, mut dimension) = (0, Mirror::None, true, None);
+        for &word in words {
+            match word {
+                "0" | "1" | "2" | "3" => quarters = word.parse().unwrap_or(0),
+                "none" => mirror = Mirror::None,
+                "north_south" => mirror = Mirror::NorthSouth,
+                "east_west" => mirror = Mirror::EastWest,
+                "noair" => include_air = false,
+                "nether" | "end" | "overworld" => dimension = Some(word),
+                other => return Err(format!("{other} is not a turn, mirror, noair or dimension").into()),
+            }
+        }
+        Ok(Self {
+            transform: Transform::new(Rotation::from_quarters(quarters), mirror),
+            include_air,
+            dimension: parse_dimension(dimension.as_ref())?,
+        })
+    }
+
+    fn paste(&self, verb: &str, at: [i32; 3], clipboard: Clipboard) -> Operation {
+        let [x, y, z] = clipboard.size();
+        Operation::paste(
+            format!("{verb} {x}x{y}x{z}"),
+            self.dimension,
+            at,
+            std::sync::Arc::new(clipboard),
+            self.transform,
+            self.include_air,
+        )
+    }
+}
+
+fn whole_numbers<const N: usize>(texts: &[&str]) -> Result<[i32; N]> {
+    let mut v = [0i32; N];
+    if texts.len() < N {
+        return Err(format!("{N} whole numbers are needed").into());
+    }
+    for (slot, text) in v.iter_mut().zip(texts) {
         *slot = text.parse().map_err(|_| format!("{text} is not a whole number"))?;
     }
-    let (mut quarters, mut mirror, mut include_air, mut dimension) = (0, Mirror::None, true, None);
-    for &word in &args[9..] {
-        match word {
-            "0" | "1" | "2" | "3" => quarters = word.parse().unwrap_or(0),
-            "none" => mirror = Mirror::None,
-            "north_south" => mirror = Mirror::NorthSouth,
-            "east_west" => mirror = Mirror::EastWest,
-            "noair" => include_air = false,
-            "nether" | "end" | "overworld" => dimension = Some(word),
-            other => return Err(format!("{other} is not a turn, mirror, noair or dimension").into()),
-        }
-    }
-    let dimension = parse_dimension(dimension.as_ref())?;
+    Ok(v)
+}
+
+fn structure_info(file: &Path) -> Result<bool> {
+    let clip = structure::read(&std::fs::read(file)?)?;
+    let [x, y, z] = clip.size();
+    let (solid, known) = clip.counts();
+    println!("File          {}", file.display());
+    println!("DataVersion   {}", clip.data_version());
+    println!("Size          {x} x {y} x {z}");
+    println!(
+        "Blocks        {solid} (and {} air, {} positions left alone)",
+        known - solid,
+        u64::from(x) * u64::from(y) * u64::from(z) - known
+    );
+    println!("Kinds         {}", clip.palette().len());
+    println!("Block data    {}", clip.block_entity_count());
+    println!("Entities      {}", clip.entity_count());
+    Ok(true)
+}
+
+fn export(stage: &Stage, corners: [&&str; 6], file: &Path, dimension: Option<&&str>) -> Result<()> {
+    let format = file
+        .file_name()
+        .and_then(|n| structure::Format::for_name(&n.to_string_lossy()))
+        .ok_or("the file name must end in .schem, .nbt or .litematic")?;
+    let v: [i32; 6] = whole_numbers(&corners.map(|c| *c))?;
     let selection = Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
     let clipboard =
-        stage.copy(dimension, selection, &cubit_world::stage::Progress::new()).map_err(|e| e.to_string())?;
-    let transform = Transform::new(Rotation::from_quarters(quarters), mirror);
-    Ok(Operation::paste(
-        format!("Paste {}x{}x{}", clipboard.size()[0], clipboard.size()[1], clipboard.size()[2]),
-        dimension,
-        [v[6], v[7], v[8]],
-        std::sync::Arc::new(clipboard),
-        transform,
-        include_air,
-    ))
+        stage.copy(parse_dimension(dimension)?, selection, &cubit_world::stage::Progress::new())?;
+    let name = file.file_stem().map_or_else(|| "Cubit".to_owned(), |s| s.to_string_lossy().into_owned());
+    std::fs::write(file, structure::write(&clipboard, format, &name)?)?;
+    let [x, y, z] = clipboard.size();
+    println!(
+        "Exported {x}x{y}x{z} with {} block data and {} entities to {}.",
+        clipboard.block_entity_count(),
+        clipboard.entity_count(),
+        file.display()
+    );
+    Ok(())
+}
+
+/// `file x y z [turn] [mirror] [noair] [nether|end]`: the file translated to
+/// the world's version, and the paste of it.
+fn parse_import(stage: &Stage, file: &Path, args: &[&str]) -> Result<Operation> {
+    let at: [i32; 3] =
+        whole_numbers(args).map_err(|_| "import needs where to paste: x y z; see cubit help")?;
+    let options = PasteOptions::parse(&args[3..])?;
+    let read = structure::read(&std::fs::read(file)?)?;
+    let (clipboard, translation) = read.for_version(stage.world_version());
+    if read.data_version() != stage.world_version() {
+        println!(
+            "Translated from data version {} to {}: {} kinds of block changed form.",
+            read.data_version(),
+            stage.world_version(),
+            translation.changed
+        );
+    }
+    if translation.foreign_data > 0 {
+        println!(
+            "  {} block entities and entities keep the data the other version wrote; the game may not read all of it.",
+            translation.foreign_data
+        );
+    }
+    if !translation.unknown.is_empty() {
+        let list: Vec<String> = translation.unknown.iter().map(|(id, n)| format!("{n} {id}")).collect();
+        println!("  Not in this version, left as the world has them: {}.", list.join(", "));
+    }
+    Ok(options.paste("Import", at, clipboard))
 }
 
 fn report_recovery(session: &Session) {

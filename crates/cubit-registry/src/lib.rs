@@ -6,7 +6,7 @@
 //! state by its id alone, as `"minecraft:oak_log"` for `axis=y`. Drawing such
 //! a state, or writing a state the way the game does, needs the default
 //! properties. They come from the official server's data reports, one table
-//! per game version in `data/`, written by `tools/registry/defaults.mjs`.
+//! per game version in `data/`, written by `tools/registry/blocks.mjs`.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -15,40 +15,116 @@ use std::sync::OnceLock;
 use cubit_chunk::BlockState;
 pub use cubit_chunk::ID_PALETTE;
 
-/// The tables, by the data version they were taken from, oldest first.
-const TABLES: &[(i32, &str)] = &[(5023, include_str!("../data/5023.txt"))];
+/// Every block rename between the 1.13.2 and 26.3 registries, old name then
+/// new: `sign` and `wall_sign` (1.14), `grass_path` (1.17), `grass` (1.20.3)
+/// and `chain` (1.21.9). Besides these, walls changed their sides from
+/// `true` / `false` to `low` / `none` / `tall` in 1.16.
+pub const RENAMES: [(&str, &str); 5] = [
+    ("minecraft:sign", "minecraft:oak_sign"),
+    ("minecraft:wall_sign", "minecraft:oak_wall_sign"),
+    ("minecraft:grass_path", "minecraft:dirt_path"),
+    ("minecraft:grass", "minecraft:short_grass"),
+    ("minecraft:chain", "minecraft:iron_chain"),
+];
 
-type Defaults = HashMap<&'static str, Vec<(&'static str, &'static str)>>;
+/// The block tables, by the data version they were taken from, oldest
+/// first: every block of the version with each property's values, the
+/// default first. Written by `tools/registry/blocks.mjs`, one for each change
+/// of the block registry from 1.13 on.
+const BLOCK_TABLES: &[(i32, &str)] = &[
+    (1631, include_str!("../data/1631.blocks.txt")),
+    (1976, include_str!("../data/1976.blocks.txt")),
+    (2230, include_str!("../data/2230.blocks.txt")),
+    (2586, include_str!("../data/2586.blocks.txt")),
+    (2730, include_str!("../data/2730.blocks.txt")),
+    (2975, include_str!("../data/2975.blocks.txt")),
+    (3120, include_str!("../data/3120.blocks.txt")),
+    (3337, include_str!("../data/3337.blocks.txt")),
+    (3465, include_str!("../data/3465.blocks.txt")),
+    (3700, include_str!("../data/3700.blocks.txt")),
+    (3839, include_str!("../data/3839.blocks.txt")),
+    (3955, include_str!("../data/3955.blocks.txt")),
+    (4082, include_str!("../data/4082.blocks.txt")),
+    (4189, include_str!("../data/4189.blocks.txt")),
+    (4325, include_str!("../data/4325.blocks.txt")),
+    (4440, include_str!("../data/4440.blocks.txt")),
+    (4556, include_str!("../data/4556.blocks.txt")),
+    (4671, include_str!("../data/4671.blocks.txt")),
+    (4790, include_str!("../data/4790.blocks.txt")),
+    (4903, include_str!("../data/4903.blocks.txt")),
+    (5023, include_str!("../data/5023.blocks.txt")),
+];
 
-fn parse(text: &'static str) -> Defaults {
+/// A block of a version: its properties, each with its values, the default first.
+#[derive(Debug)]
+pub struct BlockInfo {
+    pub properties: Vec<(&'static str, Vec<&'static str>)>,
+    /// The default state's properties, in the registry's order.
+    defaults: Vec<(&'static str, &'static str)>,
+}
+
+impl BlockInfo {
+    /// Whether the block has property `key` with value `value`.
+    pub fn allows(&self, key: &str, value: &str) -> bool {
+        self.properties.iter().any(|(k, values)| *k == key && values.contains(&value))
+    }
+
+    /// The default value of property `key`.
+    pub fn default_of(&self, key: &str) -> Option<&'static str> {
+        self.defaults.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    }
+}
+
+type Blocks = HashMap<&'static str, BlockInfo>;
+
+fn parse_blocks(text: &'static str) -> Blocks {
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
         .filter_map(|line| {
-            let (id, props) = line.split_once(' ')?;
-            Some((id, props.split(',').filter_map(|p| p.split_once('=')).collect()))
+            let mut parts = line.split(' ');
+            let id = parts.next()?;
+            let properties: Vec<(&str, Vec<&str>)> = parts
+                .filter_map(|p| p.split_once('='))
+                .map(|(k, values)| (k, values.split('|').collect()))
+                .collect();
+            let defaults = properties.iter().filter_map(|(k, v)| Some((*k, *v.first()?))).collect();
+            Some((id, BlockInfo { properties, defaults }))
         })
         .collect()
 }
 
-/// The table for a world at `data_version`: the newest one not newer than
-/// it, or the oldest one for a world older than every table.
-fn table(data_version: i32) -> &'static Defaults {
-    static PARSED: OnceLock<Vec<Defaults>> = OnceLock::new();
-    let parsed = PARSED.get_or_init(|| TABLES.iter().map(|(_, text)| parse(text)).collect());
-    let at = TABLES.iter().rposition(|(v, _)| *v <= data_version).unwrap_or(0);
+/// The blocks of a world at `data_version`: the table of the newest version
+/// not newer than it, or the oldest table for a world older than every table.
+pub fn blocks(data_version: i32) -> &'static HashMap<&'static str, BlockInfo> {
+    static PARSED: OnceLock<Vec<Blocks>> = OnceLock::new();
+    let parsed = PARSED.get_or_init(|| BLOCK_TABLES.iter().map(|(_, text)| parse_blocks(text)).collect());
+    let at = BLOCK_TABLES.iter().rposition(|(v, _)| *v <= data_version).unwrap_or(0);
     &parsed[at]
 }
 
-/// The data versions with a table, oldest first.
+/// The data versions with a block table, oldest first.
 pub fn table_versions() -> impl Iterator<Item = i32> {
-    TABLES.iter().map(|(v, _)| *v)
+    BLOCK_TABLES.iter().map(|(v, _)| *v)
+}
+
+/// The release a block table was taken from, such as `1.16.5`, when
+/// `data_version` is exactly that table's; `None` for every other version.
+pub fn version_name(data_version: i32) -> Option<&'static str> {
+    let (_, text) = BLOCK_TABLES.iter().find(|(v, _)| *v == data_version)?;
+    // The first line names it: "# Blocks of Minecraft 1.16.5, data version 2586, ...".
+    text.lines().next()?.strip_prefix("# Blocks of Minecraft ")?.split(',').next()
+}
+
+/// Whether the game at `data_version` has block `id`.
+pub fn knows(data_version: i32, id: &str) -> bool {
+    blocks(data_version).contains_key(id)
 }
 
 /// The default properties of a block in a world at `data_version`, in the
 /// registry's order. `None` for a block without properties and for a block
 /// the table does not know, such as one from a mod.
 pub fn default_properties(data_version: i32, id: &str) -> Option<&'static [(&'static str, &'static str)]> {
-    table(data_version).get(id).map(Vec::as_slice)
+    blocks(data_version).get(id).map(|b| b.defaults.as_slice()).filter(|d| !d.is_empty())
 }
 
 /// The state with every property: a state stored by its id alone in a chunk
@@ -224,6 +300,60 @@ mod tests {
     const V26_3: i32 = 5023;
 
     #[test]
+    fn block_tables_know_each_versions_blocks() {
+        // Every table in data/ is listed, and they come oldest first.
+        let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/data"))
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".blocks.txt"))
+            .count();
+        assert_eq!(table_versions().count(), files);
+        assert!(table_versions().collect::<Vec<_>>().windows(2).all(|w| w[0] < w[1]));
+        // Blocks come and go with their versions.
+        assert!(knows(1631, "minecraft:grass") && !knows(1631, "minecraft:short_grass"));
+        assert!(knows(3700, "minecraft:short_grass") && !knows(3700, "minecraft:grass"));
+        assert!(
+            !knows(4440, "minecraft:copper_golem_statue") && knows(4556, "minecraft:copper_golem_statue")
+        );
+        // A world between tables uses the older one; one older than all, the oldest.
+        assert!(!knows(4500, "minecraft:copper_golem_statue"));
+        assert!(knows(1000, "minecraft:stone"));
+        // Properties with their values, the default first.
+        let stairs = &blocks(2586)["minecraft:oak_stairs"];
+        assert_eq!(stairs.default_of("facing"), Some("north"));
+        assert!(stairs.allows("shape", "outer_left") && !stairs.allows("shape", "sideways"));
+        assert_eq!(default_properties(2586, "minecraft:stone"), None);
+        assert!(default_properties(1631, "minecraft:cobblestone_wall").unwrap().contains(&("east", "false")));
+        assert!(default_properties(2586, "minecraft:cobblestone_wall").unwrap().contains(&("east", "none")));
+    }
+
+    #[test]
+    fn tables_name_their_release() {
+        assert_eq!(version_name(1631), Some("1.13.2"));
+        assert_eq!(version_name(2586), Some("1.16.5"));
+        assert_eq!(version_name(5023), Some("26.3"));
+        assert_eq!(version_name(2587), None);
+        // Every table names one.
+        assert!(table_versions().all(|v| version_name(v).is_some()));
+    }
+
+    #[test]
+    fn every_removed_block_is_a_known_rename() {
+        // A block that leaves the registry between two tables must be a rename
+        // Cubit knows, so translating a copy between versions never loses it unseen.
+        let versions: Vec<i32> = table_versions().collect();
+        for pair in versions.windows(2) {
+            let (old, new) = (blocks(pair[0]), blocks(pair[1]));
+            for id in old.keys().filter(|id| !new.contains_key(**id)) {
+                assert!(
+                    RENAMES.iter().any(|(from, _)| from == id),
+                    "{id} left the registry at {} unmapped",
+                    pair[1]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn creative_tabs_are_the_games_in_its_order() {
         let tabs = creative_tabs(V26_3);
         let names: Vec<&str> = tabs.iter().map(|t| t.name).collect();
@@ -284,8 +414,8 @@ mod tests {
 
     #[test]
     fn each_world_uses_the_nearest_table() {
-        assert_eq!(table_versions().next(), Some(V26_3));
-        // A 26.3 snapshot world uses the oldest table, a newer one the newest.
+        assert_eq!(table_versions().last(), Some(V26_3));
+        // A 26.3 snapshot world uses the 26.2 table, a newer one the newest.
         assert!(default_properties(ID_PALETTE, "minecraft:oak_log").is_some());
         assert!(default_properties(i32::MAX, "minecraft:oak_log").is_some());
     }

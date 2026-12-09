@@ -19,14 +19,7 @@
 
 use cubit_chunk::BlockState;
 
-/// Old name, new name.
-pub const RENAMES: [(&str, &str); 5] = [
-    ("minecraft:sign", "minecraft:oak_sign"),
-    ("minecraft:wall_sign", "minecraft:oak_wall_sign"),
-    ("minecraft:grass_path", "minecraft:dirt_path"),
-    ("minecraft:grass", "minecraft:short_grass"),
-    ("minecraft:chain", "minecraft:iron_chain"),
-];
+pub use cubit_registry::RENAMES;
 
 const WALL_SIDES: [&str; 4] = ["north", "east", "south", "west"];
 

@@ -20,6 +20,8 @@ pub enum Error {
     Edit { reason: String },
     /// A long operation was stopped before it finished; it changed nothing.
     Cancelled,
+    /// A structure file cannot be read or written, and why.
+    Structure { reason: String },
 }
 
 impl Error {
@@ -39,6 +41,7 @@ impl fmt::Display for Error {
             Self::MissingLevelData { path } => write!(f, "{} has no Data compound", path.display()),
             Self::Edit { reason } => f.write_str(reason),
             Self::Cancelled => f.write_str("stopped before it finished; nothing was changed"),
+            Self::Structure { reason } => write!(f, "the structure file cannot be used: {reason}"),
         }
     }
 }

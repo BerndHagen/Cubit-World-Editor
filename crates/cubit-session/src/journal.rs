@@ -378,6 +378,17 @@ fn commit_id() -> String {
 /// Writes all changes as one commit. Fails without touching the world when a
 /// file no longer matches its base or an earlier commit still needs recovery.
 pub fn commit(world: &Path, changes: &[Change]) -> Result<Vec<Written>> {
+    commit_with(world, changes, &mut |_, _| {})
+}
+
+/// [`commit`], telling `report` how many of the changed files it has
+/// written into the journal; replacing the world's files with them is a
+/// rename each.
+pub fn commit_with(
+    world: &Path,
+    changes: &[Change],
+    report: &mut dyn FnMut(usize, usize),
+) -> Result<Vec<Written>> {
     if needs_recovery(world)? {
         return Err(SessionError::corrupt(
             &journal_dir(world),
@@ -400,12 +411,14 @@ pub fn commit(world: &Path, changes: &[Change]) -> Result<Vec<Written>> {
     let prepare = journal.join(format!("{id}{PREPARE_SUFFIX}"));
     fs::create_dir_all(&prepare).map_err(io_at(&prepare))?;
     let mut entries = Vec::with_capacity(changes.len());
+    report(0, changes.len());
     for (index, change) in changes.iter().enumerate() {
         let new = match &change.contents {
             Some(contents) => Some(stage(contents, &prepare.join(format!("{index}.new")))?),
             None => None,
         };
         entries.push(Entry { base: change.base, new, path: change.path.clone() });
+        report(index + 1, changes.len());
     }
     crash_point("staged");
     write_manifest(&prepare, &entries)?;

@@ -835,8 +835,9 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const f = editor?.clipboardFit();
     return f ? { fromVersion: f.fromVersion, toVersion: f.toVersion, fromName: f.fromName ?? null, changed: f.changed, unknown: f.unknown, dataChanged: f.dataChanged, dataLost: f.dataLost } : null;
   });
-  handle('editor:save', async () => {
-    const saved = await requireEditor().save();
+  handle('editor:save', async (event) => {
+    const e = requireEditor();
+    const saved = await withProgress(event, e, e.save());
     // The world's files changed and nothing is staged now.
     viewer?.forgetAll();
     return saved;

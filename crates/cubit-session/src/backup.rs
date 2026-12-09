@@ -219,11 +219,25 @@ impl BackupStore {
     /// not read files whose size and modification time match the latest
     /// snapshot, as git does for its index.
     pub fn snapshot(&self, world: &Path, label: &str) -> Result<Snapshot> {
+        self.snapshot_with(world, label, &mut |_, _| {})
+    }
+
+    /// [`BackupStore::snapshot`], telling `report` how many of the world's
+    /// files it has backed up.
+    pub fn snapshot_with(
+        &self,
+        world: &Path,
+        label: &str,
+        report: &mut dyn FnMut(usize, usize),
+    ) -> Result<Snapshot> {
         let dir = self.world_dir(world)?;
         let latest = self.snapshots(world)?.pop();
         let known = |path: &str| latest.as_ref().and_then(|s| s.files.iter().find(|f| f.path == path));
         let mut files = Vec::new();
-        for path in world_files(world)? {
+        let paths = world_files(world)?;
+        let total = paths.len();
+        report(0, total);
+        for path in paths {
             let file = world.join(&path);
             let (size, modified) = size_and_time(&file)?;
             let unchanged = known(&path).filter(|f| {
@@ -232,12 +246,15 @@ impl BackupStore {
                     && modified != 0
                     && self.object(&dir, f.digest).is_file()
             });
-            if let Some(f) = unchanged {
-                files.push(f.clone());
-                continue;
-            }
-            let (digest, size) = self.store_file(&dir, &file)?;
-            files.push(SnapshotFile { path, digest, size, modified });
+            let entry = match unchanged {
+                Some(f) => f.clone(),
+                None => {
+                    let (digest, size) = self.store_file(&dir, &file)?;
+                    SnapshotFile { path, digest, size, modified }
+                }
+            };
+            files.push(entry);
+            report(files.len(), total);
         }
         self.write_snapshot(&dir, label, files)
     }
@@ -251,9 +268,23 @@ impl BackupStore {
         written: &[Written],
         label: &str,
     ) -> Result<Snapshot> {
+        self.snapshot_after_with(world, base, written, label, &mut |_, _| {})
+    }
+
+    /// [`BackupStore::snapshot_after`], telling `report` how many of the
+    /// written files it has recorded.
+    pub fn snapshot_after_with(
+        &self,
+        world: &Path,
+        base: &Snapshot,
+        written: &[Written],
+        label: &str,
+        report: &mut dyn FnMut(usize, usize),
+    ) -> Result<Snapshot> {
         let dir = self.world_dir(world)?;
         let mut files = base.files.clone();
-        for w in written {
+        report(0, written.len());
+        for (done, w) in written.iter().enumerate() {
             files.retain(|f| f.path != w.path);
             if let Some(expected) = w.digest {
                 let file = world.join(&w.path);
@@ -264,6 +295,7 @@ impl BackupStore {
                 }
                 files.push(SnapshotFile { path: w.path.clone(), digest, size, modified });
             }
+            report(done + 1, written.len());
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         self.write_snapshot(&dir, label, files)

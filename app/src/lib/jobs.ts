@@ -2,7 +2,7 @@
  * Jobs: the editor's steps as the Jobs tab lists them. One runs at a time;
  * a preview or an apply can be cancelled, which changes nothing.
  */
-import type { EditProgress, EditSummary } from '../shared/api';
+import type { EditProgress, EditSummary, SaveStep } from '../shared/api';
 import { formatCount } from './format.ts';
 
 export type JobKind = 'preview' | 'apply' | 'undo' | 'redo' | 'save' | 'discard' | 'copy' | 'cut' | 'select';
@@ -17,9 +17,11 @@ export interface Job {
   /** Milliseconds since the Unix epoch. */
   started: number;
   ended: number | null;
-  /** Chunks done and the total; total is 0 while unknown or for steps that do not count. */
+  /** Chunks done and the total, or files for a save's step; total is 0 while unknown or for steps that do not count. */
   done: number;
   total: number;
+  /** The part of a save that runs; null for other jobs and before a save has started its first part. */
+  step: SaveStep | null;
   /** Null while it runs. */
   outcome: JobOutcome | null;
   /** Why it failed. */
@@ -65,7 +67,7 @@ export const runningLabel = (kind: JobKind) => RUNNING[kind];
 
 /** A new job, running. */
 export function startJob(id: number, kind: JobKind, name: string, now = Date.now()): Job {
-  return { id, kind, name, started: now, ended: null, done: 0, total: 0, outcome: null, error: null, summary: null, stopping: false };
+  return { id, kind, name, started: now, ended: null, done: 0, total: 0, step: null, outcome: null, error: null, summary: null, stopping: false };
 }
 
 /** The share done from 0 to 1, or null while the length is unknown. */
@@ -75,7 +77,7 @@ export function jobShare(job: Job): number | null {
 
 /** Jobs with the running one's progress updated; finished jobs keep theirs. */
 export function withProgress(jobs: Job[], progress: EditProgress): Job[] {
-  return jobs.map((j) => (j.outcome === null ? { ...j, done: progress.done, total: progress.total } : j));
+  return jobs.map((j) => (j.outcome === null ? { ...j, done: progress.done, total: progress.total, step: progress.step ?? null } : j));
 }
 
 /** Jobs with one finished, newest first, keeping at most JOBS_KEPT. */
@@ -92,14 +94,34 @@ export function finishJob(jobs: Job[], id: number, outcome: JobOutcome, fields: 
             error: fields.error ?? null,
             // A finished count is complete; a cancelled one stays where it stopped.
             done: outcome === 'done' && j.total > 0 ? j.total : j.done,
+            step: null,
           }
         : j,
     )
     .slice(0, JOBS_KEPT);
 }
 
-/** "120 of 320 chunks"; for a magic wand, which cannot know its total, "84,000 blocks found"; nothing while the count is unknown. */
+/** A save's parts in order, as the edit panel and the header name them. */
+const SAVE_STEPS: Record<SaveStep, { index: number; label: string; text: (done: string, total: string, one: boolean) => string }> = {
+  prepare: { index: 1, label: 'Preparing', text: (d, t, one) => `Preparing ${d} of ${t} region ${one ? 'file' : 'files'}` },
+  backup: { index: 2, label: 'Backing up', text: (d, t) => `Backing up the world first: ${d} of ${t} files` },
+  write: { index: 3, label: 'Writing', text: (d, t, one) => `Writing ${d} of ${t} changed ${one ? 'file' : 'files'}` },
+  record: { index: 4, label: 'Finishing', text: (d, t, one) => `Adding ${d} of ${t} written ${one ? 'file' : 'files'} to the backup` },
+};
+
+/** "Backing up 37%", short enough for the header while a save runs; null for other jobs and before the save counts. */
+export function saveBadge(job: Job): string | null {
+  if (job.kind !== 'save' || !job.step) return null;
+  const { label } = SAVE_STEPS[job.step];
+  return job.total > 0 ? `${label} ${Math.floor((job.done / job.total) * 100)}%` : label;
+}
+
+/** "120 of 320 chunks"; for a magic wand, which cannot know its total, "84,000 blocks found"; for a save, its part; nothing while the count is unknown. */
 export function progressText(job: Job): string {
+  if (job.kind === 'save' && job.step) {
+    const step = SAVE_STEPS[job.step];
+    return `Step ${step.index} of 4: ${step.text(formatCount(job.done), formatCount(job.total), job.total === 1)}`;
+  }
   if (job.kind === 'select') return job.done > 0 ? `${formatCount(job.done)} ${job.done === 1 ? 'block' : 'blocks'} found` : '';
   return job.total > 0 ? `${formatCount(job.done)} of ${formatCount(job.total)} ${job.total === 1 ? 'chunk' : 'chunks'}` : '';
 }

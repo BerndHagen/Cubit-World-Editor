@@ -32,7 +32,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
@@ -163,6 +163,8 @@ pub struct Progress {
     done: AtomicU64,
     total: AtomicU64,
     cancelled: AtomicBool,
+    /// Which part of a job of several parts runs, such as saving; 0 for an operation.
+    phase: AtomicU8,
 }
 
 impl Progress {
@@ -189,6 +191,19 @@ impl Progress {
         self.cancelled.load(Ordering::Relaxed)
     }
 
+    /// The part of a longer job that runs, as its caller numbers them; 0 for an operation.
+    pub fn phase(&self) -> u8 {
+        self.phase.load(Ordering::Relaxed)
+    }
+
+    /// Says how far `phase` of a longer job has come, such as the files a
+    /// save backed up: `done` of `total`.
+    pub fn report(&self, phase: u8, done: u64, total: u64) {
+        self.phase.store(phase, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+        self.done.store(done, Ordering::Relaxed);
+    }
+
     fn begin(&self, total: usize) {
         self.done.store(0, Ordering::Relaxed);
         self.total.store(total as u64, Ordering::Relaxed);
@@ -200,8 +215,12 @@ impl Progress {
 }
 
 /// Nothing follows the operation.
-static UNWATCHED: Progress =
-    Progress { done: AtomicU64::new(0), total: AtomicU64::new(0), cancelled: AtomicBool::new(false) };
+static UNWATCHED: Progress = Progress {
+    done: AtomicU64::new(0),
+    total: AtomicU64::new(0),
+    cancelled: AtomicBool::new(false),
+    phase: AtomicU8::new(0),
+};
 
 /// The first data version that keeps entities in their own files
 /// (`entities/` beside `region/`): 20w45a, before 1.17.
@@ -1036,6 +1055,12 @@ impl Stage {
     /// [`cubit_session::Session`] to commit. Fails when a region file the
     /// game changed since its chunks were staged would be overwritten.
     pub fn changes(&self) -> Result<Vec<Change>> {
+        self.changes_with(&mut |_, _| {})
+    }
+
+    /// [`Stage::changes`], telling `report` how many region files of how
+    /// many it has prepared.
+    pub fn changes_with(&self, report: &mut dyn FnMut(usize, usize)) -> Result<Vec<Change>> {
         let mut by_region: BTreeMap<(Area, i32, i32), Vec<StagedChunk>> = BTreeMap::new();
         for area in Area::ALL {
             let dir = self.dir.join("chunks").join(area.name());
@@ -1052,7 +1077,9 @@ impl Stage {
         }
         let regions = self.regions();
         let mut changes = Vec::new();
-        for ((area, rx, rz), chunks) in by_region {
+        let total = by_region.len();
+        report(0, total);
+        for (done, ((area, rx, rz), chunks)) in by_region.into_iter().enumerate() {
             let folder = area.region_folder(self.world_version);
             let path = format!("{folder}/r.{rx}.{rz}.mca");
             let file = self.world.join(&path);
@@ -1095,6 +1122,7 @@ impl Stage {
                 replaced.insert(index, replacement);
             }
             changes.extend(rewrite_region(&self.world, &folder, path, base, &region, &replaced)?);
+            report(done + 1, total);
         }
         Ok(changes)
     }

@@ -29,7 +29,7 @@ import {
 import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as resizeBox, type Face } from '../lib/handles';
 import { formatBytes, formatCount } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
-import { cancellable, finishJob, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
+import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
@@ -1751,7 +1751,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           </select>
         </label>
         <div className="world-view-edit-state">
-          <span className={`badge${staged > 0 ? ' warning' : ''}`}>{staged === 0 ? 'No unsaved changes' : `${staged} unsaved ${staged === 1 ? 'change' : 'changes'}`}</span>
+          {runningJob?.kind === 'save' ? (
+            <span className="badge" role="status" title={progressText(runningJob) || undefined} data-save-progress>
+              {saveBadge(runningJob) ?? 'Saving'}
+            </span>
+          ) : (
+            <span className={`badge${staged > 0 ? ' warning' : ''}`}>{staged === 0 ? 'No unsaved changes' : `${staged} unsaved ${staged === 1 ? 'change' : 'changes'}`}</span>
+          )}
           <button className="button" disabled={!editorReady || busy || history.length === 0} onClick={() => setConfirmDiscard(true)}>
             <Icon name="trash" />
             Discard

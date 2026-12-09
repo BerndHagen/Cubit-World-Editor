@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use cubit_chunk::BlockState;
-use cubit_session::{BackupStore, Session};
+use cubit_session::{BackupStore, CommitStep, Session};
 use cubit_world::Dimension;
 use cubit_world::clipboard::{Clipboard, Translation};
 use cubit_world::region::{BrushShape, Edge, Region, fitted_outline, prism_outline};
@@ -399,6 +399,26 @@ pub struct EditProgress {
     pub done: f64,
     /// 0 until the step knows how many chunks it has, and for a magic wand.
     pub total: f64,
+    /// The part of a save that runs, counting files rather than chunks:
+    /// "prepare" (region files), "backup" (the world's files), "write"
+    /// (changed files) or "record" (files written, kept as a backup).
+    /// Absent for an operation.
+    pub step: Option<String>,
+}
+
+/// A save's parts, as [`Progress::phase`] numbers them.
+const SAVE_STEPS: [&str; 4] = ["prepare", "backup", "write", "record"];
+
+fn save_phase(step: CommitStep) -> u8 {
+    match step {
+        CommitStep::BackingUp => 2,
+        CommitStep::Writing => 3,
+        CommitStep::Recording => 4,
+    }
+}
+
+fn wide(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
 }
 
 /// One operation of the history.
@@ -1085,6 +1105,7 @@ impl Task for WandTask {
 pub struct SaveTask {
     world: PathBuf,
     stage: Arc<Mutex<Stage>>,
+    running: Running,
     /// Save when true; discard when false.
     save: bool,
 }
@@ -1098,11 +1119,19 @@ impl Task for SaveTask {
         let operations = u32::try_from(stage.applied()).unwrap_or(u32::MAX);
         let mut files = 0;
         if self.save && stage.has_changes() {
-            let changes = stage.changes().map_err(error)?;
+            let (_guard, progress) = RunningGuard::start(&self.running);
+            let changes = stage
+                .changes_with(&mut |done, total| progress.report(1, wide(done), wide(total)))
+                .map_err(error)?;
             // Refuses while the game has the world open, and backs it up first.
             let store = BackupStore::new(BackupStore::default_location());
             let mut session = Session::edit(&self.world, store).map_err(error)?;
-            session.commit(&changes, &format!("Saved {operations} edit(s) from Cubit")).map_err(error)?;
+            let label = format!("Saved {operations} edit(s) from Cubit");
+            session
+                .commit_with(&changes, &label, &mut |step, done, total| {
+                    progress.report(save_phase(step), wide(done), wide(total));
+                })
+                .map_err(error)?;
             files = u32::try_from(changes.len()).unwrap_or(u32::MAX);
         }
         stage.reset().map_err(error)?;
@@ -1217,7 +1246,14 @@ impl Editor {
     #[napi]
     pub fn progress(&self) -> Option<EditProgress> {
         let running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        running.as_ref().map(|p| EditProgress { done: to_f64(p.done()), total: to_f64(p.total()) })
+        running.as_ref().map(|p| EditProgress {
+            done: to_f64(p.done()),
+            total: to_f64(p.total()),
+            step: usize::from(p.phase())
+                .checked_sub(1)
+                .and_then(|i| SAVE_STEPS.get(i))
+                .map(|s| (*s).to_owned()),
+        })
     }
 
     /// Asks the operation or preview running to stop before its next chunk;
@@ -1416,12 +1452,22 @@ impl Editor {
     /// the game changed a region file since its chunks were staged.
     #[napi]
     pub fn save(&self) -> AsyncTask<SaveTask> {
-        AsyncTask::new(SaveTask { world: self.world.clone(), stage: self.stage.clone(), save: true })
+        AsyncTask::new(SaveTask {
+            world: self.world.clone(),
+            stage: self.stage.clone(),
+            running: self.running.clone(),
+            save: true,
+        })
     }
 
     /// Drops the staged edits and starts a new, empty stage.
     #[napi]
     pub fn discard(&self) -> AsyncTask<SaveTask> {
-        AsyncTask::new(SaveTask { world: self.world.clone(), stage: self.stage.clone(), save: false })
+        AsyncTask::new(SaveTask {
+            world: self.world.clone(),
+            stage: self.stage.clone(),
+            running: self.running.clone(),
+            save: false,
+        })
     }
 }

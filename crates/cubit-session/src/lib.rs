@@ -21,4 +21,4 @@ pub use backup::{BackupStore, Snapshot, SnapshotFile};
 pub use error::{Result, SessionError};
 pub use journal::{Base, Change, Contents, Recovery, Written};
 pub use lock::WorldLock;
-pub use session::Session;
+pub use session::{CommitStep, Session};

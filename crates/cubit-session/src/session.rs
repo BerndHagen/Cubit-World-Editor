@@ -5,6 +5,17 @@ use crate::journal::{self, Change, Recovery, Written};
 use crate::lock::WorldLock;
 use crate::{Result, SessionError};
 
+/// The step a commit runs, for a caller that shows its progress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitStep {
+    /// Backing the whole world up before the session's first change; counts the world's files.
+    BackingUp,
+    /// Writing the changed files into the journal, before they replace the world's; counts them.
+    Writing,
+    /// Recording the world after the commit as a backup; counts the files written.
+    Recording,
+}
+
 /// A world opened for reading or for editing.
 ///
 /// An editing session holds the world's `session.lock` until it is dropped,
@@ -77,19 +88,44 @@ impl Session {
     /// Writes changes as one commit. Before the session's first commit the
     /// whole world is backed up; after each commit a snapshot records it.
     pub fn commit(&mut self, changes: &[Change], label: &str) -> Result<Vec<Written>> {
+        self.commit_with(changes, label, &mut |_, _, _| {})
+    }
+
+    /// [`Session::commit`], telling `report` which step runs and how many
+    /// files of how many it has done.
+    pub fn commit_with(
+        &mut self,
+        changes: &[Change],
+        label: &str,
+        report: &mut dyn FnMut(CommitStep, usize, usize),
+    ) -> Result<Vec<Written>> {
         let edit = self.edit.as_mut().ok_or(SessionError::ReadOnly)?;
         let base = match edit.snapshot.take() {
             Some(snapshot) => snapshot,
-            None => edit.backups.snapshot(&self.world, "Before the first change")?,
+            None => {
+                edit.backups.snapshot_with(&self.world, "Before the first change", &mut |done, total| {
+                    report(CommitStep::BackingUp, done, total);
+                })?
+            }
         };
-        let written = match journal::commit(&self.world, changes) {
+        let written = match journal::commit_with(&self.world, changes, &mut |done, total| {
+            report(CommitStep::Writing, done, total);
+        }) {
             Ok(written) => written,
             Err(e) => {
                 edit.snapshot = Some(base);
                 return Err(e);
             }
         };
-        edit.snapshot = Some(edit.backups.snapshot_after(&self.world, &base, &written, label)?);
+        edit.snapshot = Some(edit.backups.snapshot_after_with(
+            &self.world,
+            &base,
+            &written,
+            label,
+            &mut |done, total| {
+                report(CommitStep::Recording, done, total);
+            },
+        )?);
         Ok(written)
     }
 

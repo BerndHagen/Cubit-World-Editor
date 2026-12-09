@@ -251,8 +251,8 @@ export interface NativeEditor {
   undo(): Promise<NativeEditResult>;
   redo(): Promise<NativeEditResult>;
   history(): HistoryEntry[];
-  /** How far the step running has come, in chunks; null when none runs. */
-  progress(): { done: number; total: number } | null;
+  /** How far the step running has come, in chunks, or in files with the part of a save; null when none runs. */
+  progress(): { done: number; total: number; step?: string | null } | null;
   /** Stops the operation or preview running before its next chunk. */
   cancel(): void;
   save(): Promise<{ operations: number; files: number }>;

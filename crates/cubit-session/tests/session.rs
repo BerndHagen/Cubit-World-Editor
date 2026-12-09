@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use cubit_session::hash::digest;
 use cubit_session::journal::{self, Base, Change};
-use cubit_session::{BackupStore, Session, SessionError, WorldLock};
+use cubit_session::{BackupStore, CommitStep, Session, SessionError, WorldLock};
 
 struct TempDir(PathBuf);
 
@@ -134,6 +134,49 @@ fn the_lock_excludes_and_is_excluded_by_java() {
     assert_ne!(state, "locked", "Java took a lock Cubit holds");
     let _ = child.wait();
     drop(lock);
+}
+
+#[test]
+fn a_commit_reports_each_step_up_to_its_total() {
+    let dir = TempDir::new("progress");
+    let world = world(&dir.0);
+    let mut session = Session::edit(&world, BackupStore::new(dir.0.join("backups"))).unwrap();
+    let region = std::fs::read(world.join("region/r.0.0.mca")).unwrap();
+    let changes = [
+        Change::write("level.dat", Base::Is(digest(b"level-1")), b"level-2".to_vec()),
+        Change::write("region/r.0.0.mca", Base::Is(digest(&region)), vec![9u8; 12_000]),
+        Change::write("data/raids.dat", Base::Absent, b"raids".to_vec()),
+    ];
+    let mut reports = Vec::new();
+    session
+        .commit_with(&changes, "First", &mut |step, done, total| reports.push((step, done, total)))
+        .unwrap();
+
+    // Steps come in order, each counts up from 0 to its total and never past it.
+    let steps: Vec<_> = reports.iter().map(|r| r.0).fold(Vec::new(), |mut v, s| {
+        if v.last() != Some(&s) {
+            v.push(s);
+        }
+        v
+    });
+    assert_eq!(steps, [CommitStep::BackingUp, CommitStep::Writing, CommitStep::Recording]);
+    for step in steps {
+        let counts: Vec<_> = reports.iter().filter(|r| r.0 == step).map(|r| (r.1, r.2)).collect();
+        let total = counts[0].1;
+        assert_eq!(counts.first(), Some(&(0, total)), "{step:?} starts at 0");
+        assert_eq!(counts.last(), Some(&(total, total)), "{step:?} ends at its total");
+        assert!(counts.windows(2).all(|w| w[0].0 <= w[1].0 && w[1].1 == total), "{step:?} counts up");
+    }
+    let total_of = |step| reports.iter().find(|r| r.0 == step).unwrap().2;
+    assert_eq!(total_of(CommitStep::BackingUp), 2, "the world's two files");
+    assert_eq!(total_of(CommitStep::Writing), 3);
+    assert_eq!(total_of(CommitStep::Recording), 3);
+
+    // A later commit of the session is backed up already: no backup step.
+    let mut later = Vec::new();
+    let level = Change::write("level.dat", Base::Is(digest(b"level-2")), b"level-3".to_vec());
+    session.commit_with(&[level], "Second", &mut |step, _, _| later.push(step)).unwrap();
+    assert!(!later.contains(&CommitStep::BackingUp));
 }
 
 #[test]

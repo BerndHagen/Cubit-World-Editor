@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { finishJob, jobShare, JOBS_KEPT, progressText, startJob, withProgress } from './jobs.ts';
+import { formatCount } from './format.ts';
+import { finishJob, jobShare, JOBS_KEPT, progressText, saveBadge, startJob, withProgress } from './jobs.ts';
 
 test('progress reaches only the running job', () => {
   const done = finishJob([startJob(1, 'apply', 'Fill stone', 0)], 1, 'done', {}, 5);
@@ -17,6 +18,21 @@ test('an unknown length has no share and no text', () => {
   const job = startJob(1, 'save', 'Save', 0);
   assert.equal(jobShare(job), null);
   assert.equal(progressText(job), '');
+});
+
+test('a save names its part and counts files', () => {
+  const save = startJob(1, 'save', '3 operations', 0);
+  assert.equal(saveBadge(save), null, 'nothing before the save counts');
+  const [backup] = withProgress([save], { done: 1200, total: 4000, step: 'backup' });
+  assert.equal(progressText(backup!), `Step 2 of 4: Backing up the world first: ${formatCount(1200)} of ${formatCount(4000)} files`);
+  assert.equal(saveBadge(backup!), 'Backing up 30%');
+  assert.equal(jobShare(backup!), 0.3);
+  const [write] = withProgress([backup!], { done: 1, total: 1, step: 'write' });
+  assert.equal(progressText(write!), 'Step 3 of 4: Writing 1 of 1 changed file');
+  const [record] = withProgress([write!], { done: 0, total: 0, step: 'record' });
+  assert.equal(saveBadge(record!), 'Finishing');
+  assert.equal(finishJob([record!], 1, 'done')[0]?.step, null, 'a finished save names no part');
+  assert.equal(saveBadge(withProgress([startJob(2, 'apply', 'Fill', 0)], { done: 1, total: 2 })[0]!), null);
 });
 
 test('a magic wand counts the blocks it has found, with no share', () => {

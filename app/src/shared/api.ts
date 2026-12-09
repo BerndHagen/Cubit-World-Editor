@@ -518,10 +518,15 @@ export interface HistoryEntry {
   applied: boolean;
 }
 
-/** How far the editor's running step has come, in chunks; `total` is 0 until it is known. */
+/** The part of a save that runs: region files prepared, the world backed up, changed files written, written files kept as a backup. */
+export type SaveStep = 'prepare' | 'backup' | 'write' | 'record';
+
+/** How far the editor's running step has come, in chunks, or in files for a save; `total` is 0 until it is known. */
 export interface EditProgress {
   done: number;
   total: number;
+  /** Set while a save runs. */
+  step?: SaveStep | null;
 }
 
 export interface ViewerProgress {

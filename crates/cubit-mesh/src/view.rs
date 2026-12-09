@@ -7,7 +7,7 @@
 //! with their defaults once, indices packed into as few bits as the palette
 //! allows, and nothing at all for a section of a single block.
 
-use cubit_chunk::{BlockState, Chunk, PalettedContainer};
+use cubit_chunk::{BiomeStorage, BlockState, Chunk, PalettedContainer};
 
 /// Indices into a palette, packed into 0, 1, 2, 4, 8 or 16 bits each. Each
 /// width divides 64, so no index spans two words.
@@ -97,6 +97,9 @@ pub struct ViewSection {
 #[derive(Clone, Debug)]
 pub struct ViewChunk {
     sections: Box<[ViewSection]>,
+    /// Before 1.18: the numeric biomes, how they are laid out, and the
+    /// version's biome table that names them.
+    legacy: Option<(Box<[i32]>, BiomeStorage, &'static cubit_registry::Biomes)>,
 }
 
 fn container<T, U>(source: &PalettedContainer<T>, map: impl FnMut(&T) -> U) -> Container<U>
@@ -127,7 +130,13 @@ impl ViewChunk {
             })
             .collect();
         sections.sort_by_key(|s| s.y);
-        Self { sections: sections.into_boxed_slice() }
+        let legacy = match (chunk.biome_storage(), chunk.legacy_biomes()) {
+            (Some(storage @ (BiomeStorage::Columns | BiomeStorage::Cells)), Some(ids)) => {
+                Some((ids.into(), storage, cubit_registry::biomes(data_version)))
+            }
+            _ => None,
+        };
+        Self { sections: sections.into_boxed_slice(), legacy }
     }
 
     /// A chunk made in memory, not read from a world: sections as their
@@ -147,7 +156,7 @@ impl ViewChunk {
             })
             .collect();
         sections.sort_by_key(|s| s.y);
-        Self { sections: sections.into_boxed_slice() }
+        Self { sections: sections.into_boxed_slice(), legacy: None }
     }
 
     /// The sections, lowest first.
@@ -190,10 +199,18 @@ impl ViewChunk {
         None
     }
 
-    /// The biome at `x`, `z` within the chunk (0 to 15) and world height `y`, since 1.18.
+    /// The biome at `x`, `z` within the chunk (0 to 15) and world height
+    /// `y`; before 1.18 the version's name for its stored number.
     pub fn biome(&self, x: usize, y: i32, z: usize) -> Option<&str> {
         if x >= 16 || z >= 16 {
             return None;
+        }
+        if let Some((ids, storage, table)) = &self.legacy {
+            let i = match storage {
+                BiomeStorage::Columns => z * 16 + x,
+                _ => usize::try_from(y.div_euclid(4)).ok()? * 16 + (z / 4) * 4 + x / 4,
+            };
+            return table.name_of(*ids.get(i)?);
         }
         let biomes = self.section(y)?.biomes.as_ref()?;
         let local_y = y.rem_euclid(16).unsigned_abs() as usize;

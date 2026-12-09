@@ -25,7 +25,10 @@ mod error;
 pub mod packed;
 
 pub use block::{BlockState, ID_PALETTE};
-pub use chunk::{Chunk, Encode, FLATTENING, Heightmap, Layout, SECTION_BIOMES, SECTION_BLOCKS, Section};
+pub use chunk::{
+    BiomeStorage, Chunk, Encode, FLATTENING, Heightmap, Layout, SECTION_BIOMES, SECTION_BLOCKS, Section,
+    StoredBiome,
+};
 pub use container::PalettedContainer;
 pub use entities::{BlockEntity, Entity, EntityChunk};
 pub use error::ChunkError;

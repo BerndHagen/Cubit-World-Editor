@@ -38,6 +38,8 @@ import type { Tool } from './WorldView';
 import type { IconSheet } from '../view/icons';
 import { cancellable, jobShare, progressText, runningLabel, type Job } from '../lib/jobs';
 import { BlockIcon, BlockPalette } from './BlockPalette';
+import { BiomePicker } from './BiomePicker';
+import { biomeLabel } from '../lib/biomes';
 import { Icon } from './Icon';
 import { ProgressBar } from './ProgressBar';
 import './EditPanel.css';
@@ -104,6 +106,18 @@ interface Props {
   onLinePoints(points: Vec3[]): void;
   lineThickness: number;
   onLineThickness(n: number): void;
+  /** The biome a biome edit or stroke sets, and the biomes it only replaces (empty for any). */
+  biome: string;
+  onBiome(biome: string): void;
+  biomeOnly: string;
+  onBiomeOnly(only: string): void;
+  /** The biomes of the world's version. */
+  biomes: readonly string[];
+  /** What one biome cell covers in this world, in a sentence, and its unit in counts. */
+  biomeCellWords: string;
+  biomeUnit: 'cell' | 'column';
+  /** Why the biome cannot be set, or null; for a biome stroke, which has no Preview. */
+  biomeProblem: string | null;
   rows: PatternRow[];
   onRows(rows: PatternRow[]): void;
   mask: string;
@@ -160,7 +174,7 @@ const paletteId = (block: string) => {
 export function editProblem(mode: Mode, selected: boolean, rows: PatternRow[], mask: string, ground: string, on = '', leave = ''): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
   if (mode === 'smooth') return ground.trim() ? maskProblem(ground) : null;
-  if (mode === 'stack') return null;
+  if (mode === 'stack' || mode === 'biome') return null;
   if (mode === 'move') return leave.trim() ? maskProblem(leave) : null;
   if (mode === 'overlay') return (on.trim() ? maskProblem(on) : null) ?? patternProblem(rows);
   return (mode === 'replace' ? maskProblem(mask) : null) ?? patternProblem(rows);
@@ -171,6 +185,7 @@ const MODE_TITLE: Record<Mode, [string, string]> = {
   replace: ['Replace', 'R'],
   smooth: ['Smooth', 'G'],
   overlay: ['Overlay', 'T'],
+  biome: ['Biome', 'Y'],
   stack: ['Stack', 'K'],
   move: ['Move', 'V'],
   paste: ['Paste', 'Ctrl V'],
@@ -289,13 +304,16 @@ export function EditPanel(props: Props) {
   const pencil = tool === 'pencil';
   const ruler = tool === 'ruler';
   const smoothing = tool === 'brush' && brush.action === 'smooth';
+  const biomeStroke = tool === 'brush' && brush.action === 'biome';
   const box = corners ? boxOf(corners) : null;
   const bounds = selectionBounds(corners, shape);
   const clip = props.clipboard;
   const share = shares(rows);
   // A stroke has no Preview: what would stop it is said before it is drawn.
   const problem = painting
-    ? smoothing
+    ? biomeStroke
+      ? props.biomeProblem
+      : smoothing
       ? props.ground.trim()
         ? maskProblem(props.ground)
         : null
@@ -805,6 +823,20 @@ export function EditPanel(props: Props) {
     </>
   );
 
+  const biomeSection = (
+    <>
+      <section className="edit-section" aria-labelledby="edit-biome">
+        <div className="edit-section-head">
+          <h3 id="edit-biome">Set to</h3>
+          <span className="edit-head-note">{props.biome ? biomeLabel(props.biome) : ''}</span>
+        </div>
+        <BiomePicker biomes={props.biomes} value={props.biome} onChange={props.onBiome} label="Biomes" />
+        {!painting && <p className="edit-meta">{props.biomeCellWords}</p>}
+      </section>
+      {blocksField('edit-biome-only', 'Only where it is', props.biomeOnly, props.onBiomeOnly, 'any biome, or such as plains, forest')}
+    </>
+  );
+
   const brushView = (
     <>
       {!pencil && (
@@ -820,6 +852,7 @@ export function EditPanel(props: Props) {
             options={[
               ['paint', 'Paints', 'Sets the blocks under the tip to the pattern'],
               ['smooth', 'Smooths', 'Evens out the ground under the tip'],
+              ['biome', 'Biome', 'Sets the biome of the cells under the tip'],
             ]}
           />
         </section>
@@ -859,7 +892,7 @@ export function EditPanel(props: Props) {
             )}
           </>
         )}
-        {!smoothing && (
+        {!smoothing && !biomeStroke && (
           <Choice
             label="Tip on"
             className="edit-wide edit-place"
@@ -872,7 +905,9 @@ export function EditPanel(props: Props) {
           />
         )}
       </section>
-      {smoothing ? (
+      {biomeStroke ? (
+        biomeSection
+      ) : smoothing ? (
         smoothSection(brush.passes, (n) => setBrush({ passes: n }))
       ) : (
         <>
@@ -948,6 +983,7 @@ export function EditPanel(props: Props) {
           {(mode === 'fill' || mode === 'replace') && partSection}
           {mode === 'smooth' && smoothSection(props.smoothPasses, props.onSmoothPasses)}
           {mode === 'overlay' && overlaySection}
+          {mode === 'biome' && biomeSection}
           {mode === 'stack' && stackSection}
           {mode === 'move' && moveSection}
           {(mode === 'fill' || mode === 'replace' || mode === 'overlay') && patternSection(mode === 'fill' ? 'Fill with' : mode === 'replace' ? 'Replace with' : 'Lay with')}
@@ -996,7 +1032,16 @@ export function EditPanel(props: Props) {
             <span className="edit-muted">{problem}</span>
           ) : preview && !painting ? (
             <span>
-              Would change <strong>{formatCount(preview.blocks)}</strong> blocks
+              Would change{' '}
+              {(preview.biomes > 0 && preview.blocks === 0) || (mode === 'biome' && !placing && !ruler) ? (
+                <>
+                  <strong>{formatCount(preview.biomes)}</strong> biome {props.biomeUnit}{preview.biomes === 1 ? '' : 's'}
+                </>
+              ) : (
+                <>
+                  <strong>{formatCount(preview.blocks)}</strong> blocks
+                </>
+              )}
               {preview.entities > 0 && (
                 <>
                   {' '}
@@ -1017,7 +1062,7 @@ export function EditPanel(props: Props) {
           )}
         </div>
       )}
-      {props.palette && (painting ? !smoothing : placing || (!ruler && (mode === 'fill' || mode === 'replace' || mode === 'overlay'))) && (
+      {props.palette && (painting ? !smoothing && !biomeStroke : placing || (!ruler && (mode === 'fill' || mode === 'replace' || mode === 'overlay'))) && (
         <BlockPalette
           entries={props.palette.entries}
           tabs={props.palette.tabs}

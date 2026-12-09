@@ -109,7 +109,7 @@ export function maskProblem(text: string): string | null {
 }
 
 /** What the inspector does with the selection: fill or replace with a pattern, smooth its ground, lay blocks on it, stack or move it, or paste the clipboard. */
-export type Mode = 'fill' | 'replace' | 'smooth' | 'overlay' | 'stack' | 'move' | 'paste';
+export type Mode = 'fill' | 'replace' | 'smooth' | 'overlay' | 'biome' | 'stack' | 'move' | 'paste';
 /** The modes that set blocks to a pattern. */
 export type FillMode = 'fill' | 'replace';
 

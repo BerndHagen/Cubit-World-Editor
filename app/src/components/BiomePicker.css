@@ -1,0 +1,57 @@
+.biome-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.biome-search {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input);
+  color: var(--text);
+  outline: none;
+}
+
+.biome-search:focus {
+  border-color: var(--accent-line);
+}
+
+.biome-list {
+  max-height: 196px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--input);
+}
+
+.biome-row {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  cursor: default;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.biome-row:hover,
+.biome-row.active {
+  background: var(--surface-hover);
+}
+
+.biome-row.selected {
+  background: var(--accent-soft, var(--surface-hover));
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.biome-none {
+  margin: 0;
+  padding: 8px;
+  color: var(--text-muted);
+}

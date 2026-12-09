@@ -32,8 +32,8 @@ export function HistoryTable({ history }: { history: HistoryEntry[] }) {
                 {h.name}
                 {!h.applied && <span className="history-undone">undone</span>}
               </span>
-              <span role="cell" className="num">
-                {formatCount(h.blocks)}
+              <span role="cell" className="num" title={h.biomes > 0 ? `${formatCount(h.biomes)} biome cells or columns` : undefined}>
+                {h.blocks === 0 && h.biomes > 0 ? `${formatCount(h.biomes)} biome` : formatCount(h.blocks)}
               </span>
               <span role="cell" className="num">
                 {formatCount(h.chunks)}

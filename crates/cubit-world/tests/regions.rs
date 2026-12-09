@@ -215,3 +215,60 @@ fn the_height_range_is_the_sections_that_hold_blocks() {
     assert_eq!(stage.height_range(Dimension::Overworld, -3, 9).unwrap(), Some((64, 79)));
     assert_eq!(stage.height_range(Dimension::Overworld, 100, 100).unwrap(), None, "not generated");
 }
+
+#[test]
+fn biomes_are_set_by_cell_and_replaced_only_where_named() {
+    let (_dir, world, mut stage) = setup("regions-biomes");
+    let biome = |stage: &Stage, cx: i32, p: [i32; 3]| {
+        staged(stage, &world, cx)
+            .biome(p[0].rem_euclid(16) as usize, p[1], p[2].rem_euclid(16) as usize)
+            .map(str::to_owned)
+    };
+    // Two blocks reach two cells: 4 to 7 and 8 to 11 along x.
+    let op = Operation::set_biome(
+        "Desert",
+        Dimension::Overworld,
+        Region::Box(Selection::between([7, 70, 2], [8, 70, 2])),
+        "desert",
+        None,
+    )
+    .unwrap();
+    let s = stage.apply(&op).unwrap();
+    assert_eq!((s.biomes, s.blocks, s.chunks), (2, 0, 1));
+    assert_eq!(biome(&stage, 0, [4, 68, 0]).as_deref(), Some("minecraft:desert"), "the whole cell");
+    assert_eq!(biome(&stage, 0, [12, 70, 2]).as_deref(), Some("minecraft:plains"));
+    // Replace only plains, over both chunks: the desert cells stay.
+    let wide = Region::Box(Selection::between([-16, 64, 0], [15, 79, 15]));
+    let op =
+        Operation::set_biome("Snow", Dimension::Overworld, wide, "snowy_plains", Some(vec!["plains".into()]))
+            .unwrap();
+    let s = stage.apply(&op).unwrap();
+    assert_eq!(
+        (s.biomes, s.chunks),
+        (2 * 64 - 2, 2),
+        "64 cells a section, two chunks, less the two desert ones"
+    );
+    assert_eq!(biome(&stage, 0, [5, 70, 2]).as_deref(), Some("minecraft:desert"));
+    assert_eq!(biome(&stage, -1, [-3, 79, 15]).as_deref(), Some("minecraft:snowy_plains"));
+    // A biome the version does not have is refused; a data pack's is not.
+    let mountains = Operation::set_biome(
+        "No",
+        Dimension::Overworld,
+        Region::Box(Selection::between([0, 64, 0], [0, 64, 0])),
+        "mountains",
+        None,
+    )
+    .unwrap();
+    assert!(stage.preview(&mountains).is_err(), "renamed windswept_hills in 1.18");
+    let custom = Operation::set_biome(
+        "Pack",
+        Dimension::Overworld,
+        Region::Box(Selection::between([0, 64, 0], [0, 64, 0])),
+        "mypack:glade",
+        None,
+    )
+    .unwrap();
+    assert_eq!(stage.preview(&custom).unwrap().biomes, 1);
+    stage.undo().unwrap();
+    assert_eq!(biome(&stage, -1, [-3, 79, 15]).as_deref(), Some("minecraft:plains"), "undone");
+}

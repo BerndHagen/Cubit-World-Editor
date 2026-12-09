@@ -313,6 +313,19 @@ pub struct OverlayOperation {
     pub mask: Option<Vec<String>>,
 }
 
+/// The biome of the cells a region reaches.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct BiomeOperation {
+    pub name: String,
+    pub dimension: String,
+    pub region: RegionSpec,
+    /// Such as `minecraft:desert`.
+    pub biome: String,
+    /// Change only cells of these biomes; every cell without.
+    pub only: Option<Vec<String>>,
+}
+
 /// A region moved, its block data and entities with it.
 #[napi(object)]
 #[derive(Clone, Debug)]
@@ -342,6 +355,9 @@ pub struct EditSummary {
     /// Block entities whose data it removes, such as chests with their
     /// contents, by type; data moved to another block is not counted.
     pub removed: Vec<RemovedData>,
+    /// Biome cells whose biome it changes (columns before 1.15, and in the
+    /// overworld of 1.15 to 1.17).
+    pub biomes: f64,
     pub millis: f64,
 }
 
@@ -391,6 +407,8 @@ pub struct EditProgress {
 pub struct HistoryEntry {
     pub name: String,
     pub blocks: f64,
+    /// Biome cells (or columns) it changed.
+    pub biomes: f64,
     pub chunks: f64,
     pub millis: f64,
     /// False for an operation undone and waiting to be redone.
@@ -418,6 +436,7 @@ impl From<&Summary> for EditSummary {
                 .iter()
                 .map(|(id, &n)| RemovedData { id: id.clone(), count: to_f64(n) })
                 .collect(),
+            biomes: to_f64(s.biomes),
             millis: to_f64(s.millis),
         }
     }
@@ -1133,6 +1152,21 @@ impl Editor {
         })
     }
 
+    fn biome_operation(&self, op: &BiomeOperation) -> Result<Operation> {
+        let biome = op.biome.trim();
+        if biome.is_empty() || biome.len() > 200 {
+            return Err(error("name a biome, such as desert"));
+        }
+        Operation::set_biome(
+            op.name.clone(),
+            dimension(&op.dimension)?,
+            region(&op.region, &self.wand)?,
+            biome,
+            op.only.clone(),
+        )
+        .ok_or_else(|| error("the region holds no blocks"))
+    }
+
     fn overlay_operation(&self, op: &OverlayOperation) -> Result<Operation> {
         let entries =
             op.pattern.iter().map(|e| Ok((parse_state(&e.block)?, e.weight))).collect::<Result<Vec<_>>>()?;
@@ -1246,6 +1280,18 @@ impl Editor {
         Ok(stage.height_range(dimension(&dimension_name)?, x, z).map_err(error)?.map(|(lo, hi)| vec![lo, hi]))
     }
 
+    /// Counts what setting a biome would change.
+    #[napi]
+    pub fn preview_biome(&self, op: BiomeOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Preview(self.biome_operation(&op)?)))
+    }
+
+    /// Stages a biome for the cells a region reaches.
+    #[napi]
+    pub fn set_biome(&self, op: BiomeOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Apply(self.biome_operation(&op)?)))
+    }
+
     /// Counts what an overlay would change.
     #[napi]
     pub fn preview_overlay(&self, op: OverlayOperation) -> Result<AsyncTask<EditTask>> {
@@ -1357,6 +1403,7 @@ impl Editor {
             .map(|(i, r)| HistoryEntry {
                 name: r.summary.name.clone(),
                 blocks: to_f64(r.summary.blocks),
+                biomes: to_f64(r.summary.biomes),
                 chunks: to_f64(r.summary.chunks),
                 millis: to_f64(r.summary.millis),
                 applied: i < stage.applied(),

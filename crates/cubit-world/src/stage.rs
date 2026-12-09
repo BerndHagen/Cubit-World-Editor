@@ -301,6 +301,18 @@ pub enum Edit {
     /// pasted at its new place, and what it leaves behind set to `leave`,
     /// in one operation.
     Move { paste: Paste, from: Region, leave: Pattern },
+    /// The biome of every biome cell the region reaches set to `biome`, only
+    /// where the cell's biome is in `only` when given (WorldEdit's
+    /// `//setbiome` and `//replacebiome`). A cell is 4 x 4 x 4 blocks since
+    /// 1.15, a whole column before; in the overworld of 1.15 to 1.17, which
+    /// the game reads by column, the cells of a 4 x 4 column at every height.
+    Biome { biome: String, only: Option<Vec<String>> },
+}
+
+/// A biome name as the game writes it: `plains` is `minecraft:plains`.
+pub fn biome_name(text: &str) -> String {
+    let t = text.trim().to_lowercase();
+    if t.contains(':') { t } else { format!("minecraft:{t}") }
 }
 
 /// The most layers an overlay lays.
@@ -403,6 +415,26 @@ impl Operation {
         })
     }
 
+    /// Sets the biome of the cells a region reaches, only where they are one
+    /// of `only` when given; `None` for a region without blocks.
+    pub fn set_biome(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        biome: &str,
+        only: Option<Vec<String>>,
+    ) -> Option<Self> {
+        let selection = region.bounds()?;
+        let only = only.map(|list| list.iter().map(|b| biome_name(b)).collect());
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::Biome { biome: biome_name(biome), only },
+        })
+    }
+
     /// Clears the blocks of a region and the entities in it; `None` for a region without blocks.
     pub fn cut_region(name: impl Into<String>, dimension: Dimension, region: Region) -> Option<Self> {
         let selection = region.bounds()?;
@@ -501,6 +533,8 @@ pub struct Summary {
     /// with its contents or a sign with its text, by type
     /// (`minecraft:chest`). Data moved to another block is not counted.
     pub removed: BTreeMap<String, u64>,
+    /// Biome cells whose biome changes (columns before 1.15).
+    pub biomes: u64,
     pub millis: u64,
 }
 
@@ -1104,7 +1138,16 @@ impl Stage {
                 let states = paste.clipboard.palette().iter().map(|s| paste.transform.state(s)).collect();
                 Some((paste, states, paste.clipboard.block_entities()))
             }
-            Edit::Fill { .. } | Edit::Cut | Edit::Smooth { .. } | Edit::Overlay { .. } => None,
+            Edit::Fill { .. }
+            | Edit::Cut
+            | Edit::Smooth { .. }
+            | Edit::Overlay { .. }
+            | Edit::Biome { .. } => None,
+        };
+        // A biome edit: what its chunks store for the biome, and which biomes it replaces.
+        let biome_edit = match &op.edit {
+            Edit::Biome { biome, only } => Some(self.biome_target(biome, only.as_deref())?),
+            _ => None,
         };
         // Smoothing: each column's height before and after, worked out first.
         let smoothing = match &op.edit {
@@ -1187,6 +1230,18 @@ impl Stage {
             let z0 = sel.min[2].max(cz * 16);
             let z1 = sel.max[2].min(cz * 16 + 15);
             let air = BlockState::new("minecraft:air");
+            let storage = chunk.biome_storage();
+            // From 1.15 to 1.17 the game reads the overworld's biomes by
+            // column, from each column's lowest cell, whatever the height,
+            // and generates every column the same at all heights; a biome
+            // edit there changes whole columns. The Nether and the End read
+            // their cells by height, as every dimension does from 1.18.
+            let by_column =
+                storage == Some(cubit_chunk::BiomeStorage::Cells) && op.dimension == Dimension::Overworld;
+            let column_layers =
+                chunk.legacy_biomes().map_or(0, |ids| i32::try_from(ids.len() / 16).unwrap_or(0));
+            let mut biome_cells: HashSet<[i32; 3]> = HashSet::new();
+            let mut biome_changes = 0u64;
             for y in sel.min[1]..=sel.max[1] {
                 if !holds_blocks(&chunk, y) {
                     continue;
@@ -1230,6 +1285,46 @@ impl Stage {
                             (Edit::Cut, _) => blocks.push(([x, y, z], &air_state)),
                             // Smoothing and overlays work column by column, below.
                             (Edit::Smooth { .. } | Edit::Overlay { .. }, _) => {}
+                            (Edit::Biome { .. }, _) => {
+                                // Each cell (or column) once, from the first of its blocks the region holds.
+                                let Some(target) = &biome_edit else { continue };
+                                let key = match storage {
+                                    Some(cubit_chunk::BiomeStorage::Columns) => [x, 0, z],
+                                    _ if by_column => [x.div_euclid(4), 0, z.div_euclid(4)],
+                                    _ => [x.div_euclid(4), y.div_euclid(4), z.div_euclid(4)],
+                                };
+                                if !biome_cells.insert(key) {
+                                    continue;
+                                }
+                                let (lx, lz) = (local(x), local(z));
+                                // A column's biome is the one the game reads: its lowest cell's.
+                                let read_at = if by_column { 0 } else { y };
+                                if let Some(only) = &target.only {
+                                    let now = match chunk.stored_biome(lx, read_at, lz) {
+                                        Some(cubit_chunk::StoredBiome::Name(n)) => Some(n.to_owned()),
+                                        Some(cubit_chunk::StoredBiome::Id(id)) => {
+                                            target.table.name_of(id).map(str::to_owned)
+                                        }
+                                        None => None,
+                                    };
+                                    if !now.is_some_and(|n| only.contains(&n)) {
+                                        continue;
+                                    }
+                                }
+                                let biome = match &target.stored {
+                                    BiomeValue::Name(n) => cubit_chunk::StoredBiome::Name(n),
+                                    BiomeValue::Id(id) => cubit_chunk::StoredBiome::Id(*id),
+                                };
+                                if by_column {
+                                    let mut any = false;
+                                    for layer in 0..column_layers {
+                                        any |= chunk.set_biome(lx, layer * 4, lz, biome);
+                                    }
+                                    biome_changes += u64::from(any);
+                                } else if chunk.set_biome(lx, y, lz, biome) {
+                                    biome_changes += 1;
+                                }
+                            }
                         }
                     }
                 }
@@ -1293,7 +1388,7 @@ impl Stage {
                     entity_changes += list.len() as u64;
                 }
             }
-            if placed.changed == 0 && data_changed == 0 && entity_changes == 0 {
+            if placed.changed == 0 && data_changed == 0 && entity_changes == 0 && biome_changes == 0 {
                 return Ok(Outcome::Unchanged);
             }
             let (lost, gained) = data_change(before, &chunk);
@@ -1303,6 +1398,7 @@ impl Stage {
             Ok(Outcome::Changed {
                 blocks: placed.changed as u64 + data_changed,
                 entities: entity_changes,
+                biomes: biome_changes,
                 lost,
                 gained,
                 outside: placed.outside,
@@ -1321,9 +1417,10 @@ impl Stage {
             match outcome {
                 Outcome::Ungenerated => summary.ungenerated += 1,
                 Outcome::Unchanged => {}
-                Outcome::Changed { blocks, entities, lost: l, gained: g, outside } => {
+                Outcome::Changed { blocks, entities, biomes, lost: l, gained: g, outside } => {
                     summary.blocks += blocks;
                     summary.entities += entities;
+                    summary.biomes += biomes;
                     lost.extend(l);
                     gained.extend(g);
                     changed.insert((cx, cz));
@@ -1402,6 +1499,23 @@ impl Stage {
         summary.chunks = changed.len() as u64;
         summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         Ok(summary)
+    }
+
+    /// What a biome edit writes into this world's chunks, and the biomes it
+    /// replaces. Refuses a biome the world's version does not have: a world
+    /// before 1.18 stores numbers, so only the version's own biomes have
+    /// one; since 1.18 a data pack may add biomes under its own namespace.
+    fn biome_target(&self, biome: &str, only: Option<&[String]>) -> Result<BiomeTarget> {
+        let table = cubit_registry::biomes(self.world_version);
+        let refuse = |b: &str| stage_error(format!("{b} is not a biome of this world's game version"));
+        let stored = if table.numeric() {
+            BiomeValue::Id(table.id_of(biome).ok_or_else(|| refuse(biome))?)
+        } else if table.knows(biome) || !biome.starts_with("minecraft:") {
+            BiomeValue::Name(biome.to_owned())
+        } else {
+            return Err(refuse(biome));
+        };
+        Ok(BiomeTarget { stored, only: only.map(|o| o.iter().cloned().collect()), table })
     }
 
     /// The chunk as the stage has it now: staged, else from the world;
@@ -1765,6 +1879,31 @@ pub fn staged_chunk_in(dir: &Path, dimension: Dimension, cx: i32, cz: i32) -> Re
     }
 }
 
+/// The biome at a block of a world, with edits staged and not saved, by
+/// name (before 1.18 the version's name for the stored number); `None`
+/// where the game has not generated the chunk or it keeps no biome there.
+/// Reads only: no stage is opened or made.
+pub fn biome_at(world: &Path, dimension: Dimension, [x, y, z]: [i32; 3]) -> Result<Option<String>> {
+    let version = data_version(world)?.ok_or_else(|| stage_error("level.dat has no data version"))?;
+    let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
+    let staged = staged_chunk_in(&Stage::location_for(world)?, dimension, cx, cz)?;
+    let nbt = match staged {
+        Some(nbt) => nbt,
+        None => match RegionCache::default().world_chunk(world, &dimension.region_folder(version), cx, cz)? {
+            Some(nbt) => nbt,
+            None => return Ok(None),
+        },
+    };
+    let chunk = decode(&nbt, cx, cz)?;
+    Ok(match chunk.stored_biome(local(x), y, local(z)) {
+        Some(cubit_chunk::StoredBiome::Name(n)) => Some(n.to_owned()),
+        Some(cubit_chunk::StoredBiome::Id(id)) => {
+            cubit_registry::biomes(version).name_of(id).map(str::to_owned)
+        }
+        None => None,
+    })
+}
+
 /// A staged chunk's position and NBT document.
 type StagedChunk = (i32, i32, Vec<u8>);
 
@@ -1792,10 +1931,23 @@ enum Outcome {
     Changed {
         blocks: u64,
         entities: u64,
+        biomes: u64,
         lost: Vec<Compound>,
         gained: Vec<Compound>,
         outside: Vec<[i32; 3]>,
     },
+}
+
+/// A biome as a world stores it: by name since 1.18, by number before.
+enum BiomeValue {
+    Name(String),
+    Id(i32),
+}
+
+struct BiomeTarget {
+    stored: BiomeValue,
+    only: Option<HashSet<String>>,
+    table: &'static cubit_registry::Biomes,
 }
 
 /// A region file as read once for an operation: absent, or its contents and
@@ -2342,6 +2494,9 @@ fn record_to_nbt(r: &Record) -> Compound {
         }
         c.insert("Removed", Tag::Compound(removed));
     }
+    if r.summary.biomes > 0 {
+        c.insert("Biomes", long(r.summary.biomes));
+    }
     c.insert("Millis", long(r.summary.millis));
     let mut list = List::empty(TagKind::Compound);
     for (area, cx, cz) in &r.chunks {
@@ -2380,6 +2535,8 @@ fn record_from_nbt(c: &Compound) -> Option<Record> {
                     .collect()
             })
             .unwrap_or_default(),
+        // Absent from stages written before biomes were edited, and when none changed.
+        biomes: long("Biomes").unwrap_or(0),
         millis: long("Millis")?,
     };
     let mut chunks = Vec::new();

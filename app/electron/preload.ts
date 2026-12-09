@@ -65,6 +65,8 @@ const api: CubitApi = {
     smooth: (op) => invoke('editor:smooth', op),
     previewStack: (op) => invoke('editor:preview-stack', op),
     stack: (op) => invoke('editor:stack', op),
+    previewBiome: (op) => invoke('editor:preview-biome', op),
+    setBiome: (op) => invoke('editor:biome', op),
     previewOverlay: (op) => invoke('editor:preview-overlay', op),
     overlay: (op) => invoke('editor:overlay', op),
     previewMove: (op) => invoke('editor:preview-move', op),
@@ -92,6 +94,8 @@ const api: CubitApi = {
     palette: () => invoke('viewer:palette'),
     pick: (origin, direction, maxDistance, fluids) => invoke('viewer:pick', origin, direction, maxDistance, fluids),
     placeInfo: (x, y, z) => invoke('viewer:place-info', x, y, z),
+    biomes: () => invoke('viewer:biomes'),
+    biomeMap: (x, z, width, height, step) => invoke('viewer:biome-map', x, z, width, height, step),
     close: () => invoke('viewer:close'),
     onProgress: (listener) => {
       const wrapped = (_event: IpcRendererEvent, progress: ViewerProgress) => listener(progress);

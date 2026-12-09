@@ -100,6 +100,27 @@ impl Heightmap {
     }
 }
 
+/// Where a chunk keeps its biomes, which decides how much one biome covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BiomeStorage {
+    /// 1.13 and 1.14: a numeric id per block column (`Biomes`, 256 values, `z * 16 + x`).
+    Columns,
+    /// 1.15 to 1.17: numeric ids in 4 x 4 x 4 cells from height 0 up
+    /// (`Biomes`, 1,024 values, 1,536 in taller worlds), 64 cells per 16
+    /// blocks of height, `(y / 4) * 16 + (z / 4) * 4 + x / 4`, as the
+    /// game's own upgrade to 1.18 reads them.
+    Cells,
+    /// 1.18 on: names in 4 x 4 x 4 cells, a palette in each section.
+    Sections,
+}
+
+/// A biome as a chunk stores it: by name since 1.18, by number before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoredBiome<'a> {
+    Name(&'a str),
+    Id(i32),
+}
+
 /// A decoded block chunk: blocks, biomes and height maps, with every other
 /// field kept as the stored NBT.
 ///
@@ -671,6 +692,69 @@ impl Chunk {
         Some(biomes.get((local_y / 4 * 4 + z / 4) * 4 + x / 4))
     }
 
+    /// How the chunk keeps its biomes; `None` for a chunk before 1.18
+    /// without a biome array, or with one of a length no version writes.
+    pub fn biome_storage(&self) -> Option<BiomeStorage> {
+        match self.layout {
+            Layout::Flat => Some(BiomeStorage::Sections),
+            Layout::Level => match self.legacy_biomes()?.len() {
+                256 => Some(BiomeStorage::Columns),
+                n if n >= 1024 && n % 64 == 0 => Some(BiomeStorage::Cells),
+                _ => None,
+            },
+        }
+    }
+
+    /// The biome stored for block `x`, `z` (0 to 15) at height `y`; `None`
+    /// where the chunk keeps none for that place.
+    pub fn stored_biome(&self, x: usize, y: i32, z: usize) -> Option<StoredBiome<'_>> {
+        match self.biome_storage()? {
+            BiomeStorage::Sections => self.biome(x, y, z).map(StoredBiome::Name),
+            storage => {
+                let ids = self.legacy_biomes()?;
+                legacy_biome_index(storage, ids.len(), x, y, z).map(|i| StoredBiome::Id(ids[i]))
+            }
+        }
+    }
+
+    /// Sets the biome of the biome cell (or column, in 1.13 and 1.14)
+    /// holding block `x`, `z` (0 to 15) at height `y`. A name goes into a
+    /// chunk since 1.18, a number into an older one. Returns whether the
+    /// stored biome changed; false where the chunk keeps no biome for that
+    /// place, or when the biome is of the other kind.
+    pub fn set_biome(&mut self, x: usize, y: i32, z: usize, biome: StoredBiome<'_>) -> bool {
+        if x >= 16 || z >= 16 {
+            return false;
+        }
+        match (self.biome_storage(), biome) {
+            (Some(BiomeStorage::Sections), StoredBiome::Name(name)) => {
+                let Some(biomes) = self.section_mut(y.div_euclid(16)).and_then(|s| s.biomes.as_mut()) else {
+                    return false;
+                };
+                let local_y = y.rem_euclid(16).unsigned_abs() as usize;
+                let index = (local_y / 4 * 4 + z / 4) * 4 + x / 4;
+                if biomes.get(index) == name {
+                    return false;
+                }
+                biomes.set(index, name.to_owned());
+                true
+            }
+            (Some(storage @ (BiomeStorage::Columns | BiomeStorage::Cells)), StoredBiome::Id(id)) => {
+                let layout = self.layout;
+                let Ok(level) = level_mut(&mut self.doc, layout) else { return false };
+                let Some(Tag::IntArray(ids)) = level.get_mut("Biomes") else { return false };
+                match legacy_biome_index(storage, ids.len(), x, y, z) {
+                    Some(i) if ids[i] != id => {
+                        ids[i] = id;
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
     /// Before 1.18: numeric biome ids for the whole chunk, 256 (one per
     /// column, before 1.15) or 1024 (4 x 4 x 4 cells).
     pub fn legacy_biomes(&self) -> Option<&[i32]> {
@@ -864,6 +948,20 @@ fn block_index(x: usize, y: i32, z: usize) -> usize {
 
 pub(crate) fn compounds(list: Option<&List>) -> impl Iterator<Item = &Compound> {
     list.into_iter().flat_map(List::iter).filter_map(Tag::as_compound)
+}
+
+/// Where a numeric biome array of `len` values keeps block `x`, `y`, `z`;
+/// see [`BiomeStorage`].
+fn legacy_biome_index(storage: BiomeStorage, len: usize, x: usize, y: i32, z: usize) -> Option<usize> {
+    match storage {
+        BiomeStorage::Columns => Some(z * 16 + x),
+        BiomeStorage::Cells => {
+            let qy = usize::try_from(y.div_euclid(4)).ok()?;
+            let i = qy * 16 + (z / 4) * 4 + x / 4;
+            (i < len).then_some(i)
+        }
+        BiomeStorage::Sections => None,
+    }
 }
 
 fn level_mut(doc: &mut NamedTag, layout: Layout) -> Result<&mut Compound, ChunkError> {

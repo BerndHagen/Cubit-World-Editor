@@ -215,6 +215,15 @@ export interface PickHit {
   distance: number;
   /** The outline: boxes relative to the block, six numbers each (min x y z, max x y z). */
   boxes: number[];
+  /** The biome there, such as `minecraft:plains`; null where the chunk keeps none. */
+  biome: string | null;
+}
+
+/** The biomes of an area from above: a cell per `step` blocks, row by row from the north-west. */
+export interface BiomeMap {
+  palette: string[];
+  /** An index into `palette` per cell, 65,535 where no chunk is generated. */
+  cells: Uint16Array;
 }
 
 /** A texture of a palette icon: a layer of the texture array, tinted with RGB where the game tints it. */
@@ -342,6 +351,15 @@ export interface StackOperation {
   includeAir: boolean;
 }
 
+/** A biome for the cells a region reaches, only where they are one of `only` when given. */
+export interface BiomeOperation {
+  name: string;
+  dimension: Dimension;
+  region: RegionSpec;
+  biome: string;
+  only: string[] | null;
+}
+
 /** Layers of a pattern on the surface of each column of a region: its highest block that is not air, where it is in the mask when there is one. */
 export interface OverlayOperation {
   name: string;
@@ -448,6 +466,8 @@ export interface EditSummary {
   entities: number;
   /** Block entities whose data it removes (a chest with its contents, a sign with its text), by type; data moved to another block is not counted. */
   removed: { id: string; count: number }[];
+  /** Biome cells whose biome it changes (columns before 1.15, and in the overworld of 1.15 to 1.17). */
+  biomes: number;
   millis: number;
 }
 
@@ -466,6 +486,8 @@ export interface EditResult {
 export interface HistoryEntry {
   name: string;
   blocks: number;
+  /** Biome cells (or columns) it changed. */
+  biomes: number;
   chunks: number;
   millis: number;
   /** False for an operation undone and waiting to be redone. */
@@ -534,6 +556,10 @@ export interface CubitApi {
     pick(origin: [number, number, number], direction: [number, number, number], maxDistance: number, fluids: boolean): Promise<PickHit | null>;
     /** What is known about the place at block x, y, z. */
     placeInfo(x: number, y: number, z: number): Promise<PlaceInfo>;
+    /** The biomes of the world's game version, by name. */
+    biomes(): Promise<string[]>;
+    /** The biomes of `width` x `height` cells of `step` blocks from block x, z, each at its centre column's surface. */
+    biomeMap(x: number, z: number, width: number, height: number, step: number): Promise<BiomeMap>;
     close(): Promise<void>;
     onProgress(listener: (progress: ViewerProgress) => void): () => void;
   };
@@ -565,6 +591,8 @@ export interface CubitApi {
     smooth(op: SmoothOperation): Promise<EditResult>;
     previewStack(op: StackOperation): Promise<EditResult>;
     stack(op: StackOperation): Promise<EditResult>;
+    previewBiome(op: BiomeOperation): Promise<EditResult>;
+    setBiome(op: BiomeOperation): Promise<EditResult>;
     previewOverlay(op: OverlayOperation): Promise<EditResult>;
     overlay(op: OverlayOperation): Promise<EditResult>;
     previewMove(op: MoveOperation): Promise<EditResult>;

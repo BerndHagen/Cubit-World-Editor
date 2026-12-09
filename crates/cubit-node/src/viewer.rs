@@ -538,6 +538,8 @@ pub struct PickHit {
     pub distance: f64,
     /// The outline: boxes relative to the block, six numbers each (min x y z, max x y z).
     pub boxes: Vec<f64>,
+    /// The biome there, such as `minecraft:plains`; absent where the chunk keeps none.
+    pub biome: Option<String>,
 }
 
 #[derive(Debug)]
@@ -557,7 +559,14 @@ impl Task for PickTask {
     fn compute(&mut self) -> Result<Self::Output> {
         let hit =
             self.mesher.pick(&self.source, self.origin, self.direction, self.max_distance, self.options);
+        let biome_at = |[x, y, z]: [i32; 3]| {
+            let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
+            self.source
+                .chunk(x.div_euclid(16), z.div_euclid(16))
+                .and_then(|c| c.biome(local(x), y, local(z)).map(str::to_owned))
+        };
         Ok(hit.map(|h| PickHit {
+            biome: biome_at(h.block),
             block: h.block.to_vec(),
             face: format!("{:?}", h.face).to_lowercase(),
             state: h.state.to_string(),
@@ -641,8 +650,95 @@ impl Task for PlaceTask {
     }
 }
 
+/// The biomes of an area seen from above, a cell of `step` blocks each,
+/// the biome at each cell's centre column just above its highest block.
+#[napi(object)]
+#[derive(Debug)]
+pub struct BiomeMap {
+    /// The biomes the cells name, such as `minecraft:plains`.
+    pub palette: Vec<String>,
+    /// Row by row from the north-west, west to east: an index into
+    /// `palette`, or 65,535 where no chunk is generated.
+    pub cells: Vec<u32>,
+}
+
+#[derive(Debug)]
+pub struct BiomeMapTask {
+    source: Arc<WorldSource>,
+    from: [i32; 2],
+    size: [u32; 2],
+    step: i32,
+}
+
+impl Task for BiomeMapTask {
+    type Output = BiomeMap;
+    type JsValue = BiomeMap;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut palette: Vec<String> = Vec::new();
+        let mut cells = Vec::with_capacity((self.size[0] * self.size[1]) as usize);
+        let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
+        let half = self.step / 2;
+        for row in 0..self.size[1] {
+            for col in 0..self.size[0] {
+                let x = self.from[0] + i32::try_from(col).unwrap_or(0) * self.step + half;
+                let z = self.from[1] + i32::try_from(row).unwrap_or(0) * self.step + half;
+                let biome = self.source.chunk(x.div_euclid(16), z.div_euclid(16)).and_then(|c| {
+                    let top = c.top(local(x), local(z)).unwrap_or(0);
+                    c.biome(local(x), top + 1, local(z))
+                        .or_else(|| c.biome(local(x), top, local(z)))
+                        .map(str::to_owned)
+                });
+                cells.push(match biome {
+                    Some(b) => match palette.iter().position(|p| *p == b) {
+                        Some(i) => u32::try_from(i).unwrap_or(u32::MAX),
+                        None => {
+                            palette.push(b);
+                            u32::try_from(palette.len() - 1).unwrap_or(u32::MAX)
+                        }
+                    },
+                    None => 65_535,
+                });
+            }
+        }
+        Ok(BiomeMap { palette, cells })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
 #[napi]
 impl Viewer {
+    /// The biomes of the world's game version, by name.
+    #[napi]
+    pub fn biomes(&self) -> Vec<String> {
+        cubit_registry::biomes(self.data_version).names().iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    /// The biomes of `width` x `height` cells of `step` blocks, the first
+    /// cell's north-west corner at block x, z. At most 512 x 512 cells.
+    #[napi]
+    pub fn biome_map(
+        &self,
+        x: i32,
+        z: i32,
+        width: u32,
+        height: u32,
+        step: i32,
+    ) -> Result<AsyncTask<BiomeMapTask>> {
+        if width == 0 || height == 0 || width > 512 || height > 512 || !(1..=64).contains(&step) {
+            return Err(error("a biome map is 1 to 512 cells a side, each 1 to 64 blocks"));
+        }
+        Ok(AsyncTask::new(BiomeMapTask {
+            source: self.source.clone(),
+            from: [x, z],
+            size: [width, height],
+            step,
+        }))
+    }
+
     /// What is known about the place at block x, y, z: its chunk, its
     /// column's highest block and its biome.
     #[napi]

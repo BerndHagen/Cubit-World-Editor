@@ -117,8 +117,13 @@ pub fn world(dir: &Path) -> PathBuf {
     world
 }
 
-/// Writes chunk `cx`, 0 with one section, alone in its region file.
-pub fn write_chunk(world: &Path, cx: i32, section: Compound, block_entities: Tag) {
+/// Writes chunk `cx`, 0 with one section, alone in its region file; a
+/// section without biomes gets plains.
+pub fn write_chunk(world: &Path, cx: i32, mut section: Compound, block_entities: Tag) {
+    if !section.contains_key("biomes") {
+        let plains = compound(vec![("palette", list(vec![text("minecraft:plains")]))]);
+        section.insert("biomes", Tag::Compound(plains));
+    }
     let chunk = compound(vec![
         ("DataVersion", Tag::Int(4671)),
         ("xPos", Tag::Int(cx)),

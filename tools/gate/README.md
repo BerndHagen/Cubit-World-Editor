@@ -14,6 +14,7 @@ back exactly before and after the game saved the world.
 | `tools.mjs` | Brush, lasso, magic wand, stack and smoothing, through the app's native module |
 | `regions.mjs` | A sphere, a hollow sphere, a cylinder, a cone, a hollow pyramid, walls, faces two thick, a line and an overlay, each of its own wool, counted by the game; a chest with diamonds and an armor stand moved |
 | `datafix.mjs` | Block entities, entities and items an older version built, exported, imported into the world after the newer server upgraded it, and compared with the game's own upgrade of the same box (pairs such as `1.16.5:26.3`) |
+| `biomes.mjs` | Biomes set, and replaced only where they are one biome; the game says which is where (`execute if biome` from 1.19.3, a data pack's predicates from 1.15), and before 1.15 Cubit reads back what the game wrote |
 | `structures.mjs` | The game's igloo and end city ship imported from its jar and compared with the game's own placement; Cubit's `.nbt` loaded by a structure block; each version's export translated into the others (blocks required, chest contents and entities across versions reported) |
 
 ```

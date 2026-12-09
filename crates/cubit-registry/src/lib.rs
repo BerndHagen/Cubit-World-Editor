@@ -293,6 +293,98 @@ pub fn creative_tab_table_versions() -> impl Iterator<Item = i32> {
     CREATIVE_TAB_TABLES.iter().map(|(v, _)| *v)
 }
 
+// ----- biomes
+
+/// One table per game version in `data/`, written by `tools/registry/biomes.mjs`
+/// from that version's own game.
+const BIOME_TABLES: &[(i32, &str)] = &[
+    (1631, include_str!("../data/1631.biomes.txt")),
+    (1976, include_str!("../data/1976.biomes.txt")),
+    (2230, include_str!("../data/2230.biomes.txt")),
+    (2586, include_str!("../data/2586.biomes.txt")),
+    (2730, include_str!("../data/2730.biomes.txt")),
+    (2975, include_str!("../data/2975.biomes.txt")),
+    (3337, include_str!("../data/3337.biomes.txt")),
+    (3839, include_str!("../data/3839.biomes.txt")),
+    (3955, include_str!("../data/3955.biomes.txt")),
+    (4082, include_str!("../data/4082.biomes.txt")),
+    (4189, include_str!("../data/4189.biomes.txt")),
+    (4325, include_str!("../data/4325.biomes.txt")),
+    (4671, include_str!("../data/4671.biomes.txt")),
+    (4790, include_str!("../data/4790.biomes.txt")),
+    (4903, include_str!("../data/4903.biomes.txt")),
+    (5023, include_str!("../data/5023.biomes.txt")),
+];
+
+/// The biomes of a game version: their names, and before 1.18 the numeric
+/// ids its chunks store them by.
+#[derive(Debug)]
+pub struct Biomes {
+    names: Vec<&'static str>,
+    /// Id to name, before 1.18; empty from 1.18 on, whose chunks store names.
+    by_id: HashMap<i32, &'static str>,
+    ids: HashMap<&'static str, i32>,
+}
+
+impl Biomes {
+    /// Every biome of the version, by name.
+    pub fn names(&self) -> &[&'static str] {
+        &self.names
+    }
+
+    /// Whether the version's chunks store biomes by number (before 1.18).
+    pub fn numeric(&self) -> bool {
+        !self.by_id.is_empty()
+    }
+
+    /// The name of a numeric biome id; `None` for an id the version does not have.
+    pub fn name_of(&self, id: i32) -> Option<&'static str> {
+        self.by_id.get(&id).copied()
+    }
+
+    /// The numeric id of a biome, before 1.18; `None` for a biome the
+    /// version does not have, and from 1.18 on.
+    pub fn id_of(&self, name: &str) -> Option<i32> {
+        self.ids.get(name).copied()
+    }
+
+    /// Whether the version has the biome.
+    pub fn knows(&self, name: &str) -> bool {
+        self.names.contains(&name)
+    }
+}
+
+fn parse_biomes(text: &'static str) -> Biomes {
+    let mut table = Biomes { names: Vec::new(), by_id: HashMap::new(), ids: HashMap::new() };
+    for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        match line.split_once('\t') {
+            Some((id, name)) => {
+                let id: i32 = id.trim().parse().unwrap_or(-1);
+                table.by_id.insert(id, name.trim());
+                table.ids.insert(name.trim(), id);
+                table.names.push(name.trim());
+            }
+            None => table.names.push(line.trim()),
+        }
+    }
+    table.names.sort_unstable();
+    table
+}
+
+/// The biomes of a world at `data_version`: the table of the newest version
+/// not newer than it, or the oldest table for a world older than every table.
+pub fn biomes(data_version: i32) -> &'static Biomes {
+    static PARSED: OnceLock<Vec<Biomes>> = OnceLock::new();
+    let parsed = PARSED.get_or_init(|| BIOME_TABLES.iter().map(|(_, text)| parse_biomes(text)).collect());
+    let at = BIOME_TABLES.iter().rposition(|(v, _)| *v <= data_version).unwrap_or(0);
+    &parsed[at]
+}
+
+/// The data versions with a biome table, oldest first.
+pub fn biome_table_versions() -> impl Iterator<Item = i32> {
+    BIOME_TABLES.iter().map(|(v, _)| *v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,5 +529,29 @@ mod tests {
         assert_eq!(placed_block_entity(V26_3, "mymod:crate"), Unknown);
         let versions: Vec<i32> = block_entity_table_versions().collect();
         assert!(versions.windows(2).all(|w| w[0] < w[1]), "oldest first: {versions:?}");
+    }
+
+    #[test]
+    fn biome_tables_are_each_versions_own() {
+        let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/data"))
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".biomes.txt"))
+            .count();
+        assert_eq!(biome_table_versions().count(), files);
+        assert!(biome_table_versions().collect::<Vec<_>>().windows(2).all(|w| w[0] < w[1]));
+        let old = biomes(1631);
+        assert!(old.numeric());
+        assert_eq!(old.name_of(14), Some("minecraft:mushroom_fields"));
+        assert_eq!(old.name_of(8), Some("minecraft:nether"), "renamed nether_wastes in 1.16");
+        assert_eq!(old.id_of("minecraft:bamboo_jungle"), None, "came with 1.14");
+        assert_eq!(biomes(1976).id_of("minecraft:bamboo_jungle"), Some(168));
+        assert_eq!(biomes(2586).name_of(8), Some("minecraft:nether_wastes"));
+        let new = biomes(V26_3);
+        assert!(!new.numeric() && new.knows("minecraft:cherry_grove") && !new.knows("minecraft:mountains"));
+        assert_eq!(
+            biomes(2860).names(),
+            biomes(2730).names(),
+            "a 1.18 snapshot older than the 1.18.2 table uses 1.17's"
+        );
     }
 }

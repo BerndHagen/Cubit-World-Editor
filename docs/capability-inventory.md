@@ -1,6 +1,6 @@
 # Capability inventory: Cubit against WorldEdit and Amulet
 
-Status on 2026-12-08, at commit 3fd546d; structure files, pasting across versions, region operations, shapes, lines, selection amounts and navigation updated on 2026-12-09. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
+Status on 2026-12-08, at commit 3fd546d; structure files, pasting across versions, region operations, shapes, lines, selection amounts, navigation and biomes updated on 2026-12-09. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
 
 Sources, read in full on 2026-12-08:
 
@@ -30,7 +30,7 @@ Sources, read in full on 2026-12-08:
 | Go to coordinates, to the spawn, to a player | WorldEdit `/jumpto`, `/up`, `/ascend`, `/descend`, `/thru` | **Partial**: coordinates (onto the ground without a height), the spawn, every saved player, across dimensions (Places tab, Ctrl+G); `/up`, `/ascend`, `/descend`, `/thru` missing |
 | Bookmarks of places | MCEdit Unified | **Have**: per world, named, in any dimension (Ctrl+D) |
 | Map of the loaded area (top-down), click to fly | (Cubit idea board) | **Have**: the loaded land drawn from above with the game's textures, zoom 64 to 1,024 blocks, under the Nether's roof, click to go (Shift+M) |
-| Biome shown under the cursor and as an overlay | WorldEdit `/biomeinfo` | **Partial**: the biome where the camera is, 1.18 on; not under the cursor, no overlay |
+| Biome shown under the cursor and as an overlay | WorldEdit `/biomeinfo` | **Have**: under the cursor and where the camera is, every version 1.13 on; the map's biome layer with a legend and hover |
 | Chunk grid and chunk info | WorldEdit `/chunkinfo`, `/listchunks` | **Have**: grid with sections and region borders (C); the camera's chunk, region file, status, stored size, compression, when written, inhabited time |
 | Xray / cut-away to see inside (hide blocks above a height) | MCEdit Unified | **Have**: blocks above a height left out of the view and the map (X) |
 
@@ -93,7 +93,7 @@ Sources, read in full on 2026-12-08:
 | Gravity, splatter, snow, extinguish | WorldEdit `/brush gravity`, `/brush splatter`, `/brush snow`, `/brush extinguish` | **Missing** |
 | Paint features or forests; clipboard as a brush | WorldEdit `/brush feature`, `/brush forest`, `/brush clipboard` | **Missing** |
 | Terrain from a heightmap image | WorldEdit `/brush heightmap` | **Missing** |
-| Biome brush | WorldEdit `/brush biome` | **Missing** |
+| Biome brush | WorldEdit `/brush biome` | **Have** |
 | Flood fill, tree tool, long-range build | WorldEdit `/tool floodfill`, `/tool tree`, `/tool lrbuild` | **Missing** |
 | Block info and block state cycler | WorldEdit `/tool info`, `/tool cycler` | **Partial**: hover names the state; no cycler |
 | Ruler | (neither) | **Have** |
@@ -103,7 +103,7 @@ Sources, read in full on 2026-12-08:
 
 | Capability | Reference | Cubit |
 |---|---|---|
-| Set and replace biomes in a region | WorldEdit `//setbiome`, `//replacebiome`, `//generatebiome` | **Missing** |
+| Set and replace biomes in a region | WorldEdit `//setbiome`, `//replacebiome`, `//generatebiome` | **Partial**: set and replace on any selection, 1.13 to 26.3 (each version's own biome list; whole columns where the game reads by column), checked by each game; `//generatebiome` missing |
 | Delete chunks so the game regenerates them; prune chunks outside an area | Amulet delete chunks; WorldEdit `/delchunks` | **Missing** |
 | List, remove and edit entities | WorldEdit `/remove`, `/butcher`; Amulet: not supported | **Missing** |
 | Edit block entity data: chest contents, sign text, spawners | MCEdit Unified | **Missing** |
@@ -127,7 +127,7 @@ Cubit's base is strong where the two references are weak: exact writing with a c
 2. Region operations: hollow, naturalize, curves (walls, faces, overlay, move, line and selection amounts done).
 3. Shapes: done.
 4. Navigation: `/up`, `/ascend`, `/descend`, `/thru` (go to, spawn, players, bookmarks, map, chunk grid, chunk info and cut-away done).
-5. Biomes: show, set, replace, brush.
+5. Biomes: `//generatebiome` (show, set, replace, brush and the map layer done).
 6. World data: `level.dat` settings, players, entities, block entities, an NBT editor.
 7. Chunks: delete and prune.
 8. Brushes: raise, lower, erode, dilate, gravity, features, heightmap.

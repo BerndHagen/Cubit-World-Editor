@@ -567,3 +567,50 @@ fn chunks_without_a_block_entity_list_get_one() {
     assert_eq!(level.get_list("TileEntities").map(List::len), Some(1));
     assert_eq!(Chunk::from_nbt(written).unwrap().block_entities().count(), 1);
 }
+
+#[test]
+fn biomes_are_set_in_each_storage_and_written_back() {
+    use cubit_chunk::{BiomeStorage, StoredBiome};
+    // Since 1.18: names in the section's cells.
+    let mut chunk = Chunk::from_nbt(flat_chunk()).unwrap();
+    assert_eq!(chunk.biome_storage(), Some(BiomeStorage::Sections));
+    assert!(chunk.set_biome(5, -40, 9, StoredBiome::Name("minecraft:desert")));
+    assert!(
+        !chunk.set_biome(4, -40, 8, StoredBiome::Name("minecraft:desert")),
+        "the same 4 x 4 x 4 cell, already desert"
+    );
+    assert!(!chunk.set_biome(5, -40, 9, StoredBiome::Id(2)), "a number does not go into a 1.18 chunk");
+    assert!(!chunk.set_biome(5, 200, 9, StoredBiome::Name("minecraft:desert")), "no section there");
+    let back = Chunk::from_nbt(chunk.to_nbt(Encode::Changed).unwrap()).unwrap();
+    assert_eq!(back.biome(7, -37, 11), Some("minecraft:desert"));
+    assert_eq!(back.biome(8, -40, 9), Some("minecraft:river"), "the next cell is as it was");
+    assert_eq!(back.biome(0, -48, 0), Some("minecraft:plains"));
+    assert_eq!(back.stored_biome(5, -40, 9), Some(StoredBiome::Name("minecraft:desert")));
+
+    // 1.15 to 1.17: numbers in cells from height 0.
+    let mut cells = Chunk::from_nbt(level_chunk(2230)).unwrap();
+    assert_eq!(cells.biome_storage(), Some(BiomeStorage::Cells));
+    assert!(cells.set_biome(6, 33, 13, StoredBiome::Id(14)));
+    assert!(!cells.set_biome(6, -1, 13, StoredBiome::Id(14)), "below height 0 there are no cells");
+    let back = Chunk::from_nbt(cells.to_nbt(Encode::Changed).unwrap()).unwrap();
+    // Cell x 1, z 3, y 8: 8 * 16 + 3 * 4 + 1.
+    assert_eq!(back.legacy_biomes().unwrap()[8 * 16 + 3 * 4 + 1], 14);
+    assert_eq!(back.legacy_biomes().unwrap().iter().filter(|&&b| b == 14).count(), 1);
+    assert_eq!(back.stored_biome(7, 35, 12), Some(StoredBiome::Id(14)));
+
+    // 1.13 and 1.14: a number per column.
+    let mut doc = level_chunk(1631);
+    doc.tag
+        .as_compound_mut()
+        .unwrap()
+        .get_mut("Level")
+        .and_then(Tag::as_compound_mut)
+        .unwrap()
+        .insert("Biomes", Tag::IntArray(vec![1; 256]));
+    let mut columns = Chunk::from_nbt(doc).unwrap();
+    assert_eq!(columns.biome_storage(), Some(BiomeStorage::Columns));
+    assert!(columns.set_biome(3, 70, 10, StoredBiome::Id(2)));
+    let back = Chunk::from_nbt(columns.to_nbt(Encode::Changed).unwrap()).unwrap();
+    assert_eq!(back.legacy_biomes().unwrap()[10 * 16 + 3], 2);
+    assert_eq!(back.stored_biome(3, -20, 10), Some(StoredBiome::Id(2)), "a column at every height");
+}

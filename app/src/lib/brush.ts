@@ -7,8 +7,8 @@ import type { BrushShape, Dimension, EditOperation, RegionSpec, SmoothOperation 
 import { patternEntries, maskItems, operationName, type Box, type PatternRow, type Vec3 } from './edit.ts';
 import { passes, smoothOperation } from './selection.ts';
 
-/** What a stroke does: set blocks to the pattern, or even out the ground under it. */
-export type BrushAction = 'paint' | 'smooth';
+/** What a stroke does: set blocks to the pattern, even out the ground under it, or set the biome under it. */
+export type BrushAction = 'paint' | 'smooth' | 'biome';
 /** Where the tip sits for a block hit: on it (painting it over) or on the block before the face hit (building out). */
 export type BrushPlace = 'on' | 'against';
 

@@ -7,13 +7,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { PlaceInfo } from '../src/shared/api';
+import type { BiomeMap, BiomeOperation, PlaceInfo } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
 import { Skins } from './skins';
 import type { WorldLibrary } from './library';
-import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -239,9 +239,22 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     }
     const hit = await viewer.pick(origin as number[], direction as number[], maxDistance, fluids);
     if (!hit) return null;
-    return { ...hit, block: hit.block as [number, number, number], face: hit.face as PickHit['face'] };
+    return { ...hit, block: hit.block as [number, number, number], face: hit.face as PickHit['face'], biome: hit.biome ?? null };
   });
 
+  handle('viewer:biomes', () => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    return viewer.biomes();
+  });
+  handle('viewer:biome-map', async (_e, x, z, width, height, step): Promise<BiomeMap> => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    const whole = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
+    if (!whole(x, -30_000_000, 30_000_000) || !whole(z, -30_000_000, 30_000_000) || !whole(width, 1, 512) || !whole(height, 1, 512) || !whole(step, 1, 64)) {
+      throw new Error('A biome map is a corner, 1 to 512 cells a side, and a cell of 1 to 64 blocks');
+    }
+    const map = await viewer.biomeMap(x as number, z as number, width as number, height as number, step as number);
+    return { palette: map.palette, cells: Uint16Array.from(map.cells) };
+  });
   handle('viewer:place-info', async (_e, x, y, z): Promise<PlaceInfo> => {
     if (!viewer) throw new Error('No world is open for viewing');
     const whole = (v: unknown) => Number.isInteger(v) && Math.abs(v as number) <= 30_000_000;
@@ -485,6 +498,13 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     }
     return p.map((e: { block: string; weight: number }) => ({ block: e.block.replace(/\s+/g, ''), weight: e.weight }));
   };
+  const biomeName = (b: unknown) => typeof b === 'string' && /^([a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(b.trim()) && b.length <= 200;
+  const biomeOf = (value: unknown): NativeBiomeOperation => {
+    const v = value as Partial<BiomeOperation> | null;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || !biomeName(v.biome)) throw new Error('Setting a biome needs a name and a biome, such as desert');
+    if (v.only != null && (!Array.isArray(v.only) || v.only.length > 256 || !v.only.every(biomeName))) throw new Error('"Only where it is" lists biomes');
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), biome: (v.biome as string).trim(), ...(v.only ? { only: v.only.map((b: string) => b.trim()) } : {}) };
+  };
   const overlayOf = (value: unknown): NativeOverlayOperation => {
     const v = value as Partial<OverlayOperation> | null;
     if (!v || typeof v.name !== 'string' || v.name.length > 200 || !Number.isInteger(v.layers) || (v.layers as number) < 1 || (v.layers as number) > 64) {
@@ -677,6 +697,14 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:stack', (event, op) => {
     const e = requireEditor();
     return tracked(event, e, e.stack(stackOf(op)));
+  });
+  handle('editor:preview-biome', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewBiome(biomeOf(op)));
+  });
+  handle('editor:biome', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.setBiome(biomeOf(op)));
   });
   handle('editor:preview-overlay', (event, op) => {
     const e = requireEditor();

@@ -71,6 +71,15 @@ export interface NativePickHit {
   state: string;
   distance: number;
   boxes: number[];
+  biome?: string | null;
+}
+
+export interface NativeBiomeOperation {
+  name: string;
+  dimension: Dimension;
+  region: NativeRegion;
+  biome: string;
+  only?: string[];
 }
 
 export interface NativePaletteLayer {
@@ -88,6 +97,8 @@ export interface NativeViewer {
   forget(chunks: number[]): void;
   forgetAll(): void;
   pick(origin: number[], direction: number[], maxDistance: number, fluids: boolean): Promise<NativePickHit | null>;
+  biomes(): string[];
+  biomeMap(x: number, z: number, width: number, height: number, step: number): Promise<{ palette: string[]; cells: number[] }>;
   placeInfo(x: number, y: number, z: number): Promise<{ chunk?: ChunkInfo | null; top?: number | null; biome?: string | null }>;
   mesh(columns: number[]): Promise<Buffer>;
   pastePreview(quarters: number, mirror: string): Promise<Buffer | null>;
@@ -224,6 +235,8 @@ export interface NativeEditor {
   smooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
   previewStack(op: NativeStackOperation): Promise<NativeEditResult>;
   stack(op: NativeStackOperation): Promise<NativeEditResult>;
+  previewBiome(op: NativeBiomeOperation): Promise<NativeEditResult>;
+  setBiome(op: NativeBiomeOperation): Promise<NativeEditResult>;
   previewOverlay(op: NativeOverlayOperation): Promise<NativeEditResult>;
   overlay(op: NativeOverlayOperation): Promise<NativeEditResult>;
   previewMove(op: NativeMoveOperation): Promise<NativeEditResult>;

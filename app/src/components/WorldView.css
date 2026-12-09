@@ -144,6 +144,8 @@
   position: relative;
   flex: 1;
   min-height: 0;
+  /* The map sizes itself to the view's height. */
+  container-type: size;
   background: #78a7ff;
 }
 
@@ -235,7 +237,8 @@
   position: absolute;
   top: 12px;
   right: 12px;
-  width: 300px;
+  /* Its head, foot and legend (three rows at most) take up to 126 px below the square map; all of it stays in the view. */
+  width: clamp(200px, calc(100cqh - 150px), 300px);
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -260,14 +263,27 @@
   height: 24px;
 }
 
-.world-map-title {
-  font-weight: 500;
+.world-map-spacer {
+  flex: 1;
+}
+
+.world-map-layer button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--text-xs);
+}
+
+.world-map-foot {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border-top: 1px solid var(--line);
 }
 
 .world-map-scale {
   flex: 1;
   min-width: 0;
-  margin-left: 6px;
   color: var(--text-muted);
   font-size: var(--text-xs);
   white-space: nowrap;
@@ -300,4 +316,105 @@
   border-bottom: 14px solid #fff;
   filter: drop-shadow(0 0 1.5px rgb(0 0 0 / 0.9));
   pointer-events: none;
+}
+
+/* The biome layer over the terrain, and what its colours are. */
+.world-map-biomes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+
+.world-map-legend {
+  margin: 0;
+  padding: 4px 10px 6px;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+  row-gap: 2px;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-xs);
+}
+
+.world-map-legend li {
+  min-width: 0;
+}
+
+/* A biome of the legend: a click gives it a colour of its own, or takes it back to Other. */
+.world-map-legend-item {
+  width: 100%;
+  height: 18px;
+  padding: 0 4px;
+  margin-left: -4px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  color: var(--text-soft);
+}
+
+.world-map-legend-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.world-map-legend-item.pinned {
+  color: var(--text);
+}
+
+.world-map-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.world-map-legend .biome-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25);
+}
+
+.world-map-legend-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.world-map-legend-share,
+.world-map-legend-more {
+  color: var(--text-muted);
+}
+
+.world-map-legend-more {
+  grid-column: 1 / -1;
+}
+
+/* What the pointer is over on the map. */
+.world-map-tip {
+  position: absolute;
+  transform: translate(12px, -50%);
+  display: flex;
+  flex-direction: column;
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  border: 1px solid var(--line-strong);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.world-map-tip.left {
+  transform: translate(calc(-100% - 12px), -50%);
+}
+
+.world-map-tip .mono {
+  color: var(--text-muted);
 }

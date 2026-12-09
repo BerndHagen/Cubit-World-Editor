@@ -132,7 +132,8 @@ export const blockIs = (word, [x, y, z], block, unless = false) => [word, `execu
  */
 export function report({ expected, log, negative, extraOk = true }) {
   const said = saidIn(log);
-  const positive = expected.filter(([, cmd]) => !cmd.startsWith('execute unless'));
+  // A check that holds when something is not there, wherever its `unless` stands (after `positioned`, say).
+  const positive = expected.filter(([, cmd]) => !/^execute\b.*\bunless\b/.test(cmd));
   const missing = expected.map(([w]) => w).filter((w) => !said.has(w));
   const problems = problemsIn(log);
   console.log(`  server: ${expected.length - missing.length}/${expected.length} answered${missing.length ? `; missing ${missing.join(' ')}` : ''}; ${problems.length} warnings or errors`);

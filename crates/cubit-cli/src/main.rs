@@ -74,6 +74,11 @@ Usage:
       move <x1> <y1> <z1> <x2> <y2> <z2> <dx> <dy> <dz> [noair] [leave] [nether|end]
                                 move the box, block data and entities, by dx
                                 dy dz, leaving air or the pattern given
+      biome <x1> <y1> <z1> <x2> <y2> <z2> <biome> [only <biomes>] [nether|end]
+                                set the biome of every biome cell the box
+                                reaches (4 x 4 x 4 blocks, a column before
+                                1.15), only where it is one of the biomes
+                                given, such as only plains,forest
       preview <command> ...     count what fill, replace, paste, import or
                                 one of the commands above would change
       history | undo | redo
@@ -83,6 +88,9 @@ Usage:
                                 stone or 60%stone_bricks,40%cracked_stone_bricks;
                                 a mask lists the blocks to replace, such as
                                 stone,oak_log[axis=y].
+  cubit biome-at <world-folder> <x> <y> <z> [nether|end]
+                                Show the biome at a block, edits staged and
+                                not saved included
   cubit recover <world-folder>  Finish or discard a change that was interrupted
   cubit backups <world-folder>  List the world's backups
   cubit restore <world-folder> <backup>
@@ -100,6 +108,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["info", world] => info(Path::new(world)),
+        ["biome-at", world, rest @ ..] if rest.len() == 3 || rest.len() == 4 => {
+            biome_at(Path::new(world), rest)
+        }
         ["structure", file] => structure_info(Path::new(file)),
         ["verify", world] => verify(Path::new(world), MAX_LISTED),
         ["verify", "--all", world] => verify(Path::new(world), usize::MAX),
@@ -302,13 +313,14 @@ fn print_summary(verb: &str, s: &Summary) {
     } else {
         String::new()
     };
+    let biomes = if s.biomes > 0 { format!(", {} biome cells", s.biomes) } else { String::new() };
     let entities = match s.entities {
         0 => String::new(),
         1 => " and 1 entity".to_owned(),
         n => format!(" and {n} entities"),
     };
     println!(
-        "{verb}: {} - {} blocks{entities} in {} chunks{ungenerated} ({} ms).",
+        "{verb}: {} - {} blocks{entities}{biomes} in {} chunks{ungenerated} ({} ms).",
         s.name, s.blocks, s.chunks, s.millis
     );
     if !s.removed.is_empty() {
@@ -344,7 +356,8 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             print_summary("Staged", &stage.apply(&op)?);
         }
         [
-            kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"),
+            kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
+            | "biome"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -352,7 +365,8 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
         [
             "preview",
-            kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"),
+            kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
+            | "biome"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -645,8 +659,39 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
             )
             .ok_or_else(|| "the box holds no blocks".into())
         }
+        "biome" => {
+            let v: [i32; 6] = whole_numbers(args)?;
+            let biome = args.get(6).ok_or("biome needs a box and a biome")?;
+            let rest = &args[7..];
+            let only: Option<Vec<String>> = match rest.iter().position(|w| *w == "only") {
+                Some(i) => Some(
+                    split_list(rest.get(i + 1).ok_or("only needs the biomes to replace")?)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                ),
+                None => None,
+            };
+            let words: Vec<&str> = rest.iter().copied().filter(|w| is_dimension(w)).collect();
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            let name = match &only {
+                Some(o) => format!("Biome {biome} for {}", o.join(", ")),
+                None => format!("Biome {biome}"),
+            };
+            Operation::set_biome(name, dimension_in(&words)?, region, biome, only)
+                .ok_or_else(|| "the box holds no blocks".into())
+        }
         _ => Err(format!("{kind} is not a command; see cubit help").into()),
     }
+}
+
+fn biome_at(world: &Path, args: &[&str]) -> Result<bool> {
+    let at: [i32; 3] = whole_numbers(args)?;
+    match cubit_world::stage::biome_at(world, parse_dimension(args.get(3))?, at)? {
+        Some(biome) => println!("{biome}"),
+        None => println!("No biome there: the chunk is not generated, or keeps none at that height."),
+    }
+    Ok(true)
 }
 
 fn whole_numbers<const N: usize>(texts: &[&str]) -> Result<[i32; N]> {

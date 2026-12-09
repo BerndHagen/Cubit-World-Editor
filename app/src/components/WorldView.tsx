@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { boxSize, columnsToRedraw, maskProblem, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
-import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeLines, tipAt, tipLines, type BrushSettings } from '../lib/brush';
+import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeLines, strokeRegion, tipAt, tipLines, tipName, type BrushSettings } from '../lib/brush';
 import { lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
 import {
@@ -38,6 +38,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { EditPanel, editProblem } from './EditPanel';
 import { ActivityPanel, type ActivityTab } from './ActivityPanel';
 import { PlacesPanel, type PlaceRow } from './PlacesPanel';
+import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_WORDS, NO_PINS, pinsFor, togglePin, type Pins } from '../lib/biomes';
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
 import { Icon, type IconName } from './Icon';
@@ -202,11 +203,29 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [mapOpen, setMapOpen] = useState(false);
   const [mapSpan, setMapSpan] = useState(256);
   const [cut, setCut] = useState<{ on: boolean; y: number }>({ on: false, y: 64 });
+  // Biomes: the one set, those it only replaces, the version's list, and the map's layer.
+  const [biome, setBiome] = useState('minecraft:plains');
+  const [biomeOnly, setBiomeOnly] = useState('');
+  const [biomes, setBiomes] = useState<string[]>([]);
+  const [mapLayer, setMapLayer] = useState<'terrain' | 'biomes'>('terrain');
+  const biomeCanvas = useRef<HTMLCanvasElement | null>(null);
+  /** The biome map last read: its cells drawn once, where they lie, and what it counts. */
+  const biomeImage = useRef<{ image: HTMLCanvasElement; x0: number; z0: number; step: number; w: number; h: number } | null>(null);
+  const [biomeLegend, setBiomeLegend] = useState<{ biome: string; share: number }[]>([]);
+  /** The biomes drawn in colour (three at most); the rest are Other's grey. */
+  const [pins, setPins] = useState<Pins>(NO_PINS);
+  /** The biome map as read: each cell's biome, and where the cells lie. */
+  const [biomeData, setBiomeData] = useState<{ palette: string[]; cells: Uint16Array; x0: number; z0: number; step: number; w: number; h: number } | null>(null);
+  /** What the pointer is over on the map: the column, and its biome on the biome layer. */
+  const [mapHover, setMapHover] = useState<{ x: number; z: number; left: number; top: number; biome: string | null } | null>(null);
+  /** Where the biome map was read around, so the frame loop can ask for it again once the camera has moved on. */
+  const biomeCentre = useRef<{ x: number; z: number } | null>(null);
+  const [biomeAsk, setBiomeAsk] = useState(0);
   const goToRef = useRef<HTMLInputElement | null>(null);
   const mapCanvas = useRef<HTMLCanvasElement | null>(null);
   const mapMarker = useRef<HTMLSpanElement | null>(null);
   /** What the frame loop needs to draw the map: open, how wide, the cut. */
-  const mapState = useRef<{ open: boolean; span: number; cut: number | null }>({ open: false, span: 256, cut: null });
+  const mapState = useRef<{ open: boolean; span: number; cut: number | null; biomes: boolean }>({ open: false, span: 256, cut: null, biomes: false });
   // Region operations: the part of a box filled, overlays, moves, shapes and lines.
   const [part, setPart] = useState<BoxPart>('all');
   const [partThickness, setPartThickness] = useState(1);
@@ -244,7 +263,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const dimensionRef = useRef(dimension);
   dimensionRef.current = dimension;
   const mapCut = cut.on ? cut.y : dimension === 'nether' ? NETHER_MAP_CUT : null;
-  mapState.current = { open: mapOpen, span: mapSpan, cut: mapCut };
+  mapState.current = { open: mapOpen, span: mapSpan, cut: mapCut, biomes: mapOpen && mapLayer === 'biomes' };
+  const cellKind = biomeCell(world.dataVersion, dimension ?? 'overworld');
+  const biomeTrouble = biomeProblem(biome, biomes, world.dataVersion, biomeOnly);
 
   useEffect(() => {
     distanceRef.current = distance;
@@ -364,6 +385,92 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chunkGrid, cameraChunk?.[0], cameraChunk?.[1], dimension, editorReady, busy]);
+  // The biomes of the world's version, for the biome edits.
+  useEffect(() => {
+    if (phase.kind !== 'ready') return;
+    let stale = false;
+    api.viewer
+      .biomes()
+      .then((list) => !stale && setBiomes(list))
+      .catch(() => !stale && setBiomes([]));
+    return () => {
+      stale = true;
+    };
+  }, [phase.kind, dimension]);
+  // The map's biome layer: the cells around the camera, half again as wide as the map, read again once the camera has moved a quarter of it.
+  const mapBiomes = mapOpen && mapLayer === 'biomes' && phase.kind === 'ready';
+  useEffect(() => {
+    if (!mapBiomes || !stats) {
+      if (!mapBiomes) biomeCentre.current = null;
+      return;
+    }
+    let stale = false;
+    const step = mapSpan >= 512 ? 8 : 4;
+    const reach = Math.ceil((mapSpan * 1.5) / step / 2) * step;
+    const x0 = Math.floor((stats.camera.x - reach) / step) * step;
+    const z0 = Math.floor((stats.camera.z - reach) / step) * step;
+    const cells = Math.min(512, Math.round((2 * reach) / step));
+    biomeCentre.current = { x: stats.camera.x, z: stats.camera.z };
+    api.viewer
+      .biomeMap(x0, z0, cells, cells, step)
+      .then((map) => {
+        if (stale) return;
+        setBiomeData({ palette: map.palette, cells: map.cells, x0, z0, step, w: cells, h: cells });
+        const counts = new Array<number>(map.palette.length).fill(0);
+        for (const v of map.cells) if (v !== 65535) counts[v]! += 1;
+        const total = counts.reduce((a, b) => a + b, 0) || 1;
+        const legend = map.palette.map((b, i) => ({ biome: b, share: counts[i]! / total })).sort((a, b) => b.share - a.share);
+        setBiomeLegend(legend);
+        // The three largest take the colours when the layer first opens; after that the pins stay.
+        setPins((p) => (p.order.length === 0 ? pinsFor(legend.map((l) => l.biome)) : p));
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+    // Read again when asked (the camera moved on), when the map's width changes, or after edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapBiomes, mapSpan, biomeAsk, dimension, staged, history.length]);
+
+  // The biome cells painted with the pinned colours, again whenever the pins change.
+  useEffect(() => {
+    if (!biomeData) {
+      biomeImage.current = null;
+      return;
+    }
+    const { palette, cells, x0, z0, step, w, h } = biomeData;
+    const image = document.createElement('canvas');
+    image.width = w;
+    image.height = h;
+    const g = image.getContext('2d')!;
+    const pixels = g.createImageData(w, h);
+    const rgb = palette.map((b) => {
+      const c = biomeColor(b, pins.slots);
+      return [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+    });
+    cells.forEach((v, i) => {
+      if (v !== 65535) pixels.data.set([...rgb[v]!, 255], i * 4);
+    });
+    g.putImageData(pixels, 0, 0);
+    biomeImage.current = { image, x0, z0, step, w, h };
+  }, [biomeData, pins]);
+  /** The map's column under the pointer, and on the biome layer its biome from the last read. */
+  const onMapMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!stats) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const half = mapSpan / 2;
+    const x = Math.floor(stats.camera.x + (((e.clientX - rect.left) / rect.width) * 2 - 1) * half);
+    const z = Math.floor(stats.camera.z + (((e.clientY - rect.top) / rect.height) * 2 - 1) * half);
+    let biome: string | null = null;
+    if (mapLayer === 'biomes' && biomeData) {
+      const col = Math.floor((x - biomeData.x0) / biomeData.step);
+      const row = Math.floor((z - biomeData.z0) / biomeData.step);
+      const v = col >= 0 && row >= 0 && col < biomeData.w && row < biomeData.h ? biomeData.cells[row * biomeData.w + col] : undefined;
+      biome = v !== undefined && v !== 65535 ? (biomeData.palette[v] ?? null) : null;
+    }
+    setMapHover({ x, z, left: e.clientX - rect.left, top: e.clientY - rect.top, biome });
+  };
+
   // The players the world has saved, for the Places list.
   useEffect(() => {
     let stale = false;
@@ -633,7 +740,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     ? placingProblem()
     : mode === 'paste'
       ? pasteProblem(clipboard, pasteAt)
-      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, moveLeave) ?? (mode === 'move' ? moveProblem(moveBy) : null));
+      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, moveLeave) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'biome' ? biomeTrouble : null));
   const canRun = ready && problem === null;
   /** The operation the inspector describes, as the step that previews it and the one that applies it, and what follows applying it. */
   const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult>; after?(): void } | null => {
@@ -662,6 +769,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     if (mode === 'stack') {
       const op = stackOperation(dimension, region, stackDirection, stackCount, stackAir);
       return { name: op.name, preview: () => api.editor.previewStack(op), apply: () => api.editor.stack(op) };
+    }
+    if (mode === 'biome') {
+      const op = biomeOperation(dimension, region, biome, biomeOnly);
+      return { name: op.name, preview: () => api.editor.previewBiome(op), apply: () => api.editor.setBiome(op) };
     }
     if (mode === 'overlay') {
       const op = overlayOperation(dimension, region, rows, overlayLayers, overlayOn);
@@ -755,7 +866,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** The painting and placing tools and the ruler have their own inspector; the modes work on the selection. */
   const inspectsTool = PAINTING(tool) || PLACING(tool) || tool === 'ruler';
   /** The tool or operation places blocks from the pattern, so the hotbar shows. */
-  const usesBlocks = tool === 'pencil' || PLACING(tool) || (tool === 'brush' && brush.action !== 'smooth') || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay'));
+  const usesBlocks = tool === 'pencil' || PLACING(tool) || (tool === 'brush' && brush.action === 'paint') || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay'));
   /** A mode for the selection, leaving a tool whose inspector would hide it. */
   const chooseMode = (m: Mode) => {
     setMode(m);
@@ -824,6 +935,17 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return;
     }
     const smoothing = !pencil && brush.action === 'smooth';
+    if (!pencil && brush.action === 'biome') {
+      if (biomeTrouble) {
+        setEditError(biomeTrouble);
+        clear();
+        return;
+      }
+      const op = biomeOperation(dimension, strokeRegion(points, brush, false), biome, biomeOnly, `${tipName(brush, false)}: biome`);
+      await run('apply', op.name, () => api.editor.setBiome(op), undefined, 'The cells under the stroke have that biome already; nothing changed.');
+      clear();
+      return;
+    }
     const why = smoothing ? (ground.trim() ? maskProblem(ground) : null) : (mask.trim() ? maskProblem(mask) : null) ?? patternProblem(rows);
     if (why) {
       setEditError(why);
@@ -992,6 +1114,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'g') chooseMode('smooth');
     else if (key === 'k') chooseMode('stack');
     else if (key === 't') chooseMode('overlay');
+    else if (key === 'y') chooseMode('biome');
     else if (key === 'v') chooseMode('move');
     else if (e.key === 'Backspace' && tool === 'lasso' && shape?.kind === 'lasso') setShape(lassoUndo(shape));
     else if (e.key === 'Backspace' && tool === 'line' && linePoints.length > 0) setLinePoints(linePoints.slice(0, -1));
@@ -1272,6 +1395,28 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             mapElement.height = mh;
           }
           if (mapContext) mapElement.dataset.columns = String(renderer.renderMap(mapContext, mw, mh, [camera.x, camera.z], map.span, map.cut));
+          // The biome layer, its cells placed where they lie around the camera now.
+          const overlay = biomeCanvas.current;
+          const cells = biomeImage.current;
+          if (overlay) {
+            if (overlay.width !== mw || overlay.height !== mh) {
+              overlay.width = mw;
+              overlay.height = mh;
+            }
+            const g = overlay.getContext('2d')!;
+            g.clearRect(0, 0, mw, mh);
+            if (map.biomes && cells) {
+              const scale = mw / map.span;
+              g.imageSmoothingEnabled = false;
+              g.drawImage(cells.image, (cells.x0 - (camera.x - map.span / 2)) * scale, (cells.z0 - (camera.z - (map.span / 2) * (mh / mw))) * scale, cells.w * cells.step * scale, cells.h * cells.step * scale);
+              overlay.dataset.drawn = '1';
+            } else overlay.dataset.drawn = '0';
+          }
+          const centre = biomeCentre.current;
+          if (map.biomes && centre && Math.max(Math.abs(camera.x - centre.x), Math.abs(camera.z - centre.z)) > map.span / 4) {
+            biomeCentre.current = null;
+            setBiomeAsk((n) => n + 1);
+          }
         }
         // The camera's marker turns with it: the view's yaw grows towards the west, counterclockwise from above.
         if (mapMarker.current) mapMarker.current.style.transform = `translate(-50%, -50%) rotate(${-camera.yaw}rad)`;
@@ -1588,6 +1733,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="replace" label="Replace" keys="R" pressed={!inspectsTool && mode === 'replace'} onClick={() => chooseMode('replace')} />
         <ToolButton icon="smooth" label="Smooth" keys="G" pressed={!inspectsTool && mode === 'smooth'} onClick={() => chooseMode('smooth')} />
         <ToolButton icon="overlay" label="Overlay" keys="T" detail="Lays blocks on top of the ground in the selection." pressed={!inspectsTool && mode === 'overlay'} onClick={() => chooseMode('overlay')} />
+        <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
         <ToolButton icon="move" label="Move" keys="V" detail="Moves the selection's blocks, block data and entities." pressed={!inspectsTool && mode === 'move'} onClick={() => chooseMode('move')} />
         <span className="world-view-tools-sep" />
@@ -1646,10 +1792,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         {mapOpen && viewing && (
           <div className="world-map" role="region" aria-label="Map">
             <div className="world-map-head">
-              <span className="world-map-title">Map</span>
-              <span className="world-map-scale">
-                {formatCount(mapSpan)} blocks wide{mapCut !== null && `, below Y ${mapCut}`}
-              </span>
+              <div className="segmented world-map-layer" role="radiogroup" aria-label="Map layer">
+                {(['terrain', 'biomes'] as const).map((l) => (
+                  <button key={l} role="radio" aria-checked={mapLayer === l} className={mapLayer === l ? 'active' : ''} onClick={() => setMapLayer(l)}>
+                    {l === 'terrain' ? 'Terrain' : 'Biomes'}
+                  </button>
+                ))}
+              </div>
+              <span className="world-map-spacer" />
               <button className="icon-button" aria-label="Zoom out" title="Show more land" disabled={mapSpan >= MAP_SPANS[MAP_SPANS.length - 1]!} onClick={() => setMapSpan(MAP_SPANS[MAP_SPANS.indexOf(mapSpan) + 1] ?? mapSpan)}>
                 <Icon name="minus" size={14} />
               </button>
@@ -1661,9 +1811,50 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
               </button>
             </div>
             <div className="world-map-body">
-              <canvas ref={mapCanvas} className="world-map-canvas" aria-label="The loaded land from above, north up; click to go there" onClick={onMapClick} />
+              <canvas
+                ref={mapCanvas}
+                className="world-map-canvas"
+                aria-label="The loaded land from above, north up; click to go there"
+                onClick={onMapClick}
+                onMouseMove={onMapMove}
+                onMouseLeave={() => setMapHover(null)}
+              />
+              <canvas ref={biomeCanvas} className="world-map-biomes" aria-hidden="true" />
               <span ref={mapMarker} className="world-map-you" aria-hidden="true" />
+              {mapHover && (
+                <span className={`world-map-tip${mapHover.left > 150 ? ' left' : ''}`} style={{ left: mapHover.left, top: mapHover.top }} role="status">
+                  {mapLayer === 'biomes' && <strong>{mapHover.biome ? biomeLabel(mapHover.biome) : 'Not generated'}</strong>}
+                  <span className="mono">
+                    {mapHover.x} {mapHover.z}
+                  </span>
+                </span>
+              )}
             </div>
+            <div className="world-map-foot">
+              <span className="world-map-scale">
+                {formatCount(mapSpan)} blocks wide{mapCut !== null && `, below Y ${mapCut}`}
+              </span>
+            </div>
+            {mapLayer === 'biomes' && (
+              <ul className="world-map-legend" aria-label="Biomes on the map">
+                {biomeLegend.slice(0, 6).map((l) => (
+                  <li key={l.biome}>
+                    <button
+                      className={`world-map-legend-item${pins.slots.includes(l.biome) ? ' pinned' : ''}`}
+                      aria-pressed={pins.slots.includes(l.biome)}
+                      title={`${l.biome}: ${pins.slots.includes(l.biome) ? 'click to draw it as Other' : 'click to draw it in a colour of its own'}`}
+                      onClick={() => setPins((p) => togglePin(p, l.biome))}
+                    >
+                      <span className="biome-swatch" style={{ background: biomeColor(l.biome, pins.slots) }} />
+                      <span className="world-map-legend-name">{biomeLabel(l.biome)}</span>
+                      <span className="world-map-legend-share">{Math.max(1, Math.round(l.share * 100))}%</span>
+                    </button>
+                  </li>
+                ))}
+                {biomeLegend.length > 6 && <li className="world-map-legend-more">and {biomeLegend.length - 6} more</li>}
+                {biomeLegend.length === 0 && <li className="world-map-legend-more">Reading the biomes...</li>}
+              </ul>
+            )}
           </div>
         )}
         {viewing && usesBlocks && <Hotbar hotbar={hotbar} current={rows[activeRow]?.block ?? ''} sheet={palette?.sheet ?? null} onSelect={selectSlot} />}
@@ -1749,6 +1940,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onLinePoints={setLinePoints}
         lineThickness={lineThickness}
         onLineThickness={setLineThickness}
+        biome={biome}
+        onBiome={setBiome}
+        biomeOnly={biomeOnly}
+        onBiomeOnly={setBiomeOnly}
+        biomes={biomes}
+        biomeCellWords={CELL_WORDS[cellKind]}
+        biomeUnit={cellKind === 'cell' ? 'cell' : 'column'}
+        biomeProblem={biomeTrouble}
         rows={rows}
         onRows={setRows}
         mask={mask}
@@ -1795,7 +1994,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             </span>
             {hover && (
               <span className="world-view-hover" title={hover.state}>
-                {hover.state} at {hover.block.join(' ')}, {hover.face} side
+                {hover.state} at {hover.block.join(' ')}, {hover.face} side{hover.biome && <>, {biomeLabel(hover.biome)}</>}
               </span>
             )}
             <span>

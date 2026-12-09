@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { lassoAdd, lassoLines, lassoReach, lassoUndo, measure, outlinePoints, selectionBounds, selectionRegion, stackBox, stackOperation, type Shape } from './selection.ts';
+import { boxHint, growingBox, lassoAdd, lassoLines, lassoReach, lassoUndo, measure, outlinePoints, selectionBounds, selectionRegion, stackBox, stackOperation, type Shape } from './selection.ts';
 
 test('a lasso grows corner by corner and its heights hold every block clicked', () => {
   let s = lassoAdd(null, [0, 64, 0]);
@@ -64,4 +64,18 @@ test("an outline comes as nine numbers an edge, each moved out of the blocks", (
     [2.5, 0, -0.5], [2.5, 3, -0.5],
   ]);
   assert.equal(outlinePoints(null, 0.5), null);
+});
+
+test('the first corner shows at once, and the box grows from it to the cursor', () => {
+  assert.equal(growingBox(null, [1, 2, 3]), null);
+  assert.deepEqual(growingBox({ a: [5, 64, 5], b: null }, null), { min: [5, 64, 5], max: [5, 64, 5] });
+  assert.deepEqual(growingBox({ a: [5, 64, 5], b: null }, [2, 70, 9]), { min: [2, 64, 5], max: [5, 70, 9] });
+  // A finished box is drawn as the selection, not grown.
+  assert.equal(growingBox({ a: [5, 64, 5], b: [6, 64, 6] }, [0, 0, 0]), null);
+});
+
+test('the hint says what the box tool waits for next', () => {
+  assert.match(boxHint(null), /first corner/);
+  assert.match(boxHint({ a: [-6, -61, -62], b: null }), /^First corner at -6 -61 -62\. Now click the opposite corner/);
+  assert.match(boxHint({ a: [-6, -61, -62], b: [6, -61, -48] }), /^Selected 13 x 1 x 15, 195 blocks\./);
 });

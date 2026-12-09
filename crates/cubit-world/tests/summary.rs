@@ -104,6 +104,13 @@ fn scan_lists_worlds_and_reports_broken_ones() {
     assert_eq!(results[0].1.as_ref().unwrap().name, "Museum");
     assert_eq!(results[1].0, dir.0.join("B"));
     assert!(matches!(results[1].1, Err(Error::Nbt { .. })));
+
+    // A world folder given on its own is that one world, not the folders inside it.
+    std::fs::create_dir_all(dir.0.join("A").join("datapacks")).unwrap();
+    let alone = scan_folder(&dir.0.join("A")).unwrap();
+    assert_eq!(alone.len(), 1);
+    assert_eq!(alone[0].0, dir.0.join("A"));
+    assert_eq!(alone[0].1.as_ref().unwrap().name, "Museum");
 }
 
 #[test]

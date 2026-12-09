@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { app } from 'electron';
 
-import type { Library, LibraryEntry, WorldInfo, WorldSource } from '../src/shared/api';
+import type { AddResult, Library, LibraryEntry, WorldInfo, WorldSource } from '../src/shared/api';
 import type { Native, NativeWorldInfo } from './native';
 import type { Settings } from './settings';
 
@@ -31,6 +31,16 @@ export function minecraftFolder(): string {
 export function defaultSavesFolder(): string {
   const override = process.env['CUBIT_SAVES'];
   return override ? path.resolve(override) : path.join(minecraftFolder(), 'saves');
+}
+
+/** True for a world folder, or a folder with a world directly inside it. */
+function holdsWorlds(folder: string): boolean {
+  if (fs.existsSync(path.join(folder, 'level.dat'))) return true;
+  try {
+    return fs.readdirSync(folder, { withFileTypes: true }).some((d) => d.isDirectory() && fs.existsSync(path.join(folder, d.name, 'level.dat')));
+  } catch {
+    return false;
+  }
 }
 
 /** A comparable form of a path: resolved, and case-insensitive where the file system is. */
@@ -131,6 +141,52 @@ export class WorldLibrary {
     if (this.settings.data.sources.some((s) => pathKey(s) === key)) return;
     this.settings.data.sources.push(path.resolve(folder));
     await this.settings.save();
+  }
+
+  /**
+   * Adds what the user chose or dropped: a world folder, a folder of worlds
+   * (a saves folder, a backup) or a server's folder. A world the library
+   * shows already is only named again. Returns the library, the worlds the
+   * paths stand for (to select), and why a path added nothing.
+   */
+  async addPaths(paths: readonly string[]): Promise<AddResult> {
+    const problems: string[] = [];
+    const wanted: string[] = [];
+    await this.load();
+    for (const raw of paths) {
+      const given = path.resolve(raw);
+      const name = path.basename(given);
+      const stat = await fs.promises.stat(given).catch(() => null);
+      if (!stat) {
+        problems.push(`${name} cannot be read.`);
+        continue;
+      }
+      // The world's level.dat stands for its folder.
+      const folder = stat.isFile() && name.toLowerCase() === 'level.dat' ? path.dirname(given) : given;
+      if (stat.isFile() && folder === given) {
+        problems.push(
+          /\.(zip|rar|7z|tar|gz)$/i.test(name)
+            ? `${name} is an archive. Unpack it first, then add the world folder inside.`
+            : `${name} is a file. Add a world folder, a folder of worlds or a server's folder.`,
+        );
+        continue;
+      }
+      if (this.resolveWorld(folder)) {
+        wanted.push(folder);
+        continue;
+      }
+      if (!holdsWorlds(folder)) {
+        problems.push(`${path.basename(folder)} holds no Minecraft world: no level.dat in it or in the folders directly inside it.`);
+        continue;
+      }
+      await this.addSource(folder);
+      wanted.push(folder);
+    }
+    const library = await this.load();
+    const keys = new Set(wanted.map(pathKey));
+    // A world named itself, or the worlds of a folder added.
+    const added = library.entries.filter((e) => keys.has(pathKey(e.folder)) || keys.has(pathKey(e.source))).map((e) => e.folder);
+    return { library, added, problems };
   }
 
   async removeSource(folder: string): Promise<void> {

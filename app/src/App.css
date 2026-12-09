@@ -50,6 +50,34 @@
   color: var(--text-muted);
 }
 
+.app-add {
+  flex: none;
+}
+
+/* What adding worlds did, over the list until dismissed. */
+.app-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 12px 0;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius);
+  background: var(--accent-tint);
+  border: 1px solid var(--accent-line);
+  color: var(--text);
+  line-height: 18px;
+}
+
+.app-note span {
+  flex: 1;
+}
+
+.app-note.error {
+  background: var(--danger-tint);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+
 .app-message {
   margin: 12px;
   padding: 10px 12px;

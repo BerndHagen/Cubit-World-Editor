@@ -4,7 +4,8 @@
  * what the magic wand selected. The box itself is `Corners` (edit.ts).
  */
 import type { Dimension, RegionSpec, SmoothOperation, StackOperation } from '../shared/api';
-import { boxOf, maskItems, type Box, type Corners, type Vec3 } from './edit.ts';
+import { boxOf, boxSize, boxVolume, maskItems, type Box, type Corners, type Vec3 } from './edit.ts';
+import { formatCount } from './format.ts';
 
 export type Shape =
   | { kind: 'lasso'; points: [number, number][]; minY: number; maxY: number }
@@ -143,4 +144,25 @@ export const PASSES_MAX = 20;
 export function smoothOperation(dimension: Dimension, region: RegionSpec, iterations: number, ground: string, name = `Smooth, ${passes(iterations)}`): SmoothOperation {
   const mask = maskItems(ground);
   return { name, dimension, region, iterations, mask: mask.length > 0 ? mask : null };
+}
+
+/**
+ * While a box has its first corner only: the box it would be with the
+ * block under the cursor as the other corner, so it grows as the cursor
+ * moves; the corner alone without a block under the cursor. Null otherwise.
+ */
+export function growingBox(corners: Corners | null, hover: Vec3 | null): Box | null {
+  if (!corners || corners.b) return null;
+  return boxOf({ a: corners.a, b: hover ?? corners.a });
+}
+
+/** What the box tool's hint says: how to start, the corner set and what next, or the box chosen. */
+export function boxHint(corners: Corners | null): string {
+  if (!corners) return 'Click a block for the first corner of the box.';
+  if (!corners.b) {
+    const [x, y, z] = corners.a;
+    return `First corner at ${x} ${y} ${z}. Now click the opposite corner; Esc starts again.`;
+  }
+  const box = boxOf(corners);
+  return `Selected ${boxSize(box).join(' x ')}, ${formatCount(boxVolume(box))} blocks. Choose what to do on the right; drag a face to resize, Ctrl+drag to move, or click to start a new box.`;
 }

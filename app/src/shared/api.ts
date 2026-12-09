@@ -38,6 +38,13 @@ export interface WorldSource {
   error?: string | undefined;
 }
 
+/** What adding worlds did: the library now, the worlds the added paths stand for, and why a path added nothing. */
+export interface AddResult {
+  library: Library;
+  added: string[];
+  problems: string[];
+}
+
 /** One world in the library: readable, or with the reason it is not. */
 export interface LibraryEntry {
   folder: string;
@@ -568,10 +575,14 @@ export interface StructurePreview {
 export interface CubitApi {
   version: string;
   platform: 'win32' | 'darwin' | 'linux' | string;
+  /** The path of a file or folder dropped on the window; empty for one that is not on disk. */
+  pathForFile(file: File): string;
   library: {
     load(): Promise<Library>;
-    /** Asks for a folder with the native dialog. Resolves to null when cancelled. */
-    addSource(): Promise<Library | null>;
+    /** Asks for a world folder, a folder of worlds or a server folder with the native dialog and adds it. Resolves to null when cancelled. */
+    addSource(): Promise<AddResult | null>;
+    /** Adds folders dropped on the window, as `addSource` does. */
+    addPaths(paths: string[]): Promise<AddResult>;
     removeSource(path: string): Promise<Library>;
   };
   /** Puts text on the system clipboard. */
@@ -686,6 +697,8 @@ export interface CubitApi {
     openStructure(): Promise<ClipboardInfo | null>;
     /** Opens a file of the schematic library as the clipboard. */
     importStructure(path: string): Promise<ClipboardInfo | null>;
+    /** Opens a structure file dropped on the window as the clipboard. */
+    importDropped(path: string): Promise<ClipboardInfo | null>;
     /** Asks where to save the clipboard as a structure file and saves it; null when cancelled. */
     saveStructure(): Promise<SavedStructure | null>;
     /** Stops a running preview or apply before its next chunk; it resolves as cancelled, having changed nothing. */

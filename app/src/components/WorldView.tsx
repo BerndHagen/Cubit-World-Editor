@@ -4,7 +4,7 @@ import { api } from '../api';
 import { boxSize, columnsToRedraw, maskProblem, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
 import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeLines, strokeRegion, tipAt, tipLines, tipName, type BrushSettings } from '../lib/brush';
-import { lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
+import { boxHint, growingBox, lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
 import {
   boxBy,
@@ -36,6 +36,7 @@ import { forward, rayThrough } from '../view/math';
 import { drawnBounds } from '../view/picture';
 import { OUTLINE_PAD, parseBatch, WorldRenderer, type BoxKind, type Camera, type FrameStats } from '../view/renderer';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DropOverlay, useFileDrop } from './FileDrop';
 import { PICTURE_BACKGROUND, PICTURE_HEIGHT, PICTURE_WIDTH, StructureLibrary } from './StructureLibrary';
 import { EditPanel, editProblem } from './EditPanel';
 import { ActivityPanel, type ActivityTab } from './ActivityPanel';
@@ -181,6 +182,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** The schematic library dialog. */
   const [libraryOpen, setLibraryOpen] = useState(false);
   const closeLibrary = useCallback(() => setLibraryOpen(false), []);
+  // A structure file dropped on the window is opened to paste, as from the library.
+  const dragging = useFileDrop(editorReady && !libraryOpen && !confirmDiscard, (paths) => void doOpenStructure(paths[0], true));
   const [palette, setPalette] = useState<{ entries: PaletteEntry[]; tabs: PaletteTab[]; sheet: IconSheet | null; version: string | null } | null>(null);
   const [activeRow, setActiveRow] = useState(0);
   const [recent, setRecent] = useState<string[]>(loadRecent);
@@ -599,7 +602,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     // A lasso's outline comes from the core; until the first arrives nothing is drawn, past its size the corners' polygon.
     const lassoDrawn = shape?.kind === 'lasso' ? (lassoOutline ? (lassoOutline.points ?? lassoLines(shape, OUTLINE_PAD)) : []) : null;
     const outlined = lassoDrawn ?? (shape?.kind === 'wand' ? shape.outline : null);
-    c.setSelection(outlined ? null : bounds);
+    // A box with its first corner only: that block marked at once, and the box growing from it to the cursor.
+    const growing = tool === 'select' && mode !== 'paste' && !shape ? growingBox(corners, hover ? ([...hover.block] as Vec3) : null) : null;
+    c.setSelection(outlined ? null : (bounds ?? growing));
+    c.setLines('corner', growing && corners ? tipLines(corners.a, brush, true) : null, HANDLE_COLOR);
     c.setLines('shape', outlined, SELECTION_COLOR);
     // While corners are placed, lines reach from the lasso to the block under the cursor.
     const lastPoint = linePoints[linePoints.length - 1];
@@ -895,12 +901,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     };
   }, [clipboard, editorReady]);
   /** Opens a structure file as the clipboard and starts pasting it: one the system's dialog asks for, or one of the schematic library. */
-  const doOpenStructure = async (file?: string) => {
+  const doOpenStructure = async (file?: string, dropped = false) => {
     if (!editorReady) return;
     setEditError(null);
     setEditNote(null);
     try {
-      const c = file ? await api.editor.importStructure(file) : await api.editor.openStructure();
+      const c = file ? await (dropped ? api.editor.importDropped(file) : api.editor.importStructure(file)) : await api.editor.openStructure();
       if (!c) return;
       setClipboard(c);
       setQuarters(0);
@@ -1824,7 +1830,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         {viewing && !locked && tool === 'look' && (
           <div className="world-view-hint">Click to look around; W A S D to fly, Space and Shift to rise and sink, Esc to let go.</div>
         )}
-        {viewing && tool !== 'look' && <div className="world-view-hint">{toolHint(tool, mode)}</div>}
+        {viewing && tool !== 'look' && (
+          <div className={`world-view-hint${tool === 'select' && mode !== 'paste' && corners && !corners.b ? ' waiting' : ''}`} role="status">
+            {tool === 'select' && mode !== 'paste' && !shape ? boxHint(corners) : toolHint(tool, mode)}
+          </div>
+        )}
         {mapOpen && viewing && (
           <div className="world-map" role="region" aria-label="Map">
             <div className="world-map-head">
@@ -2048,6 +2058,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <span className="statusbar-spacer" />
         {viewing && <span>Drawn with the {viewing.assets.join(' and ')} game files</span>}
       </footer>
+      {dragging && <DropOverlay title="Drop to paste" detail="A .schem, .nbt or .litematic file opens as the copy to paste, from any game version." />}
       {libraryOpen && (
         <StructureLibrary
           draw={(preview) => control.current?.drawStructure(preview) ?? Promise.resolve(null)}

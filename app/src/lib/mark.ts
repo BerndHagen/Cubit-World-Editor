@@ -1,7 +1,7 @@
 /**
  * Cubit's mark: a block of stone under dirt and grass, its front top corner
  * cut out. One geometry for every place that draws it (the title bar, world
- * icons without a picture, the island, the window icon), projected by each.
+ * icons without a picture, the window icon), projected by each.
  *
  * Coordinates are in half blocks, 0 to 2 on each axis, y up; the visible
  * sides are +x (right) and +z (left), as in the block icons.

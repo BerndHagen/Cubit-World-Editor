@@ -65,14 +65,20 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   });
 
   handle('library:add-source', async () => {
-    const result = await dialog.showOpenDialog(win, {
-      title: 'Add a folder with Minecraft worlds',
+    // Automated checks name the folder instead of answering the dialog.
+    const testAdd = process.env['CUBIT_TEST_ADD_FOLDER'];
+    const result = testAdd ? { canceled: false, filePaths: [testAdd] } : await dialog.showOpenDialog(win, {
+      title: 'Add a world folder, a folder of worlds or a server folder',
       properties: ['openDirectory'],
     });
     const folder = result.filePaths[0];
     if (result.canceled || !folder) return null;
-    await library.addSource(folder);
-    return library.load();
+    return library.addPaths([folder]);
+  });
+  // Folders dropped on the window: the user handed them over.
+  handle('library:add-paths', async (_e, value) => {
+    if (!Array.isArray(value) || value.length === 0 || value.length > 64) throw new Error('Name up to 64 dropped folders');
+    return library.addPaths(value.map((v) => requireString(v, 'path')));
   });
 
   handle('library:remove-source', async (_e, value) => {
@@ -659,6 +665,14 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return clipboardInfo(await native.importStructure(file));
   });
   handle('editor:import-structure', async (_e, value) => clipboardInfo(await native.importStructure(structures.file(value))));
+  // A file dropped on the window: the user handed it over; only structure files are opened.
+  handle('editor:import-dropped', async (_e, value) => {
+    const file = path.resolve(requireString(value, 'file'));
+    const ext = path.extname(file).slice(1).toLowerCase();
+    if (!(STRUCTURE_EXTENSIONS as readonly string[]).includes(ext)) throw new Error(`${path.basename(file)} is not a structure file: Cubit opens .schem, .nbt and .litematic files`);
+    structureFolder = path.dirname(file);
+    return clipboardInfo(await native.importStructure(file));
+  });
   handle('editor:save-structure', async () => {
     const c = native.clipboard();
     if (!c) throw new Error('Nothing has been copied yet');

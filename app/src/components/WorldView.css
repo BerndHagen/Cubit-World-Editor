@@ -195,6 +195,13 @@
   pointer-events: none;
 }
 
+/* Waiting for the second corner: the step the user is in stands out. */
+.world-view-hint.waiting {
+  background: rgb(21 23 25 / 92%);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  color: var(--text);
+}
+
 .world-view-status {
   height: var(--statusbar-height);
   flex: none;

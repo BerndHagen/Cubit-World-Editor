@@ -1,6 +1,5 @@
 import type { Library } from '../shared/api';
 import { baseName, formatCount } from '../lib/format';
-import { CubitIsland } from './CubitIsland';
 import { Icon } from './Icon';
 import './Sidebar.css';
 
@@ -64,14 +63,10 @@ export function Sidebar({ library, source, onSource, onAddSource, onRemoveSource
       ))}
       {library.sources.length === 0 && <p className="sidebar-note">No Minecraft saves folder was found on this computer.</p>}
 
-      <button className="button quiet sidebar-add" onClick={onAddSource}>
+      <button className="button quiet sidebar-add" onClick={onAddSource} title="Add a world folder, a folder of worlds or a server folder; or drop one on the window">
         <Icon name="plus" />
-        Add folder
+        Add world or folder
       </button>
-
-      <div className="sidebar-art">
-        <CubitIsland width={176} />
-      </div>
     </nav>
   );
 }

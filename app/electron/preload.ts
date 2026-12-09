@@ -2,7 +2,7 @@
  * Exposes the `CubitApi` contract to the sandboxed page. Nothing else from
  * Electron or Node reaches the renderer.
  */
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 
 import type { CubitApi, EditProgress, VerifyProgress, ViewerProgress } from '../src/shared/api';
 
@@ -24,9 +24,12 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
 const api: CubitApi = {
   version: versionArg ? versionArg.slice('--cubit-version='.length) : '0.0.0',
   platform: process.platform,
+  // The path of a file or folder dropped on the page; the page itself never sees paths.
+  pathForFile: (file) => webUtils.getPathForFile(file),
   library: {
     load: () => invoke('library:load'),
     addSource: () => invoke('library:add-source'),
+    addPaths: (paths) => invoke('library:add-paths', paths),
     removeSource: (path) => invoke('library:remove-source', path),
   },
   copyText: (text) => invoke('clipboard:write-text', text),
@@ -88,6 +91,7 @@ const api: CubitApi = {
     clipboardFit: () => invoke('editor:clipboard-fit'),
     openStructure: () => invoke('editor:open-structure'),
     importStructure: (file) => invoke('editor:import-structure', file),
+    importDropped: (file) => invoke('editor:import-dropped', file),
     saveStructure: () => invoke('editor:save-structure'),
     close: () => invoke('editor:close'),
     onProgress: (listener) => {

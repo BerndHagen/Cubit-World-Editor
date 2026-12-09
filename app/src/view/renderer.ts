@@ -35,9 +35,9 @@ const SKIES = {
   end: [0x18, 0x13, 0x18],
 } as const;
 
-/** The box outlines the view draws. */
-export type BoxKind = 'selection' | 'paste' | 'brush' | 'shape' | 'reach' | 'stroke' | 'measure' | 'handle' | 'placed' | 'grid' | 'gridRegion' | 'gridSection';
-const BOX_KINDS: readonly BoxKind[] = ['selection', 'paste', 'brush', 'shape', 'reach', 'stroke', 'measure', 'handle', 'placed', 'grid', 'gridRegion', 'gridSection'];
+/** The outlines the view draws, each with its own lines on the GPU; the type follows the list, so none can be missing. */
+const BOX_KINDS = ['selection', 'corner', 'paste', 'brush', 'shape', 'reach', 'stroke', 'measure', 'handle', 'placed', 'grid', 'gridRegion', 'gridSection'] as const;
+export type BoxKind = (typeof BOX_KINDS)[number];
 
 interface BoxOutline {
   vertices: GPUBuffer;

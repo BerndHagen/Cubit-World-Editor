@@ -341,6 +341,21 @@ pub struct MoveOperation {
     pub leave: Vec<PatternEntry>,
 }
 
+/// Hollowing or naturalizing a region.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct TerrainOperation {
+    pub name: String,
+    pub dimension: String,
+    pub region: RegionSpec,
+    /// `hollow` or `naturalize`.
+    pub kind: String,
+    /// For hollowing: how thick a shell stays, 1 to 32.
+    pub thickness: u32,
+    /// For hollowing: what the inside becomes; air when empty.
+    pub pattern: Vec<PatternEntry>,
+}
+
 /// What an operation changed, or would change.
 #[napi(object)]
 #[derive(Clone, Debug)]
@@ -1193,6 +1208,29 @@ impl Editor {
         .ok_or_else(|| error("the region holds no blocks"))
     }
 
+    fn terrain_operation(&self, op: &TerrainOperation) -> Result<Operation> {
+        let (dimension, region) = (dimension(&op.dimension)?, region(&op.region, &self.wand)?);
+        let made = match op.kind.as_str() {
+            "hollow" => {
+                let entries = op
+                    .pattern
+                    .iter()
+                    .map(|e| Ok((parse_state(&e.block)?, e.weight)))
+                    .collect::<Result<Vec<_>>>()?;
+                let pattern = if entries.is_empty() {
+                    Pattern::single(BlockState::new("minecraft:air"))
+                } else {
+                    Pattern::weighted(entries).map_err(error)?
+                };
+                let thickness = op.thickness.clamp(1, cubit_world::hollow::THICKNESS_MAX);
+                Operation::hollow(op.name.clone(), dimension, region, thickness, pattern)
+            }
+            "naturalize" => Operation::naturalize(op.name.clone(), dimension, region),
+            other => return Err(error(format!("{other:?} is not hollow or naturalize"))),
+        };
+        made.ok_or_else(|| error("the region holds no blocks"))
+    }
+
     fn overlay_operation(&self, op: &OverlayOperation) -> Result<Operation> {
         let entries =
             op.pattern.iter().map(|e| Ok((parse_state(&e.block)?, e.weight))).collect::<Result<Vec<_>>>()?;
@@ -1335,6 +1373,18 @@ impl Editor {
     #[napi]
     pub fn overlay(&self, op: OverlayOperation) -> Result<AsyncTask<EditTask>> {
         Ok(self.task(Step::Apply(self.overlay_operation(&op)?)))
+    }
+
+    /// Counts what hollowing or naturalizing would change.
+    #[napi]
+    pub fn preview_terrain(&self, op: TerrainOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Preview(self.terrain_operation(&op)?)))
+    }
+
+    /// Stages hollowing or naturalizing a region.
+    #[napi]
+    pub fn terrain(&self, op: TerrainOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Apply(self.terrain_operation(&op)?)))
     }
 
     /// Counts what a move would change.

@@ -400,6 +400,16 @@ export interface OverlayOperation {
 }
 
 /** A region moved `by` blocks with its block data and entities, what it leaves set to `leave` (air when empty). */
+/** Hollowing (a shell `thickness` thick stays, the inside becomes `pattern`, air when empty) or naturalizing a region. */
+export interface TerrainOperation {
+  name: string;
+  dimension: Dimension;
+  region: RegionSpec;
+  kind: 'hollow' | 'naturalize';
+  thickness: number;
+  pattern: PatternEntry[];
+}
+
 export interface MoveOperation {
   name: string;
   dimension: Dimension;
@@ -719,6 +729,8 @@ export interface CubitApi {
     setBiome(op: BiomeOperation): Promise<EditResult>;
     previewOverlay(op: OverlayOperation): Promise<EditResult>;
     overlay(op: OverlayOperation): Promise<EditResult>;
+    previewTerrain(op: TerrainOperation): Promise<EditResult>;
+    terrain(op: TerrainOperation): Promise<EditResult>;
     previewMove(op: MoveOperation): Promise<EditResult>;
     move(op: MoveOperation): Promise<EditResult>;
     /** The lowest and highest heights blocks can be at where x, z is, as the world stores them; null where the game has not generated it. */

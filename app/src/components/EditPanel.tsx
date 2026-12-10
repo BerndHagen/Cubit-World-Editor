@@ -22,6 +22,7 @@ import {
   AMOUNT_MAX,
   AMOUNT_SIDES,
   LAYERS_MAX,
+  THICKNESS_MAX,
   LINE_THICKNESS_MAX,
   movedBox,
   PART_THICKNESS_MAX,
@@ -63,6 +64,11 @@ interface Props {
   onGround(ground: string): void;
   smoothPasses: number;
   onSmoothPasses(n: number): void;
+  hollowThickness: number;
+  onHollowThickness(n: number): void;
+  /** What hollowing fills the inside with; empty for air. */
+  hollowInside: string;
+  onHollowInside(text: string): void;
   stackCount: number;
   onStackCount(n: number): void;
   stackDirection: StackDirection;
@@ -174,8 +180,9 @@ const paletteId = (block: string) => {
 export function editProblem(mode: Mode, selected: boolean, rows: PatternRow[], mask: string, ground: string, on = '', leave = ''): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
   if (mode === 'smooth') return ground.trim() ? maskProblem(ground) : null;
-  if (mode === 'stack' || mode === 'biome') return null;
-  if (mode === 'move') return leave.trim() ? maskProblem(leave) : null;
+  if (mode === 'stack' || mode === 'biome' || mode === 'naturalize') return null;
+  // A move's "Leave behind" and hollowing's "Fill the inside with" are blocks, empty for air.
+  if (mode === 'move' || mode === 'hollow') return leave.trim() ? maskProblem(leave) : null;
   if (mode === 'overlay') return (on.trim() ? maskProblem(on) : null) ?? patternProblem(rows);
   return (mode === 'replace' ? maskProblem(mask) : null) ?? patternProblem(rows);
 }
@@ -185,6 +192,8 @@ const MODE_TITLE: Record<Mode, [string, string]> = {
   replace: ['Replace', 'R'],
   smooth: ['Smooth', 'G'],
   overlay: ['Overlay', 'T'],
+  hollow: ['Hollow', 'Shift H'],
+  naturalize: ['Naturalize', 'Shift N'],
   biome: ['Biome', 'Y'],
   stack: ['Stack', 'K'],
   move: ['Move', 'V'],
@@ -680,6 +689,30 @@ export function EditPanel(props: Props) {
     </>
   );
 
+  const hollowSection = (
+    <>
+      <section className="edit-section" aria-labelledby="edit-shell">
+        <div className="edit-section-head">
+          <h3 id="edit-shell">Shell</h3>
+        </div>
+        <div className="edit-field-row" title="What stops movement stays this many blocks thick towards the outside: everything beyond the selection, and what is reached from there through air, water and plants.">
+          <span>Thickness</span>
+          <NumberField label="Shell thickness" value={props.hollowThickness} min={1} max={THICKNESS_MAX} onCommit={props.onHollowThickness} />
+        </div>
+      </section>
+      {blocksField('edit-inside', 'Fill the inside with', props.hollowInside, props.onHollowInside, 'air')}
+    </>
+  );
+
+  const naturalizeSection = (
+    <section className="edit-section" aria-labelledby="edit-naturalize">
+      <div className="edit-section-head">
+        <h3 id="edit-naturalize">Ground</h3>
+      </div>
+      <p className="edit-meta">Below the highest grass, dirt or stone of each column: grass, then three of dirt, then stone. Other blocks stay.</p>
+    </section>
+  );
+
   const by = props.moveBy;
   const moveSection = (
     <>
@@ -983,6 +1016,8 @@ export function EditPanel(props: Props) {
           {(mode === 'fill' || mode === 'replace') && partSection}
           {mode === 'smooth' && smoothSection(props.smoothPasses, props.onSmoothPasses)}
           {mode === 'overlay' && overlaySection}
+          {mode === 'hollow' && hollowSection}
+          {mode === 'naturalize' && naturalizeSection}
           {mode === 'biome' && biomeSection}
           {mode === 'stack' && stackSection}
           {mode === 'move' && moveSection}

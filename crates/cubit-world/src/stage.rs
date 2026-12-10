@@ -315,7 +315,19 @@ pub enum Edit {
     /// 1.15, a whole column before; in the overworld of 1.15 to 1.17, which
     /// the game reads by column, the cells of a 4 x 4 column at every height.
     Biome { biome: String, only: Option<Vec<String>> },
+    /// What is solid in the region keeps a shell `thickness` blocks thick
+    /// towards the outside, and everything it encloses becomes the pattern
+    /// (WorldEdit's `//hollow`); see [`crate::hollow`].
+    Hollow { thickness: u32, pattern: Pattern },
+    /// The grass, dirt and stone of each column made as the ground is
+    /// (WorldEdit's `//naturalize`): below the column's highest of them in
+    /// the region, grass, then three of dirt, then stone. Other blocks stay,
+    /// and still count towards the depth.
+    Naturalize,
 }
+
+/// The blocks naturalizing remakes.
+const NATURAL: [&str; 3] = ["minecraft:grass_block", "minecraft:dirt", "minecraft:stone"];
 
 /// A biome name as the game writes it: `plains` is `minecraft:plains`.
 pub fn biome_name(text: &str) -> String {
@@ -365,6 +377,33 @@ impl Operation {
     ) -> Option<Self> {
         let selection = region.bounds()?;
         Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Fill { pattern, mask } })
+    }
+
+    /// Hollows what is solid in a region, keeping a shell `thickness` blocks
+    /// thick; `None` for a region without blocks.
+    pub fn hollow(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        thickness: u32,
+        pattern: Pattern,
+    ) -> Option<Self> {
+        let selection = region.bounds()?;
+        let thickness = thickness.clamp(1, crate::hollow::THICKNESS_MAX);
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::Hollow { thickness, pattern },
+        })
+    }
+
+    /// Remakes the grass, dirt and stone of each column of a region as the
+    /// ground is; `None` for a region without blocks.
+    pub fn naturalize(name: impl Into<String>, dimension: Dimension, region: Region) -> Option<Self> {
+        let selection = region.bounds()?;
+        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Naturalize })
     }
 
     /// Lays `layers` of the pattern on top of the surface of each column of a
@@ -1185,7 +1224,9 @@ impl Stage {
             | Edit::Cut
             | Edit::Smooth { .. }
             | Edit::Overlay { .. }
-            | Edit::Biome { .. } => None,
+            | Edit::Biome { .. }
+            | Edit::Hollow { .. }
+            | Edit::Naturalize => None,
         };
         // A biome edit: what its chunks store for the biome, and which biomes it replaces.
         let biome_edit = match &op.edit {
@@ -1197,6 +1238,11 @@ impl Stage {
             Edit::Smooth { iterations, mask } => {
                 Some(self.smooth_plan(op, *iterations, mask.as_ref(), &regions, progress)?)
             }
+            _ => None,
+        };
+        // Hollowing: the blocks it replaces, found across the whole region first.
+        let hollowed = match &op.edit {
+            Edit::Hollow { thickness, .. } => Some(self.hollow_plan(op, *thickness, &regions, progress)?),
             _ => None,
         };
         let air_state = BlockState::new("minecraft:air");
@@ -1258,6 +1304,8 @@ impl Stage {
                 Some(plan) => smooth_targets(&chunk, plan, cx, cz, &test, sel),
                 None => Smoothed::default(),
             };
+            // What naturalizing sets, kept here as the blocks below borrow it.
+            let mut naturalized: Vec<([i32; 3], BlockState)> = Vec::new();
             let mut blocks: Vec<([i32; 3], &BlockState)> = Vec::new();
             let mut entities: Vec<Compound> = Vec::new();
             // Positions given block entity data where the block itself stays.
@@ -1327,7 +1375,12 @@ impl Stage {
                             (Edit::Paste(_) | Edit::Move { .. }, None) => {}
                             (Edit::Cut, _) => blocks.push(([x, y, z], &air_state)),
                             // Smoothing and overlays work column by column, below.
-                            (Edit::Smooth { .. } | Edit::Overlay { .. }, _) => {}
+                            (Edit::Smooth { .. } | Edit::Overlay { .. } | Edit::Naturalize, _) => {}
+                            (Edit::Hollow { pattern, .. }, _) => {
+                                if hollowed.as_ref().is_some_and(|g| g.get([x, y, z])) {
+                                    blocks.push(([x, y, z], pattern.pick([x, y, z])));
+                                }
+                            }
                             (Edit::Biome { .. }, _) => {
                                 // Each cell (or column) once, from the first of its blocks the region holds.
                                 let Some(target) = &biome_edit else { continue };
@@ -1397,6 +1450,14 @@ impl Stage {
                         }
                     }
                 }
+            }
+            if matches!(op.edit, Edit::Naturalize) {
+                for z in z0..=z1 {
+                    for x in x0..=x1 {
+                        naturalize_column(&chunk, &test, [x, z], sel.min[1], region_top, &mut naturalized);
+                    }
+                }
+                blocks.extend(naturalized.iter().map(|(p, s)| (*p, s)));
             }
             let before: Vec<Compound> = chunk.block_entities().map(|b| b.nbt().clone()).collect();
             let placed = place_in_chunk(&mut chunk, blocks)?;
@@ -1656,6 +1717,53 @@ impl Stage {
                 (k, (h, new))
             })
             .collect())
+    }
+
+    /// The blocks hollowing replaces: what is solid in the region read
+    /// chunk by chunk, then [`crate::hollow::interior`] over the whole of it.
+    fn hollow_plan(
+        &self,
+        op: &Operation,
+        thickness: u32,
+        regions: &RegionCache,
+        progress: &Progress,
+    ) -> Result<crate::hollow::Grid> {
+        use crate::hollow::{Grid, HOLLOW_MAX, interior};
+        let sel = op.selection;
+        let volume: u64 = (0..3).map(|a| u64::from((sel.max[a] - sel.min[a] + 1).unsigned_abs())).product();
+        if volume > HOLLOW_MAX {
+            return Err(stage_error(format!(
+                "hollowing reaches {volume} blocks; at most {HOLLOW_MAX} are hollowed at once"
+            )));
+        }
+        let inside = Grid::new(sel.min, sel.max);
+        let solid = Grid::new(sel.min, sel.max);
+        let chunks: Vec<(i32, i32)> = sel.chunks().collect();
+        parallel(&chunks, progress, false, |&(cx, cz)| {
+            let test = op.region.chunk_test(cx, cz);
+            if test.is_empty() {
+                return Ok(());
+            }
+            // A chunk the game has not made is left out: its blocks count as outside.
+            let Some(chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else { return Ok(()) };
+            for y in sel.min[1]..=sel.max[1] {
+                for z in sel.min[2].max(cz * 16)..=sel.max[2].min(cz * 16 + 15) {
+                    for x in sel.min[0].max(cx * 16)..=sel.max[0].min(cx * 16 + 15) {
+                        if !test.contains([x, y, z]) {
+                            continue;
+                        }
+                        inside.set([x, y, z]);
+                        if chunk.block(local(x), y, local(z)).is_some_and(|b| {
+                            cubit_registry::collision(b, chunk.data_version()).blocks_movement()
+                        }) {
+                            solid.set([x, y, z]);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(interior(&inside, &solid, thickness))
     }
 
     /// The entity chunk as the stage has it now: staged, else from the
@@ -2191,6 +2299,40 @@ struct Smoothed {
 /// as a chest's contents, moves with it; where raising repeats a block, the
 /// lowest copy gets the data and the others are new, empty ones, so nothing
 /// is doubled; where lowering merges blocks, one with data is the one kept.
+/// What naturalizing sets in one column: below the column's highest grass,
+/// dirt or stone in the region (from `top` down to `bottom`), each of those
+/// blocks by its depth: grass, three of dirt, stone. Grass under snow is
+/// snowy, as the game makes it.
+fn naturalize_column(
+    chunk: &Chunk,
+    test: &crate::region::ChunkTest,
+    [x, z]: [i32; 2],
+    bottom: i32,
+    top: i32,
+    out: &mut Vec<([i32; 3], BlockState)>,
+) {
+    let name_at = |y: i32| chunk.block(local(x), y, local(z)).map(|b| b.name.as_str());
+    let natural = |y: i32| test.contains([x, y, z]) && name_at(y).is_some_and(|n| NATURAL.contains(&n));
+    let Some(ground) = (bottom..=top).rev().find(|&y| natural(y)) else { return };
+    for y in (bottom..=ground).rev().filter(|&y| natural(y)) {
+        let target = match ground - y {
+            0 => {
+                let snowy = matches!(name_at(y + 1), Some("minecraft:snow" | "minecraft:snow_block"));
+                let mut grass = BlockState::new("minecraft:grass_block");
+                grass.properties.push(("snowy".to_owned(), snowy.to_string()));
+                grass
+            }
+            1..=3 => BlockState::new("minecraft:dirt"),
+            _ => BlockState::new("minecraft:stone"),
+        };
+        let current =
+            chunk.block(local(x), y, local(z)).map(|b| cubit_registry::complete(b, chunk.data_version()));
+        if current.as_deref() != Some(&cubit_registry::complete(&target, chunk.data_version())) {
+            out.push(([x, y, z], target));
+        }
+    }
+}
+
 fn smooth_targets(
     chunk: &Chunk,
     plan: &HashMap<(i32, i32), (i32, i32)>,

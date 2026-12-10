@@ -8,7 +8,7 @@ import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
 import type { BiomeMap, BiomeOperation, PlaceInfo } from '../src/shared/api';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
 import { EYE_HEIGHT } from '../src/lib/players';
@@ -16,7 +16,7 @@ import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { WorldPictures } from './worldPictures';
-import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -612,6 +612,13 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const mask = maskOf(v.mask);
     return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), pattern: patternOf(v.pattern, false), layers: v.layers as number, ...(mask ? { mask } : {}) };
   };
+  const terrainOf = (value: unknown): NativeTerrainOperation => {
+    const v = value as Partial<TerrainOperation> | null;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || (v.kind !== 'hollow' && v.kind !== 'naturalize') || !Number.isInteger(v.thickness) || (v.thickness as number) < 1 || (v.thickness as number) > 32) {
+      throw new Error('Hollowing or naturalizing needs a name, the kind and a shell 1 to 32 thick');
+    }
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), kind: v.kind, thickness: v.thickness as number, pattern: patternOf(v.pattern, true) };
+  };
   const moveOf = (value: unknown): NativeMoveOperation => {
     const v = value as Partial<MoveOperation> | null;
     const by = v?.by;
@@ -817,6 +824,14 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:preview-overlay', (event, op) => {
     const e = requireEditor();
     return tracked(event, e, e.previewOverlay(overlayOf(op)));
+  });
+  handle('editor:preview-terrain', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewTerrain(terrainOf(op)));
+  });
+  handle('editor:terrain', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.terrain(terrainOf(op)));
   });
   handle('editor:overlay', (event, op) => {
     const e = requireEditor();

@@ -10,6 +10,7 @@ pub mod edit;
 mod entity;
 mod error;
 mod files;
+pub mod hollow;
 mod layout;
 pub mod moves;
 pub mod place;

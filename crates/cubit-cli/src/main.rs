@@ -71,6 +71,13 @@ Usage:
                                 lay the pattern on the surface of each
                                 column, only where it is in the mask when one
                                 is given
+      hollow <x1> <y1> <z1> <x2> <y2> <z2> [thickness] [pattern] [nether|end]
+                                keep a shell of what is solid in the box,
+                                1 block thick unless given, and set what it
+                                encloses to the pattern (air unless given)
+      naturalize <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
+                                make the grass, dirt and stone of each column
+                                as the ground is: grass, three of dirt, stone
       move <x1> <y1> <z1> <x2> <y2> <z2> <dx> <dy> <dz> [noair] [leave] [nether|end]
                                 move the box, block data and entities, by dx
                                 dy dz, leaving air or the pattern given
@@ -367,7 +374,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
         [
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
-            | "biome"),
+            | "biome" | "hollow" | "naturalize"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -376,7 +383,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         [
             "preview",
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
-            | "biome"),
+            | "biome" | "hollow" | "naturalize"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -648,6 +655,44 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                 mask,
             )
             .ok_or_else(|| "the box holds no blocks".into())
+        }
+        "hollow" => {
+            let v: [i32; 6] = whole_numbers(args)?;
+            let (mut thickness, mut pattern) = (1, Pattern::single(BlockState::new("minecraft:air")));
+            let mut named = "air".to_owned();
+            for &w in &args[6..] {
+                if is_dimension(w) {
+                    continue;
+                }
+                if let Ok(n) = w.parse::<u32>() {
+                    if !(1..=cubit_world::hollow::THICKNESS_MAX).contains(&n) {
+                        return Err(format!(
+                            "the shell is 1 to {} blocks thick",
+                            cubit_world::hollow::THICKNESS_MAX
+                        )
+                        .into());
+                    }
+                    thickness = n;
+                } else {
+                    pattern = parse_pattern(w)?;
+                    w.clone_into(&mut named);
+                }
+            }
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            Operation::hollow(
+                format!("Hollow with {named}"),
+                dimension_in(&args[6..])?,
+                region,
+                thickness,
+                pattern,
+            )
+            .ok_or_else(|| "the box holds no blocks".into())
+        }
+        "naturalize" => {
+            let v: [i32; 6] = whole_numbers(args)?;
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            Operation::naturalize("Naturalize", dimension_in(&args[6..])?, region)
+                .ok_or_else(|| "the box holds no blocks".into())
         }
         "move" => {
             let v: [i32; 9] = whole_numbers(args)?;

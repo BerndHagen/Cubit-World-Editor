@@ -4,7 +4,7 @@
  * click; layers on the surface; and moving the selection. Turned into the
  * operations the core runs.
  */
-import type { Dimension, EditOperation, MoveOperation, OverlayOperation, RegionSpec, ShapeKind, ShapeSpec } from '../shared/api';
+import type { Dimension, EditOperation, MoveOperation, OverlayOperation, RegionSpec, ShapeKind, ShapeSpec, TerrainOperation } from '../shared/api';
 import { maskItems, patternEntries, shares, type Box, type PatternRow, type Vec3 } from './edit.ts';
 
 // ----- The box by amounts --------------------------------------------------
@@ -189,6 +189,29 @@ export function overlayOperation(dimension: Dimension, region: RegionSpec, rows:
   const what = patternName(rows);
   const where = mask.length > 0 ? ` on ${mask.map((b) => b.replace(/^minecraft:/, '')).join(', ')}` : '';
   return { name: `Overlay ${layers === 1 ? what : `${layers} layers of ${what}`}${where}`, dimension, region, pattern: patternEntries(rows), layers, mask: mask.length > 0 ? mask : null };
+}
+
+// ----- Hollow and naturalize -----------------------------------------------
+
+export const THICKNESS_MAX = 32;
+
+/** Hollowing: a shell `thickness` thick stays; `inside` names what the rest becomes, empty for air. */
+export function hollowOperation(dimension: Dimension, region: RegionSpec, thickness: number, inside: string): TerrainOperation {
+  const blocks = maskItems(inside);
+  const what = blocks.length > 0 ? blocks.map((b) => b.replace(/^minecraft:/, '')).join(', ') : 'air';
+  return {
+    name: `Hollow${thickness > 1 ? `, ${thickness} thick` : ''}${blocks.length > 0 ? `, filled with ${what}` : ''}`,
+    dimension,
+    region,
+    kind: 'hollow',
+    thickness,
+    pattern: blocks.map((block) => ({ block, weight: 1 })),
+  };
+}
+
+/** Naturalizing: grass, three of dirt, then stone in each column. */
+export function naturalizeOperation(dimension: Dimension, region: RegionSpec): TerrainOperation {
+  return { name: 'Naturalize', dimension, region, kind: 'naturalize', thickness: 1, pattern: [] };
 }
 
 // ----- Move ------------------------------------------------------------------

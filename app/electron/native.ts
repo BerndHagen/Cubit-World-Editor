@@ -206,6 +206,15 @@ export interface NativeOverlayOperation {
   mask?: string[];
 }
 
+export interface NativeTerrainOperation {
+  name: string;
+  dimension: Dimension;
+  region: NativeRegion;
+  kind: 'hollow' | 'naturalize';
+  thickness: number;
+  pattern: { block: string; weight: number }[];
+}
+
 export interface NativeMoveOperation {
   name: string;
   dimension: Dimension;
@@ -249,6 +258,8 @@ export interface NativeEditor {
   setBiome(op: NativeBiomeOperation): Promise<NativeEditResult>;
   previewOverlay(op: NativeOverlayOperation): Promise<NativeEditResult>;
   overlay(op: NativeOverlayOperation): Promise<NativeEditResult>;
+  previewTerrain(op: NativeTerrainOperation): Promise<NativeEditResult>;
+  terrain(op: NativeTerrainOperation): Promise<NativeEditResult>;
   previewMove(op: NativeMoveOperation): Promise<NativeEditResult>;
   moveRegion(op: NativeMoveOperation): Promise<NativeEditResult>;
   /** The lowest and highest heights blocks can be at in the chunk holding x, z; null where it is not generated. */

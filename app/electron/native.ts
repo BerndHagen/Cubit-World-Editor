@@ -210,7 +210,7 @@ export interface NativeTerrainOperation {
   name: string;
   dimension: Dimension;
   region: NativeRegion;
-  kind: 'hollow' | 'naturalize';
+  kind: 'hollow' | 'naturalize' | 'delete';
   thickness: number;
   pattern: { block: string; weight: number }[];
 }

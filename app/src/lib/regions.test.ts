@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { Box } from './edit.ts';
 import {
   boxBy,
+  chunkCount,
+  chunksBox,
   DEFAULT_SHAPE,
   fullHeight,
   lineAdd,
@@ -82,4 +85,12 @@ test('overlays and moves name what they do', () => {
   assert.deepEqual(movedBox(box, [1, -2, 3]), { min: [1, 62, 3], max: [10, 67, 7] });
   assert.deepEqual(movedRegion({ kind: 'prism', points: [[0, 0], [4, 4]], minY: 60, maxY: 62 }, [1, 2, 3]), { kind: 'prism', points: [[1, 3], [5, 7]], minY: 62, maxY: 64 });
   assert.equal(movedRegion({ kind: 'wand' }, [1, 0, 0]), null);
+});
+
+test('deleting chunks takes the whole chunks a box reaches, top to bottom', () => {
+  const box = { min: [-3, 70, 5], max: [17, 80, 15] } as Box;
+  assert.deepEqual(chunksBox(box, -64, 319), { min: [-16, -64, 0], max: [31, 319, 15] });
+  assert.equal(chunkCount(box), 3 * 1);
+  assert.equal(chunkCount({ min: [0, 0, 0], max: [15, 0, 15] } as Box), 1);
+  assert.equal(chunkCount({ min: [-1, 0, -1], max: [0, 0, 0] } as Box), 4, 'across the corner of four chunks');
 });

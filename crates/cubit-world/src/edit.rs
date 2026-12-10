@@ -3,7 +3,7 @@
 //! the commit survive a crash.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, btree_map};
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -191,6 +191,7 @@ impl<'w> RegionEdits<'w> {
                     edit.base,
                     &edit.region,
                     &replaced,
+                    &BTreeSet::new(),
                 )?);
             }
         }
@@ -220,15 +221,18 @@ pub(crate) fn rewrite_region(
     base: Base,
     region: &Region,
     replaced: &BTreeMap<ChunkIndex, Replacement>,
+    removed: &BTreeSet<ChunkIndex>,
 ) -> Result<Vec<Change>> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u32::try_from(d.as_secs()).unwrap_or(u32::MAX));
     let mut builder = RegionBuilder::new();
+    let mut kept = replaced.len();
     for other in region.chunks() {
-        if replaced.contains_key(&other) {
+        if replaced.contains_key(&other) || removed.contains(&other) {
             continue;
         }
+        kept += 1;
         if let Some(chunk) = region.chunk(other).map_err(|e| edit_error(e.to_string()))? {
             builder.insert(other, chunk.into_owned());
         }
@@ -245,13 +249,32 @@ pub(crate) fn rewrite_region(
             },
         );
     }
-    let built = builder.build().map_err(|e| edit_error(e.to_string()))?;
-    let mut changes = vec![Change::write(path, base, built.region)];
     let mcc = |i: ChunkIndex| -> Result<String> {
         let name =
             region.external_path(i).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
         name.map(|n| format!("{folder}/{n}")).ok_or_else(|| edit_error("no file name for an external chunk"))
     };
+    // A chunk removed that was too large for the region file leaves its .mcc behind otherwise.
+    let mut gone_external = Vec::new();
+    for &index in removed {
+        if region.chunk(index).ok().flatten().is_some_and(|c| c.external) {
+            let path = mcc(index)?;
+            let current =
+                cubit_session::journal::base_of(&world.join(&path)).map_err(|e| edit_error(e.to_string()))?;
+            if current != Base::Absent {
+                gone_external.push(Change::delete(path, current));
+            }
+        }
+    }
+    // Nothing left: the region file goes, as the game never keeps an empty one.
+    if kept == 0 {
+        let mut changes = if base == Base::Absent { Vec::new() } else { vec![Change::delete(path, base)] };
+        changes.extend(gone_external);
+        return Ok(changes);
+    }
+    let built = builder.build().map_err(|e| edit_error(e.to_string()))?;
+    let mut changes = vec![Change::write(path, base, built.region)];
+    changes.extend(gone_external);
     let mut written = Vec::new();
     for (i, bytes) in built.external {
         let path = mcc(i)?;

@@ -214,6 +214,23 @@ export function naturalizeOperation(dimension: Dimension, region: RegionSpec): T
   return { name: 'Naturalize', dimension, region, kind: 'naturalize', thickness: 1, pattern: [] };
 }
 
+/** Deleting every chunk the region reaches. */
+export function deleteChunksOperation(dimension: Dimension, region: RegionSpec): TerrainOperation {
+  return { name: 'Delete chunks', dimension, region, kind: 'delete', thickness: 1, pattern: [] };
+}
+
+/** The whole chunks a box reaches, from `bottom` to `top`: what deleting them takes. */
+export function chunksBox(box: Box, bottom: number, top: number): Box {
+  const down = (v: number) => Math.floor(v / 16) * 16;
+  return { min: [down(box.min[0]), bottom, down(box.min[2])], max: [down(box.max[0]) + 15, top, down(box.max[2]) + 15] };
+}
+
+/** How many chunks a box reaches. */
+export function chunkCount(box: Box): number {
+  const chunks = (a: number, b: number) => Math.floor(b / 16) - Math.floor(a / 16) + 1;
+  return chunks(box.min[0], box.max[0]) * chunks(box.min[2], box.max[2]);
+}
+
 // ----- Move ------------------------------------------------------------------
 
 /** The box moved `by` blocks. */

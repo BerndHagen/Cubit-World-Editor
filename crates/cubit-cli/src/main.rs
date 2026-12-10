@@ -75,6 +75,10 @@ Usage:
                                 keep a shell of what is solid in the box,
                                 1 block thick unless given, and set what it
                                 encloses to the pattern (air unless given)
+      delete-chunks <x1> <z1> <x2> <z2> [nether|end]
+                                delete every chunk the area reaches, top to
+                                bottom, with its entities and points of
+                                interest: the game makes them anew
       naturalize <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
                                 make the grass, dirt and stone of each column
                                 as the ground is: grass, three of dirt, stone
@@ -336,10 +340,14 @@ fn print_summary(verb: &str, s: &Summary) {
         1 => " and 1 entity".to_owned(),
         n => format!(" and {n} entities"),
     };
-    println!(
-        "{verb}: {} - {} blocks{entities}{biomes} in {} chunks{ungenerated} ({} ms).",
-        s.name, s.blocks, s.chunks, s.millis
-    );
+    if s.deleted > 0 {
+        println!("{verb}: {} - {} chunks deleted{ungenerated} ({} ms).", s.name, s.deleted, s.millis);
+    } else {
+        println!(
+            "{verb}: {} - {} blocks{entities}{biomes} in {} chunks{ungenerated} ({} ms).",
+            s.name, s.blocks, s.chunks, s.millis
+        );
+    }
     if !s.removed.is_empty() {
         let list: Vec<String> = s.removed.iter().map(|(id, n)| format!("{n} {id}")).collect();
         println!("  Removes block data: {}.", list.join(", "));
@@ -374,7 +382,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
         [
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
-            | "biome" | "hollow" | "naturalize"),
+            | "biome" | "hollow" | "naturalize" | "delete-chunks"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -383,7 +391,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         [
             "preview",
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
-            | "biome" | "hollow" | "naturalize"),
+            | "biome" | "hollow" | "naturalize" | "delete-chunks"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -687,6 +695,12 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                 pattern,
             )
             .ok_or_else(|| "the box holds no blocks".into())
+        }
+        "delete-chunks" => {
+            let v: [i32; 4] = whole_numbers(args)?;
+            let region = Region::Box(Selection::between([v[0], 0, v[1]], [v[2], 0, v[3]]));
+            Operation::delete_chunks("Delete chunks", dimension_in(&args[4..])?, region)
+                .ok_or_else(|| "the area holds no chunks".into())
         }
         "naturalize" => {
             let v: [i32; 6] = whole_numbers(args)?;

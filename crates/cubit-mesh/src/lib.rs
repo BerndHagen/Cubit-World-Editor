@@ -54,7 +54,7 @@ use cubit_assets::{Assets, BakedBlock, BakedQuad, BiomeColors, BlockKind, DEFAUL
 use cubit_chunk::BlockState;
 
 pub use pick::{Hit, PickOptions};
-pub use source::{CacheStats, ChunkFacts, Overlay, WorldSource};
+pub use source::{CacheStats, ChunkFacts, Overlay, Staged, WorldSource};
 pub use view::{ViewBlocks, ViewChunk, ViewSection, is_air};
 
 const MAGIC: u32 = u32::from_le_bytes(*b"CUBM");

@@ -1,0 +1,85 @@
+//! Deleting chunks in a stage, on the fixture world: chunk 0, 0 (the only
+//! chunk of r.0.0.mca) and chunk -1, 0 (of r.-1.0.mca).
+
+mod common;
+
+use common::{TempDir, world};
+use cubit_session::{Change, Contents};
+use cubit_world::Dimension;
+use cubit_world::region::Region;
+use cubit_world::stage::{Operation, Pattern, Selection, Stage, Staged, staged_in};
+
+fn delete(a: [i32; 3], b: [i32; 3]) -> Operation {
+    Operation::delete_chunks("Delete chunks", Dimension::Overworld, Region::Box(Selection::between(a, b)))
+        .unwrap()
+}
+
+/// Writes and deletes what the changes say, as a commit would.
+fn commit(world: &std::path::Path, changes: Vec<Change>) {
+    for c in changes {
+        match c.contents {
+            Some(Contents::Bytes(b)) => std::fs::write(world.join(&c.path), b).unwrap(),
+            None => std::fs::remove_file(world.join(&c.path)).unwrap(),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_deleted_chunk_is_gone_until_undone_and_saving_removes_it() {
+    let dir = TempDir::new("delete-chunks");
+    let world = world(&dir.0);
+    let stage_dir = dir.0.join("stage");
+    let mut stage = Stage::open(&stage_dir, &world).unwrap();
+
+    // The box reaches chunks 0, 0 and 1, 0; the game made only the first.
+    let op = delete([2, 60, 2], [20, 70, 4]);
+    let preview = stage.preview(&op).unwrap();
+    assert_eq!((preview.deleted, preview.ungenerated), (1, 1));
+    assert_eq!(staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap(), None, "a preview deletes nothing");
+
+    let applied = stage.apply(&op).unwrap();
+    assert_eq!(applied.deleted, 1);
+    assert_eq!(staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap(), Some(Staged::Gone));
+    // An operation on the deleted chunk finds nothing there.
+    let fill = Operation::fill(
+        "Glass",
+        Dimension::Overworld,
+        Selection::between([1, 64, 1], [2, 64, 2]),
+        Pattern::single("glass".parse().unwrap()),
+        None,
+    );
+    assert_eq!(stage.preview(&fill).unwrap().ungenerated, 1);
+
+    stage.undo().unwrap();
+    assert_eq!(
+        staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap(),
+        None,
+        "undone, the world's chunk stands"
+    );
+    stage.redo().unwrap();
+    assert_eq!(staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap(), Some(Staged::Gone));
+
+    // Reopened, it is still gone; saved, its region file goes, as it held nothing else.
+    drop(stage);
+    let stage = Stage::open(&stage_dir, &world).unwrap();
+    let changes = stage.changes().unwrap();
+    let paths: Vec<_> = changes.iter().map(|c| (c.path.clone(), c.contents.is_some())).collect();
+    assert_eq!(paths, [("region/r.0.0.mca".to_owned(), false)]);
+    commit(&world, changes);
+    assert!(!world.join("region/r.0.0.mca").exists());
+    assert!(world.join("region/r.-1.0.mca").exists(), "the other region stays");
+}
+
+#[test]
+fn chunks_of_two_regions_are_deleted_from_both() {
+    let dir = TempDir::new("delete-two");
+    let world = world(&dir.0);
+    let mut stage = Stage::open(&dir.0.join("stage"), &world).unwrap();
+    let summary = stage.apply(&delete([-20, 64, 0], [5, 64, 0])).unwrap();
+    assert_eq!(summary.deleted, 2);
+    let mut paths: Vec<_> =
+        stage.changes().unwrap().into_iter().map(|c| (c.path, c.contents.is_some())).collect();
+    paths.sort();
+    assert_eq!(paths, [("region/r.-1.0.mca".to_owned(), false), ("region/r.0.0.mca".to_owned(), false)]);
+}

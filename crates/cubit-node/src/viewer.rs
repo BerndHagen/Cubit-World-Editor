@@ -576,7 +576,10 @@ impl Task for OpenTask {
         let stage = cubit_world::stage::Stage::location_for(&self.world).map_err(error)?;
         let dimension = self.dimension;
         let overlay: cubit_mesh::Overlay = Arc::new(move |cx, cz| {
-            cubit_world::stage::staged_chunk_in(&stage, dimension, cx, cz).ok().flatten()
+            cubit_world::stage::staged_in(&stage, dimension, cx, cz).ok().flatten().map(|s| match s {
+                cubit_world::stage::Staged::Document(nbt) => cubit_mesh::Staged::Document(nbt),
+                cubit_world::stage::Staged::Gone => cubit_mesh::Staged::Gone,
+            })
         });
         let source = WorldSource::with_overlay(&region_folder, overlay);
         Ok(Viewer { mesher, source: Arc::new(source), data_version })

@@ -400,12 +400,12 @@ export interface OverlayOperation {
 }
 
 /** A region moved `by` blocks with its block data and entities, what it leaves set to `leave` (air when empty). */
-/** Hollowing (a shell `thickness` thick stays, the inside becomes `pattern`, air when empty) or naturalizing a region. */
+/** Hollowing (a shell `thickness` thick stays, the inside becomes `pattern`, air when empty), naturalizing, or deleting every chunk a region reaches. */
 export interface TerrainOperation {
   name: string;
   dimension: Dimension;
   region: RegionSpec;
-  kind: 'hollow' | 'naturalize';
+  kind: 'hollow' | 'naturalize' | 'delete';
   thickness: number;
   pattern: PatternEntry[];
 }
@@ -507,6 +507,8 @@ export interface EditSummary {
   removed: { id: string; count: number }[];
   /** Biome cells whose biome it changes (columns before 1.15, and in the overworld of 1.15 to 1.17). */
   biomes: number;
+  /** Chunks deleted, for the game to make anew. */
+  deleted: number;
   millis: number;
 }
 

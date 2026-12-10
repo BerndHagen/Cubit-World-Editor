@@ -23,6 +23,7 @@ import {
   AMOUNT_SIDES,
   LAYERS_MAX,
   THICKNESS_MAX,
+  chunkCount,
   LINE_THICKNESS_MAX,
   movedBox,
   PART_THICKNESS_MAX,
@@ -180,7 +181,7 @@ const paletteId = (block: string) => {
 export function editProblem(mode: Mode, selected: boolean, rows: PatternRow[], mask: string, ground: string, on = '', leave = ''): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
   if (mode === 'smooth') return ground.trim() ? maskProblem(ground) : null;
-  if (mode === 'stack' || mode === 'biome' || mode === 'naturalize') return null;
+  if (mode === 'stack' || mode === 'biome' || mode === 'naturalize' || mode === 'delete') return null;
   // A move's "Leave behind" and hollowing's "Fill the inside with" are blocks, empty for air.
   if (mode === 'move' || mode === 'hollow') return leave.trim() ? maskProblem(leave) : null;
   if (mode === 'overlay') return (on.trim() ? maskProblem(on) : null) ?? patternProblem(rows);
@@ -194,6 +195,7 @@ const MODE_TITLE: Record<Mode, [string, string]> = {
   overlay: ['Overlay', 'T'],
   hollow: ['Hollow', 'Shift H'],
   naturalize: ['Naturalize', 'Shift N'],
+  delete: ['Delete chunks', 'Shift Del'],
   biome: ['Biome', 'Y'],
   stack: ['Stack', 'K'],
   move: ['Move', 'V'],
@@ -713,6 +715,18 @@ export function EditPanel(props: Props) {
     </section>
   );
 
+  const deleteSection = bounds && (
+    <section className="edit-section" aria-labelledby="edit-delete">
+      <div className="edit-section-head">
+        <h3 id="edit-delete">Chunks</h3>
+      </div>
+      <p className="edit-meta">
+        {formatCount(chunkCount(bounds))} {chunkCount(bounds) === 1 ? 'chunk' : 'chunks'}, from chunk {Math.floor(bounds.min[0] / 16)} {Math.floor(bounds.min[2] / 16)} to {Math.floor(bounds.max[0] / 16)} {Math.floor(bounds.max[2] / 16)}, whole, from the bottom of the world to the top: the amber box.
+      </p>
+      <p className="edit-meta">The game makes them anew from the world's seed when a player comes near. Their builds, entities and points of interest go with them; saving backs the world up first.</p>
+    </section>
+  );
+
   const by = props.moveBy;
   const moveSection = (
     <>
@@ -1018,6 +1032,7 @@ export function EditPanel(props: Props) {
           {mode === 'overlay' && overlaySection}
           {mode === 'hollow' && hollowSection}
           {mode === 'naturalize' && naturalizeSection}
+          {mode === 'delete' && deleteSection}
           {mode === 'biome' && biomeSection}
           {mode === 'stack' && stackSection}
           {mode === 'move' && moveSection}
@@ -1065,6 +1080,11 @@ export function EditPanel(props: Props) {
             <span>{note}</span>
           ) : problem ? (
             <span className="edit-muted">{problem}</span>
+          ) : preview && !painting && mode === 'delete' && !placing && !ruler ? (
+            <span>
+              Would delete <strong>{formatCount(preview.deleted)}</strong> {preview.deleted === 1 ? 'chunk' : 'chunks'}
+              {preview.ungenerated > 0 && <>; {formatCount(preview.ungenerated)} not generated are left alone</>}.
+            </span>
           ) : preview && !painting ? (
             <span>
               Would change{' '}

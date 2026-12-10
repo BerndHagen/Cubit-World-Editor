@@ -90,9 +90,18 @@ pub struct ChunkFacts {
     pub block_entities: usize,
 }
 
-/// Chunks that stand in for the world's own, such as staged edits: the
-/// chunk's NBT document, or `None` where the world's own chunk shows.
-pub type Overlay = Arc<dyn Fn(i32, i32) -> Option<Vec<u8>> + Send + Sync>;
+/// What stands in for a chunk of the world, such as a staged edit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Staged {
+    /// The chunk's NBT document.
+    Document(Vec<u8>),
+    /// No chunk: it is deleted, for the game to make anew.
+    Gone,
+}
+
+/// Chunks that stand in for the world's own, such as staged edits; `None`
+/// where the world's own chunk shows.
+pub type Overlay = Arc<dyn Fn(i32, i32) -> Option<Staged> + Send + Sync>;
 
 /// The block chunks of one dimension of a world, seen through an optional
 /// [`Overlay`].
@@ -184,9 +193,13 @@ impl WorldSource {
             sections: chunk.sections().iter().filter(|s| s.blocks.is_some()).count(),
             block_entities: chunk.block_entities().count(),
         };
-        if let Some(nbt) = self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
-            let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
-            return Chunk::from_nbt(doc).ok().map(|chunk| ChunkFacts { staged: true, ..of(&chunk) });
+        match self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
+            Some(Staged::Document(nbt)) => {
+                let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
+                return Chunk::from_nbt(doc).ok().map(|chunk| ChunkFacts { staged: true, ..of(&chunk) });
+            }
+            Some(Staged::Gone) => return None,
+            None => {}
         }
         let region = self.region(cx.div_euclid(32), cz.div_euclid(32))?;
         let local = |v: i32| usize::try_from(v.rem_euclid(32)).unwrap_or(0);
@@ -205,9 +218,13 @@ impl WorldSource {
     }
 
     fn read(&self, cx: i32, cz: i32) -> Option<Arc<ViewChunk>> {
-        if let Some(nbt) = self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
-            let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
-            return Chunk::from_nbt(doc).ok().map(|chunk| Arc::new(ViewChunk::new(&chunk)));
+        match self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
+            Some(Staged::Document(nbt)) => {
+                let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
+                return Chunk::from_nbt(doc).ok().map(|chunk| Arc::new(ViewChunk::new(&chunk)));
+            }
+            Some(Staged::Gone) => return None,
+            None => {}
         }
         let region = self.region(cx.div_euclid(32), cz.div_euclid(32))?;
         let local = |v: i32| usize::try_from(v.rem_euclid(32)).unwrap_or(0);
@@ -327,11 +344,15 @@ mod tests {
         assert!(source.facts(1, 0).is_none(), "not generated");
 
         // A staged chunk stands in for the world's.
-        let overlay: Overlay = Arc::new(|cx, _| (cx == 0).then(|| chunk_nbt(0, None)));
+        let overlay: Overlay = Arc::new(|cx, _| (cx == 0).then(|| Staged::Document(chunk_nbt(0, None))));
         let staged = WorldSource::with_overlay(&dir, overlay);
         let f = staged.facts(0, 0).unwrap();
         assert!(f.staged && f.written.is_none() && f.stored_bytes.is_none());
         assert_eq!(staged.chunk(0, 0).unwrap().top(3, 2), None, "all air once staged");
+        // A chunk deleted in the stage is not there, though the world has it.
+        let gone: Overlay = Arc::new(|_, _| Some(Staged::Gone));
+        let deleted = WorldSource::with_overlay(&dir, gone);
+        assert!(deleted.chunk(0, 0).is_none() && deleted.facts(0, 0).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

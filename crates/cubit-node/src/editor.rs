@@ -348,7 +348,7 @@ pub struct TerrainOperation {
     pub name: String,
     pub dimension: String,
     pub region: RegionSpec,
-    /// `hollow` or `naturalize`.
+    /// `hollow`, `naturalize` or `delete` (every chunk the region reaches).
     pub kind: String,
     /// For hollowing: how thick a shell stays, 1 to 32.
     pub thickness: u32,
@@ -373,6 +373,8 @@ pub struct EditSummary {
     /// Biome cells whose biome it changes (columns before 1.15, and in the
     /// overworld of 1.15 to 1.17).
     pub biomes: f64,
+    /// Chunks deleted, for the game to make anew.
+    pub deleted: f64,
     pub millis: f64,
 }
 
@@ -472,6 +474,7 @@ impl From<&Summary> for EditSummary {
                 .map(|(id, &n)| RemovedData { id: id.clone(), count: to_f64(n) })
                 .collect(),
             biomes: to_f64(s.biomes),
+            deleted: to_f64(s.deleted),
             millis: to_f64(s.millis),
         }
     }
@@ -1226,7 +1229,8 @@ impl Editor {
                 Operation::hollow(op.name.clone(), dimension, region, thickness, pattern)
             }
             "naturalize" => Operation::naturalize(op.name.clone(), dimension, region),
-            other => return Err(error(format!("{other:?} is not hollow or naturalize"))),
+            "delete" => Operation::delete_chunks(op.name.clone(), dimension, region),
+            other => return Err(error(format!("{other:?} is not hollow, naturalize or delete"))),
         };
         made.ok_or_else(|| error("the region holds no blocks"))
     }

@@ -324,6 +324,10 @@ pub enum Edit {
     /// the region, grass, then three of dirt, then stone. Other blocks stay,
     /// and still count towards the depth.
     Naturalize,
+    /// Every chunk the region reaches deleted, top to bottom, with its
+    /// entities and points of interest, for the game to make anew from the
+    /// world's seed when a player comes near.
+    DeleteChunks,
 }
 
 /// The blocks naturalizing remakes.
@@ -397,6 +401,12 @@ impl Operation {
             region,
             edit: Edit::Hollow { thickness, pattern },
         })
+    }
+
+    /// Deletes every chunk a region reaches; `None` for a region without blocks.
+    pub fn delete_chunks(name: impl Into<String>, dimension: Dimension, region: Region) -> Option<Self> {
+        let selection = region.bounds()?;
+        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::DeleteChunks })
     }
 
     /// Remakes the grass, dirt and stone of each column of a region as the
@@ -582,6 +592,8 @@ pub struct Summary {
     pub removed: BTreeMap<String, u64>,
     /// Biome cells whose biome changes (columns before 1.15).
     pub biomes: u64,
+    /// Chunks deleted, for the game to make anew.
+    pub deleted: u64,
     pub millis: u64,
 }
 
@@ -626,6 +638,8 @@ enum Side {
     Disk,
     /// This NBT document, uncompressed.
     Staged(Vec<u8>),
+    /// Deleted, for the game to make anew.
+    Gone,
 }
 
 impl Stage {
@@ -1122,18 +1136,31 @@ impl Stage {
             for entry in entries {
                 let path = entry.map_err(|e| Error::io(&dir, e))?.path();
                 let Some((cx, cz)) = parse_chunk_name(&path) else { continue };
-                by_region.entry((area, cx.div_euclid(32), cz.div_euclid(32))).or_default().push((
-                    cx,
-                    cz,
-                    read_z(&path)?,
-                ));
+                let gone = path.extension().is_some_and(|e| e == "gone");
+                let document = if gone { None } else { Some(read_z(&path)?) };
+                by_region
+                    .entry((area, cx.div_euclid(32), cz.div_euclid(32)))
+                    .or_default()
+                    .push((cx, cz, document));
             }
         }
         let regions = self.regions();
         let mut changes = Vec::new();
-        let total = by_region.len();
+        // Points of interest of deleted block chunks go with them, by their region file.
+        let mut poi: BTreeMap<(Dimension, i32, i32), BTreeSet<ChunkIndex>> = BTreeMap::new();
+        for (&(area, rx, rz), chunks) in &by_region {
+            if !area.entities {
+                for &(cx, cz, ref document) in chunks {
+                    if document.is_none() {
+                        poi.entry((area.dimension, rx, rz)).or_default().insert(chunk_index(cx, cz)?);
+                    }
+                }
+            }
+        }
+        let total = by_region.len() + poi.len();
         report(0, total);
-        for (done, ((area, rx, rz), chunks)) in by_region.into_iter().enumerate() {
+        let mut done = 0;
+        for ((area, rx, rz), chunks) in by_region {
             let folder = self.area_folder(area);
             let path = format!("{folder}/r.{rx}.{rz}.mca");
             let file = self.layout.root().join(&path);
@@ -1160,9 +1187,17 @@ impl Stage {
             // The same bytes the digest was taken of; an empty or absent file holds no chunks.
             let region = parse_region(&file, bytes.unwrap_or_default())?;
             let mut replaced = BTreeMap::new();
-            for (cx, cz, nbt) in chunks {
+            let mut removed = BTreeSet::new();
+            for (cx, cz, document) in chunks {
                 let index = chunk_index(cx, cz)?;
                 let stored = region.chunk(index).map_err(|e| stage_error(e.to_string()))?;
+                let Some(nbt) = document else {
+                    // Deleted: out of the region, where it is there at all.
+                    if stored.is_some() {
+                        removed.insert(index);
+                    }
+                    continue;
+                };
                 let replacement = match stored {
                     Some(stored) => {
                         Replacement { nbt, compression: stored.compression, was_external: stored.external }
@@ -1175,8 +1210,47 @@ impl Stage {
                 };
                 replaced.insert(index, replacement);
             }
-            changes.extend(rewrite_region(self.layout.root(), &folder, path, base, &region, &replaced)?);
-            report(done + 1, total);
+            if !replaced.is_empty() || !removed.is_empty() {
+                changes.extend(rewrite_region(
+                    self.layout.root(),
+                    &folder,
+                    path,
+                    base,
+                    &region,
+                    &replaced,
+                    &removed,
+                )?);
+            }
+            done += 1;
+            report(done, total);
+        }
+        for ((dimension, rx, rz), indices) in poi {
+            let folder = self.layout.folder(dimension, "poi");
+            let path = format!("{folder}/r.{rx}.{rz}.mca");
+            let file = self.layout.root().join(&path);
+            match std::fs::read(&file) {
+                Ok(bytes) => {
+                    let base = cubit_session::Base::Is(digest(&bytes));
+                    let region = parse_region(&file, bytes)?;
+                    let removed: BTreeSet<ChunkIndex> =
+                        indices.into_iter().filter(|&i| region.chunk(i).ok().flatten().is_some()).collect();
+                    if !removed.is_empty() {
+                        changes.extend(rewrite_region(
+                            self.layout.root(),
+                            &folder,
+                            path,
+                            base,
+                            &region,
+                            &BTreeMap::new(),
+                            &removed,
+                        )?);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(Error::io(&file, e)),
+            }
+            done += 1;
+            report(done, total);
         }
         Ok(changes)
     }
@@ -1206,6 +1280,11 @@ impl Stage {
         let mut summary = Summary { name: op.name.clone(), ..Summary::default() };
         let regions = RegionCache::default();
         let staged_regions = self.regions();
+        if matches!(op.edit, Edit::DeleteChunks) {
+            self.delete_chunks(op, writer, &regions, &staged_regions, progress, &mut summary)?;
+            summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            return Ok(summary);
+        }
         let sel = op.selection;
         // A paste turns each state of the copy once.
         let pasted: Option<Pasted<'_>> = match &op.edit {
@@ -1226,7 +1305,8 @@ impl Stage {
             | Edit::Overlay { .. }
             | Edit::Biome { .. }
             | Edit::Hollow { .. }
-            | Edit::Naturalize => None,
+            | Edit::Naturalize
+            | Edit::DeleteChunks => None,
         };
         // A biome edit: what its chunks store for the biome, and which biomes it replaces.
         let biome_edit = match &op.edit {
@@ -1375,7 +1455,13 @@ impl Stage {
                             (Edit::Paste(_) | Edit::Move { .. }, None) => {}
                             (Edit::Cut, _) => blocks.push(([x, y, z], &air_state)),
                             // Smoothing and overlays work column by column, below.
-                            (Edit::Smooth { .. } | Edit::Overlay { .. } | Edit::Naturalize, _) => {}
+                            (
+                                Edit::Smooth { .. }
+                                | Edit::Overlay { .. }
+                                | Edit::Naturalize
+                                | Edit::DeleteChunks,
+                                _,
+                            ) => {}
                             (Edit::Hollow { pattern, .. }, _) => {
                                 if hollowed.as_ref().is_some_and(|g| g.get([x, y, z])) {
                                     blocks.push(([x, y, z], pattern.pick([x, y, z])));
@@ -1631,6 +1717,9 @@ impl Stage {
         cz: i32,
         regions: &RegionCache,
     ) -> Result<Option<Chunk>> {
+        if self.is_gone(Area::blocks(dimension), cx, cz) {
+            return Ok(None);
+        }
         let nbt = match self.staged_chunk(dimension, cx, cz)? {
             Some(nbt) => nbt,
             None => match regions.world_chunk(
@@ -1776,7 +1865,7 @@ impl Stage {
         cz: i32,
         regions: &RegionCache,
     ) -> Result<Option<EntityChunk>> {
-        if self.world_version < ENTITY_FILES {
+        if self.world_version < ENTITY_FILES || self.is_gone(Area::entities(dimension), cx, cz) {
             return Ok(None);
         }
         let nbt = match self.staged_entities(dimension, cx, cz)? {
@@ -1826,6 +1915,80 @@ impl Stage {
         self.stage_document(writer, (Area::entities(dimension), cx, cz), &nbt, regions, staged_regions)
     }
 
+    /// Deletes the chunks a region reaches: each one the game has made is
+    /// marked gone in the stage, with its entity chunk since 1.17.
+    fn delete_chunks(
+        &self,
+        op: &Operation,
+        writer: Option<&OpWriter>,
+        regions: &RegionCache,
+        staged_regions: &BTreeMap<String, Digest>,
+        progress: &Progress,
+        summary: &mut Summary,
+    ) -> Result<()> {
+        let chunks: Vec<(i32, i32)> =
+            op.selection.chunks().filter(|&(cx, cz)| !op.region.chunk_test(cx, cz).is_empty()).collect();
+        progress.begin(chunks.len());
+        let made = parallel(&chunks, progress, true, |&(cx, cz)| {
+            if self.current_chunk(op.dimension, cx, cz, regions)?.is_none() {
+                return Ok(false);
+            }
+            if let Some(writer) = writer {
+                self.stage_gone(writer, (Area::blocks(op.dimension), cx, cz), regions, staged_regions)?;
+                if self.world_version >= ENTITY_FILES {
+                    self.stage_gone(writer, (Area::entities(op.dimension), cx, cz), regions, staged_regions)?;
+                }
+            }
+            Ok(true)
+        })?;
+        for deleted in made {
+            if deleted {
+                summary.deleted += 1;
+                summary.chunks += 1;
+            } else {
+                summary.ungenerated += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Marks a chunk deleted in the stage, recording its state before the
+    /// operation first, with the digest of its region file.
+    fn stage_gone(
+        &self,
+        writer: &OpWriter,
+        key: ChunkKey,
+        regions: &RegionCache,
+        staged_regions: &BTreeMap<String, Digest>,
+    ) -> Result<()> {
+        self.record_before(writer, key, regions, staged_regions)?;
+        write_side(&writer.dir.join("after"), key, &Side::Gone)?;
+        self.put(key, Side::Gone)
+    }
+
+    /// The first time an operation touches a chunk: its state before, and
+    /// the digest of its region file as the commit will check it.
+    fn record_before(
+        &self,
+        writer: &OpWriter,
+        key: ChunkKey,
+        regions: &RegionCache,
+        staged_regions: &BTreeMap<String, Digest>,
+    ) -> Result<()> {
+        let (area, cx, cz) = key;
+        let first = writer.touched.lock().unwrap_or_else(PoisonError::into_inner).insert(key);
+        if first {
+            write_side(&writer.dir.join("before"), key, &self.side_now(key)?)?;
+            let folder = self.area_folder(area);
+            let path = format!("{folder}/r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32));
+            if !staged_regions.contains_key(&path) {
+                let digest = regions.digest(self.layout.root(), &path)?;
+                writer.regions.lock().unwrap_or_else(PoisonError::into_inner).entry(path).or_insert(digest);
+            }
+        }
+        Ok(())
+    }
+
     /// Writes a chunk's NBT document into the stage, recording its state
     /// before the operation first, with the digest of its region file.
     fn stage_document(
@@ -1837,24 +2000,13 @@ impl Stage {
         staged_regions: &BTreeMap<String, Digest>,
     ) -> Result<()> {
         let (area, cx, cz) = key;
-        let current = self.chunk_path(area, cx, cz);
-        let first = writer.touched.lock().unwrap_or_else(PoisonError::into_inner).insert(key);
-        if first {
-            let before = if current.is_file() { Side::Staged(read_z(&current)?) } else { Side::Disk };
-            write_side(&writer.dir.join("before"), key, &before)?;
-            // The digest the commit will check: the region as it is now, read
-            // by the first operation in effect to stage from it.
-            let folder = self.area_folder(area);
-            let path = format!("{folder}/r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32));
-            if !staged_regions.contains_key(&path) {
-                let digest = regions.digest(self.layout.root(), &path)?;
-                writer.regions.lock().unwrap_or_else(PoisonError::into_inner).entry(path).or_insert(digest);
-            }
-        }
+        self.record_before(writer, key, regions, staged_regions)?;
         // The same bytes twice: the operation's "after" and the chunk as staged now.
         let data = compress(nbt)?;
-        write_atomic(&side_path(&writer.dir.join("after"), key, false), &data)?;
-        write_atomic(&current, &data)
+        write_atomic(&side_path(&writer.dir.join("after"), key, "z"), &data)?;
+        write_atomic(&self.chunk_path(area, cx, cz), &data)?;
+        // A chunk deleted earlier and staged again is no longer gone.
+        remove_file(&gone_path_in(&self.dir, area, cx, cz))
     }
 
     // ----- undo, redo, recovery
@@ -1919,13 +2071,20 @@ impl Stage {
     /// Sets a chunk's staged state: a staged document, or none (as the world has it).
     fn put(&self, (area, cx, cz): ChunkKey, side: Side) -> Result<()> {
         let path = self.chunk_path(area, cx, cz);
+        let gone = gone_path_in(&self.dir, area, cx, cz);
         match side {
-            Side::Disk => match std::fs::remove_file(&path) {
-                Ok(()) => Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(Error::io(&path, e)),
-            },
-            Side::Staged(nbt) => write_z(&path, &nbt),
+            Side::Disk => {
+                remove_file(&path)?;
+                remove_file(&gone)
+            }
+            Side::Staged(nbt) => {
+                write_z(&path, &nbt)?;
+                remove_file(&gone)
+            }
+            Side::Gone => {
+                write_atomic(&gone, &[])?;
+                remove_file(&path)
+            }
         }
     }
 
@@ -1961,6 +2120,20 @@ impl Stage {
 
     fn chunk_path(&self, area: Area, cx: i32, cz: i32) -> PathBuf {
         chunk_path_in(&self.dir, area, cx, cz)
+    }
+
+    /// True when the chunk is deleted in the stage.
+    fn is_gone(&self, area: Area, cx: i32, cz: i32) -> bool {
+        gone_path_in(&self.dir, area, cx, cz).is_file()
+    }
+
+    /// The chunk's state in the stage now.
+    fn side_now(&self, (area, cx, cz): ChunkKey) -> Result<Side> {
+        if self.is_gone(area, cx, cz) {
+            return Ok(Side::Gone);
+        }
+        let path = self.chunk_path(area, cx, cz);
+        Ok(if path.is_file() { Side::Staged(read_z(&path)?) } else { Side::Disk })
     }
 
     fn write_meta(&self) -> Result<()> {
@@ -2062,6 +2235,30 @@ fn chunk_path_in(dir: &Path, area: Area, cx: i32, cz: i32) -> PathBuf {
     dir.join("chunks").join(area.name()).join(format!("c.{cx}.{cz}.z"))
 }
 
+/// A chunk's state in a stage, read without opening it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Staged {
+    /// The chunk's NBT document, uncompressed.
+    Document(Vec<u8>),
+    /// Deleted, for the game to make anew.
+    Gone,
+}
+
+/// The marker of a chunk deleted in the stage, beside where its document would be.
+fn gone_path_in(dir: &Path, area: Area, cx: i32, cz: i32) -> PathBuf {
+    dir.join("chunks").join(area.name()).join(format!("c.{cx}.{cz}.gone"))
+}
+
+/// A chunk's state in the stage folder `dir`, without opening the stage:
+/// for a viewer that shows the staged world while the stage is used
+/// elsewhere. `None` where the world's own chunk stands.
+pub fn staged_in(dir: &Path, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Staged>> {
+    if gone_path_in(dir, Area::blocks(dimension), cx, cz).is_file() {
+        return Ok(Some(Staged::Gone));
+    }
+    Ok(staged_chunk_in(dir, dimension, cx, cz)?.map(Staged::Document))
+}
+
 /// A chunk's staged NBT document in the stage folder `dir`, without opening
 /// the stage: for a viewer that shows the staged world while the stage is
 /// used elsewhere. Staged files are replaced whole, so a read sees the chunk
@@ -2086,9 +2283,10 @@ pub fn biome_at(world: &Path, dimension: Dimension, [x, y, z]: [i32; 3]) -> Resu
     let version = data_version(world)?.ok_or_else(|| stage_error("level.dat has no data version"))?;
     let layout = Layout::of(world)?;
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
-    let staged = staged_chunk_in(&Stage::location_for(world)?, dimension, cx, cz)?;
+    let staged = staged_in(&Stage::location_for(world)?, dimension, cx, cz)?;
     let nbt = match staged {
-        Some(nbt) => nbt,
+        Some(Staged::Document(nbt)) => nbt,
+        Some(Staged::Gone) => return Ok(None),
         None => match RegionCache::default().world_chunk(
             layout.root(),
             &layout.region_folder(dimension),
@@ -2110,7 +2308,8 @@ pub fn biome_at(world: &Path, dimension: Dimension, [x, y, z]: [i32; 3]) -> Resu
 }
 
 /// A staged chunk's position and NBT document.
-type StagedChunk = (i32, i32, Vec<u8>);
+/// A staged chunk's position and document; `None` for one deleted.
+type StagedChunk = (i32, i32, Option<Vec<u8>>);
 
 /// Records the chunks one operation changes; shared by its threads.
 struct OpWriter {
@@ -2637,27 +2836,34 @@ fn decode(nbt: &[u8], cx: i32, cz: i32) -> Result<Chunk> {
 fn parse_chunk_name(path: &Path) -> Option<(i32, i32)> {
     let name = path.file_name()?.to_str()?;
     let rest = name.strip_prefix("c.")?;
-    let rest = rest.strip_suffix(".z").or_else(|| rest.strip_suffix(".disk"))?;
+    let rest = rest
+        .strip_suffix(".z")
+        .or_else(|| rest.strip_suffix(".disk"))
+        .or_else(|| rest.strip_suffix(".gone"))?;
     let (x, z) = rest.split_once('.')?;
     Some((x.parse().ok()?, z.parse().ok()?))
 }
 
-fn side_path(dir: &Path, (area, cx, cz): ChunkKey, disk: bool) -> PathBuf {
-    dir.join(area.name()).join(format!("c.{cx}.{cz}.{}", if disk { "disk" } else { "z" }))
+fn side_path(dir: &Path, (area, cx, cz): ChunkKey, kind: &str) -> PathBuf {
+    dir.join(area.name()).join(format!("c.{cx}.{cz}.{kind}"))
 }
 
 fn write_side(dir: &Path, key: ChunkKey, side: &Side) -> Result<()> {
     match side {
-        Side::Disk => write_atomic(&side_path(dir, key, true), &[]),
-        Side::Staged(nbt) => write_z(&side_path(dir, key, false), nbt),
+        Side::Disk => write_atomic(&side_path(dir, key, "disk"), &[]),
+        Side::Gone => write_atomic(&side_path(dir, key, "gone"), &[]),
+        Side::Staged(nbt) => write_z(&side_path(dir, key, "z"), nbt),
     }
 }
 
 fn read_side(dir: &Path, key: ChunkKey) -> Result<Side> {
-    if side_path(dir, key, true).is_file() {
+    if side_path(dir, key, "disk").is_file() {
         return Ok(Side::Disk);
     }
-    read_z(&side_path(dir, key, false)).map(Side::Staged)
+    if side_path(dir, key, "gone").is_file() {
+        return Ok(Side::Gone);
+    }
+    read_z(&side_path(dir, key, "z")).map(Side::Staged)
 }
 
 fn list_sides(dir: &Path) -> Result<Vec<ChunkKey>> {
@@ -2710,6 +2916,15 @@ fn read_nbt(path: &Path) -> Result<Compound> {
     doc.tag.as_compound().cloned().ok_or_else(|| stage_error(format!("{} is damaged", path.display())))
 }
 
+/// Removes a file; one that is not there is fine.
+fn remove_file(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::io(path, e)),
+    }
+}
+
 fn remove_dir(dir: &Path) -> Result<()> {
     match std::fs::remove_dir_all(dir) {
         Ok(()) => Ok(()),
@@ -2735,6 +2950,9 @@ fn record_to_nbt(r: &Record) -> Compound {
     }
     if r.summary.biomes > 0 {
         c.insert("Biomes", long(r.summary.biomes));
+    }
+    if r.summary.deleted > 0 {
+        c.insert("Deleted", long(r.summary.deleted));
     }
     c.insert("Millis", long(r.summary.millis));
     let mut list = List::empty(TagKind::Compound);
@@ -2776,6 +2994,8 @@ fn record_from_nbt(c: &Compound) -> Option<Record> {
             .unwrap_or_default(),
         // Absent from stages written before biomes were edited, and when none changed.
         biomes: long("Biomes").unwrap_or(0),
+        // Absent when no chunk was deleted.
+        deleted: long("Deleted").unwrap_or(0),
         millis: long("Millis")?,
     };
     let mut chunks = Vec::new();

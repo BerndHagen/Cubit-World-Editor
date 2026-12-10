@@ -614,8 +614,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   };
   const terrainOf = (value: unknown): NativeTerrainOperation => {
     const v = value as Partial<TerrainOperation> | null;
-    if (!v || typeof v.name !== 'string' || v.name.length > 200 || (v.kind !== 'hollow' && v.kind !== 'naturalize') || !Number.isInteger(v.thickness) || (v.thickness as number) < 1 || (v.thickness as number) > 32) {
-      throw new Error('Hollowing or naturalizing needs a name, the kind and a shell 1 to 32 thick');
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || (v.kind !== 'hollow' && v.kind !== 'naturalize' && v.kind !== 'delete') || !Number.isInteger(v.thickness) || (v.thickness as number) < 1 || (v.thickness as number) > 32) {
+      throw new Error('Hollowing, naturalizing or deleting chunks needs a name, the kind and a shell 1 to 32 thick');
     }
     return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), kind: v.kind, thickness: v.thickness as number, pattern: patternOf(v.pattern, true) };
   };

@@ -14,6 +14,8 @@ import {
   lineOperation,
   movedBox,
   movedRegion,
+  chunksBox,
+  deleteChunksOperation,
   hollowOperation,
   moveOperation,
   naturalizeOperation,
@@ -635,6 +637,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           ? stackBox(bounds, stackDirection, stackCount)
           : mode === 'move' && onSelection && moveBy.some((v) => v !== 0)
             ? movedBox(bounds, moveBy)
+            : mode === 'delete' && onSelection
+              ? chunksBox(bounds, gridRange[0], gridRange[1])
             : PLACING(tool) && placed && !placed.points
               ? placed.bounds
               : null,
@@ -798,8 +802,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       const op = overlayOperation(dimension, region, rows, overlayLayers, overlayOn);
       return { name: op.name, preview: () => api.editor.previewOverlay(op), apply: () => api.editor.overlay(op) };
     }
-    if (mode === 'hollow' || mode === 'naturalize') {
-      const op = mode === 'hollow' ? hollowOperation(dimension, region, hollowThickness, hollowInside) : naturalizeOperation(dimension, region);
+    if (mode === 'hollow' || mode === 'naturalize' || mode === 'delete') {
+      const op = mode === 'hollow' ? hollowOperation(dimension, region, hollowThickness, hollowInside) : mode === 'delete' ? deleteChunksOperation(dimension, region) : naturalizeOperation(dimension, region);
       return { name: op.name, preview: () => api.editor.previewTerrain(op), apply: () => api.editor.terrain(op) };
     }
     if (mode === 'move') {
@@ -1166,6 +1170,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'i') setTool('ruler');
     else if (key === 'h' && e.shiftKey) chooseMode('hollow');
     else if (key === 'n' && e.shiftKey) chooseMode('naturalize');
+    else if (e.key === 'Delete' && e.shiftKey) chooseMode('delete');
     else if (key === 'h') setTool('shape');
     else if (key === 'n') setTool('line');
     else if (key === 'f' && e.shiftKey) chooseMode('fill');
@@ -1830,6 +1835,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="overlay" label="Overlay" keys="T" detail="Lays blocks on top of the ground in the selection." pressed={!inspectsTool && mode === 'overlay'} onClick={() => chooseMode('overlay')} />
         <ToolButton icon="hollow" label="Hollow" keys="Shift+H" detail="Empties what the solid blocks in the selection enclose, keeping a shell." pressed={!inspectsTool && mode === 'hollow'} onClick={() => chooseMode('hollow')} />
         <ToolButton icon="naturalize" label="Naturalize" keys="Shift+N" detail="Makes the grass, dirt and stone of the selection as the ground is: grass, three of dirt, stone." pressed={!inspectsTool && mode === 'naturalize'} onClick={() => chooseMode('naturalize')} />
+        <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />
         <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
         <ToolButton icon="move" label="Move" keys="V" detail="Moves the selection's blocks, block data and entities." pressed={!inspectsTool && mode === 'move'} onClick={() => chooseMode('move')} />

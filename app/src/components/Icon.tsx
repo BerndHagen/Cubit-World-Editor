@@ -48,6 +48,7 @@ const paths = {
   ruler: 'M1.5 11 11 1.5l3.5 3.5L5 14.5zM4.5 8l1.5 1.5M6.5 6l1 1M8.5 4l1.5 1.5',
   hollow: 'M2 2h12v12H2zM5.5 5.5h5v5h-5z',
   naturalize: 'M2 7.5h12M2 10.5h12M2 13.5h12M3.5 7.5l1-3 1 3M7 7.5l1-4 1 4M10.5 7.5l1-3 1 3',
+  deleteChunks: 'M2 2h12v12H2zM8 2v12M2 8h12M10 10l3 3M13 10l-3 3',
   floorUp: 'M2 7.5h12M8 14V2M5 5l3-3 3 3',
   floorDown: 'M2 8.5h12M8 2v12M5 11l3 3 3-3',
   through: 'M8 2.5v11M2 8h12M11 5l3 3-3 3',

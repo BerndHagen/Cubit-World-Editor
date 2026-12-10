@@ -269,11 +269,13 @@ export interface WorldData {
 
 /**
  * A change to the world's data: a setting by its key, a rule by its id, a
- * player's value by its key, or (`remove_item`) the item in a player's slot
- * taken out, `key` being the slot.
+ * player's value by its key, or for the item edits the stack in a player's
+ * slot, `key` being the slot: taken out (`remove_item`), put in
+ * (`set_item`), counted (`item_count`) or its extra data changed
+ * (`item_details`).
  */
 export interface DataEdit {
-  target: 'setting' | 'rule' | 'player' | 'remove_item' | 'set_item' | 'item_count';
+  target: 'setting' | 'rule' | 'player' | 'remove_item' | 'set_item' | 'item_count' | 'item_details';
   key: string;
   value: DataValue;
   /** For `player` and `remove_item`: the player's file, as PlayerInfo.file. */
@@ -282,6 +284,65 @@ export interface DataEdit {
   container?: ItemContainer;
   /** For `set_item` (whose value is the item's id) and `item_count`: the stack's count. */
   count?: number;
+  /** For `item_details`: what changes of the stack's extra data. */
+  details?: DetailsChange;
+}
+
+/** A line of text with one style: a custom name or a lore line. */
+export interface TextLine {
+  text: string;
+  /** A colour name, as the game names them, or #rrggbb (1.16 on); null for the game's own. */
+  color: string | null;
+  bold: boolean;
+  /** The game draws custom names and lore in italics unless told not to. */
+  italic: boolean;
+}
+
+export interface EnchantmentLevel {
+  id: string;
+  level: number;
+}
+
+/** What Cubit shows and changes of a stack's extra data. */
+export interface ItemDetails {
+  name: TextLine | null;
+  /** The name holds more than one style or text that is not plain; `name` is its plain text. */
+  nameRich: boolean;
+  lore: TextLine[];
+  loreRich: boolean;
+  /** As stored; an enchanted book's are the ones it gives. */
+  enchantments: EnchantmentLevel[];
+  /** Null when the stack keeps none. */
+  damage: number | null;
+  /** The stack's own most damage (1.20.5 on), in place of the item's. */
+  maxDamage: number | null;
+  unbreakable: boolean;
+  /** Everything else it holds, kept as it is, such as minecraft:dyed_color or display.color. */
+  other: string[];
+}
+
+/** What to change of a stack's extra data; what is absent stays as it is. */
+export interface DetailsChange {
+  /** Null takes the name away. */
+  name?: TextLine | null;
+  /** The whole lore; empty takes it away. */
+  lore?: TextLine[];
+  /** The whole list. */
+  enchantments?: EnchantmentLevel[];
+  damage?: number;
+  unbreakable?: boolean;
+}
+
+/** An enchantment of the world's version, for choosing one. */
+export interface EnchantmentTableEntry {
+  id: string;
+  /** The highest level the game gives; data holds up to 255. */
+  maxLevel: number;
+  name: string;
+  /** The items it goes on, as the anvil and /enchant decide. */
+  items: string[];
+  /** The enchantments it cannot be combined with. */
+  exclusive: string[];
 }
 
 /** An item of the world's version, for choosing one. */
@@ -289,6 +350,8 @@ export interface ItemTableEntry {
   id: string;
   /** The most a stack holds: the game drops a larger one since 1.20.5. */
   maxStack: number;
+  /** How much damage it takes before it breaks; 0 when it does not wear. */
+  maxDamage: number;
   /** As the game names it in English. */
   name: string;
 }
@@ -312,6 +375,7 @@ export interface ItemStack {
   count: number;
   /** The keys of its extra data, such as minecraft:enchantments or display; empty for an item as the game makes it. */
   extra: string[];
+  details: ItemDetails;
 }
 
 /** Items drawn as the game's inventory draws them, from the game files on this computer. */
@@ -755,6 +819,8 @@ export interface CubitApi {
     playerData(folder: string, file: string): Promise<PlayerData>;
     /** The items of a world at this data version, by id: what a slot can hold and how many. */
     items(dataVersion: number): Promise<ItemTableEntry[]>;
+    /** The enchantments of a world at this data version: levels, names, the items each goes on. */
+    enchantments(dataVersion: number): Promise<EnchantmentTableEntry[]>;
     /** Icons of items, from the game files of the world's version already on this computer; null where there are none. Never downloads. */
     itemIcons(folder: string, ids: string[]): Promise<ItemIcons | null>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;

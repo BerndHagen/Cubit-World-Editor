@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { BiomeMap, BiomeOperation, DataEdit, DataValue, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, WorldData } from '../src/shared/api';
+import type { BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, TextLine, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -16,7 +16,7 @@ import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { WorldPictures } from './worldPictures';
-import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -32,6 +32,69 @@ function requireString(value: unknown, name: string): string {
 
 /** An item's id, as the game writes it. */
 const ITEM_ID = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
+
+/** A line of text as the page sends it: one line, a colour the game knows (by name or #rrggbb), its style. */
+const textLineOk = (t: unknown): t is TextLine => {
+  const l = t as Partial<TextLine> | null;
+  return (
+    !!l &&
+    typeof l.text === 'string' &&
+    l.text.length <= 1024 &&
+    !/[\r\n]/.test(l.text) &&
+    (l.color === null || (typeof l.color === 'string' && /^(#[0-9a-fA-F]{6}|[a-z_]{3,16})$/.test(l.color))) &&
+    typeof l.bold === 'boolean' &&
+    typeof l.italic === 'boolean'
+  );
+};
+
+/** A change to a stack's extra data as the page sends it; the core checks it against the version. */
+function detailsOk(value: unknown): value is DetailsChange {
+  const d = value as DetailsChange | null;
+  if (!d || typeof d !== 'object') return false;
+  const parts = ['name', 'lore', 'enchantments', 'damage', 'unbreakable'] as const;
+  if (!parts.some((k) => k in d) || Object.keys(d).some((k) => !(parts as readonly string[]).includes(k))) return false;
+  return (
+    (!('name' in d) || d.name === null || textLineOk(d.name)) &&
+    (d.lore === undefined || (Array.isArray(d.lore) && d.lore.length <= 256 && d.lore.every(textLineOk))) &&
+    (d.enchantments === undefined ||
+      (Array.isArray(d.enchantments) &&
+        d.enchantments.length <= 128 &&
+        d.enchantments.every((e) => !!e && typeof e.id === 'string' && ITEM_ID.test(e.id) && Number.isInteger(e.level) && e.level >= 1 && e.level <= 255))) &&
+    (d.damage === undefined || (Number.isInteger(d.damage) && d.damage >= 0 && d.damage <= 2_147_483_647)) &&
+    (d.unbreakable === undefined || typeof d.unbreakable === 'boolean')
+  );
+}
+
+/** A line as the core takes it: no colour is a missing one, as the binding takes no null. */
+const lineSpec = ({ text, color, bold, italic }: TextLine): NativeTextLineSpec => (color === null ? { text, bold, italic } : { text, color, bold, italic });
+
+/** The core's form of a change: a name taken away is `removeName`. */
+function detailsSpec(d: DetailsChange): NativeDetailsSpec {
+  const spec: NativeDetailsSpec = {};
+  if (d.name === null) spec.removeName = true;
+  else if (d.name) spec.name = lineSpec(d.name);
+  if (d.lore) spec.lore = d.lore.map(lineSpec);
+  if (d.enchantments) spec.enchantments = d.enchantments;
+  if (d.damage !== undefined) spec.damage = d.damage;
+  if (d.unbreakable !== undefined) spec.unbreakable = d.unbreakable;
+  return spec;
+}
+
+const lineOf = (t: NativeTextLine): TextLine => ({ text: t.text, color: t.color ?? null, bold: t.bold, italic: t.italic });
+
+function detailsOf(d: NativeItemDetails): ItemDetails {
+  return {
+    name: d.name ? lineOf(d.name) : null,
+    nameRich: d.nameRich,
+    lore: d.lore.map(lineOf),
+    loreRich: d.loreRich,
+    enchantments: d.enchantments,
+    damage: d.damage ?? null,
+    maxDamage: d.maxDamage ?? null,
+    unbreakable: d.unbreakable,
+    other: d.other,
+  };
+}
 
 /** A palette entry from the core: a block's or an item's icon. */
 function paletteEntry(e: NativePaletteEntry): PaletteEntry {
@@ -176,7 +239,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return {
       file: p.file,
       values: p.values.map((v) => ({ key: v.key, value: { kind: kind(v.value.kind), value: v.value.value }, editable: v.editable })),
-      items: p.items.map((i) => ({ container: i.container === 'ender_chest' ? 'ender_chest' : 'inventory', slot: i.slot, id: i.id, count: i.count, extra: i.extra })),
+      items: p.items.map((i) => ({ container: i.container === 'ender_chest' ? 'ender_chest' : 'inventory', slot: i.slot, id: i.id, count: i.count, extra: i.extra, details: detailsOf(i.details) })),
       equipmentCompound: p.equipmentCompound,
     };
   });
@@ -184,12 +247,16 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (!Number.isInteger(dataVersion)) throw new Error('items take a data version');
     return native.itemTable(dataVersion as number);
   });
+  handle('world:enchantments', async (_e, dataVersion): Promise<EnchantmentTableEntry[]> => {
+    if (!Number.isInteger(dataVersion)) throw new Error('enchantments take a data version');
+    return native.enchantmentTable(dataVersion as number);
+  });
   handle('world:save-data', async (_e, value, edits) => {
     const folder = world(value);
     const ok = (e: unknown): e is DataEdit => {
       const d = e as Partial<DataEdit> | null;
-      if (!d || !['setting', 'rule', 'player', 'remove_item', 'set_item', 'item_count'].includes(d.target ?? '')) return false;
-      const item = d.target === 'remove_item' || d.target === 'set_item' || d.target === 'item_count';
+      if (!d || !['setting', 'rule', 'player', 'remove_item', 'set_item', 'item_count', 'item_details'].includes(d.target ?? '')) return false;
+      const item = d.target === 'remove_item' || d.target === 'set_item' || d.target === 'item_count' || d.target === 'item_details';
       const player = d.target === 'player' || item;
       const counted = d.target === 'set_item' || d.target === 'item_count';
       return (
@@ -202,12 +269,16 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
         (!player || isPlayerFile(d.file)) &&
         (!item || d.container === 'inventory' || d.container === 'ender_chest') &&
         (!counted || (Number.isInteger(d.count) && d.count! >= 1 && d.count! <= 99)) &&
-        (d.target !== 'set_item' || ITEM_ID.test(d.value.value))
+        (d.target !== 'set_item' || ITEM_ID.test(d.value.value)) &&
+        (d.target !== 'item_details' || detailsOk(d.details))
       );
     };
     if (!Array.isArray(edits) || edits.length === 0 || edits.length > 512 || !edits.every(ok)) throw new Error('Changes to world data are settings or rules with a value each');
     await refuseInUse(folder);
-    return native.saveWorldData(folder, edits);
+    return native.saveWorldData(
+      folder,
+      (edits as DataEdit[]).map(({ details, ...e }) => (details ? { ...e, details: detailsSpec(details) } : e)),
+    );
   });
 
   handle('world:verify', async (event, value): Promise<VerifyResult> => {

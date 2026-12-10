@@ -189,19 +189,99 @@ try {
   await stackCount.fill('32');
   await stackCount.press('Enter');
   check('The count waits as a change', /count changed when saved/.test((await pageEl.getByRole('button', { name: /^Hotbar slot 1:/ }).getAttribute('aria-label')) ?? ''));
-  check('A setting and five player changes wait together', /^6 changes not saved$/.test(await badge()), await badge());
+  // A sword put in an empty slot, then named, styled, given lore, enchanted, worn and made unbreakable.
+  const emptySlot = pageEl.getByRole('button', { name: /^Inventory slot \d+: empty/ }).first();
+  const swordSlot = ((await emptySlot.getAttribute('aria-label')) ?? '').replace(/: empty$/, '');
+  await emptySlot.dblclick();
+  const swordPicker = page.getByRole('dialog', { name: /^Put an item in Inventory slot/ });
+  await swordPicker.waitFor({ timeout: 20000 });
+  await swordPicker.getByRole('textbox', { name: 'Find an item' }).fill('diamond sword');
+  await swordPicker.getByRole('textbox', { name: 'Find an item' }).press('Enter');
+  const nameField = pageEl.getByRole('textbox', { name: 'Name', exact: true });
+  check('The new sword shows its own name as the placeholder', (await nameField.getAttribute('placeholder')) === 'Diamond Sword', await nameField.getAttribute('placeholder'));
+  await nameField.fill("Cubit's Blade");
+  await nameField.press('Enter');
+  await pageEl.getByRole('button', { name: /^Name: colour/ }).click();
+  await page.getByRole('dialog', { name: 'Name: colour' }).getByRole('button', { name: 'Gold' }).click();
+  check('The colour palette closes on a choice and names it', /Name: colour, Gold/.test((await pageEl.getByRole('button', { name: /^Name: colour/ }).getAttribute('aria-label')) ?? '') && !(await page.getByRole('dialog', { name: 'Name: colour' }).isVisible()));
+  await pageEl.getByRole('button', { name: 'Name: bold' }).click();
+  await pageEl.getByRole('button', { name: 'Name: italic' }).click();
+  await pageEl.getByRole('button', { name: 'Add a line' }).click();
+  const lore = pageEl.getByRole('textbox', { name: 'Lore line 1' });
+  check('A lore line added takes the keyboard', await lore.evaluate((el) => el === document.activeElement));
+  await lore.fill('Made in Cubit');
+  await lore.press('Enter');
+  await pageEl.getByRole('button', { name: 'Add an enchantment' }).click();
+  const enchanting = page.getByRole('dialog', { name: 'Enchant Diamond Sword' });
+  await enchanting.waitFor({ timeout: 20000 });
+  await enchanting.getByRole('textbox', { name: 'Find an enchantment' }).fill('sharp');
+  await enchanting.getByRole('option', { name: /^Sharpness/ }).click();
+  check("Chosen, an enchantment starts at the game's highest level", (await enchanting.getByRole('textbox', { name: 'Level' }).inputValue()) === '5');
+  await enchanting.getByRole('button', { name: 'Add', exact: true }).click();
+  await pageEl.getByRole('button', { name: 'Add an enchantment' }).click();
+  await enchanting.waitFor({ timeout: 20000 });
+  await enchanting.getByRole('textbox', { name: 'Find an enchantment' }).fill('smite');
+  const smiteRow = enchanting.getByRole('option', { name: /^Smite/ });
+  check('The picker says Smite excludes the Sharpness the sword has', /excludes Sharpness/.test(await smiteRow.innerText()), await smiteRow.innerText());
+  check('Sharpness, on the sword already, is not offered again', (await enchanting.getByRole('option', { name: /^Sharpness/ }).count()) === 0);
+  await enchanting.getByRole('textbox', { name: 'Find an enchantment' }).fill('unbreak');
+  await enchanting.getByRole('textbox', { name: 'Find an enchantment' }).press('Enter');
+  await enchanting.waitFor({ state: 'hidden' });
+  const durability = pageEl.getByRole('textbox', { name: 'Durability left' });
+  check('A diamond sword has 1561 durability', (await durability.inputValue()) === '1561', await durability.inputValue());
+  await durability.fill('1461');
+  await durability.press('Enter');
+  await pageEl.getByRole('checkbox', { name: /^Unbreakable/ }).check();
+  await shot('item-details');
+  // At the smallest window the slot card's controls stay inside it, the header's actions on one line.
+  await resize(page, 1280, 720);
+  await page.waitForTimeout(300);
+  await shot('item-details-1280x720');
+  const slotClipped = await pageEl.locator('.world-data-slot-card').evaluate((c) => {
+    const box = c.getBoundingClientRect();
+    return [...c.querySelectorAll('input, button, select')]
+      .filter((e) => e.getClientRects().length > 0 && !e.closest('[popover]'))
+      .filter((e) => e.getBoundingClientRect().right > box.right + 0.5 || e.getBoundingClientRect().left < box.left - 0.5)
+      .map((e) => e.getAttribute('aria-label') ?? e.textContent?.trim() ?? e.className);
+  });
+  const headerOneLine = await pageEl.locator('.world-data-slot-card > h2 button').evaluateAll((bs) => new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top))).size <= 1);
+  check('At 1280 by 720 the item editor fits its card, the actions on one line', slotClipped.length === 0 && headerOneLine, slotClipped.join(', '));
+  await resize(page, 1440, 900);
+  await page.waitForTimeout(300);
+  const words = await pageEl.locator('.world-data-list li', { hasText: swordSlot }).allInnerTexts();
+  check('The list words the change to the new stack', words.some((w) => /named "Cubit's Blade"; lore of 1 line; Sharpness V, Unbreaking III; damage 100; unbreakable/.test(w)), words.join(' | '));
+  // A stack the world has, renamed where it is. Choosing it moves nothing: the slot card is as large whatever it shows.
+  await pageEl.getByRole('checkbox', { name: /^Unbreakable/ }).scrollIntoViewIfNeeded();
+  const gridBefore = await pageEl.locator('.world-data-items').boundingBox();
+  const cardBefore = await pageEl.locator('.world-data-slot-card').boundingBox();
+  await pageEl.getByRole('button', { name: /^Hotbar slot 8: Saddle/ }).click();
+  const gridAfter = await pageEl.locator('.world-data-items').boundingBox();
+  const cardAfter = await pageEl.locator('.world-data-slot-card').boundingBox();
+  const same = (a, b) => !!a && !!b && ['x', 'y', 'width', 'height'].every((k) => Math.abs(a[k] - b[k]) < 0.5);
+  check('Choosing another slot moves neither the items nor the slot card', same(gridBefore, gridAfter) && same(cardBefore, cardAfter), JSON.stringify([gridBefore, gridAfter, cardBefore, cardAfter]));
+  check('A saddle does not wear: no durability to change', (await pageEl.getByRole('textbox', { name: 'Durability left' }).count()) === 0);
+  await nameField.fill('Old saddle');
+  await nameField.press('Enter');
+  check('The renamed slot is marked as changed', /changed when saved/.test((await pageEl.getByRole('button', { name: /^Hotbar slot 8:/ }).getAttribute('aria-label')) ?? ''));
+  check('A setting and eight player changes wait together', /^9 changes not saved$/.test(await badge()), await badge());
   await shot('player-items');
   await page.keyboard.press('Control+s');
   // Saved, or why not.
   await pageEl.locator('.world-data-saved, .world-data-changes .world-data-error').first().waitFor({ timeout: 30000 });
   const said = await pageEl.locator('.world-data-saved, .world-data-changes .world-data-error').first().innerText();
-  check('Saving says so', /Saved 6 changes into the world/.test(said), said);
+  check('Saving says so', /Saved 9 changes into the world/.test(said), said);
   const host = run('player', hosted, 'host').stdout;
   check('On disk: the host plays Survival', /^game_mode\s+0\b/m.test(host));
   check('On disk: the host has 7.5 health', /^health\s+7\.5\b/m.test(host));
   check('On disk: hotbar slot 5 is empty, the other items kept', !/^inventory\s+4\s/m.test(host) && /^inventory\s+7\s+minecraft:saddle/m.test(host));
   check('On disk: 16 ender pearls in hotbar slot 9', /^inventory\s+8\s+minecraft:ender_pearl\s+16\b/m.test(host));
   check('On disk: 32 small dripleaf in hotbar slot 1', /^inventory\s+0\s+minecraft:small_dripleaf\s+32\b/m.test(host));
+  const swordNumber = String(Number(swordSlot.replace(/^Inventory slot /, '')) + 8);
+  const swordLines = host.split(/\r?\n/);
+  const swordAt = swordLines.findIndex((l) => new RegExp(`^inventory\\s+${swordNumber}\\s+minecraft:diamond_sword\\b`).test(l));
+  const swordShown = swordAt < 0 ? '' : swordLines.slice(swordAt, swordAt + 6).join('\n');
+  check('On disk: the sword, named, with lore, enchanted, worn and unbreakable', /name "Cubit's Blade"/.test(swordShown) && /lore "Made in Cubit"/.test(swordShown) && /enchantments minecraft:sharpness=5,minecraft:unbreaking=3/.test(swordShown) && /damage 100/.test(swordShown) && /unbreakable/.test(swordShown), swordShown.replace(/\s+/g, ' '));
+  check('On disk: the saddle renamed where it is', /^inventory\s+7\s+minecraft:saddle[^\n]*\n\s+name "Old saddle"/m.test(host));
   check('On disk: the difficulty is hard, in the same level.dat', disk(hosted, 'difficulty') === 'hard');
   check('The world verifies after saving', run('verify', hosted).status === 0);
 

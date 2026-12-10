@@ -2,7 +2,7 @@
  * World data: the page's view of a world's settings and game rules, and
  * the edits waiting to be saved. Pure, so it can be tested without the app.
  */
-import type { DataEdit, DataRule, DataValue, ItemContainer, ItemStack, PlayerData, PlayerInfo, WorldData } from '../shared/api';
+import type { DataEdit, DataRule, DataValue, DetailsChange, EnchantmentLevel, ItemContainer, ItemDetails, ItemStack, PlayerData, PlayerInfo, TextLine, WorldData } from '../shared/api';
 
 /** The groups of the game's Edit Game Rules screen, in its order. */
 export const GROUP_ORDER = ['player', 'mobs', 'spawning', 'drops', 'updates', 'chat', 'misc'];
@@ -37,6 +37,13 @@ const keyOf = (e: DataEdit) => editKey(ITEM_TARGETS.includes(e.target) ? 'item' 
 /** The key of a slot's change in the list. */
 export const slotKey = (file: string, container: ItemContainer, slot: string) => editKey('item', slot, file, container);
 
+/**
+ * The key of a change to a slot's extra data: one per slot, beside its
+ * change of item or count, and saved after it, so a stack put in can be
+ * named in the same save.
+ */
+export const detailsKey = (file: string, container: ItemContainer, slot: string) => editKey('item_details', slot, file, container);
+
 export const sameValue = (a: DataValue, b: DataValue) => a.kind === b.kind && a.value === b.value;
 
 /** The edits with one more; one that brings a value back to what the world has is dropped. */
@@ -62,19 +69,91 @@ export const removing = (pending: Pending, file: string, container: ItemContaine
 
 /** What a slot will hold once the changes waiting are saved, and how it changed. */
 export interface SlotState {
+  /** With the changes waiting, its extra data's included. */
   stack: ItemStack | null;
   /** The stack the world has there now. */
   was: ItemStack | null;
   change: null | 'removed' | 'set' | 'count';
+  /** The stack's extra data before its change waiting: what the world has, or nothing for a stack put in. */
+  detailsBase: ItemDetails | null;
+  /** A change to its extra data is waiting. */
+  detailsChanged: boolean;
 }
 
 export function slotState(player: PlayerData, pending: Pending, container: ItemContainer, slot: string): SlotState {
   const was = itemIn(player, container, slot);
   const edit = pending[slotKey(player.file, container, slot)];
-  if (!edit) return { stack: was, was, change: null };
-  if (edit.target === 'remove_item') return { stack: null, was, change: 'removed' };
-  if (edit.target === 'set_item') return { stack: { container, slot, id: edit.value.value, count: edit.count ?? 1, extra: [] }, was, change: 'set' };
-  return { stack: was ? { ...was, count: edit.count ?? was.count } : null, was, change: 'count' };
+  const base: ItemStack | null =
+    !edit ? was
+    : edit.target === 'remove_item' ? null
+    : edit.target === 'set_item' ? { container, slot, id: edit.value.value, count: edit.count ?? 1, extra: [], details: NO_DETAILS }
+    : was ? { ...was, count: edit.count ?? was.count } : null;
+  const change = !edit ? null : edit.target === 'remove_item' ? 'removed' : edit.target === 'set_item' ? 'set' : 'count';
+  const details = base ? pending[detailsKey(player.file, container, slot)]?.details : undefined;
+  const stack = base && details ? { ...base, details: withDetails(base.details, details) } : base;
+  return { stack, was, change, detailsBase: base?.details ?? null, detailsChanged: !!details };
+}
+
+/** A stack as the game makes it: no name, lore, enchantments or damage. */
+export const NO_DETAILS: ItemDetails = { name: null, nameRich: false, lore: [], loreRich: false, enchantments: [], damage: null, maxDamage: null, unbreakable: false, other: [] };
+
+/** Extra data with a change applied. */
+export function withDetails(d: ItemDetails, c: DetailsChange): ItemDetails {
+  return {
+    ...d,
+    ...('name' in c ? { name: c.name ?? null, nameRich: false } : {}),
+    ...(c.lore ? { lore: c.lore, loreRich: false } : {}),
+    ...(c.enchantments ? { enchantments: c.enchantments } : {}),
+    ...(c.damage !== undefined ? { damage: c.damage } : {}),
+    ...(c.unbreakable !== undefined ? { unbreakable: c.unbreakable } : {}),
+  };
+}
+
+const sameLine = (a: TextLine | null, b: TextLine | null) =>
+  a === b || (!!a && !!b && a.text === b.text && a.color === b.color && a.bold === b.bold && a.italic === b.italic);
+const sameLines = (a: readonly TextLine[], b: readonly TextLine[]) => a.length === b.length && a.every((l, i) => sameLine(l, b[i]!));
+const sameLevels = (a: readonly EnchantmentLevel[], b: readonly EnchantmentLevel[]) => a.length === b.length && a.every((e, i) => e.id === b[i]!.id && e.level === b[i]!.level);
+
+/**
+ * What `next` changes of `base`, only the parts that differ; null when
+ * nothing does. A name or lore line made empty is taken away, as the game
+ * keeps no empty name. A damage of 0 is what an unworn stack keeps.
+ */
+export function detailsChange(base: ItemDetails, next: ItemDetails): DetailsChange | null {
+  const c: DetailsChange = {};
+  const name = next.name && next.name.text !== '' ? next.name : null;
+  if (!sameLine(base.name, name)) c.name = name;
+  if (!sameLines(base.lore, next.lore)) c.lore = next.lore;
+  if (!sameLevels(base.enchantments, next.enchantments)) c.enchantments = next.enchantments;
+  if ((base.damage ?? 0) !== (next.damage ?? 0)) c.damage = next.damage ?? 0;
+  if (base.unbreakable !== next.unbreakable) c.unbreakable = next.unbreakable;
+  return Object.keys(c).length ? c : null;
+}
+
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+
+/** An enchantment as the game's tooltip names it: "Sharpness V"; past X the number. Curses of one level have no number. */
+export function enchantmentText(id: string, level: number, names?: ReadonlyMap<string, { name: string; maxLevel: number }>): string {
+  const e = names?.get(id);
+  const name = e?.name || itemName(id);
+  if (level === 1 && e?.maxLevel === 1) return name;
+  return `${name} ${ROMAN[level] ?? level}`;
+}
+
+/** A change to a stack's extra data as the list of changes words it. */
+export function detailsWords(c: DetailsChange, names?: ReadonlyMap<string, { name: string; maxLevel: number }>): string {
+  const parts: string[] = [];
+  if ('name' in c) parts.push(c.name ? `named "${c.name.text}"` : 'name taken away');
+  if (c.lore) parts.push(c.lore.length ? `lore of ${c.lore.length} ${c.lore.length === 1 ? 'line' : 'lines'}` : 'lore taken away');
+  if (c.enchantments) parts.push(c.enchantments.length ? c.enchantments.map((e) => enchantmentText(e.id, e.level, names)).join(', ') : 'enchantments taken away');
+  if (c.damage !== undefined) parts.push(c.damage === 0 ? 'unworn' : `damage ${c.damage}`);
+  if (c.unbreakable !== undefined) parts.push(c.unbreakable ? 'unbreakable' : 'breakable');
+  return parts.join('; ');
+}
+
+/** The edits in the order they are saved: changes to extra data after the item changes they may follow. */
+export function saveOrder<T extends DataEdit>(edits: readonly T[]): T[] {
+  return [...edits.filter((e) => e.target !== 'item_details'), ...edits.filter((e) => e.target === 'item_details')];
 }
 
 /** A stack as the list of changes words it: "16 Ender Pearl" or "Ender Pearl". */

@@ -1,0 +1,64 @@
+# The enchantments of 1.21.4 (data version 4189), from the game's data and its
+# English language file: tools/registry/enchantments.mjs. Tab separated: "set <n> <items>" for
+# each set of items, then "<id> <max level> <name> <set of the items it goes on> <excluded>",
+# lists comma separated.
+set	0	minecraft:chainmail_helmet,minecraft:diamond_helmet,minecraft:golden_helmet,minecraft:iron_helmet,minecraft:leather_helmet,minecraft:netherite_helmet,minecraft:turtle_helmet
+set	1	minecraft:diamond_axe,minecraft:diamond_sword,minecraft:golden_axe,minecraft:golden_sword,minecraft:iron_axe,minecraft:iron_sword,minecraft:mace,minecraft:netherite_axe,minecraft:netherite_sword,minecraft:stone_axe,minecraft:stone_sword,minecraft:wooden_axe,minecraft:wooden_sword
+set	2	minecraft:carved_pumpkin,minecraft:chainmail_boots,minecraft:chainmail_chestplate,minecraft:chainmail_helmet,minecraft:chainmail_leggings,minecraft:creeper_head,minecraft:diamond_boots,minecraft:diamond_chestplate,minecraft:diamond_helmet,minecraft:diamond_leggings,minecraft:dragon_head,minecraft:elytra,minecraft:golden_boots,minecraft:golden_chestplate,minecraft:golden_helmet,minecraft:golden_leggings,minecraft:iron_boots,minecraft:iron_chestplate,minecraft:iron_helmet,minecraft:iron_leggings,minecraft:leather_boots,minecraft:leather_chestplate,minecraft:leather_helmet,minecraft:leather_leggings,minecraft:netherite_boots,minecraft:netherite_chestplate,minecraft:netherite_helmet,minecraft:netherite_leggings,minecraft:piglin_head,minecraft:player_head,minecraft:skeleton_skull,minecraft:turtle_helmet,minecraft:wither_skeleton_skull,minecraft:zombie_head
+set	3	minecraft:chainmail_boots,minecraft:chainmail_chestplate,minecraft:chainmail_helmet,minecraft:chainmail_leggings,minecraft:diamond_boots,minecraft:diamond_chestplate,minecraft:diamond_helmet,minecraft:diamond_leggings,minecraft:golden_boots,minecraft:golden_chestplate,minecraft:golden_helmet,minecraft:golden_leggings,minecraft:iron_boots,minecraft:iron_chestplate,minecraft:iron_helmet,minecraft:iron_leggings,minecraft:leather_boots,minecraft:leather_chestplate,minecraft:leather_helmet,minecraft:leather_leggings,minecraft:netherite_boots,minecraft:netherite_chestplate,minecraft:netherite_helmet,minecraft:netherite_leggings,minecraft:turtle_helmet
+set	4	minecraft:mace
+set	5	minecraft:trident
+set	6	minecraft:chainmail_boots,minecraft:diamond_boots,minecraft:golden_boots,minecraft:iron_boots,minecraft:leather_boots,minecraft:netherite_boots
+set	7	minecraft:diamond_axe,minecraft:diamond_hoe,minecraft:diamond_pickaxe,minecraft:diamond_shovel,minecraft:golden_axe,minecraft:golden_hoe,minecraft:golden_pickaxe,minecraft:golden_shovel,minecraft:iron_axe,minecraft:iron_hoe,minecraft:iron_pickaxe,minecraft:iron_shovel,minecraft:netherite_axe,minecraft:netherite_hoe,minecraft:netherite_pickaxe,minecraft:netherite_shovel,minecraft:shears,minecraft:stone_axe,minecraft:stone_hoe,minecraft:stone_pickaxe,minecraft:stone_shovel,minecraft:wooden_axe,minecraft:wooden_hoe,minecraft:wooden_pickaxe,minecraft:wooden_shovel
+set	8	minecraft:diamond_sword,minecraft:golden_sword,minecraft:iron_sword,minecraft:mace,minecraft:netherite_sword,minecraft:stone_sword,minecraft:wooden_sword
+set	9	minecraft:bow
+set	10	minecraft:diamond_axe,minecraft:diamond_hoe,minecraft:diamond_pickaxe,minecraft:diamond_shovel,minecraft:golden_axe,minecraft:golden_hoe,minecraft:golden_pickaxe,minecraft:golden_shovel,minecraft:iron_axe,minecraft:iron_hoe,minecraft:iron_pickaxe,minecraft:iron_shovel,minecraft:netherite_axe,minecraft:netherite_hoe,minecraft:netherite_pickaxe,minecraft:netherite_shovel,minecraft:stone_axe,minecraft:stone_hoe,minecraft:stone_pickaxe,minecraft:stone_shovel,minecraft:wooden_axe,minecraft:wooden_hoe,minecraft:wooden_pickaxe,minecraft:wooden_shovel
+set	11	minecraft:diamond_sword,minecraft:golden_sword,minecraft:iron_sword,minecraft:netherite_sword,minecraft:stone_sword,minecraft:wooden_sword
+set	12	minecraft:fishing_rod
+set	13	minecraft:bow,minecraft:brush,minecraft:carrot_on_a_stick,minecraft:chainmail_boots,minecraft:chainmail_chestplate,minecraft:chainmail_helmet,minecraft:chainmail_leggings,minecraft:crossbow,minecraft:diamond_axe,minecraft:diamond_boots,minecraft:diamond_chestplate,minecraft:diamond_helmet,minecraft:diamond_hoe,minecraft:diamond_leggings,minecraft:diamond_pickaxe,minecraft:diamond_shovel,minecraft:diamond_sword,minecraft:elytra,minecraft:fishing_rod,minecraft:flint_and_steel,minecraft:golden_axe,minecraft:golden_boots,minecraft:golden_chestplate,minecraft:golden_helmet,minecraft:golden_hoe,minecraft:golden_leggings,minecraft:golden_pickaxe,minecraft:golden_shovel,minecraft:golden_sword,minecraft:iron_axe,minecraft:iron_boots,minecraft:iron_chestplate,minecraft:iron_helmet,minecraft:iron_hoe,minecraft:iron_leggings,minecraft:iron_pickaxe,minecraft:iron_shovel,minecraft:iron_sword,minecraft:leather_boots,minecraft:leather_chestplate,minecraft:leather_helmet,minecraft:leather_leggings,minecraft:mace,minecraft:netherite_axe,minecraft:netherite_boots,minecraft:netherite_chestplate,minecraft:netherite_helmet,minecraft:netherite_hoe,minecraft:netherite_leggings,minecraft:netherite_pickaxe,minecraft:netherite_shovel,minecraft:netherite_sword,minecraft:shears,minecraft:shield,minecraft:stone_axe,minecraft:stone_hoe,minecraft:stone_pickaxe,minecraft:stone_shovel,minecraft:stone_sword,minecraft:trident,minecraft:turtle_helmet,minecraft:warped_fungus_on_a_stick,minecraft:wooden_axe,minecraft:wooden_hoe,minecraft:wooden_pickaxe,minecraft:wooden_shovel,minecraft:wooden_sword
+set	14	minecraft:crossbow
+set	15	minecraft:diamond_axe,minecraft:diamond_sword,minecraft:golden_axe,minecraft:golden_sword,minecraft:iron_axe,minecraft:iron_sword,minecraft:netherite_axe,minecraft:netherite_sword,minecraft:stone_axe,minecraft:stone_sword,minecraft:wooden_axe,minecraft:wooden_sword
+set	16	minecraft:chainmail_leggings,minecraft:diamond_leggings,minecraft:golden_leggings,minecraft:iron_leggings,minecraft:leather_leggings,minecraft:netherite_leggings
+set	17	minecraft:bow,minecraft:brush,minecraft:carrot_on_a_stick,minecraft:carved_pumpkin,minecraft:chainmail_boots,minecraft:chainmail_chestplate,minecraft:chainmail_helmet,minecraft:chainmail_leggings,minecraft:compass,minecraft:creeper_head,minecraft:crossbow,minecraft:diamond_axe,minecraft:diamond_boots,minecraft:diamond_chestplate,minecraft:diamond_helmet,minecraft:diamond_hoe,minecraft:diamond_leggings,minecraft:diamond_pickaxe,minecraft:diamond_shovel,minecraft:diamond_sword,minecraft:dragon_head,minecraft:elytra,minecraft:fishing_rod,minecraft:flint_and_steel,minecraft:golden_axe,minecraft:golden_boots,minecraft:golden_chestplate,minecraft:golden_helmet,minecraft:golden_hoe,minecraft:golden_leggings,minecraft:golden_pickaxe,minecraft:golden_shovel,minecraft:golden_sword,minecraft:iron_axe,minecraft:iron_boots,minecraft:iron_chestplate,minecraft:iron_helmet,minecraft:iron_hoe,minecraft:iron_leggings,minecraft:iron_pickaxe,minecraft:iron_shovel,minecraft:iron_sword,minecraft:leather_boots,minecraft:leather_chestplate,minecraft:leather_helmet,minecraft:leather_leggings,minecraft:mace,minecraft:netherite_axe,minecraft:netherite_boots,minecraft:netherite_chestplate,minecraft:netherite_helmet,minecraft:netherite_hoe,minecraft:netherite_leggings,minecraft:netherite_pickaxe,minecraft:netherite_shovel,minecraft:netherite_sword,minecraft:piglin_head,minecraft:player_head,minecraft:shears,minecraft:shield,minecraft:skeleton_skull,minecraft:stone_axe,minecraft:stone_hoe,minecraft:stone_pickaxe,minecraft:stone_shovel,minecraft:stone_sword,minecraft:trident,minecraft:turtle_helmet,minecraft:warped_fungus_on_a_stick,minecraft:wither_skeleton_skull,minecraft:wooden_axe,minecraft:wooden_hoe,minecraft:wooden_pickaxe,minecraft:wooden_shovel,minecraft:wooden_sword,minecraft:zombie_head
+minecraft:aqua_affinity	1	Aqua Affinity	0	
+minecraft:bane_of_arthropods	5	Bane of Arthropods	1	minecraft:breach,minecraft:density,minecraft:impaling,minecraft:sharpness,minecraft:smite
+minecraft:binding_curse	1	Curse of Binding	2	
+minecraft:blast_protection	4	Blast Protection	3	minecraft:fire_protection,minecraft:projectile_protection,minecraft:protection
+minecraft:breach	4	Breach	4	minecraft:bane_of_arthropods,minecraft:density,minecraft:impaling,minecraft:sharpness,minecraft:smite
+minecraft:channeling	1	Channeling	5	minecraft:riptide
+minecraft:density	5	Density	4	minecraft:bane_of_arthropods,minecraft:breach,minecraft:impaling,minecraft:sharpness,minecraft:smite
+minecraft:depth_strider	3	Depth Strider	6	minecraft:frost_walker
+minecraft:efficiency	5	Efficiency	7	
+minecraft:feather_falling	4	Feather Falling	6	
+minecraft:fire_aspect	2	Fire Aspect	8	
+minecraft:fire_protection	4	Fire Protection	3	minecraft:blast_protection,minecraft:projectile_protection,minecraft:protection
+minecraft:flame	1	Flame	9	
+minecraft:fortune	3	Fortune	10	minecraft:silk_touch
+minecraft:frost_walker	2	Frost Walker	6	minecraft:depth_strider
+minecraft:impaling	5	Impaling	5	minecraft:bane_of_arthropods,minecraft:breach,minecraft:density,minecraft:sharpness,minecraft:smite
+minecraft:infinity	1	Infinity	9	minecraft:mending
+minecraft:knockback	2	Knockback	11	
+minecraft:looting	3	Looting	11	
+minecraft:loyalty	3	Loyalty	5	minecraft:riptide
+minecraft:luck_of_the_sea	3	Luck of the Sea	12	
+minecraft:lure	3	Lure	12	
+minecraft:mending	1	Mending	13	minecraft:infinity
+minecraft:multishot	1	Multishot	14	minecraft:piercing
+minecraft:piercing	4	Piercing	14	minecraft:multishot
+minecraft:power	5	Power	9	
+minecraft:projectile_protection	4	Projectile Protection	3	minecraft:blast_protection,minecraft:fire_protection,minecraft:protection
+minecraft:protection	4	Protection	3	minecraft:blast_protection,minecraft:fire_protection,minecraft:projectile_protection
+minecraft:punch	2	Punch	9	
+minecraft:quick_charge	3	Quick Charge	14	
+minecraft:respiration	3	Respiration	0	
+minecraft:riptide	3	Riptide	5	minecraft:channeling,minecraft:loyalty
+minecraft:sharpness	5	Sharpness	15	minecraft:bane_of_arthropods,minecraft:breach,minecraft:density,minecraft:impaling,minecraft:smite
+minecraft:silk_touch	1	Silk Touch	10	minecraft:fortune
+minecraft:smite	5	Smite	1	minecraft:bane_of_arthropods,minecraft:breach,minecraft:density,minecraft:impaling,minecraft:sharpness
+minecraft:soul_speed	3	Soul Speed	6	
+minecraft:sweeping_edge	3	Sweeping Edge	11	
+minecraft:swift_sneak	3	Swift Sneak	16	
+minecraft:thorns	3	Thorns	3	
+minecraft:unbreaking	3	Unbreaking	13	
+minecraft:vanishing_curse	1	Curse of Vanishing	17	
+minecraft:wind_burst	3	Wind Burst	4	

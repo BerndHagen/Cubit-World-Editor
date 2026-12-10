@@ -1,17 +1,25 @@
 // Player gate: a player's data changed by Cubit, loaded by the game.
 //
 // 1. The server runs and a player, Cubit, logs in (tools/gate/bot.mjs). The
-//    server gives them a stack of diamonds, an iron helmet and three
-//    emeralds in the ender chest's slot 4, and saves them when it stops.
+//    server gives them a stack of diamonds, a diamond sword in hotbar slot
+//    3, an iron helmet and three emeralds in the ender chest's slot 4, and
+//    saves them when it stops.
 // 2. `cubit player` changes their game mode, health, food, saturation,
 //    experience, position, facing, abilities, speed and selected slot,
 //    takes the helmet and the emeralds away, makes the diamonds 9, puts 7
 //    golden apples in hotbar slot 3, an elytra on their chest and 16 ender
-//    pearls in the ender chest's first slot. 17 ender pearls, more than a
-//    stack holds, are refused.
+//    pearls in the ender chest's first slot. The sword gets a name in gold,
+//    bold and not italic, two lines of lore, Sharpness V and Unbreaking
+//    III, 100 damage and Unbreakable; the new elytra 40 damage; an
+//    enchanted book in the ender chest's slot 1 Mending to give. 17 ender
+//    pearls, more than a stack holds, and 1562 damage, more than a diamond
+//    sword takes, are refused.
 // 3. The server runs again, Cubit logs in, and the server says what it
 //    loaded: `data get entity Cubit`. Each value must be Cubit's, the
-//    helmet and the emeralds gone, the new stacks there as written.
+//    helmet and the emeralds gone, the new stacks there as written. Then
+//    `enchant Cubit minecraft:smite 1`, the sword in hand: the game must
+//    refuse it because the sword has Sharpness, which it reads from what
+//    Cubit wrote (a sword without it takes Smite).
 // 4. After that server saved them, `cubit player` reads the values back.
 //
 // With --negative step 2 is left out: none of the changed values may be
@@ -90,6 +98,7 @@ await runGates(versions, async (version) => {
   // 1. The first visit: items to keep and to take away.
   const first = await session(dir, java, version, async (say) => {
     say('give Cubit minecraft:diamond 5');
+    say(itemCommand('hotbar.3', 'minecraft:diamond_sword'));
     say(itemCommand('armor.head', 'minecraft:iron_helmet'));
     say(itemCommand('enderchest.4', 'minecraft:emerald 3'));
     await sleep(1000);
@@ -128,10 +137,21 @@ await runGates(versions, async (version) => {
     ['item', 'inventory', '2', 'golden_apple', '7'],
     ['item', 'inventory', 'chest', 'elytra', '1'],
     ['item', 'ender_chest', '0', 'ender_pearl', '16'],
+    ['name', 'inventory', '3', "Cubit's Blade", 'style=gold,bold,noitalic'],
+    ['lore', 'inventory', '3', '2', 'Made in Cubit', 'Second line'],
+    ['enchantments', 'inventory', '3', 'sharpness=5,unbreaking=3'],
+    ['damage', 'inventory', '3', '100'],
+    ['unbreakable', 'inventory', '3', 'true'],
+    ['damage', 'inventory', 'chest', '40'],
+    ['item', 'ender_chest', '1', 'enchanted_book', '1'],
+    ['enchantments', 'ender_chest', '1', 'mending=1'],
   ];
   // More than a stack holds: refused, the world untouched.
   const overstack = cubit(['player', world, uuid, 'item', 'inventory', '3', 'ender_pearl', '17'], env);
   const refused = !overstack.ok && /holds 1 to 16/.test(overstack.out);
+  // More damage than a diamond sword takes: refused.
+  const overworn = cubit(['player', world, uuid, 'damage', 'inventory', '3', '1562'], env);
+  const wornRefused = !overworn.ok && /from 0 to 1561/.test(overworn.out);
   if (!negative) {
     const r = cubit(['player', world, uuid, ...edits.flat()], env);
     console.log(`  player: ${r.out.split(/\r?\n/).filter(Boolean).pop()}`);
@@ -141,6 +161,8 @@ await runGates(versions, async (version) => {
   // 3. The second visit: what the game loaded.
   const second = await session(dir, java, version, async (say) => {
     say('data get entity Cubit');
+    await sleep(1000);
+    say('enchant Cubit minecraft:smite 1');
     await sleep(1000);
   });
   const line = second.split(/\r?\n/).find((l) => /Cubit has the following entity data/.test(l)) ?? '';
@@ -155,6 +177,54 @@ await runGates(versions, async (version) => {
     const part = '(?:[^{}]|\\{[^{}]*\\})*';
     return [...data.matchAll(new RegExp(`\\{${part}"minecraft:${id}"${part}\\}`, 'g'))].some((m) => new RegExp(`[{,] ?[cC]ount: ?${count}b?[,}]`).test(m[0]));
   };
+  /**
+   * The stack of `id` the server printed, as text with everything nested in
+   * it: the braces after the `{` that holds `id: "minecraft:<id>"` at its
+   * own level, quotes respected. Found by its `id:` key, as the recipe book
+   * names items too.
+   */
+  const stackText = (id) => {
+    const at = data.search(new RegExp(`\\bid: ?"minecraft:${id}"`));
+    if (at < 0) return '';
+    let depth = 0;
+    let quote = null;
+    let start = -1;
+    for (let i = at; i >= 0; i--) {
+      const ch = data[i];
+      if (ch === '}') depth++;
+      else if (ch === '{') {
+        if (depth === 0) {
+          start = i;
+          break;
+        }
+        depth--;
+      }
+    }
+    if (start < 0) return '';
+    depth = 0;
+    for (let i = start; i < data.length; i++) {
+      const ch = data[i];
+      if (quote) {
+        if (ch === '\\') i++;
+        else if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '{' || ch === '[') depth++;
+      else if (ch === '}' || ch === ']') {
+        depth--;
+        if (depth === 0) return data.slice(start, i + 1);
+      }
+    }
+    return '';
+  };
+  const sword = stackText('diamond_sword');
+  const book = stackText('enchanted_book');
+  const elytra = stackText('elytra');
+  /**
+   * An enchantment at a level, in the form of either era: `{id: "minecraft:x", lvl: 5s}`
+   * (older servers print `lvl` first) or `"minecraft:x": 5`.
+   */
+  const level = (text, id, n) => new RegExp(`minecraft:${id}"(?:, ?lvl: ?${n}s|: ?${n}\\b)|lvl: ?${n}s, ?id: ?"minecraft:${id}"`).test(text);
+  const smite = /(Diamond Sword|Cubit's Blade) cannot support that enchantment/.test(second);
   const checks = [
     ['game mode creative', v('playerGameType') === '1'],
     ['health 7.5', near(v('Health'), 7.5)],
@@ -177,9 +247,19 @@ await runGates(versions, async (version) => {
     ['an elytra worn', stackOf('elytra', 1)],
     ['16 ender pearls in the ender chest', /EnderItems: ?\[[^\]]*"minecraft:ender_pearl"/.test(data) && stackOf('ender_pearl', 16)],
     ['17 ender pearls refused', refused],
+    ["the sword named Cubit's Blade", /Cubit\\?'s Blade/.test(sword)],
+    ['in gold, bold, not italic', /gold/.test(sword) && /bold\W{1,4}(1b|true)/.test(sword) && /italic\W{1,4}(0b|false)/.test(sword)],
+    ['two lines of lore', /Made in Cubit/.test(sword) && /Second line/.test(sword)],
+    ['Sharpness V and Unbreaking III', level(sword, 'sharpness', 5) && level(sword, 'unbreaking', 3)],
+    ['100 damage', /(Damage|"minecraft:damage"): ?100\b/.test(sword)],
+    ['unbreakable', /(Unbreakable: ?1b|"minecraft:unbreakable": ?\{)/.test(sword)],
+    ['the game reads the Sharpness: Smite refused', smite],
+    ['the new elytra 40 damage', /(Damage|"minecraft:damage"): ?40\b/.test(elytra)],
+    ['the book gives Mending', /(StoredEnchantments|stored_enchantments)/.test(book) && level(book, 'mending', 1)],
+    ['1562 damage refused', wornRefused],
   ];
   // What holds whether or not Cubit changed anything.
-  const either = new Set(['the diamonds kept', '17 ender pearls refused']);
+  const either = new Set(['the diamonds kept', '17 ender pearls refused', '1562 damage refused']);
   for (const [name, ok] of checks) console.log(`  ${ok ? 'yes' : 'no '}  ${name}`);
   if (!line) console.log(`  the server did not answer: ${second.match(/GATE: .*/)?.[0] ?? 'no entity data line'}`);
 

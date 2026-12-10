@@ -30,13 +30,24 @@ Usage:
                                 [remove inventory|ender_chest <slot>]...
                                 [item inventory|ender_chest <slot> <id> <n>]...
                                 [count inventory|ender_chest <slot> <n>]...
+                                [name <container> <slot> <text> [style=<s>]]...
+                                [unname <container> <slot>]...
+                                [lore <container> <slot> <n> <line>...]...
+                                [enchantments <container> <slot> <id>=<level>,...|-]...
+                                [damage <container> <slot> <n>]...
+                                [unbreakable <container> <slot> true|false]...
                                 List the world's players, show one (by UUID,
                                 name, or host), or change them in one commit,
                                 backed up first. Slots are 0 to 35, head,
                                 chest, legs, feet and offhand, or 0 to 26 in
                                 the ender chest. item puts a new stack in a
                                 slot; count changes a stack's count. Counts
-                                are at most the item's stack size.
+                                are at most the item's stack size. name, lore,
+                                enchantments, damage and unbreakable change a
+                                stack's extra data; a style is a colour,
+                                bold and noitalic, comma separated, such as
+                                style=gold,bold. enchantments gives the whole
+                                list (an enchanted book's to give), - none.
   cubit structure <file>        Show what a structure file holds (.schem,
                                 .nbt or .litematic)
   cubit verify [--all] <world-folder>
@@ -267,6 +278,7 @@ fn data_command(world: &Path, args: &[&str]) -> Result<bool> {
 /// Lists the world's players, shows one, or writes edits to one:
 /// `set <key> <value>` and `remove <container> <slot>`, in one commit.
 fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
+    use cubit_world::item_data::DetailsEdit;
     use cubit_world::player_data::{Container, read_player};
     use cubit_world::players::{format_uuid, read_players};
     use cubit_world::world_data::{DataEdit, world_data_changes};
@@ -307,6 +319,23 @@ fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
             let extra =
                 if i.extra.is_empty() { String::new() } else { format!("  [{}]", i.extra.join(", ")) };
             println!("{:<12}{:<9}{:<40}{}{extra}", i.container.name(), i.slot, i.id, i.count);
+            let d = &i.details;
+            if let Some(name) = &d.name {
+                println!("{:<21}name {:?}{}", "", name.text, if d.name_rich { " (formatted)" } else { "" });
+            }
+            for line in &d.lore {
+                println!("{:<21}lore {:?}", "", line.text);
+            }
+            if !d.enchantments.is_empty() {
+                let list: Vec<String> = d.enchantments.iter().map(|(e, l)| format!("{e}={l}")).collect();
+                println!("{:<21}enchantments {}", "", list.join(","));
+            }
+            if let Some(damage) = d.damage {
+                println!("{:<21}damage {damage}", "");
+            }
+            if d.unbreakable {
+                println!("{:<21}unbreakable", "");
+            }
         }
         return Ok(true);
     }
@@ -342,8 +371,55 @@ fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
                 edits.push(DataEdit::PlayerItemCount { file: file.clone(), container: container(c)?, slot: (*slot).to_owned(), count: count(n)? });
                 more
             }
+            ["name", c, slot, text, more @ ..] => {
+                let (style, more) = match more {
+                    [s, rest @ ..] if s.starts_with("style=") => (Some(&s["style=".len()..]), rest),
+                    _ => (None, more),
+                };
+                let line = text_line(text, style)?;
+                edits.push(details(&file, container(c)?, slot, DetailsEdit { name: Some(Some(line)), ..DetailsEdit::default() }));
+                more
+            }
+            ["unname", c, slot, more @ ..] => {
+                edits.push(details(&file, container(c)?, slot, DetailsEdit { name: Some(None), ..DetailsEdit::default() }));
+                more
+            }
+            ["lore", c, slot, n, more @ ..] => {
+                let n: usize = n.parse().map_err(|_| format!("{n} is not a number of lore lines"))?;
+                if more.len() < n {
+                    return Err(format!("lore gives {n} lines, and only {} follow", more.len()).into());
+                }
+                let lines = more[..n].iter().map(|l| text_line(l, None)).collect::<Result<Vec<_>>>()?;
+                edits.push(details(&file, container(c)?, slot, DetailsEdit { lore: Some(lines), ..DetailsEdit::default() }));
+                &more[n..]
+            }
+            ["enchantments", c, slot, list, more @ ..] => {
+                let mut levels = Vec::new();
+                for entry in list.split(',').filter(|e| !e.is_empty() && *e != "-") {
+                    let (id, level) = entry.split_once('=').ok_or_else(|| format!("{entry} is not <id>=<level>"))?;
+                    let id = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
+                    let level: u8 = level.parse().map_err(|_| format!("{level} is not a level from 1 to 255"))?;
+                    levels.push((id, level));
+                }
+                edits.push(details(&file, container(c)?, slot, DetailsEdit { enchantments: Some(levels), ..DetailsEdit::default() }));
+                more
+            }
+            ["damage", c, slot, n, more @ ..] => {
+                let n: u32 = n.parse().map_err(|_| format!("{n} is not an amount of damage"))?;
+                edits.push(details(&file, container(c)?, slot, DetailsEdit { damage: Some(n), ..DetailsEdit::default() }));
+                more
+            }
+            ["unbreakable", c, slot, on, more @ ..] => {
+                let on = match *on {
+                    "true" => true,
+                    "false" => false,
+                    other => return Err(format!("unbreakable is true or false, not {other}").into()),
+                };
+                edits.push(details(&file, container(c)?, slot, DetailsEdit { unbreakable: Some(on), ..DetailsEdit::default() }));
+                more
+            }
             [] => break,
-            _ => return Err("give set <key> <value>, remove <container> <slot>, item <container> <slot> <id> <count> or count <container> <slot> <count>, any number of them".into()),
+            _ => return Err("give set <key> <value>, remove <container> <slot>, item <container> <slot> <id> <count>, count <container> <slot> <count>, name, unname, lore, enchantments, damage or unbreakable, any number of them".into()),
         };
     }
     if edits.is_empty() {
@@ -355,6 +431,34 @@ fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
     session.commit(&changes, &format!("Changed {} player value(s)", edits.len()))?;
     println!("Wrote {} edit(s) into {} file(s).", edits.len(), changes.len());
     Ok(true)
+}
+
+/// A change to the extra data of the stack in a player's slot.
+fn details(
+    file: &str,
+    container: cubit_world::player_data::Container,
+    slot: &str,
+    details: cubit_world::item_data::DetailsEdit,
+) -> cubit_world::world_data::DataEdit {
+    cubit_world::world_data::DataEdit::PlayerItemDetails {
+        file: file.to_owned(),
+        container,
+        slot: slot.to_owned(),
+        details,
+    }
+}
+
+/// A line of text with a style such as `gold,bold,noitalic`.
+fn text_line(text: &str, style: Option<&str>) -> Result<cubit_world::item_data::TextLine> {
+    let mut line = cubit_world::item_data::TextLine::plain(text);
+    for part in style.unwrap_or("").split(',').filter(|p| !p.is_empty()) {
+        match part {
+            "bold" => line.bold = true,
+            "noitalic" => line.italic = false,
+            colour => line.color = Some(colour.to_owned()),
+        }
+    }
+    Ok(line)
 }
 
 fn verify(world: &Path, listed: usize) -> Result<bool> {

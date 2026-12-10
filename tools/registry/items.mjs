@@ -3,12 +3,13 @@
 //
 //   node tools/registry/items.mjs <version>...
 //
-// Which items there are and how many a stack of each holds: since 1.20.5
-// each item's max_stack_size component, which the game's data generator
+// Which items there are, how many a stack of each holds and how much damage
+// it takes before it breaks: since 1.20.5 each item's max_stack_size and
+// max_damage components, which the game's data generator
 // reports (`--reports`: items.json, since 26.1 one file per item under
 // components/item, with the item_name component too); its components are
 // bound only when the game loads its data, so a stack cannot be made
-// outside it. Before 1.20.5 the item's own size, which
+// outside it. Before 1.20.5 the item's own size and durability, which
 // java/cubit/tools/Items.java asks the game's code for. Names are the
 // client jar's English language file. Since 1.20.5 the game drops a stack
 // larger than its size when it loads a player, so Cubit never writes one.
@@ -37,7 +38,7 @@ function reports(version) {
 }
 
 /**
- * The items as the report has them, `[id, most in a stack, language key]`,
+ * The items as the report has them, `[id, most in a stack, most damage, language key]`,
  * or null before 1.20.5, whose report has no components.
  */
 function reportedItems(version) {
@@ -49,7 +50,7 @@ function reportedItems(version) {
   if (existsSync(perItem)) {
     return readdirSync(perItem).map((f) => {
       const c = JSON.parse(readFileSync(path.join(perItem, f), 'utf8')).components ?? {};
-      return [`minecraft:${f.replace(/\.json$/, '')}`, c['minecraft:max_stack_size'] ?? 1, c['minecraft:item_name']?.translate ?? ''];
+      return [`minecraft:${f.replace(/\.json$/, '')}`, c['minecraft:max_stack_size'] ?? 1, c['minecraft:max_damage'] ?? 0, c['minecraft:item_name']?.translate ?? ''];
     });
   }
   const items = JSON.parse(readFileSync(path.join(dir, 'items.json'), 'utf8'));
@@ -60,7 +61,7 @@ function reportedItems(version) {
     const name = component('minecraft:item_name')?.translate;
     // As the game names them: an item placing the block of its own id by the block's key.
     const key = name ?? `${id in blocks ? 'block' : 'item'}.${id.replace(':', '.')}`;
-    return [id, component('minecraft:max_stack_size') ?? 1, key];
+    return [id, component('minecraft:max_stack_size') ?? 1, component('minecraft:max_damage') ?? 0, key];
   });
 }
 
@@ -90,20 +91,25 @@ try {
     if (!Number.isInteger(dataVersion)) throw new Error(`${version}: no world_version in version.json`);
     const lang = JSON.parse(jarEntry(bin, client, 'assets/minecraft/lang/en_us.json'));
     const items = rows
-      .map(([id, max, key]) => ({ id, max: Number(max), name: clean(lang[key]) }))
+      .map(([id, max, damage, key]) => ({ id, max: Number(max), damage: Number(damage), name: clean(lang[key]) }))
       .filter((i) => i.id !== 'minecraft:air')
       .sort((a, b) => a.id.localeCompare(b.id));
     if (items.length < 500) throw new Error(`${version}: only ${items.length} items`);
     const bad = items.filter((i) => !Number.isInteger(i.max) || i.max < 1 || i.max > 99);
     if (bad.length > 0) throw new Error(`${version}: stack sizes out of 1 to 99: ${bad.map((i) => i.id).join(', ')}`);
+    // A damageable item does not stack, as the game's own code requires.
+    const worn = items.filter((i) => !Number.isInteger(i.damage) || i.damage < 0 || (i.damage > 0 && i.max !== 1));
+    if (worn.length > 0) throw new Error(`${version}: damage out of place: ${worn.map((i) => i.id).join(', ')}`);
+    if (!items.some((i) => i.id === 'minecraft:diamond_sword' && i.damage === 1561)) throw new Error(`${version}: no diamond sword of 1561`);
     const unnamed = items.filter((i) => !i.name).map((i) => i.id);
     const out = path.join(repo, 'crates', 'cubit-registry', 'data', `${dataVersion}.items.txt`);
     writeFileSync(
       out,
       [
         `# The items of ${version} (data version ${dataVersion}), from ${source} and its English`,
-        '# language file: tools/registry/items.mjs. "<id> <most in a stack> <name>", tab separated.',
-        ...items.map((i) => [i.id, i.max, i.name].join('\t')),
+        '# language file: tools/registry/items.mjs. "<id> <most in a stack> <most damage> <name>",',
+        '# tab separated; the damage is 0 for an item that does not wear.',
+        ...items.map((i) => [i.id, i.max, i.damage, i.name].join('\t')),
         '',
       ].join('\n'),
     );

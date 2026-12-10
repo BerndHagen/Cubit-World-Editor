@@ -116,6 +116,15 @@ pub enum DataEdit {
         slot: String,
         count: u8,
     },
+    /// Changes the name, lore, enchantments, damage or unbreakable flag of
+    /// the stack in a player's slot, keeping the rest of it. After a
+    /// `PlayerSetItem` for the slot it changes the new stack.
+    PlayerItemDetails {
+        file: String,
+        container: crate::player_data::Container,
+        slot: String,
+        details: crate::item_data::DetailsEdit,
+    },
 }
 
 /// How a value is stored at a place.
@@ -539,6 +548,10 @@ pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change
             }
             DataEdit::PlayerItemCount { file, container, slot, count } => {
                 crate::player_data::set_count(&mut files, file, *container, slot, *count)?;
+                touch(file);
+            }
+            DataEdit::PlayerItemDetails { file, container, slot, details } => {
+                crate::player_data::set_details(&mut files, file, *container, slot, details)?;
                 touch(file);
             }
         }

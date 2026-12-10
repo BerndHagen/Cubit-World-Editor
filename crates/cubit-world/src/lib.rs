@@ -11,6 +11,7 @@ mod entity;
 mod error;
 mod files;
 pub mod hollow;
+pub mod item_data;
 mod layout;
 pub mod moves;
 pub mod place;

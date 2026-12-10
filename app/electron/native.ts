@@ -306,16 +306,21 @@ export interface Native {
     rulesFile: string;
     groups: { key: string; name: string }[];
   }>;
-  saveWorldData(folder: string, edits: { target: string; key: string; value: { kind: string; value: string }; file?: string; container?: string; count?: number }[]): Promise<{ edits: number; files: number }>;
-  /** The items of a world at this data version, with stack sizes and names. */
-  itemTable(dataVersion: number): { id: string; maxStack: number; name: string }[];
+  saveWorldData(
+    folder: string,
+    edits: { target: string; key: string; value: { kind: string; value: string }; file?: string; container?: string; count?: number; details?: NativeDetailsSpec }[],
+  ): Promise<{ edits: number; files: number }>;
+  /** The items of a world at this data version, with stack sizes, durability and names. */
+  itemTable(dataVersion: number): { id: string; maxStack: number; maxDamage: number; name: string }[];
+  /** The enchantments of a world at this data version. */
+  enchantmentTable(dataVersion: number): { id: string; maxLevel: number; name: string; items: string[]; exclusive: string[] }[];
   readPlayerData(
     folder: string,
     file: string,
   ): Promise<{
     file: string;
     values: { key: string; value: { kind: string; value: string }; editable: boolean }[];
-    items: { container: string; slot: string; id: string; count: number; extra: string[] }[];
+    items: { container: string; slot: string; id: string; count: number; extra: string[]; details: NativeItemDetails }[];
     equipmentCompound: boolean;
   }>;
   worldInUse(folder: string): Promise<boolean>;
@@ -347,4 +352,37 @@ export function loadNative(): Native {
     ? path.join(process.resourcesPath, 'native', 'cubit_node.node')
     : path.join(__dirname, '..', '..', 'native', 'cubit_node.node');
   return require(file) as Native;
+}
+
+/** A line of text; the core reads no colour as a missing `color`, and gives one back as null or missing. */
+export interface NativeTextLine {
+  text: string;
+  color?: string | null;
+  bold: boolean;
+  italic: boolean;
+}
+
+/** A line as the core takes it: `color` left out for none, never null. */
+export type NativeTextLineSpec = Omit<NativeTextLine, 'color'> & { color?: string };
+
+/** What to change of a stack's extra data, as the core takes it: `removeName` takes the name away. */
+export interface NativeDetailsSpec {
+  name?: NativeTextLineSpec;
+  removeName?: boolean;
+  lore?: NativeTextLineSpec[];
+  enchantments?: { id: string; level: number }[];
+  damage?: number;
+  unbreakable?: boolean;
+}
+
+export interface NativeItemDetails {
+  name?: NativeTextLine | null;
+  nameRich: boolean;
+  lore: NativeTextLine[];
+  loreRich: boolean;
+  enchantments: { id: string; level: number }[];
+  damage?: number | null;
+  maxDamage?: number | null;
+  unbreakable: boolean;
+  other: string[];
 }

@@ -12,7 +12,8 @@
 //! - The dimension is a number before 1.16 (0, -1, 1), a name since.
 //! - Items keep their count as `Count`, a byte, before 1.20.5, and as
 //!   `count`, an int, since; their extra data is `tag` before, `components`
-//!   since. Cubit shows which a stack has; it does not change it.
+//!   since. Cubit shows and changes a stack's name, lore, enchantments,
+//!   damage and unbreakable flag ([`crate::item_data`]) and keeps the rest.
 //! - Before 1.21.5 armour and the off hand are slots of `Inventory`: 100 to
 //!   103 the feet to the head, -106 the off hand. Since, they are items of
 //!   the `equipment` compound under `head`, `chest`, `legs`, `feet` and
@@ -20,11 +21,15 @@
 //!
 //! A stack Cubit puts in a slot is new: the item's id and a count no larger
 //! than the version's stack size for it ([`cubit_registry::item`]), in the
-//! form the file already uses, else the form of the world's version.
+//! form the file already uses, else the form of the file's data version
+//! (the game upgrades a player's data from that version when it loads
+//! them). What is allowed is the world's version's: its items, stack
+//! sizes and enchantments.
 
 use cubit_nbt::Tag;
 
 use crate::Result;
+use crate::item_data::{DetailsEdit, ItemDetails};
 use crate::world_data::{Encoding, Files, Value, data_error, decode, encode, walk, walk_mut};
 
 /// Where an item is kept.
@@ -71,6 +76,8 @@ pub struct ItemStack {
     /// The keys of the stack's extra data: its `components` since 1.20.5,
     /// its `tag` before, such as `minecraft:enchantments` or `display`.
     pub extra: Vec<String>,
+    /// What Cubit shows and changes of the extra data.
+    pub details: ItemDetails,
 }
 
 /// One value of a player, where it was found.
@@ -187,6 +194,7 @@ fn player_tag<'f>(files: &'f mut Files<'_>, file: &str) -> Result<&'f mut Tag> {
 /// Reads one player's values and items.
 pub fn read_player(world: &std::path::Path, file: &str) -> Result<PlayerData> {
     let mut files = Files::new(world);
+    let file_version = file_version(&mut files, file)?;
     let tag = player_tag(&mut files, file)?;
     let player = tag.as_compound().ok_or_else(|| data_error(format!("{file} holds no player")))?;
     let mut values = Vec::new();
@@ -214,15 +222,16 @@ pub fn read_player(world: &std::path::Path, file: &str) -> Result<PlayerData> {
                 },
                 _ => continue,
             };
-            if let Some(stack) = stack(c, container, slot) {
+            if let Some(stack) = stack(c, container, slot, file_version) {
                 items.push(stack);
             }
         }
     }
     if let Some(equipment) = equipment {
         for (name, _) in EQUIPMENT_SLOTS {
-            if let Some(stack) =
-                equipment.get_compound(name).and_then(|c| stack(c, Container::Inventory, name.to_owned()))
+            if let Some(stack) = equipment
+                .get_compound(name)
+                .and_then(|c| stack(c, Container::Inventory, name.to_owned(), file_version))
             {
                 items.push(stack);
             }
@@ -231,7 +240,12 @@ pub fn read_player(world: &std::path::Path, file: &str) -> Result<PlayerData> {
     Ok(PlayerData { file: file.to_owned(), values, items, equipment_compound: equipment.is_some() })
 }
 
-fn stack(c: &cubit_nbt::Compound, container: Container, slot: String) -> Option<ItemStack> {
+fn stack(
+    c: &cubit_nbt::Compound,
+    container: Container,
+    slot: String,
+    file_version: i32,
+) -> Option<ItemStack> {
     let id = c.get_str("id")?.to_owned();
     let count = c.get_i64("count").or_else(|| c.get_i64("Count")).unwrap_or(1);
     let extra = c
@@ -239,7 +253,19 @@ fn stack(c: &cubit_nbt::Compound, container: Container, slot: String) -> Option<
         .or_else(|| c.get_compound("tag"))
         .map(|x| x.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
-    Some(ItemStack { container, slot, id, count, extra })
+    let details = crate::item_data::read_details(c, file_version);
+    Some(ItemStack { container, slot, id, count, extra, details })
+}
+
+/// The data version of a player's file: the version the game upgrades the
+/// player's data from when it loads them, so the form their stacks are
+/// written in. `level.dat` keeps it in `Data`, a player's own file at its
+/// top; a file without one is taken to be of the world's version.
+fn file_version(files: &mut Files<'_>, file: &str) -> Result<i32> {
+    let world = crate::data_version(files.world())?.unwrap_or(0);
+    let doc = files.doc(file)?.ok_or_else(|| data_error(format!("{file} is not there")))?;
+    let path: &[&str] = if file == "level.dat" { &["Data", "DataVersion"] } else { &["DataVersion"] };
+    Ok(walk(&doc.tag, path).and_then(Tag::as_i64).and_then(|v| i32::try_from(v).ok()).unwrap_or(world))
 }
 
 /// Sets one of the player's values in `files`, keeping its type.
@@ -273,7 +299,7 @@ fn whole(n: i64) -> f64 {
 
 /// The first data versions with `count` and `components` (1.20.5) and with
 /// armour in `equipment` (1.21.5): for a player whose file shows neither.
-const COUNT_FORM: i32 = 3837;
+pub(crate) const COUNT_FORM: i32 = 3837;
 const EQUIPMENT_FORM: i32 = 4325;
 
 /// Where a slot's stack is kept: an entry of `Inventory` or `EnderItems`
@@ -284,7 +310,7 @@ enum Place {
     Equipment(&'static str),
 }
 
-fn place(player: &cubit_nbt::Compound, container: Container, slot: &str, data_version: i32) -> Result<Place> {
+fn place(player: &cubit_nbt::Compound, container: Container, slot: &str, file_version: i32) -> Result<Place> {
     let bad = || data_error(format!("{slot} is not a slot of the {}", container.name()));
     if container == Container::EnderChest {
         let n: i8 = slot.parse().map_err(|_| bad())?;
@@ -296,7 +322,7 @@ fn place(player: &cubit_nbt::Compound, container: Container, slot: &str, data_ve
     }
     if let Some((name, number)) = EQUIPMENT_SLOTS.iter().find(|(name, _)| *name == slot) {
         let separate =
-            player.contains_key("equipment") || (data_version >= EQUIPMENT_FORM && !listed_equipment(player));
+            player.contains_key("equipment") || (file_version >= EQUIPMENT_FORM && !listed_equipment(player));
         return Ok(if separate {
             Place::Equipment(name)
         } else {
@@ -316,8 +342,8 @@ fn listed_equipment(player: &cubit_nbt::Compound) -> bool {
 }
 
 /// True when the player's stacks keep `count` (1.20.5 on): as their file
-/// already does, else as the world's version does.
-fn count_form(player: &cubit_nbt::Compound, data_version: i32) -> bool {
+/// already does, else as the file's data version does.
+fn count_form(player: &cubit_nbt::Compound, file_version: i32) -> bool {
     let listed = ["Inventory", "EnderItems"].iter().filter_map(|k| player.get_list(k)).flat_map(|l| l.iter());
     let equipped = player.get_compound("equipment").into_iter().flat_map(|e| e.iter().map(|(_, t)| t));
     for stack in listed.chain(equipped).filter_map(Tag::as_compound) {
@@ -328,7 +354,7 @@ fn count_form(player: &cubit_nbt::Compound, data_version: i32) -> bool {
             return false;
         }
     }
-    data_version >= COUNT_FORM
+    file_version >= COUNT_FORM
 }
 
 /// The version's stack size for `id`, refusing an item the version lacks.
@@ -354,12 +380,13 @@ pub(crate) fn set_item(
     id: &str,
     count: u8,
 ) -> Result<()> {
-    let data_version = crate::data_version(files.world())?.unwrap_or(0);
-    check_count(id, count, stack_size(data_version, id)?)?;
+    let world_version = crate::data_version(files.world())?.unwrap_or(0);
+    check_count(id, count, stack_size(world_version, id)?)?;
+    let file_version = file_version(files, file)?;
     let tag = player_tag(files, file)?;
     let player = tag.as_compound_mut().ok_or_else(|| data_error(format!("{file} holds no player")))?;
-    let new_form = count_form(player, data_version);
-    let place = place(player, container, slot, data_version)?;
+    let new_form = count_form(player, file_version);
+    let place = place(player, container, slot, file_version)?;
     let mut stack = cubit_nbt::Compound::new();
     // Slot first, as the game writes a listed stack.
     if let Place::Listed { number, .. } = place {
@@ -405,22 +432,23 @@ pub(crate) fn set_item(
     Ok(())
 }
 
-/// Changes the count of the stack in a slot, in the type it is kept in.
-pub(crate) fn set_count(
+/// Runs `change` on the stack in a slot; an empty slot is an error, so a
+/// stale page cannot change what the game has put there since.
+fn with_stack(
     files: &mut Files<'_>,
     file: &str,
     container: Container,
     slot: &str,
-    count: u8,
+    change: impl FnOnce(&mut cubit_nbt::Compound, i32) -> Result<()>,
 ) -> Result<()> {
-    let data_version = crate::data_version(files.world())?.unwrap_or(0);
+    let file_version = file_version(files, file)?;
     let tag = player_tag(files, file)?;
     let player = tag.as_compound_mut().ok_or_else(|| data_error(format!("{file} holds no player")))?;
     let gone = || data_error(format!("the {} slot {slot} is empty", container.name()));
-    match place(player, container, slot, data_version)? {
+    match place(player, container, slot, file_version)? {
         Place::Equipment(name) => match player.get_mut("equipment") {
             Some(Tag::Compound(e)) => match e.get_mut(name) {
-                Some(Tag::Compound(stack)) => set_stack_count(stack, data_version, count),
+                Some(Tag::Compound(stack)) => change(stack, file_version),
                 _ => Err(gone()),
             },
             _ => Err(gone()),
@@ -433,24 +461,52 @@ pub(crate) fn set_count(
                 .ok_or_else(gone)?;
             let mut item = list.get_mut(index).ok_or_else(gone)?;
             let stack = item.as_compound_mut().ok_or_else(gone)?;
-            set_stack_count(stack, data_version, count)
+            change(stack, file_version)
         }
     }
 }
 
-fn set_stack_count(stack: &mut cubit_nbt::Compound, data_version: i32, count: u8) -> Result<()> {
-    let id = stack.get_str("id").ok_or_else(|| data_error("the stack has no item id"))?.to_owned();
-    check_count(&id, count, stack_size(data_version, &id)?)?;
-    if stack.contains_key("Count") {
-        stack.insert(
-            "Count",
-            Tag::Byte(i8::try_from(count).map_err(|_| data_error("a count beyond a byte"))?),
-        );
-    } else {
-        // The game leaves `count` out at 1 in some versions; Cubit writes it, as an int.
-        stack.insert("count", Tag::Int(i32::from(count)));
+/// Changes the count of the stack in a slot, in the type it is kept in.
+pub(crate) fn set_count(
+    files: &mut Files<'_>,
+    file: &str,
+    container: Container,
+    slot: &str,
+    count: u8,
+) -> Result<()> {
+    let world_version = crate::data_version(files.world())?.unwrap_or(0);
+    with_stack(files, file, container, slot, |stack, _| {
+        let id = stack.get_str("id").ok_or_else(|| data_error("the stack has no item id"))?.to_owned();
+        check_count(&id, count, stack_size(world_version, &id)?)?;
+        if stack.contains_key("Count") {
+            stack.insert(
+                "Count",
+                Tag::Byte(i8::try_from(count).map_err(|_| data_error("a count beyond a byte"))?),
+            );
+        } else {
+            // The game leaves `count` out at 1 in some versions; Cubit writes it, as an int.
+            stack.insert("count", Tag::Int(i32::from(count)));
+        }
+        Ok(())
+    })
+}
+
+/// Changes the name, lore, enchantments, damage or unbreakable flag of the
+/// stack in a slot ([`crate::item_data`]), keeping the rest of it.
+pub(crate) fn set_details(
+    files: &mut Files<'_>,
+    file: &str,
+    container: Container,
+    slot: &str,
+    edit: &DetailsEdit,
+) -> Result<()> {
+    if edit.is_empty() {
+        return Err(data_error("the item change changes nothing"));
     }
-    Ok(())
+    let world_version = crate::data_version(files.world())?.unwrap_or(0);
+    with_stack(files, file, container, slot, |stack, file_version| {
+        crate::item_data::apply_details(stack, edit, file_version, world_version)
+    })
 }
 
 /// Takes the item out of a slot. An empty slot is an error, so a stale
@@ -784,6 +840,89 @@ mod tests {
         assert!(
             raw.get_list("Inventory").unwrap().iter().all(|i| i.as_compound().unwrap().contains_key("count"))
         );
+        std::fs::remove_dir_all(world).unwrap();
+    }
+
+    #[test]
+    fn details_change_new_and_old_stacks_alike() {
+        use crate::item_data::{DetailsEdit, TextLine};
+        let details = |slot: &str, damage| DataEdit::PlayerItemDetails {
+            file: FILE.into(),
+            container: Container::Inventory,
+            slot: slot.into(),
+            details: DetailsEdit {
+                name: Some(Some(TextLine::plain("Cubit's Blade"))),
+                enchantments: Some(vec![("minecraft:sharpness".into(), 5)]),
+                damage,
+                ..DetailsEdit::default()
+            },
+        };
+        for (new_form, version) in [(false, 3700), (true, 4671)] {
+            let world = world_at(&format!("details{new_form}"), FILE, player(new_form), version);
+            let p = apply(
+                &world,
+                FILE,
+                &[
+                    // A sword put in, then named: the change goes to the new stack.
+                    DataEdit::PlayerSetItem {
+                        file: FILE.into(),
+                        container: Container::Inventory,
+                        slot: "3".into(),
+                        id: "minecraft:diamond_sword".into(),
+                        count: 1,
+                    },
+                    details("3", Some(100)),
+                    // The helmet the player has, enchanted where it is.
+                    details("head", None),
+                ],
+            )
+            .unwrap();
+            for slot in ["3", "head"] {
+                let s = p.items.iter().find(|i| i.slot == slot).unwrap();
+                assert_eq!(s.details.name.as_ref().unwrap().text, "Cubit's Blade", "{slot}");
+                assert_eq!(s.details.enchantments, [("minecraft:sharpness".to_owned(), 5)]);
+            }
+            assert_eq!(p.items.iter().find(|i| i.slot == "3").unwrap().details.damage, Some(100));
+            assert!(world_data_changes(&world, &[details("7", None)]).is_err(), "an empty slot");
+            assert!(world_data_changes(&world, &[details("0", Some(1))]).is_err(), "stone does not wear");
+            std::fs::remove_dir_all(world).unwrap();
+        }
+    }
+
+    /// A player last saved by an older game keeps its older form, which the
+    /// game upgrades from when it loads them: Cubit writes that form.
+    #[test]
+    fn an_older_players_file_keeps_its_form() {
+        let mut empty = Compound::new();
+        empty.insert("DataVersion", Tag::Int(3700));
+        empty.insert("Pos", list(vec![Tag::Double(0.0), Tag::Double(64.0), Tag::Double(0.0)]));
+        let world = world_at("older", FILE, empty, 4671);
+        let p = apply(
+            &world,
+            FILE,
+            &[
+                DataEdit::PlayerSetItem {
+                    file: FILE.into(),
+                    container: Container::Inventory,
+                    slot: "head".into(),
+                    id: "minecraft:iron_helmet".into(),
+                    count: 1,
+                },
+                DataEdit::PlayerItemDetails {
+                    file: FILE.into(),
+                    container: Container::Inventory,
+                    slot: "head".into(),
+                    details: crate::item_data::DetailsEdit { unbreakable: Some(true), ..Default::default() },
+                },
+            ],
+        )
+        .unwrap();
+        assert!(p.items[0].details.unbreakable);
+        let raw = raw(&world);
+        let helmet = raw.get_list("Inventory").unwrap().items()[0].as_compound().unwrap().clone();
+        assert_eq!(helmet.get_i64("Slot"), Some(103), "armour in a numbered slot, as 1.20.4 keeps it");
+        assert!(matches!(helmet.get("Count"), Some(Tag::Byte(1))));
+        assert!(helmet.get_compound("tag").unwrap().contains_key("Unbreakable"));
         std::fs::remove_dir_all(world).unwrap();
     }
 

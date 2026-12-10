@@ -756,7 +756,8 @@ pub fn read_world_data(folder: String) -> AsyncTask<ReadDataTask> {
 #[napi(object)]
 #[derive(Clone, Debug)]
 pub struct DataEditSpec {
-    /// `setting`, `rule`, `player`, `remove_item`, `set_item` or `item_count`.
+    /// `setting`, `rule`, `player`, `remove_item`, `set_item`, `item_count`
+    /// or `item_details`.
     pub target: String,
     /// The setting's key, the rule's id, the player's value, or for an
     /// item edit the slot.
@@ -771,6 +772,55 @@ pub struct DataEditSpec {
     /// For `set_item` and `item_count`: the stack's count. `set_item`'s
     /// item id is its value.
     pub count: Option<u32>,
+    /// For `item_details`: what to change of the stack's extra data.
+    pub details: Option<DetailsSpec>,
+}
+
+/// A line of text with one style, as a custom name or a lore line.
+#[napi(object)]
+#[derive(Debug, Clone)]
+pub struct TextLineSpec {
+    pub text: String,
+    /// A colour name or `#rrggbb`; none for the game's own.
+    pub color: Option<String>,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl From<TextLineSpec> for cubit_world::item_data::TextLine {
+    fn from(t: TextLineSpec) -> Self {
+        Self { text: t.text, color: t.color, bold: t.bold, italic: t.italic }
+    }
+}
+
+impl From<&cubit_world::item_data::TextLine> for TextLineSpec {
+    fn from(t: &cubit_world::item_data::TextLine) -> Self {
+        Self { text: t.text.clone(), color: t.color.clone(), bold: t.bold, italic: t.italic }
+    }
+}
+
+/// An enchantment and its level.
+#[napi(object)]
+#[derive(Debug, Clone)]
+pub struct EnchantmentLevel {
+    pub id: String,
+    pub level: i32,
+}
+
+/// What to change of a stack's extra data; what is absent stays as it is.
+#[napi(object)]
+#[derive(Debug, Clone)]
+pub struct DetailsSpec {
+    /// The new custom name.
+    pub name: Option<TextLineSpec>,
+    /// True takes the custom name away.
+    pub remove_name: Option<bool>,
+    /// The whole lore, line by line; empty takes it away.
+    pub lore: Option<Vec<TextLineSpec>>,
+    /// The whole list of enchantments (an enchanted book's to give).
+    pub enchantments: Option<Vec<EnchantmentLevel>>,
+    pub damage: Option<u32>,
+    pub unbreakable: Option<bool>,
 }
 
 /// What saving the world's data did.
@@ -853,6 +903,43 @@ pub fn save_world_data(folder: String, edits: Vec<DataEditSpec>) -> Result<Async
                     slot: e.key.clone(),
                     count: count()?,
                 },
+                "item_details" => {
+                    let d = e
+                        .details
+                        .as_ref()
+                        .ok_or_else(|| io_error("an item details edit says what changes"))?;
+                    let name = match (&d.name, d.remove_name) {
+                        (Some(_), Some(true)) => return Err(io_error("a name is either set or taken away")),
+                        (Some(n), _) => Some(Some(n.clone().into())),
+                        (None, Some(true)) => Some(None),
+                        (None, _) => None,
+                    };
+                    let enchantments = d
+                        .enchantments
+                        .as_ref()
+                        .map(|list| {
+                            list.iter()
+                                .map(|x| {
+                                    u8::try_from(x.level).map(|l| (x.id.clone(), l)).map_err(|_| {
+                                        io_error(format!("{} takes a level from 1 to 255", x.id))
+                                    })
+                                })
+                                .collect::<Result<Vec<_>>>()
+                        })
+                        .transpose()?;
+                    DataEdit::PlayerItemDetails {
+                        file: file()?,
+                        container: container()?,
+                        slot: e.key.clone(),
+                        details: cubit_world::item_data::DetailsEdit {
+                            name,
+                            lore: d.lore.as_ref().map(|l| l.iter().cloned().map(Into::into).collect()),
+                            enchantments,
+                            damage: d.damage,
+                            unbreakable: d.unbreakable,
+                        },
+                    }
+                }
                 other => return Err(io_error(format!("{other} is not a kind of world data edit"))),
             })
         })
@@ -887,6 +974,46 @@ pub struct ItemStackInfo {
     pub count: f64,
     /// The keys of its extra data: components since 1.20.5, its tag before.
     pub extra: Vec<String>,
+    pub details: ItemDetailsInfo,
+}
+
+/// What Cubit shows and changes of a stack's extra data.
+#[napi(object)]
+#[derive(Debug)]
+pub struct ItemDetailsInfo {
+    pub name: Option<TextLineSpec>,
+    /// The name holds more than one style or text that is not plain: `name`
+    /// is its plain text.
+    pub name_rich: bool,
+    pub lore: Vec<TextLineSpec>,
+    pub lore_rich: bool,
+    pub enchantments: Vec<EnchantmentLevel>,
+    pub damage: Option<i32>,
+    /// The stack's own most damage (since 1.20.5), in place of the item's.
+    pub max_damage: Option<i32>,
+    pub unbreakable: bool,
+    /// Everything else it holds, kept as it is.
+    pub other: Vec<String>,
+}
+
+impl From<&cubit_world::item_data::ItemDetails> for ItemDetailsInfo {
+    fn from(d: &cubit_world::item_data::ItemDetails) -> Self {
+        Self {
+            name: d.name.as_ref().map(Into::into),
+            name_rich: d.name_rich,
+            lore: d.lore.iter().map(Into::into).collect(),
+            lore_rich: d.lore_rich,
+            enchantments: d
+                .enchantments
+                .iter()
+                .map(|(id, level)| EnchantmentLevel { id: id.clone(), level: *level })
+                .collect(),
+            damage: d.damage,
+            max_damage: d.max_damage,
+            unbreakable: d.unbreakable,
+            other: d.other.clone(),
+        }
+    }
 }
 
 /// One player's values and items.
@@ -932,6 +1059,7 @@ impl Task for ReadPlayerTask {
                     slot: i.slot,
                     id: i.id,
                     count: i.count as f64,
+                    details: ItemDetailsInfo::from(&i.details),
                     extra: i.extra,
                 })
                 .collect(),
@@ -958,6 +1086,8 @@ pub struct ItemTableEntry {
     pub id: String,
     /// The most a stack of it holds.
     pub max_stack: u32,
+    /// How much damage it takes before it breaks; 0 when it does not wear.
+    pub max_damage: u32,
     /// As the game names it in English.
     pub name: String,
 }
@@ -971,7 +1101,40 @@ pub fn item_table(data_version: i32) -> Vec<ItemTableEntry> {
         .map(|i| ItemTableEntry {
             id: i.id.to_owned(),
             max_stack: u32::from(i.max_stack),
+            max_damage: u32::from(i.max_damage),
             name: i.name.to_owned(),
+        })
+        .collect()
+}
+
+/// An enchantment of a game version, for choosing one.
+#[napi(object)]
+#[derive(Debug)]
+pub struct EnchantmentTableEntry {
+    /// Such as `minecraft:sharpness`.
+    pub id: String,
+    /// The highest level the game gives.
+    pub max_level: u32,
+    /// As the game names it in English.
+    pub name: String,
+    /// The items it goes on, as the anvil and `/enchant` decide.
+    pub items: Vec<String>,
+    /// The enchantments it cannot be combined with.
+    pub exclusive: Vec<String>,
+}
+
+/// The enchantments of a world at `data_version`, from the game's code or
+/// data.
+#[napi]
+pub fn enchantment_table(data_version: i32) -> Vec<EnchantmentTableEntry> {
+    cubit_registry::enchantments_of_world(data_version)
+        .into_iter()
+        .map(|e| EnchantmentTableEntry {
+            id: e.id.to_owned(),
+            max_level: u32::from(e.max_level),
+            name: e.name.to_owned(),
+            items: e.items.iter().map(|&i| i.to_owned()).collect(),
+            exclusive: e.exclusive.iter().map(|&i| i.to_owned()).collect(),
         })
         .collect()
 }

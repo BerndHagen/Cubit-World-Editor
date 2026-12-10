@@ -150,6 +150,7 @@ dependencies = [
  "cubit-anvil",
  "cubit-chunk",
  "cubit-datafix",
+ "cubit-json",
  "cubit-nbt",
  "cubit-registry",
  "cubit-session",

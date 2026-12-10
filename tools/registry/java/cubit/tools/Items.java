@@ -15,8 +15,9 @@ import java.lang.reflect.Constructor;
  * Prints the game's items, one a line: the id, a tab, the most a stack of
  * it holds as the game's code says (ItemStack.getMaxStackSize of a new
  * stack, which every version has: the item's own before 1.20.5, its
- * max_stack_size component since), a tab, its key in the game's language
- * files.
+ * max_stack_size component since), a tab, how much damage it takes
+ * before it breaks (getMaxDamage of a new stack: 0 for an item that does
+ * not wear), a tab, its key in the game's language files.
  *
  *   java -cp tools:client.jar:libs cubit.tools.Items client.jar [mappings.txt]
  */
@@ -35,8 +36,9 @@ public final class Items {
             Object key = call(registry.getClass(), registry, "getKey", item);
             Object stack = newStack(stackClass, item);
             Object max = call(stackClass, stack, "getMaxStackSize");
+            Object damage = call(stackClass, stack, "getMaxDamage");
             Object lang = call(item.getClass(), item, "getDescriptionId");
-            out.println(key + "\t" + max + "\t" + lang);
+            out.println(key + "\t" + max + "\t" + damage + "\t" + lang);
             n++;
         }
         System.err.println(n + " items");

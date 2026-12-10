@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { DataRule, PlayerData, WorldData } from '../shared/api';
+import type { DataRule, ItemStack, PlayerData, WorldData } from '../shared/api';
 import {
   clockOf,
+  detailsChange,
+  detailsKey,
+  detailsWords,
   editKey,
+  enchantmentText,
+  NO_DETAILS,
+  saveOrder,
   facingOf,
   itemIn,
   itemName,
@@ -25,6 +31,7 @@ import {
   ticksText,
   withEdit,
   withoutEdit,
+  type Pending,
   type PendingEdit,
 } from './worldData.ts';
 
@@ -144,7 +151,7 @@ const player: PlayerData = {
     { key: 'dimension', value: { kind: 'text', value: 'minecraft:the_nether' }, editable: false },
     { key: 'health', value: { kind: 'float', value: '20' }, editable: true },
   ],
-  items: [{ container: 'inventory', slot: '4', id: 'minecraft:iron_nautilus_armor', count: 1, extra: [] }],
+  items: [{ container: 'inventory', slot: '4', id: 'minecraft:iron_nautilus_armor', count: 1, extra: [], details: NO_DETAILS }],
   equipmentCompound: true,
 };
 
@@ -173,7 +180,7 @@ test("a player's edits are their own: another player's same value or slot is apa
   };
   pending = withEdit(pending, put);
   assert.equal(removing(pending, player.file, 'inventory', '4'), false);
-  assert.deepEqual(slotState(player, pending, 'inventory', '4').stack, { container: 'inventory', slot: '4', id: 'minecraft:ender_pearl', count: 16, extra: [] });
+  assert.deepEqual(slotState(player, pending, 'inventory', '4').stack, { container: 'inventory', slot: '4', id: 'minecraft:ender_pearl', count: 16, extra: [], details: NO_DETAILS });
   assert.equal(slotState(player, pending, 'inventory', '4').change, 'set');
   const count: PendingEdit = { ...put, target: 'item_count', count: 1, value: { kind: 'int', value: '1' }, from: { kind: 'int', value: '1' } };
   // A count back to what the world has is no change: the slot is as it was.
@@ -200,4 +207,41 @@ test('slots and items read as the game names them', () => {
   assert.equal(slotName('ender_chest', '0'), 'Ender chest slot 1');
   assert.equal(playerLabel({ name: null, host: true, uuid: 'x' }), 'Host player');
   assert.equal(playerLabel({ name: null, host: false, uuid: '7c0b1e5a-2d3f-4a6b-8c9d-0e1f2a3b4c55' }), '7c0b1e5a...');
+});
+
+test("a stack's extra data changes as one change per slot, only what differs", () => {
+  const sword: ItemStack = {
+    container: 'inventory', slot: '2', id: 'minecraft:diamond_sword', count: 1, extra: ['minecraft:enchantments'],
+    details: { ...NO_DETAILS, enchantments: [{ id: 'minecraft:sharpness', level: 2 }], other: ['minecraft:repair_cost'] },
+  };
+  const p: PlayerData = { ...player, items: [...player.items, sword] };
+  const named = { ...sword.details, name: { text: 'Blade', color: 'gold', bold: true, italic: false } };
+  assert.deepEqual(detailsChange(sword.details, named), { name: named.name });
+  assert.equal(detailsChange(sword.details, { ...sword.details }), null, 'nothing differs');
+  assert.deepEqual(detailsChange(sword.details, { ...sword.details, name: { text: '', color: null, bold: false, italic: true } }), null, 'an empty name is no name');
+  assert.deepEqual(detailsChange({ ...sword.details, damage: null }, { ...sword.details, damage: 0 }), null, 'unworn either way');
+  const change = detailsChange(sword.details, { ...named, enchantments: [], damage: 100 })!;
+  const edit: PendingEdit = {
+    target: 'item_details', key: '2', container: 'inventory', file: p.file, details: change,
+    value: { kind: 'text', value: JSON.stringify(change) }, from: { kind: 'text', value: '' }, label: 'x', section: '', where: '', writtenTo: '',
+  };
+  const pending: Pending = { [detailsKey(p.file, 'inventory', '2')]: edit };
+  const state = slotState(p, pending, 'inventory', '2');
+  assert.equal(state.detailsChanged, true);
+  assert.equal(state.change, null, 'the item and count stay');
+  assert.equal(state.stack?.details.name?.text, 'Blade');
+  assert.deepEqual(state.stack?.details.enchantments, []);
+  assert.deepEqual(state.stack?.details.other, ['minecraft:repair_cost'], 'the rest is kept');
+  assert.equal(detailsWords(change), 'named "Blade"; enchantments taken away; damage 100');
+  const names = new Map([['minecraft:sharpness', { name: 'Sharpness', maxLevel: 5 }], ['minecraft:mending', { name: 'Mending', maxLevel: 1 }]]);
+  assert.equal(enchantmentText('minecraft:sharpness', 5, names), 'Sharpness V');
+  assert.equal(enchantmentText('minecraft:sharpness', 20, names), 'Sharpness 20');
+  assert.equal(enchantmentText('minecraft:mending', 1, names), 'Mending');
+  // A stack put in by a change waiting starts with no extra data; the details change applies to it.
+  const { details: _, ...rest } = edit;
+  const put: PendingEdit = { ...rest, target: 'set_item', value: { kind: 'text', value: 'minecraft:iron_sword' }, count: 1 };
+  const both = withEdit(pending, put);
+  assert.equal(slotState(p, both, 'inventory', '2').detailsBase?.enchantments.length, 0);
+  // Saved after the item change it may follow, whatever order they were made in.
+  assert.deepEqual(saveOrder([edit, put]).map((e) => e.target), ['set_item', 'item_details']);
 });

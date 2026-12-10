@@ -9,6 +9,7 @@ import { formatRelative } from '../lib/format';
 import {
   ARMOUR_SLOTS,
   ENDER_SLOTS,
+  enchantmentText,
   facingOf,
   GAME_MODES,
   HOTBAR_SLOTS,
@@ -21,10 +22,11 @@ import {
   type Pending,
   type Spawn,
 } from '../lib/worldData';
-import type { DataValue, ItemContainer, ItemTableEntry, PlayerData, PlayerInfo } from '../shared/api';
+import type { DataValue, EnchantmentTableEntry, ItemContainer, ItemDetails, ItemStack, ItemTableEntry, PlayerData, PlayerInfo } from '../shared/api';
 import type { IconSheet } from '../view/icons';
 import { BlockIcon } from './BlockPalette';
 import { Icon } from './Icon';
+import { ItemDetailsEditor } from './ItemDetailsEditor';
 import { ItemPicker } from './ItemPicker';
 import { NumberField } from './NumberField';
 
@@ -74,10 +76,16 @@ interface Props {
   onSet(key: string, value: DataValue): void;
   /** The items of the world's version, with stack sizes and names; null until read. */
   items: readonly ItemTableEntry[] | null;
+  /** The enchantments of the world's version; null until read. */
+  enchantments: readonly EnchantmentTableEntry[] | null;
+  /** The world's data version: colours by #rrggbb came with 1.16. */
+  dataVersion: number;
   onRemove(container: ItemContainer, slot: string): void;
   /** Puts a new stack in a slot, empty or not. */
   onPut(container: ItemContainer, slot: string, id: string, count: number): void;
   onCount(container: ItemContainer, slot: string, count: number): void;
+  /** The stack's extra data as it should be: name, lore, enchantments, damage, unbreakable. */
+  onDetails(container: ItemContainer, slot: string, next: ItemDetails): void;
   /** Takes back the change waiting for a slot. */
   onUndoSlot(container: ItemContainer, slot: string): void;
   /** The item picker opened: it wants a picture of every item. */
@@ -89,12 +97,24 @@ interface Props {
   showLabel: string;
 }
 
-export function PlayerSection({ info, data, error, face, icons, pending, spawn, onSet, items, onRemove, onPut, onCount, onUndoSlot, onWantAllIcons, camera, onShow, showLabel }: Props) {
+export function PlayerSection({ info, data, error, face, icons, pending, spawn, onSet, items, enchantments, dataVersion, onRemove, onPut, onCount, onDetails, onUndoSlot, onWantAllIcons, camera, onShow, showLabel }: Props) {
   const [container, setContainer] = useState<ItemContainer>('inventory');
   const [selected, setSelected] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const table = useMemo(() => new Map((items ?? []).map((i) => [i.id, i])), [items]);
   const named = (id: string) => table.get(id)?.name || itemName(id);
+  const enchantmentNames = new Map((enchantments ?? []).map((e) => [e.id, e]));
+  /** A slot's tooltip, as the game's: the name, the enchantments, the lore; then the id and count. */
+  const slotTitle = (stack: ItemStack) => {
+    const d = stack.details;
+    return [
+      d.name?.text || named(stack.id),
+      ...d.enchantments.map((e) => enchantmentText(e.id, e.level, enchantmentNames)),
+      ...d.lore.map((l) => l.text),
+      ...(d.unbreakable ? ['Unbreakable'] : []),
+      `${stack.id}${stack.count > 1 ? ` x${stack.count}` : ''}`,
+    ].join('\n');
+  };
   const name = playerLabel(info);
   const where =
     info.file === 'level.dat'
@@ -330,6 +350,8 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
   const enderCount = filled('ender_chest', ENDER_SLOTS);
   const chosenSlot = num('selected_slot');
   const changeWords = { removed: ', taken out when saved', set: ', put in when saved', count: ', count changed when saved' } as const;
+  /** A slot's look: its change of item or count, else a change to its extra data. */
+  const look = (state: ReturnType<typeof slotState>) => state.change ?? (state.detailsChanged ? 'changed' : null);
   const slot = (c: ItemContainer, s: string) => {
     const state = slotState(data, pending, c, s);
     // A slot taken out still shows what goes, struck through.
@@ -339,10 +361,10 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
     return (
       <button
         key={`${c}:${s}`}
-        className={`world-data-slot${state.stack ? ' filled' : ''}${state.change ? ` ${state.change}` : ''}${hotbarSelected ? ' hotbar-selected' : ''}${isSelected ? ' selected' : ''}`}
-        aria-label={`${slotName(c, s)}: ${shown ? `${named(shown.id)}${shown.count > 1 ? `, ${shown.count}` : ''}` : 'empty'}${state.change ? changeWords[state.change] : ''}`}
+        className={`world-data-slot${state.stack ? ' filled' : ''}${look(state) ? ` ${look(state)}` : ''}${shown?.details.enchantments.length ? ' enchanted' : ''}${hotbarSelected ? ' hotbar-selected' : ''}${isSelected ? ' selected' : ''}`}
+        aria-label={`${slotName(c, s)}: ${shown ? `${shown.details.name?.text || named(shown.id)}${shown.count > 1 ? `, ${shown.count}` : ''}` : 'empty'}${state.change ? changeWords[state.change] : state.detailsChanged ? ', changed when saved' : ''}`}
         aria-pressed={isSelected}
-        title={shown ? `${named(shown.id)}\n${shown.id}${shown.count > 1 ? ` x${shown.count}` : ''}${shown.extra.length ? `\n${shown.extra.join(', ')}` : ''}` : slotName(c, s)}
+        title={shown ? slotTitle(shown) : slotName(c, s)}
         onClick={() => setSelected(isSelected ? null : `${c}:${s}`)}
         onDoubleClick={() => {
           setSelected(`${c}:${s}`);
@@ -413,12 +435,14 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
   );
 
   const slotCard = (
-    <section className="world-data-card" aria-labelledby="wd-p-slot">
+    <section className="world-data-card world-data-slot-card" aria-labelledby="wd-p-slot">
       <h2 id="wd-p-slot">
-        <span className="world-data-slot-title">{picked ? `${slotName(picked.container, picked.slot)}${picked.stack ? `: ${named(picked.stack.id)}` : ''}` : 'Slot'}</span>
+        <span className="world-data-slot-title" title={picked ? `${slotName(picked.container, picked.slot)}${picked.stack ? `: ${named(picked.stack.id)}` : ''}` : undefined}>
+          {picked ? `${slotName(picked.container, picked.slot)}${picked.stack ? `: ${named(picked.stack.id)}` : ''}` : 'Slot'}
+        </span>
         {picked && (
           <span className="world-data-inline">
-            {picked.change && (
+            {(picked.change || picked.detailsChanged) && (
               <button className="button small" onClick={() => onUndoSlot(picked.container, picked.slot)}>
                 <Icon name="undo" size={12} />
                 {picked.change === 'removed' ? 'Keep it' : 'Undo'}
@@ -457,10 +481,17 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
               <span className="world-data-muted">{pickedMax === 1 ? 'does not stack' : `stacks to ${pickedMax}`}</span>
               {picked.change === 'count' && picked.was && <span className="world-data-was">was {picked.was.count}</span>}
             </span>
-            <span className="world-data-k">Extra data</span>
-            <span className={picked.stack.extra.length ? '' : 'world-data-muted'}>
-              {picked.stack.extra.length ? picked.stack.extra.join(', ') : picked.change === 'set' ? 'None: a new stack, as the game makes it.' : 'None: as the game makes it.'}
-            </span>
+            <ItemDetailsEditor
+              key={`${picked.container}:${picked.slot}:${picked.stack.id}`}
+              id={picked.stack.id}
+              details={picked.stack.details}
+              base={picked.detailsBase ?? picked.stack.details}
+              maxDamage={table.get(picked.stack.id)?.maxDamage ?? 0}
+              itemName={named(picked.stack.id)}
+              enchantments={enchantments}
+              hex={dataVersion >= 2566}
+              onChange={(next) => onDetails(picked.container, picked.slot, next)}
+            />
             {picked.change === 'set' && picked.was && (
               <span className="world-data-note world-data-span">
                 Replaces {picked.was.count > 1 ? `${picked.was.count} ` : ''}

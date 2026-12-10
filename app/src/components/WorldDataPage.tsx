@@ -22,6 +22,9 @@ import {
   ruleGroups,
   ruleName,
   ruleValue,
+  detailsChange,
+  detailsKey,
+  detailsWords,
   itemIn,
   itemName,
   lookoutFor,
@@ -33,6 +36,8 @@ import {
   slotName,
   spawnOf,
   stackText,
+  saveOrder,
+  slotState,
   ticksText,
   withEdit,
   withoutEdit,
@@ -41,7 +46,7 @@ import {
   type Spawn,
 } from '../lib/worldData';
 export type { Spawn };
-import type { DataRule, DataValue, ItemContainer, ItemStack, ItemTableEntry, PlayerData, PlayerInfo, ViewStart, WorldData, WorldInfo } from '../shared/api';
+import type { DataRule, DataValue, EnchantmentTableEntry, ItemContainer, ItemDetails, ItemStack, ItemTableEntry, PlayerData, PlayerInfo, ViewStart, WorldData, WorldInfo } from '../shared/api';
 import { ConfirmDialog } from './ConfirmDialog';
 import { faceUrl } from './faceUrl';
 import { PLAYER_LABEL, PlayerSection, playerShown } from './PlayerSection';
@@ -202,6 +207,20 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     };
   }, [dataVersion]);
   const itemNames = useMemo(() => new Map((itemTable ?? []).map((i) => [i.id, i.name])), [itemTable]);
+  // The enchantments of the world's version, for the slot's enchantments and the list's words.
+  const [enchantmentTable, setEnchantmentTable] = useState<EnchantmentTableEntry[] | null>(null);
+  useEffect(() => {
+    if (dataVersion === undefined) return;
+    let stale = false;
+    api.world.enchantments(dataVersion).then(
+      (t) => !stale && setEnchantmentTable(t),
+      () => !stale && setEnchantmentTable([]),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [dataVersion]);
+  const enchantmentNames = useMemo(() => new Map((enchantmentTable ?? []).map((e) => [e.id, e])), [enchantmentTable]);
   const itemIds = useMemo(() => {
     const ids = new Set<string>();
     for (const p of Object.values(playerData)) for (const i of p.data?.items ?? []) ids.add(i.id);
@@ -280,18 +299,49 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     writtenTo: file,
   });
   const stackWords = (s: ItemStack | null) => (s ? stackText(s.id, s.count, itemNames) : 'empty');
+  /** The pending edits without a slot's change to its extra data: a stack replaced or taken out takes it along. */
+  const dropDetails = (p: Pending, file: string, c: ItemContainer, s: string): Pending => {
+    const { [detailsKey(file, c, s)]: _, ...rest } = p;
+    return rest;
+  };
   const slotHandlers = (file: string) => {
     const player = playerData[file]?.data;
     const was = (c: ItemContainer, s: string) => (player ? itemIn(player, c, s) : null);
     return {
+      onDetails: (c: ItemContainer, s: string, next: ItemDetails) => {
+        if (!player) return;
+        setNotice(null);
+        setPending((p) => {
+          const state = slotState(player, p, c, s);
+          if (!state.stack || !state.detailsBase) return p;
+          const change = detailsChange(state.detailsBase, next);
+          if (!change) return dropDetails(p, file, c, s);
+          return {
+            ...dropDetails(p, file, c, s),
+            [detailsKey(file, c, s)]: {
+              target: 'item_details',
+              key: s,
+              container: c,
+              file,
+              details: change,
+              value: { kind: 'text', value: JSON.stringify(change) },
+              from: { kind: 'text', value: '' },
+              label: `${slotName(c, s)}: ${itemNames.get(state.stack.id) ?? itemName(state.stack.id)}`,
+              section: `player:${file}`,
+              where: playerNamed(file),
+              writtenTo: file,
+            },
+          };
+        });
+      },
       onRemove: (c: ItemContainer, s: string) => {
         const before = was(c, s);
         setNotice(null);
         setPending((p) =>
           before
-            ? withEdit(p, slotEdit(file, c, s, { target: 'remove_item', value: { kind: 'text', value: '' }, from: { kind: 'text', value: before.id } }, stackWords(before)))
+            ? withEdit(dropDetails(p, file, c, s), slotEdit(file, c, s, { target: 'remove_item', value: { kind: 'text', value: '' }, from: { kind: 'text', value: before.id } }, stackWords(before)))
             : // Only a stack put in by a change waiting: taking it out is taking the change back.
-              withoutEdit(p, { target: 'remove_item', key: s, file, container: c, value: { kind: 'text', value: '' } }),
+              withoutEdit(dropDetails(p, file, c, s), { target: 'remove_item', key: s, file, container: c, value: { kind: 'text', value: '' } }),
         );
       },
       onPut: (c: ItemContainer, s: string, id: string, count: number) => {
@@ -299,12 +349,12 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
         setNotice(null);
         // The same item and count the world has, with no extra data to lose: no change.
         if (before && before.id === id && before.count === count && before.extra.length === 0) {
-          setPending((p) => withoutEdit(p, { target: 'set_item', key: s, file, container: c, value: { kind: 'text', value: id } }));
+          setPending((p) => withoutEdit(dropDetails(p, file, c, s), { target: 'set_item', key: s, file, container: c, value: { kind: 'text', value: id } }));
           return;
         }
         setPending((p) =>
           withEdit(
-            p,
+            dropDetails(p, file, c, s),
             slotEdit(file, c, s, { target: 'set_item', value: { kind: 'text', value: id }, from: { kind: 'text', value: stackWords(before) }, count }, stackText(id, count, itemNames)),
           ),
         );
@@ -324,7 +374,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
           );
         }
       },
-      onUndoSlot: (c: ItemContainer, s: string) => setPending((p) => withoutEdit(p, { target: 'item_count', key: s, file, container: c, value: { kind: 'int', value: '' } })),
+      onUndoSlot: (c: ItemContainer, s: string) => setPending((p) => withoutEdit(dropDetails(p, file, c, s), { target: 'item_count', key: s, file, container: c, value: { kind: 'int', value: '' } })),
     };
   };
 
@@ -353,7 +403,15 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     try {
       const r = await api.world.saveData(
         folder,
-        edits.map((e) => ({ target: e.target, key: e.key, value: e.value, ...(e.file ? { file: e.file } : {}), ...(e.container ? { container: e.container } : {}), ...(e.count !== undefined ? { count: e.count } : {}) })),
+        saveOrder(edits).map((e) => ({
+          target: e.target,
+          key: e.key,
+          value: e.value,
+          ...(e.file ? { file: e.file } : {}),
+          ...(e.container ? { container: e.container } : {}),
+          ...(e.count !== undefined ? { count: e.count } : {}),
+          ...(e.details ? { details: e.details } : {}),
+        })),
       );
       setPending({});
       load();
@@ -472,6 +530,8 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
                   camera={camera}
                   onSet={(key, value) => setPlayerValue(info.file, key, value)}
                   items={itemTable}
+                  enchantments={enchantmentTable}
+                  dataVersion={data?.dataVersion ?? 0}
                   onWantAllIcons={() => setAllIcons(true)}
                   {...slotHandlers(info.file)}
                   showLabel={onShowPlace ? 'Show in view' : 'Open the view here'}
@@ -509,6 +569,8 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
                         <>
                           {e.from.value} to <b>{e.value.value}</b>
                         </>
+                      ) : e.target === 'item_details' && e.details ? (
+                        <b>{detailsWords(e.details, enchantmentNames)}</b>
                       ) : (
                         <>
                           {e.target === 'player' ? playerShown(e.key, e.from) : shown(e.key, e.from)} to <b>{e.target === 'player' ? playerShown(e.key, e.value) : shown(e.key, e.value)}</b>
@@ -519,7 +581,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
                       {e.where}, {e.writtenTo}
                     </span>
                   </div>
-                  <button className="link-button" aria-label={`Undo ${e.label}`} onClick={() => setPending((p) => withoutEdit(p, e))}>
+                  <button className="link-button" aria-label={`Undo ${e.label}`} onClick={() => setPending((p) => withoutEdit(e.target === 'set_item' && e.file && e.container ? dropDetails(p, e.file, e.container, e.key) : p, e))}>
                     Undo
                   </button>
                 </li>

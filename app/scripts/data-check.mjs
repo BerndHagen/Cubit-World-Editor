@@ -14,7 +14,7 @@ import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { differingPixels, launchApp, repoDir, resize } from './harness.mjs';
+import { differingPixels, launchApp, repoDir, resize, stepDone } from './harness.mjs';
 
 const source = process.env.CUBIT_UI_SAVES;
 if (!source) throw new Error('Set CUBIT_UI_SAVES to a folder with the worlds BuildMuseum and 26.3');
@@ -25,6 +25,7 @@ const results = [];
 const check = (name, ok, detail = '') => {
   results.push({ name, ok });
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+  stepDone(name);
 };
 
 const saves = mkdtempSync(path.join(os.tmpdir(), 'cubit-data-'));
@@ -36,7 +37,8 @@ const museum = path.join(saves, 'BuildMuseum');
 const modern = path.join(saves, '26.3');
 const hosted = path.join(saves, 'New World');
 
-const harness = await launchApp({ saves });
+// A step taking over 3 minutes is a stall: the watchdog reports it and ends the run.
+const harness = await launchApp({ saves, stallSeconds: 180 });
 try {
   const { page, consoleErrors, backups, stages } = harness;
   const env = { ...process.env, CUBIT_BACKUPS: backups, CUBIT_STAGES: stages };
@@ -59,6 +61,21 @@ try {
   await page.locator(`[data-world$="BuildMuseum"]`).first().click();
   await page.getByRole('button', { name: 'World data', exact: true }).click();
   await pageEl.locator('.world-data-card').first().waitFor({ timeout: 20000 });
+  // The back arrow's drawn edge and its word stand on the rail's text edge, as in the editor.
+  const edges = await pageEl.evaluate((root) => {
+    const textLeft = (el) => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return r.getBoundingClientRect().left;
+    };
+    const back = root.querySelector('.world-data-back');
+    return {
+      arrow: back.querySelector('svg path').getBoundingClientRect().left,
+      group: textLeft(root.querySelector('.world-data-group')),
+      link: textLeft(root.querySelector('.world-data-link span')),
+    };
+  });
+  check('The back arrow stands on the rail text edge (World, General)', Math.abs(edges.arrow - edges.group) < 1 && Math.abs(edges.group - edges.link) < 1, JSON.stringify(edges));
   check('World data opens from the library', (await page.locator('.titlebar-section').innerText()) === 'World data');
   const mode = pageEl.getByRole('radiogroup', { name: 'Game mode' });
   check('It shows the game mode the world has', (await mode.getByRole('radio', { name: 'Creative' }).getAttribute('aria-checked')) === 'true');

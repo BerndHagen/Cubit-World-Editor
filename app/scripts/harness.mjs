@@ -24,7 +24,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * app and removes its folders. `env` adds environment variables, such as
  * CUBIT_MINECRAFT for a game folder of the run's own.
  */
-export async function launchApp({ saves, port = 9339, debug = false, env = {} }) {
+/** The last step a check finished, and when: what a stalled run reports. */
+const progress = { step: 'starting the app', at: Date.now() };
+
+/** Tells the watchdog a step finished. */
+export function stepDone(name) {
+  progress.step = name;
+  progress.at = Date.now();
+}
+
+/**
+ * Starts the app. With `stallSeconds`, a watchdog ends a run in which no
+ * step finished for that long: it says after which step, keeps a picture of
+ * the window in the temp folder, closes the app and exits with 2, so a stall
+ * is reported instead of waiting forever. A check failing with an error
+ * closes the app too.
+ */
+export async function launchApp({ saves, port = 9339, debug = false, env = {}, stallSeconds = 0 }) {
   const userData = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-data-'));
   const backups = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-backups-'));
   const stages = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-stages-'));
@@ -60,6 +76,27 @@ export async function launchApp({ saves, port = 9339, debug = false, env = {} })
       if (m.type() === 'error') consoleErrors.push(m.text());
     });
     page.on('pageerror', (e) => consoleErrors.push(String(e)));
+    if (stallSeconds > 0) {
+      stepDone('the app started');
+      const timer = setInterval(async () => {
+        if (Date.now() - progress.at < stallSeconds * 1000) return;
+        clearInterval(timer);
+        const picture = path.join(os.tmpdir(), `cubit-stalled-${Date.now()}.png`);
+        await page.screenshot({ path: picture, timeout: 5000 }).catch(() => {});
+        console.error(`STALLED: no step finished for ${stallSeconds} s after "${progress.step}". The window: ${picture}`);
+        await close().catch(() => {});
+        process.exit(2);
+      }, 5000);
+      timer.unref();
+      const fail = async (e) => {
+        console.error(`ERROR after "${progress.step}": ${e?.stack ?? e}`);
+        clearInterval(timer);
+        await close().catch(() => {});
+        process.exit(1);
+      };
+      process.once('unhandledRejection', fail);
+      process.once('uncaughtException', fail);
+    }
     return { app, page, consoleErrors, close, stages, backups, userData };
   } catch (error) {
     await close();

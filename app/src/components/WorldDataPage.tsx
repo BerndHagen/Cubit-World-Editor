@@ -547,7 +547,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
   return (
     <div className="world-data" hidden={hidden}>
       <div className="world-data-toolbar">
-        <button className="button quiet" onClick={leave}>
+        <button className="button quiet world-data-back" onClick={leave}>
           <Icon name="arrowLeft" />
           {backLabel}
         </button>

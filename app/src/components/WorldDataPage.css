@@ -15,8 +15,14 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 16px;
+  /* The back button's arrow stands on the rail's text edge below: 8 px rail padding + 8 px link padding. */
+  padding: 0 16px 0 8px;
   border-bottom: 1px solid var(--line);
+}
+
+/* The arrow's drawn edge (3 px into its 16 px icon) on the rail's 16 px text edge: 8 + 1 border + 4 + 3. */
+.world-data-back {
+  padding: 0 10px 0 4px;
 }
 
 .world-data-name {

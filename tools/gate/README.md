@@ -18,6 +18,7 @@ back exactly before and after the game saved the world.
 | `structures.mjs` | The game's igloo and end city ship imported from its jar and compared with the game's own placement; Cubit's `.nbt` loaded by a structure block; each version's export translated into the others (blocks required, chest contents and entities across versions reported) |
 | `terrain.mjs` | A stone cube hollowed (inside not stone, walls and roof kept) and one hollowed two thick with glass inside; a stone block naturalized, with snow on one column (snowy grass) and glass on another (kept) |
 | `chunks.mjs` | A chunk given a gold floor over its bedrock and a marker, saved, then deleted: gone from its region on disk while the marker in the chunk beside it stays, and the game makes it anew (bedrock back, marker gone) |
+| `data.mjs` | Settings and game rules written with `cubit data`: the server says Keep inventory is on, random tick speed is 10 and the night has begun (`time query daytime`, since 26.1 the day's timeline); rain is still on after it saved; the difficulty is read back before it starts, as a dedicated server sets difficulty and game mode from server.properties |
 | `bukkit.mjs` | Paper makes the world (its own build per version from fill.papermc.io, SHA-256 checked): before 26.1 the Nether and End in `world_nether/DIM-1` and `world_the_end/DIM1`. A fill in each dimension is saved in one commit, nothing lands in the main world's own `DIM-1` or `DIM1`, and Paper finds each fill; from 26.1 it checks that Paper keeps the game's layout |
 
 ```

@@ -22,6 +22,7 @@ pub mod structure;
 mod summary;
 pub mod transform;
 mod verify;
+pub mod world_data;
 
 pub use error::{Error, Result};
 pub use files::{RegionKind, data_files, read_nbt_bytes, region_files};

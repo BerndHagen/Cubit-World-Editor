@@ -1,0 +1,27 @@
+# The game rules of 1.14.4 (data version 1976), from the game's code and its English
+# language file: tools/registry/game-rules.mjs. "group <key> <name>" for each group of the
+# Edit Game Rules screen, then "<id> <group> <bool|int> <default> <name> <description>", tab separated.
+announceAdvancements		bool	true		
+commandBlockOutput		bool	true		
+disableElytraMovementCheck		bool	false		
+disableRaids		bool	false		
+doDaylightCycle		bool	true		
+doEntityDrops		bool	true		
+doFireTick		bool	true		
+doLimitedCrafting		bool	false		
+doMobLoot		bool	true		
+doMobSpawning		bool	true		
+doTileDrops		bool	true		
+doWeatherCycle		bool	true		
+keepInventory		bool	false		
+logAdminCommands		bool	true		
+maxCommandChainLength		int	65536		
+maxEntityCramming		int	24		
+mobGriefing		bool	true		
+naturalRegeneration		bool	true		
+randomTickSpeed		int	3		
+reducedDebugInfo		bool	false		
+sendCommandFeedback		bool	true		
+showDeathMessages		bool	true		
+spawnRadius		int	10		
+spectatorsGenerateChunks		bool	true		

@@ -1,0 +1,69 @@
+# The game rules of 1.21.11 (data version 4671), from the game's code and its English
+# language file: tools/registry/game-rules.mjs. "group <key> <name>" for each group of the
+# Edit Game Rules screen, then "<id> <group> <bool|int> <default> <name> <description>", tab separated.
+group	chat	Chat
+group	drops	Drops
+group	misc	Miscellaneous
+group	mobs	Mobs
+group	player	Player
+group	spawning	Spawning
+group	updates	World Updates
+minecraft:advance_time	updates	bool	true	Advance time of day	
+minecraft:advance_weather	updates	bool	true	Update weather	
+minecraft:allow_entering_nether_using_portals	misc	bool	true	Allow Nether	Controls whether players are allowed to enter the Nether.
+minecraft:block_drops	drops	bool	true	Drop blocks	Controls resource drops from blocks, including experience orbs.
+minecraft:block_explosion_drop_decay	drops	bool	true	In block interaction explosions, some blocks won't drop their loot	Some of the drops from blocks destroyed by explosions caused by block interactions are lost in the explosion.
+minecraft:command_block_output	chat	bool	true	Broadcast command block output	
+minecraft:command_blocks_work	misc	bool	true	Enable Command Blocks	
+minecraft:drowning_damage	player	bool	true	Deal drowning damage	
+minecraft:elytra_movement_check	player	bool	true	Do elytra movement check	
+minecraft:ender_pearls_vanish_on_death	player	bool	true	Thrown Ender Pearls vanish on death	Whether Ender Pearls thrown by a player vanish when that player dies.
+minecraft:entity_drops	drops	bool	true	Drop entity equipment	Controls drops from minecarts (including inventories), item frames, boats, etc.
+minecraft:fall_damage	player	bool	true	Deal fall damage	
+minecraft:fire_damage	player	bool	true	Deal fire damage	
+minecraft:fire_spread_radius_around_player	updates	int	128	Fire spread radius	The radius in blocks around a player in which fire can spread
+minecraft:forgive_dead_players	mobs	bool	true	Forgive dead players	Angered neutral mobs stop being angry when the targeted player dies nearby.
+minecraft:freeze_damage	player	bool	true	Deal freeze damage	
+minecraft:global_sound_events	misc	bool	true	Global sound events	When certain game events happen, like a boss spawning, the sound is heard everywhere.
+minecraft:immediate_respawn	player	bool	false	Respawn immediately	
+minecraft:keep_inventory	player	bool	false	Keep inventory after death	
+minecraft:lava_source_conversion	updates	bool	false	Lava converts to source	When flowing lava is surrounded on two sides by lava sources it converts into a source.
+minecraft:limited_crafting	player	bool	false	Require recipe for crafting	If enabled, players will be able to craft only unlocked recipes.
+minecraft:locator_bar	player	bool	true	Enable player Locator Bar	When enabled, a bar is shown on the screen to indicate the direction of players.
+minecraft:log_admin_commands	chat	bool	true	Broadcast admin commands	
+minecraft:max_block_modifications	misc	int	32768	Command modification block limit	The number of blocks that can be changed at once by one command, such as fill or clone.
+minecraft:max_command_forks	misc	int	65536	Command context limit	Maximum number of contexts that can be used by commands like 'execute as'.
+minecraft:max_command_sequence_length	misc	int	65536	Command chain size limit	Applies to command block chains and functions.
+minecraft:max_entity_cramming	mobs	int	24	Entity cramming threshold	
+minecraft:max_minecart_speed	misc	int	8	Minecart max speed	Maximum default speed of a moving Minecart on land.
+minecraft:max_snow_accumulation_height	updates	int	1	Snow accumulation height	When it snows, layers of snow form on the ground up to at most this number of layers.
+minecraft:mob_drops	drops	bool	true	Drop mob loot	Controls resource drops from mobs, including experience orbs.
+minecraft:mob_explosion_drop_decay	drops	bool	true	In mob explosions, some blocks won't drop their loot	Some of the drops from blocks destroyed by explosions caused by mobs are lost in the explosion.
+minecraft:mob_griefing	mobs	bool	true	Allow destructive mob actions	
+minecraft:natural_health_regeneration	player	bool	true	Regenerate health	
+minecraft:player_movement_check	player	bool	true	Do player movement check	
+minecraft:players_nether_portal_creative_delay	player	int	0	Player's Nether portal delay in creative mode	Time (in ticks) that a creative mode player needs to stand in a Nether portal before changing dimensions.
+minecraft:players_nether_portal_default_delay	player	int	80	Player's Nether portal delay in non-creative mode	Time (in ticks) that a non-creative mode player needs to stand in a Nether portal before changing dimensions.
+minecraft:players_sleeping_percentage	player	int	100	Sleep percentage	The percentage of players who must be sleeping to skip the night.
+minecraft:projectiles_can_break_blocks	drops	bool	true	Projectiles can break blocks	Controls whether impact projectiles will destroy blocks that are destructible by them.
+minecraft:pvp	player	bool	true	Enable pvp	Controls whether players are allowed to damage other players.
+minecraft:raids	mobs	bool	true	Do raids	
+minecraft:random_tick_speed	updates	int	3	Random tick speed rate	
+minecraft:reduced_debug_info	misc	bool	false	Reduce debug info	Limits contents of debug screen.
+minecraft:respawn_radius	player	int	10	Respawn location radius	Controls the size of the area around the spawn point that players can spawn in.
+minecraft:send_command_feedback	chat	bool	true	Send command feedback	
+minecraft:show_advancement_messages	chat	bool	true	Announce advancements	
+minecraft:show_death_messages	chat	bool	true	Show death messages	
+minecraft:spawn_mobs	spawning	bool	true	Spawn mobs	Some entities might have separate rules.
+minecraft:spawn_monsters	spawning	bool	true	Spawn Monsters	Controls whether monsters naturally spawn.
+minecraft:spawn_patrols	spawning	bool	true	Spawn pillager patrols	
+minecraft:spawn_phantoms	spawning	bool	true	Spawn phantoms	
+minecraft:spawn_wandering_traders	spawning	bool	true	Spawn Wandering Traders	
+minecraft:spawn_wardens	spawning	bool	true	Spawn Wardens	
+minecraft:spawner_blocks_work	misc	bool	true	Enable Spawner Blocks	
+minecraft:spectators_generate_chunks	player	bool	true	Allow spectators to generate terrain	
+minecraft:spread_vines	updates	bool	true	Vines spread	Controls whether the Vines block spreads randomly to adjacent blocks. Does not affect other types of vine blocks such as Weeping Vines, Twisting Vines, etc.
+minecraft:tnt_explodes	misc	bool	true	Allow TNT to be activated and to explode	
+minecraft:tnt_explosion_drop_decay	drops	bool	false	In TNT explosions, some blocks won't drop their loot	Some of the drops from blocks destroyed by explosions caused by TNT are lost in the explosion.
+minecraft:universal_anger	mobs	bool	false	Universal anger	Angered neutral mobs attack any nearby player, not just the player that angered them. Works best if forgiveDeadPlayers is disabled.
+minecraft:water_source_conversion	updates	bool	true	Water converts to source	When flowing water is surrounded on two sides by water sources it converts into a source.

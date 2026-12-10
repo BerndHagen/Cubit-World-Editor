@@ -23,6 +23,9 @@ Cubit, a world editor for Minecraft
 
 Usage:
   cubit info <world-folder>     Show the world's name, version and size
+  cubit data <world-folder> [set <key> <value>]... [rule <id> <value>]...
+                                Show the world's settings and game rules, or
+                                change them in one commit, backed up first
   cubit structure <file>        Show what a structure file holds (.schem,
                                 .nbt or .litematic)
   cubit verify [--all] <world-folder>
@@ -119,6 +122,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["info", world] => info(Path::new(world)),
+        ["data", world, rest @ ..] => data_command(Path::new(world), rest),
         ["biome-at", world, rest @ ..] if rest.len() == 3 || rest.len() == 4 => {
             biome_at(Path::new(world), rest)
         }
@@ -175,6 +179,76 @@ fn info(world: &Path) -> Result<bool> {
             s.dimension_folders.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect();
         println!("Kept beside   {} (the server's Nether and End)", names.join(", "));
     }
+    Ok(true)
+}
+
+/// `true`, `false`, a whole number, a number with a point, or text.
+fn data_value(text: &str) -> cubit_world::world_data::Value {
+    use cubit_world::world_data::Value;
+    match text {
+        "true" => Value::Bool(true),
+        "false" => Value::Bool(false),
+        _ => text
+            .parse::<i64>()
+            .map(Value::Int)
+            .or_else(|_| text.parse::<f64>().map(Value::Float))
+            .unwrap_or_else(|_| Value::Text(text.to_owned())),
+    }
+}
+
+fn show_value(v: &cubit_world::world_data::Value) -> String {
+    use cubit_world::world_data::Value;
+    match v {
+        Value::Bool(b) => b.to_string(),
+        Value::Int(n) => n.to_string(),
+        Value::Float(f) => f.to_string(),
+        Value::Text(t) => t.clone(),
+    }
+}
+
+/// Shows the world's settings and game rules, or writes the edits given:
+/// `set <key> <value>` and `rule <id> <value>`, any number, in one commit.
+fn data_command(world: &Path, args: &[&str]) -> Result<bool> {
+    use cubit_world::world_data::{DataEdit, read_world_data, world_data_changes};
+    if args.is_empty() {
+        let data = read_world_data(world)?;
+        for s in &data.settings {
+            println!("{:<20}{:<28}{}", s.key, show_value(&s.value), s.file);
+        }
+        println!();
+        println!("Game rules ({}):", data.rules_file);
+        for r in &data.rules {
+            let default = r.info.map_or(String::new(), |i| {
+                if i.default == show_value(&r.value) {
+                    String::new()
+                } else {
+                    format!("  (default {})", i.default)
+                }
+            });
+            let stored = if r.stored { "" } else { "  (not stored yet)" };
+            println!("  {:<48}{}{default}{stored}", r.id, show_value(&r.value));
+        }
+        return Ok(true);
+    }
+    let mut edits = Vec::new();
+    let mut rest = args;
+    while let [kind, name, value, tail @ ..] = rest {
+        let value = data_value(value);
+        edits.push(match *kind {
+            "set" => DataEdit::Setting { key: (*name).to_owned(), value },
+            "rule" => DataEdit::Rule { id: (*name).to_owned(), value },
+            other => return Err(format!("{other} is not set or rule").into()),
+        });
+        rest = tail;
+    }
+    if !rest.is_empty() || edits.is_empty() {
+        return Err("give set <key> <value> or rule <id> <value>, any number of them".into());
+    }
+    let changes = world_data_changes(world, &edits)?;
+    let mut session = edit_session(world)?;
+    report_recovery(&session);
+    session.commit(&changes, &format!("Changed {} world setting(s)", edits.len()))?;
+    println!("Wrote {} edit(s) into {} file(s).", edits.len(), changes.len());
     Ok(true)
 }
 

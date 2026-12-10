@@ -1,0 +1,65 @@
+# The game rules of 1.21.5 (data version 4325), from the game's code and its English
+# language file: tools/registry/game-rules.mjs. "group <key> <name>" for each group of the
+# Edit Game Rules screen, then "<id> <group> <bool|int> <default> <name> <description>", tab separated.
+group	chat	Chat
+group	drops	Drops
+group	misc	Miscellaneous
+group	mobs	Mobs
+group	player	Player
+group	spawning	Spawning
+group	updates	World Updates
+allowFireTicksAwayFromPlayer	updates	bool	false	Tick fire away from players	Controls whether or not fire and lava should be able to tick further than 8 chunks away from any player
+announceAdvancements	chat	bool	true	Announce advancements	
+blockExplosionDropDecay	drops	bool	true	In block interaction explosions, some blocks won't drop their loot	Some of the drops from blocks destroyed by explosions caused by block interactions are lost in the explosion.
+commandBlockOutput	chat	bool	true	Broadcast command block output	
+commandModificationBlockLimit	misc	int	32768	Command modification block limit	Number of blocks that can be changed at once by one command, such as fill or clone.
+disableElytraMovementCheck	player	bool	false	Disable elytra movement check	
+disablePlayerMovementCheck	player	bool	false	Disable player movement check	
+disableRaids	mobs	bool	false	Disable raids	
+doDaylightCycle	updates	bool	true	Advance time of day	
+doEntityDrops	drops	bool	true	Drop entity equipment	Controls drops from minecarts (including inventories), item frames, boats, etc.
+doFireTick	updates	bool	true	Update fire	
+doImmediateRespawn	player	bool	false	Respawn immediately	
+doInsomnia	spawning	bool	true	Spawn phantoms	
+doLimitedCrafting	player	bool	false	Require recipe for crafting	If enabled, players will be able to craft only unlocked recipes.
+doMobLoot	drops	bool	true	Drop mob loot	Controls resource drops from mobs, including experience orbs.
+doMobSpawning	spawning	bool	true	Spawn mobs	Some entities might have separate rules.
+doPatrolSpawning	spawning	bool	true	Spawn pillager patrols	
+doTileDrops	drops	bool	true	Drop blocks	Controls resource drops from blocks, including experience orbs.
+doTraderSpawning	spawning	bool	true	Spawn Wandering Traders	
+doVinesSpread	updates	bool	true	Vines spread	Controls whether or not the Vines block spreads randomly to adjacent blocks. Does not affect other types of vine blocks such as Weeping Vines, Twisting Vines, etc.
+doWardenSpawning	spawning	bool	true	Spawn Wardens	
+doWeatherCycle	updates	bool	true	Update weather	
+drowningDamage	player	bool	true	Deal drowning damage	
+enderPearlsVanishOnDeath	player	bool	true	Thrown Ender Pearls vanish on death	Whether Ender Pearls thrown by a player vanish when that player dies.
+fallDamage	player	bool	true	Deal fall damage	
+fireDamage	player	bool	true	Deal fire damage	
+forgiveDeadPlayers	mobs	bool	true	Forgive dead players	Angered neutral mobs stop being angry when the targeted player dies nearby.
+freezeDamage	player	bool	true	Deal freeze damage	
+globalSoundEvents	misc	bool	true	Global sound events	When certain game events happen, like a boss spawning, the sound is heard everywhere.
+keepInventory	player	bool	false	Keep inventory after death	
+lavaSourceConversion	updates	bool	false	Lava converts to source	When flowing lava is surrounded on two sides by lava sources it converts into a source.
+logAdminCommands	chat	bool	true	Broadcast admin commands	
+maxCommandChainLength	misc	int	65536	Command chain size limit	Applies to command block chains and functions.
+maxCommandForkCount	misc	int	65536	Command context limit	Maximum number of contexts that can be used by commands like 'execute as'.
+maxEntityCramming	mobs	int	24	Entity cramming threshold	
+minecartMaxSpeed	misc	int	8	Minecart max speed	Maximum default speed of a moving Minecart on land.
+mobExplosionDropDecay	drops	bool	true	In mob explosions, some blocks won't drop their loot	Some of the drops from blocks destroyed by explosions caused by mobs are lost in the explosion.
+mobGriefing	mobs	bool	true	Allow destructive mob actions	
+naturalRegeneration	player	bool	true	Regenerate health	
+playersNetherPortalCreativeDelay	player	int	0	Player's Nether portal delay in creative mode	Time (in ticks) that a creative mode player needs to stand in a Nether portal before changing dimensions.
+playersNetherPortalDefaultDelay	player	int	80	Player's Nether portal delay in non-creative mode	Time (in ticks) that a non-creative mode player needs to stand in a Nether portal before changing dimensions.
+playersSleepingPercentage	player	int	100	Sleep percentage	The percentage of players who must be sleeping to skip the night.
+projectilesCanBreakBlocks	drops	bool	true	Projectiles can break blocks	Controls whether impact projectiles will destroy blocks that are destructible by them.
+randomTickSpeed	updates	int	3	Random tick speed rate	
+reducedDebugInfo	misc	bool	false	Reduce debug info	Limits contents of debug screen.
+sendCommandFeedback	chat	bool	true	Send command feedback	
+showDeathMessages	chat	bool	true	Show death messages	
+snowAccumulationHeight	updates	int	1	Snow accumulation height	When it snows, layers of snow form on the ground up to at most this number of layers.
+spawnChunkRadius	misc	int	2	Spawn chunk radius	Amount of chunks that stay loaded around the overworld spawn position.
+spawnRadius	player	int	10	Respawn location radius	Controls the size of the area around the spawn point that players can spawn in.
+spectatorsGenerateChunks	player	bool	true	Allow spectators to generate terrain	
+tntExplodes	misc	bool	true	Allow TNT to be activated and to explode	
+tntExplosionDropDecay	drops	bool	false	In TNT explosions, some blocks won't drop their loot	Some of the drops from blocks destroyed by explosions caused by TNT are lost in the explosion.
+universalAnger	mobs	bool	false	Universal anger	Angered neutral mobs attack any nearby player, not just the player that angered them. Works best if forgiveDeadPlayers is disabled.
+waterSourceConversion	updates	bool	true	Water converts to source	When flowing water is surrounded on two sides by water sources it converts into a source.

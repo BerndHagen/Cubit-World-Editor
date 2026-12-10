@@ -1,0 +1,45 @@
+# The game rules of 1.18.2 (data version 2975), from the game's code and its English
+# language file: tools/registry/game-rules.mjs. "group <key> <name>" for each group of the
+# Edit Game Rules screen, then "<id> <group> <bool|int> <default> <name> <description>", tab separated.
+group	chat	Chat
+group	drops	Drops
+group	misc	Miscellaneous
+group	mobs	Mobs
+group	player	Player
+group	spawning	Spawning
+group	updates	World Updates
+announceAdvancements	chat	bool	true	Announce advancements	
+commandBlockOutput	chat	bool	true	Broadcast command block output	
+disableElytraMovementCheck	player	bool	false	Disable elytra movement check	
+disableRaids	mobs	bool	false	Disable raids	
+doDaylightCycle	updates	bool	true	Advance time of day	
+doEntityDrops	drops	bool	true	Drop entity equipment	Controls drops from minecarts (including inventories), item frames, boats, etc.
+doFireTick	updates	bool	true	Update fire	
+doImmediateRespawn	player	bool	false	Respawn immediately	
+doInsomnia	spawning	bool	true	Spawn phantoms	
+doLimitedCrafting	player	bool	false	Require recipe for crafting	If enabled, players will be able to craft only unlocked recipes
+doMobLoot	drops	bool	true	Drop mob loot	Controls resource drops from mobs, including experience orbs
+doMobSpawning	spawning	bool	true	Spawn mobs	Some entities might have separate rules
+doPatrolSpawning	spawning	bool	true	Spawn pillager patrols	
+doTileDrops	drops	bool	true	Drop blocks	Controls resource drops from blocks, including experience orbs
+doTraderSpawning	spawning	bool	true	Spawn wandering traders	
+doWeatherCycle	updates	bool	true	Update weather	
+drowningDamage	player	bool	true	Deal drowning damage	
+fallDamage	player	bool	true	Deal fall damage	
+fireDamage	player	bool	true	Deal fire damage	
+forgiveDeadPlayers	mobs	bool	true	Forgive dead players	Angered neutral mobs stop being angry when the targeted player dies nearby.
+freezeDamage	player	bool	true	Deal freeze damage	
+keepInventory	player	bool	false	Keep inventory after death	
+logAdminCommands	chat	bool	true	Broadcast admin commands	
+maxCommandChainLength	misc	int	65536	Command chain size limit	Applies to command block chains and functions
+maxEntityCramming	mobs	int	24	Entity cramming threshold	
+mobGriefing	mobs	bool	true	Allow destructive mob actions	
+naturalRegeneration	player	bool	true	Regenerate health	
+playersSleepingPercentage	player	int	100	Sleep percentage	The percentage of players who must be sleeping to skip the night.
+randomTickSpeed	updates	int	3	Random tick speed rate	
+reducedDebugInfo	misc	bool	false	Reduce debug info	Limits contents of debug screen
+sendCommandFeedback	chat	bool	true	Send command feedback	
+showDeathMessages	chat	bool	true	Show death messages	
+spawnRadius	player	int	10	Respawn location radius	
+spectatorsGenerateChunks	player	bool	true	Allow spectators to generate terrain	
+universalAnger	mobs	bool	false	Universal anger	Angered neutral mobs attack any nearby player, not just the player that angered them. Works best if forgiveDeadPlayers is disabled.

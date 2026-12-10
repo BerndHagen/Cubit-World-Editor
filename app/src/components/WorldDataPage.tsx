@@ -25,6 +25,7 @@ import {
   detailsChange,
   detailsKey,
   detailsWords,
+  dimensionOf,
   itemIn,
   itemName,
   lookoutFor,
@@ -36,6 +37,8 @@ import {
   slotName,
   spawnOf,
   stackText,
+  respawnOf,
+  respawnWords,
   saveOrder,
   slotState,
   ticksText,
@@ -46,10 +49,12 @@ import {
   type Spawn,
 } from '../lib/worldData';
 export type { Spawn };
-import type { DataRule, DataValue, EnchantmentTableEntry, ItemContainer, ItemDetails, ItemStack, ItemTableEntry, PlayerData, PlayerInfo, ViewStart, WorldData, WorldInfo } from '../shared/api';
+import type { RawNode } from '../shared/api';
+import type { DataRule, DataValue, EnchantmentTableEntry, ItemContainer, ItemDetails, ItemStack, ItemTableEntry, PlayerData, PlayerInfo, RespawnPoint, ViewStart, WorldData, WorldInfo } from '../shared/api';
 import { ConfirmDialog } from './ConfirmDialog';
 import { faceUrl } from './faceUrl';
 import { PLAYER_LABEL, PlayerSection, playerShown } from './PlayerSection';
+import { RawDataSection } from './RawDataSection';
 import { Icon } from './Icon';
 import { NumberField } from './NumberField';
 import './WorldDataPage.css';
@@ -61,6 +66,8 @@ type Section = string;
 export interface Marks {
   spawn: Spawn | null;
   players: Spawn[];
+  /** The respawn points of the players read, with the changes waiting. */
+  respawns: Spawn[];
 }
 
 interface Props {
@@ -112,6 +119,10 @@ const SETTING_LABEL: Record<string, string> = {
   clear_weather_time: 'Clear for',
   trader_chance: 'Wandering trader chance',
   trader_delay: 'Wandering trader next try',
+  spawn_dimension: 'Spawn dimension',
+  game_time: 'Time played',
+  last_played: 'Last played',
+  seed: 'Seed',
 };
 
 const title = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -156,8 +167,11 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     [folder],
   );
 
+  // Read again after a save: Raw data reads its files again when this changes.
+  const [epoch, setEpoch] = useState(0);
   const load = useCallback(() => {
     setLoadError(null);
+    setEpoch((n) => n + 1);
     api.world.data(folder).then(
       (d) => {
         setData(d);
@@ -287,6 +301,85 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     setNotice(null);
     setPending((p) => withEdit(p, { target: 'player', key, file, value, from: v.value, label: PLAYER_LABEL[key] ?? key, section: `player:${file}`, where: playerNamed(file), writtenTo: file }));
   };
+  // ----- Raw data: changes to tags as stored, named by their path in the file as read.
+  const rawBase = (file: string, path: string[]) => ({ file, path, label: [file, ...path].join(' > '), section: 'raw', where: 'Raw data', writtenTo: file });
+  /** New tags appended to a list each need a key of their own. */
+  const appends = useRef(0);
+  const rawHandlers = {
+    onSet: (file: string, path: string[], node: RawNode, text: string, kind: string) => {
+      setNotice(null);
+      setPending((p) => withEdit(p, { ...rawBase(file, path), target: 'raw_set', key: JSON.stringify(path), value: { kind: 'text', value: text }, from: { kind: 'text', value: node.value ?? '' }, rawKind: kind }));
+    },
+    onRemove: (file: string, path: string[], node: RawNode) => {
+      setNotice(null);
+      setPending((p) => withEdit(p, { ...rawBase(file, path), target: 'raw_remove', key: JSON.stringify(path), value: { kind: 'text', value: '' }, from: { kind: 'text', value: node.value ?? node.kind } }));
+    },
+    onAdd: (file: string, path: string[], name: string | null, text: string, kind: string) => {
+      setNotice(null);
+      const key = JSON.stringify([...path, name ?? `#${++appends.current}`]);
+      setPending((p) =>
+        withEdit(p, {
+          ...rawBase(file, [...path, name ?? 'new item']),
+          path,
+          target: 'raw_add',
+          key,
+          ...(name !== null ? { rawKey: name } : {}),
+          value: { kind: 'text', value: text },
+          from: { kind: 'text', value: '' },
+          rawKind: kind,
+        }),
+      );
+    },
+    onUndo: (edit: PendingEdit) => setPending((p) => withoutEdit(p, edit)),
+  };
+  /** The player a data file holds, by the UUID it is named for; the host's copy the game does not read says so. */
+  const rawPlayerOf = (f: string): string | null => {
+    const uuid = /^(?:playerdata|players\/data)\/([0-9a-f-]{36})\.dat$/i.exec(f)?.[1]?.toLowerCase();
+    const info = uuid ? players.find((p) => p.uuid?.toLowerCase() === uuid) : undefined;
+    if (!info) return null;
+    return info.file === f ? playerLabel(info) : `${playerLabel(info)}, older copy`;
+  };
+  /** What Cubit's pages call a tag Raw data shows, its change waiting there, and the way there. */
+  const knownTag = (code: string, file: string) => {
+    const [kind, key = ''] = code.split(/:(.*)/s) as [string, string?];
+    const playerFile = file === 'level.dat' ? (players.find((p) => p.host && p.file === 'level.dat')?.file ?? 'level.dat') : file;
+    const go = (s: Section) => () => setSection(s);
+    if (kind === 'setting') {
+      const waiting = pending[editKey('setting', key)];
+      return { label: SETTING_LABEL[key] ?? key, waiting: waiting ? shown(key, waiting.value) : null, page: 'General', go: go('general') };
+    }
+    if (kind === 'rule') {
+      const rule = data?.rules.find((r) => r.id === key);
+      const waiting = pending[editKey('rule', key)];
+      return { label: rule ? ruleName(rule) : key, waiting: waiting ? waiting.value.value : null, page: 'Game rules', go: go('rules') };
+    }
+    const page = players.some((p) => p.file === playerFile) ? `player:${playerFile}` : 'general';
+    if (kind === 'player') {
+      const waiting = pending[editKey('player', key, playerFile)];
+      return { label: PLAYER_LABEL[key] ?? key, waiting: waiting ? playerShown(key, waiting.value) : null, page: 'the player', go: go(page) };
+    }
+    return { label: kind === 'items' ? 'Items' : 'Respawn point', waiting: null, page: 'the player', go: go(page) };
+  };
+  /** A player's respawn point set, or cleared with null; back to theirs, no change. */
+  const setRespawn = (file: string, respawn: RespawnPoint | null) => {
+    const player = playerData[file]?.data;
+    if (!player) return;
+    setNotice(null);
+    setPending((p) =>
+      withEdit(p, {
+        target: 'respawn',
+        key: 'respawn',
+        file,
+        respawn,
+        value: { kind: 'text', value: JSON.stringify(respawn) },
+        from: { kind: 'text', value: JSON.stringify(player.respawn) },
+        label: 'Respawn point',
+        section: `player:${file}`,
+        where: playerNamed(file),
+        writtenTo: file,
+      }),
+    );
+  };
   /** A change to a slot, for the list: what it was, what it will be. */
   const slotEdit = (file: string, container: ItemContainer, slot: string, edit: Pick<PendingEdit, 'target' | 'value' | 'from' | 'count'>, words: string): PendingEdit => ({
     ...edit,
@@ -390,7 +483,12 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
       const start = viewStartFor(info);
       return start && info.position ? [{ block: info.position.map(Math.floor) as [number, number, number], dimension: start.dimension }] : [];
     });
-    return { spawn: spawnNow, players: at };
+    const respawns = players.flatMap((info): Spawn[] => {
+      const loaded = playerData[info.file]?.data;
+      const r = loaded ? respawnOf(loaded, pending) : null;
+      return r ? [{ block: r.pos, dimension: dimensionOf(r.dimension) }] : [];
+    });
+    return { spawn: spawnNow, players: at, respawns };
     // spawnNow follows data and pending.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [players, playerData, pending, data]);
@@ -411,6 +509,9 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
           ...(e.container ? { container: e.container } : {}),
           ...(e.count !== undefined ? { count: e.count } : {}),
           ...(e.details ? { details: e.details } : {}),
+          ...(e.target === 'respawn' ? { respawn: e.respawn ?? null } : {}),
+          ...(e.path ? { path: e.path } : {}),
+          ...(e.rawKey !== undefined ? { rawKey: e.rawKey } : {}),
         })),
       );
       setPending({});
@@ -496,8 +597,13 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
               );
             })
           )}
+          <div className="world-data-group">Everything</div>
+          <button className={`world-data-link${section === 'raw' ? ' active' : ''}`} aria-current={section === 'raw' ? 'page' : undefined} onClick={() => setSection('raw')}>
+            <span>Raw data</span>
+            {changedIn('raw') > 0 ? <span className="world-data-changed">{changedIn('raw') === 1 ? '1 change' : `${changedIn('raw')} changes`}</span> : null}
+          </button>
         </nav>
-        <main className="world-data-content">
+        <main className={`world-data-content${section === 'raw' ? ' raw' : ''}`}>
           {loadError ? (
             <p className="world-data-error" role="alert">
               The world's data could not be read: {loadError}
@@ -506,6 +612,8 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
             <p className="world-data-muted">Reading the world's data...</p>
           ) : section === 'general' ? (
             <General data={data} world={world} folder={folder} pending={pending} onSet={setSetting} onShowSpawn={onShowSpawn} />
+          ) : section === 'raw' ? (
+            <RawDataSection folder={folder} epoch={epoch} pending={pending} known={knownTag} playerOf={rawPlayerOf} {...rawHandlers} />
           ) : section === 'rules' ? (
             <Rules data={data} pending={pending} filter={filter} onFilter={setFilter} changedOnly={changedOnly} onChangedOnly={setChangedOnly} onSet={setRule} />
           ) : (
@@ -529,6 +637,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
                   spawn={spawnNow}
                   camera={camera}
                   onSet={(key, value) => setPlayerValue(info.file, key, value)}
+                  onRespawn={(r) => setRespawn(info.file, r)}
                   items={itemTable}
                   enchantments={enchantmentTable}
                   dataVersion={data?.dataVersion ?? 0}
@@ -568,6 +677,20 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
                       ) : e.target === 'item_count' ? (
                         <>
                           {e.from.value} to <b>{e.value.value}</b>
+                        </>
+                      ) : e.target === 'raw_remove' ? (
+                        <b>Taken out</b>
+                      ) : e.target === 'raw_add' ? (
+                        <>
+                          new {e.rawKind}: <b className="mono">{e.value.value.length > 60 ? `${e.value.value.slice(0, 60)}...` : e.value.value}</b>
+                        </>
+                      ) : e.target === 'raw_set' ? (
+                        <>
+                          <span className="mono">{e.from.value}</span> to <b className="mono">{e.value.value.length > 60 ? `${e.value.value.slice(0, 60)}...` : e.value.value}</b>
+                        </>
+                      ) : e.target === 'respawn' && e.file ? (
+                        <>
+                          {respawnWords(playerData[e.file]?.data?.respawn ?? null)} to <b>{respawnWords(e.respawn ?? null)}</b>
                         </>
                       ) : e.target === 'item_details' && e.details ? (
                         <b>{detailsWords(e.details, enchantmentNames)}</b>

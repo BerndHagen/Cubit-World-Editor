@@ -36,6 +36,8 @@ Usage:
                                 [enchantments <container> <slot> <id>=<level>,...|-]...
                                 [damage <container> <slot> <n>]...
                                 [unbreakable <container> <slot> true|false]...
+                                [respawn <x> <y> <z> <dimension> <yaw> <pitch> forced|bed]...
+                                [respawn none]...
                                 List the world's players, show one (by UUID,
                                 name, or host), or change them in one commit,
                                 backed up first. Slots are 0 to 35, head,
@@ -48,6 +50,23 @@ Usage:
                                 bold and noitalic, comma separated, such as
                                 style=gold,bold. enchantments gives the whole
                                 list (an enchanted book's to give), - none.
+                                respawn sets where the player comes back
+                                after dying: forced holds anywhere, as
+                                /spawnpoint sets it; bed only while a bed or
+                                charged respawn anchor is there. none: the
+                                world spawn.
+  cubit raw <world-folder> [<file>]
+                                [set <file> <path> <snbt>]...
+                                [add <file> <path> <key>|- <snbt>]...
+                                [remove <file> <path>]...
+                                List the world's data files, show every tag
+                                of one, or change tags as they are stored, in
+                                one commit, backed up first. A path is the
+                                tags from the file's root joined by /, list
+                                items by number, such as Data/GameRules or
+                                Inventory/0/count; - adds at a list's end.
+                                Values in the game's notation: 5b, 1.5f,
+                                'text', {a: 1}, [I; 1, 2].
   cubit structure <file>        Show what a structure file holds (.schem,
                                 .nbt or .litematic)
   cubit verify [--all] <world-folder>
@@ -146,6 +165,7 @@ fn main() -> ExitCode {
         ["info", world] => info(Path::new(world)),
         ["data", world, rest @ ..] => data_command(Path::new(world), rest),
         ["player", world, rest @ ..] => player_command(Path::new(world), rest),
+        ["raw", world, rest @ ..] => raw_command(Path::new(world), rest),
         ["biome-at", world, rest @ ..] if rest.len() == 3 || rest.len() == 4 => {
             biome_at(Path::new(world), rest)
         }
@@ -314,6 +334,20 @@ fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
                 if v.editable { "" } else { "shown only" }
             );
         }
+        match &data.respawn {
+            Some(r) => println!(
+                "{:<16}{} {} {} {} yaw {} pitch {}{}",
+                "respawn",
+                r.pos[0],
+                r.pos[1],
+                r.pos[2],
+                r.dimension,
+                r.yaw,
+                r.pitch,
+                if r.forced { " forced" } else { " bed" }
+            ),
+            None => println!("{:<16}none", "respawn"),
+        }
         println!();
         for i in &data.items {
             let extra =
@@ -409,6 +443,31 @@ fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
                 edits.push(details(&file, container(c)?, slot, DetailsEdit { damage: Some(n), ..DetailsEdit::default() }));
                 more
             }
+            ["respawn", "none", more @ ..] => {
+                edits.push(DataEdit::PlayerRespawn { file: file.clone(), respawn: None });
+                more
+            }
+            ["respawn", x, y, z, dimension, yaw, pitch, kind, more @ ..] => {
+                let int = |s: &str| s.parse::<i32>().map_err(|_| format!("{s} is not a whole number"));
+                let float = |s: &str| s.parse::<f32>().map_err(|_| format!("{s} is not a number"));
+                let forced = match *kind {
+                    "forced" => true,
+                    "bed" => false,
+                    other => return Err(format!("a respawn point is forced or bed, not {other}").into()),
+                };
+                let dimension = if dimension.contains(':') { (*dimension).to_owned() } else { format!("minecraft:{dimension}") };
+                edits.push(DataEdit::PlayerRespawn {
+                    file: file.clone(),
+                    respawn: Some(cubit_world::respawn::Respawn {
+                        pos: [int(x)?, int(y)?, int(z)?],
+                        dimension,
+                        yaw: float(yaw)?,
+                        pitch: float(pitch)?,
+                        forced,
+                    }),
+                });
+                more
+            }
             ["unbreakable", c, slot, on, more @ ..] => {
                 let on = match *on {
                     "true" => true,
@@ -459,6 +518,67 @@ fn text_line(text: &str, style: Option<&str>) -> Result<cubit_world::item_data::
         }
     }
     Ok(line)
+}
+
+/// Lists the data files, prints one's tags, or writes raw changes:
+/// `set`, `add` and `remove`, in one commit.
+fn raw_command(world: &Path, args: &[&str]) -> Result<bool> {
+    use cubit_world::raw_data::{RawEdit, RawNode, raw_files, read_raw};
+    use cubit_world::world_data::{DataEdit, world_data_changes};
+    fn print(node: &RawNode, path: &str) {
+        let kind = cubit_nbt::snbt::kind_name(node.kind);
+        let known = node.known.as_ref().map(|k| format!("  [{}]", k.code())).unwrap_or_default();
+        match &node.value {
+            Some(v) => println!("{path}\t{kind}\t{v}{known}"),
+            None => println!("{path}\t{kind}\t{} item(s){known}", node.len),
+        }
+        for c in &node.children {
+            print(c, &if path == "/" { c.name.clone() } else { format!("{path}/{}", c.name) });
+        }
+    }
+    match args {
+        [] => {
+            for f in raw_files(world)? {
+                println!("{:<56}{} bytes", f.file, f.bytes);
+            }
+            return Ok(true);
+        }
+        [file] => {
+            print(&read_raw(world, file)?, "/");
+            return Ok(true);
+        }
+        _ => {}
+    }
+    let path =
+        |p: &str| -> Vec<String> { p.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect() };
+    let value = |v: &str| cubit_nbt::snbt::parse(v).map_err(|e| format!("{v}: {e}"));
+    let mut edits = Vec::new();
+    let mut tail = args;
+    loop {
+        tail = match tail {
+            ["set", file, p, v, more @ ..] => {
+                edits.push(DataEdit::Raw(RawEdit::Set { file: (*file).to_owned(), path: path(p), value: value(v)? }));
+                more
+            }
+            ["add", file, p, key, v, more @ ..] => {
+                let key = (*key != "-").then(|| (*key).to_owned());
+                edits.push(DataEdit::Raw(RawEdit::Add { file: (*file).to_owned(), path: path(p), key, value: value(v)? }));
+                more
+            }
+            ["remove", file, p, more @ ..] => {
+                edits.push(DataEdit::Raw(RawEdit::Remove { file: (*file).to_owned(), path: path(p) }));
+                more
+            }
+            [] => break,
+            _ => return Err("give set <file> <path> <value>, add <file> <path> <key>|- <value> or remove <file> <path>, any number of them".into()),
+        };
+    }
+    let changes = world_data_changes(world, &edits)?;
+    let mut session = edit_session(world)?;
+    report_recovery(&session);
+    session.commit(&changes, &format!("Changed {} tag(s) in Cubit", edits.len()))?;
+    println!("Wrote {} edit(s) into {} file(s).", edits.len(), changes.len());
+    Ok(true)
 }
 
 fn verify(world: &Path, listed: usize) -> Result<bool> {

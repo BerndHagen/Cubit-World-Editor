@@ -774,6 +774,56 @@ pub struct DataEditSpec {
     pub count: Option<u32>,
     /// For `item_details`: what to change of the stack's extra data.
     pub details: Option<DetailsSpec>,
+    /// For `respawn`: the player's new respawn point; absent clears it.
+    pub respawn: Option<RespawnInfo>,
+    /// For `raw_set`, `raw_add` and `raw_remove`: the tag's path from the
+    /// file's root (for `raw_add`, the compound's or list's). The file is
+    /// `file`; the value, in the game's notation, is `value.value`.
+    pub path: Option<Vec<String>>,
+    /// For `raw_add` into a compound: the new tag's name; absent appends to a list.
+    pub raw_key: Option<String>,
+}
+
+/// A player's respawn point.
+#[napi(object)]
+#[derive(Debug, Clone)]
+pub struct RespawnInfo {
+    /// The block, x, y and z.
+    pub pos: Vec<i32>,
+    pub dimension: String,
+    pub yaw: f64,
+    /// From 1.21.9; 0 before.
+    pub pitch: f64,
+    /// Holds without a bed or charged anchor there, as `/spawnpoint` sets it.
+    pub forced: bool,
+}
+
+impl From<&cubit_world::respawn::Respawn> for RespawnInfo {
+    fn from(r: &cubit_world::respawn::Respawn) -> Self {
+        Self {
+            pos: r.pos.to_vec(),
+            dimension: r.dimension.clone(),
+            yaw: f64::from(r.yaw),
+            pitch: f64::from(r.pitch),
+            forced: r.forced,
+        }
+    }
+}
+
+impl TryFrom<&RespawnInfo> for cubit_world::respawn::Respawn {
+    type Error = napi::Error;
+
+    #[allow(clippy::cast_possible_truncation)] // Angles are kept as floats by the game.
+    fn try_from(r: &RespawnInfo) -> Result<Self> {
+        let [x, y, z] = r.pos.as_slice() else { return Err(io_error("a respawn point has x, y and z")) };
+        Ok(Self {
+            pos: [*x, *y, *z],
+            dimension: r.dimension.clone(),
+            yaw: r.yaw as f32,
+            pitch: r.pitch as f32,
+            forced: r.forced,
+        })
+    }
 }
 
 /// A line of text with one style, as a custom name or a lore line.
@@ -903,6 +953,24 @@ pub fn save_world_data(folder: String, edits: Vec<DataEditSpec>) -> Result<Async
                     slot: e.key.clone(),
                     count: count()?,
                 },
+                "raw_set" | "raw_add" | "raw_remove" => {
+                    use cubit_world::raw_data::RawEdit;
+                    let file = e.file.clone().ok_or_else(|| io_error("a raw change names its file"))?;
+                    let path = e.path.clone().ok_or_else(|| io_error("a raw change names its tag"))?;
+                    let parsed = || {
+                        cubit_nbt::snbt::parse(&e.value.value)
+                            .map_err(|why| io_error(format!("{}: {why}", e.value.value)))
+                    };
+                    DataEdit::Raw(match e.target.as_str() {
+                        "raw_set" => RawEdit::Set { file, path, value: parsed()? },
+                        "raw_add" => RawEdit::Add { file, path, key: e.raw_key.clone(), value: parsed()? },
+                        _ => RawEdit::Remove { file, path },
+                    })
+                }
+                "respawn" => DataEdit::PlayerRespawn {
+                    file: file()?,
+                    respawn: e.respawn.as_ref().map(TryInto::try_into).transpose()?,
+                },
                 "item_details" => {
                     let d = e
                         .details
@@ -1025,6 +1093,8 @@ pub struct PlayerDataInfo {
     pub items: Vec<ItemStackInfo>,
     /// True when armour and the off hand are kept in `equipment` (1.21.5 on).
     pub equipment_compound: bool,
+    /// None: they come back at the world spawn.
+    pub respawn: Option<RespawnInfo>,
 }
 
 #[derive(Debug)]
@@ -1064,11 +1134,107 @@ impl Task for ReadPlayerTask {
                 })
                 .collect(),
             equipment_compound: p.equipment_compound,
+            respawn: p.respawn.as_ref().map(RespawnInfo::from),
         })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output)
+    }
+}
+
+// ----- World data: raw data
+
+/// A data file of the world.
+#[napi(object)]
+#[derive(Debug)]
+pub struct RawFileInfo {
+    pub file: String,
+    pub bytes: f64,
+}
+
+/// The world's data files: level.dat, the player files, the saved data.
+#[napi]
+pub fn raw_files(folder: String) -> Result<Vec<RawFileInfo>> {
+    #[allow(clippy::cast_precision_loss)] // File sizes are far below 2^53.
+    Ok(cubit_world::raw_data::raw_files(&PathBuf::from(folder))
+        .map_err(io_error)?
+        .into_iter()
+        .map(|f| RawFileInfo { file: f.file, bytes: f.bytes as f64 })
+        .collect())
+}
+
+/// One tag of a data file, with those in it.
+#[napi(object)]
+#[derive(Debug)]
+pub struct RawNodeInfo {
+    pub name: String,
+    /// As Cubit names kinds: Byte, Int, Text, Compound, Int array...
+    pub kind: String,
+    /// In the game's notation; absent for compounds, lists and long arrays.
+    pub value: Option<String>,
+    pub len: u32,
+    pub children: Vec<RawNodeInfo>,
+    /// What Cubit's pages call it, as `setting:difficulty`, `rule:<id>`, `player:health`, `items`, `respawn`.
+    pub known: Option<String>,
+}
+
+fn raw_node_info(n: cubit_world::raw_data::RawNode) -> RawNodeInfo {
+    RawNodeInfo {
+        name: n.name,
+        kind: cubit_nbt::snbt::kind_name(n.kind).to_owned(),
+        value: n.value,
+        len: to_u32(n.len),
+        known: n.known.map(|k| k.code()),
+        children: n.children.into_iter().map(raw_node_info).collect(),
+    }
+}
+
+#[derive(Debug)]
+pub struct ReadRawTask {
+    folder: PathBuf,
+    file: String,
+}
+
+impl Task for ReadRawTask {
+    type Output = cubit_world::raw_data::RawNode;
+    type JsValue = RawNodeInfo;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        cubit_world::raw_data::read_raw(&self.folder, &self.file).map_err(io_error)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(raw_node_info(output))
+    }
+}
+
+/// Reads every tag of one of the world's data files.
+#[napi]
+pub fn read_raw(folder: String, file: String) -> AsyncTask<ReadRawTask> {
+    AsyncTask::new(ReadRawTask { folder: PathBuf::from(folder), file })
+}
+
+/// A value read from the game's notation: its kind and how the game writes
+/// it, or why it is not one.
+#[napi(object)]
+#[derive(Debug)]
+pub struct SnbtValue {
+    pub kind: Option<String>,
+    pub text: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Reads a value in the game's notation, such as `5b` or `{a: 1}`.
+#[napi]
+pub fn parse_snbt(text: String) -> SnbtValue {
+    match cubit_nbt::snbt::parse(&text) {
+        Ok(tag) => SnbtValue {
+            kind: Some(cubit_nbt::snbt::kind_name(tag.kind()).to_owned()),
+            text: Some(cubit_nbt::snbt::to_snbt(&tag)),
+            error: None,
+        },
+        Err(why) => SnbtValue { kind: None, text: None, error: Some(why) },
     }
 }
 

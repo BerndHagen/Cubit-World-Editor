@@ -125,6 +125,15 @@ pub enum DataEdit {
         slot: String,
         details: crate::item_data::DetailsEdit,
     },
+    /// Sets a player's respawn point, or with `None` clears it: they come
+    /// back at the world spawn.
+    PlayerRespawn {
+        file: String,
+        respawn: Option<crate::respawn::Respawn>,
+    },
+    /// A change to a data file's tags as they are stored
+    /// ([`crate::raw_data`]); written before the other changes of the save.
+    Raw(crate::raw_data::RawEdit),
 }
 
 /// How a value is stored at a place.
@@ -251,6 +260,26 @@ const SETTINGS: &[(&str, bool, &[Place])] = &[
 /// the time played and the like are shown only).
 pub fn setting_keys() -> impl Iterator<Item = (&'static str, bool)> {
     SETTINGS.iter().map(|(key, read_only, _)| (*key, !read_only))
+}
+
+/// Every place a setting may be kept, as `(key, file, path)`, the path's
+/// last part an element's index for values kept in an array or list: for
+/// the Raw data view to name the tags the General page edits.
+pub(crate) fn setting_places() -> impl Iterator<Item = (&'static str, &'static str, Vec<String>)> {
+    SETTINGS.iter().flat_map(|(key, _, places)| {
+        places.iter().map(move |p| {
+            let mut path: Vec<String> = p.path.iter().map(|s| (*s).to_owned()).collect();
+            if let Encoding::Element(i) = p.encoding {
+                path.push(i.to_string());
+            }
+            (*key, p.file, path)
+        })
+    })
+}
+
+/// Where game rules may be kept, as `(file, path to the rules' compound)`.
+pub(crate) fn rule_places() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
+    RULE_PLACES.iter().copied()
 }
 
 /// Where game rules may be kept, oldest form first.
@@ -496,8 +525,16 @@ pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change
             touched.push(file.to_owned());
         }
     };
+    // Raw changes first: their paths name tags as the files have them when read.
+    let raw: Vec<&crate::raw_data::RawEdit> =
+        edits.iter().filter_map(|e| if let DataEdit::Raw(r) = e { Some(r) } else { None }).collect();
+    crate::raw_data::apply_raw(&mut files, &raw)?;
+    for r in &raw {
+        touch(r.file());
+    }
     for edit in edits {
         match edit {
+            DataEdit::Raw(_) => {}
             DataEdit::Setting { key, value } => {
                 let (name, read_only, places) = SETTINGS
                     .iter()
@@ -552,6 +589,10 @@ pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change
             }
             DataEdit::PlayerItemDetails { file, container, slot, details } => {
                 crate::player_data::set_details(&mut files, file, *container, slot, details)?;
+                touch(file);
+            }
+            DataEdit::PlayerRespawn { file, respawn } => {
+                crate::player_data::set_respawn(&mut files, file, respawn.as_ref())?;
                 touch(file);
             }
         }

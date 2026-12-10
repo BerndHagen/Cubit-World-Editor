@@ -8,6 +8,11 @@ import { useMemo, useState } from 'react';
 import { formatRelative } from '../lib/format';
 import {
   ARMOUR_SLOTS,
+  DIMENSION_NAMES,
+  RESPAWN_DIMENSION_FORM,
+  RESPAWN_PITCH_FORM,
+  respawnOf,
+  respawnWords,
   ENDER_SLOTS,
   enchantmentText,
   facingOf,
@@ -22,7 +27,7 @@ import {
   type Pending,
   type Spawn,
 } from '../lib/worldData';
-import type { DataValue, EnchantmentTableEntry, ItemContainer, ItemDetails, ItemStack, ItemTableEntry, PlayerData, PlayerInfo } from '../shared/api';
+import type { DataValue, EnchantmentTableEntry, ItemContainer, ItemDetails, ItemStack, ItemTableEntry, PlayerData, PlayerInfo, RespawnPoint } from '../shared/api';
 import type { IconSheet } from '../view/icons';
 import { BlockIcon } from './BlockPalette';
 import { Icon } from './Icon';
@@ -74,6 +79,8 @@ interface Props {
   /** The world spawn, for "To the world spawn". */
   spawn: Spawn | null;
   onSet(key: string, value: DataValue): void;
+  /** Sets the player's respawn point; null clears it, so they come back at the world spawn. */
+  onRespawn(respawn: RespawnPoint | null): void;
   /** The items of the world's version, with stack sizes and names; null until read. */
   items: readonly ItemTableEntry[] | null;
   /** The enchantments of the world's version; null until read. */
@@ -97,7 +104,7 @@ interface Props {
   showLabel: string;
 }
 
-export function PlayerSection({ info, data, error, face, icons, pending, spawn, onSet, items, enchantments, dataVersion, onRemove, onPut, onCount, onDetails, onUndoSlot, onWantAllIcons, camera, onShow, showLabel }: Props) {
+export function PlayerSection({ info, data, error, face, icons, pending, spawn, onSet, onRespawn, items, enchantments, dataVersion, onRemove, onPut, onCount, onDetails, onUndoSlot, onWantAllIcons, camera, onShow, showLabel }: Props) {
   const [container, setContainer] = useState<ItemContainer>('inventory');
   const [selected, setSelected] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -198,6 +205,120 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
     setNumber('pos_z', z);
   };
 
+  // The respawn point: as it will be, and what changed of it.
+  const respawn = respawnOf(data, pending);
+  const respawnChanged = JSON.stringify(respawn) !== JSON.stringify(data.respawn);
+  const dimensionId = (d: Spawn['dimension']) => (d === 'nether' ? 'minecraft:the_nether' : d === 'end' ? 'minecraft:the_end' : 'minecraft:overworld');
+  const keepsDimension = dataVersion >= RESPAWN_DIMENSION_FORM;
+  const withPitch = dataVersion >= RESPAWN_PITCH_FORM;
+  const setRespawn = (part: Partial<RespawnPoint>) => respawn && onRespawn({ ...respawn, ...part });
+  /** A respawn point at a place: where the player stands, or where the camera is. */
+  const respawnAt = (pos: [number, number, number], dimension: string, yaw: number, pitch: number) =>
+    onRespawn({ pos: pos.map(Math.floor) as [number, number, number], dimension: keepsDimension ? dimension : 'minecraft:overworld', yaw: keepsDimension ? yaw : 0, pitch: withPitch ? pitch : 0, forced: respawn?.forced ?? true });
+  const dimensions = Object.keys(DIMENSION_NAMES);
+  const respawnRows = (
+    <>
+      <span className="world-data-k">Respawn point</span>
+      {respawn ? (
+        <div className="world-data-inline world-data-wrap">
+          {(['X', 'Y', 'Z'] as const).map((axis, i) => (
+            <span key={axis} className="world-data-inline">
+              <span className="world-data-muted">{axis}</span>
+              <span className={respawnChanged && respawn.pos[i] !== data.respawn?.pos[i] ? 'world-data-changed-field' : ''}>
+                <NumberField
+                  label={`Respawn point ${axis}`}
+                  value={respawn.pos[i]!}
+                  min={i === 1 ? -2048 : -30_000_000}
+                  max={i === 1 ? 2047 : 30_000_000}
+                  onCommit={(n) => setRespawn({ pos: respawn.pos.map((v, j) => (j === i ? n : v)) as [number, number, number] })}
+                />
+              </span>
+            </span>
+          ))}
+        </div>
+      ) : (
+        <span className="world-data-muted">None: they come back at the world spawn.</span>
+      )}
+      {respawn && (
+        <>
+          <span className="world-data-k" />
+          <div className="world-data-inline world-data-wrap">
+            {keepsDimension ? (
+              <select
+                className={`select${respawnChanged && respawn.dimension !== data.respawn?.dimension ? ' world-data-changed-field' : ''}`}
+                aria-label="Respawn point dimension"
+                value={respawn.dimension}
+                onChange={(e) => setRespawn({ dimension: e.target.value })}
+              >
+                {[...dimensions, ...(dimensions.includes(respawn.dimension) ? [] : [respawn.dimension])].map((d) => (
+                  <option key={d} value={d}>
+                    {DIMENSION_NAMES[d] ?? d}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span title="Before 1.16 a respawn point is always in the overworld">Overworld</span>
+            )}
+          </div>
+          {keepsDimension && (
+            <>
+              <span className="world-data-k" />
+              <div className="world-data-inline world-data-wrap">
+                <span className={respawnChanged && respawn.yaw !== data.respawn?.yaw ? 'world-data-changed-field' : ''}>
+                  <NumberField label="Respawn point facing" value={respawn.yaw} min={-360} max={360} decimals={1} onCommit={(n) => setRespawn({ yaw: n })} />
+                </span>
+                <span className="world-data-muted">degrees, {facingOf(respawn.yaw)}{withPitch ? ';' : ''}</span>
+                {withPitch && (
+                  <>
+                    <span className={respawnChanged && respawn.pitch !== data.respawn?.pitch ? 'world-data-changed-field' : ''}>
+                      <NumberField label="Respawn point looking up or down" value={respawn.pitch} min={-90} max={90} decimals={1} onCommit={(n) => setRespawn({ pitch: n })} />
+                    </span>
+                    <span className="world-data-muted">{Math.abs(respawn.pitch) < 1 ? 'looking ahead' : `looking ${Math.round(Math.abs(respawn.pitch))} degrees ${respawn.pitch < 0 ? 'up' : 'down'}`}</span>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+          <span className="world-data-k" />
+          <label
+            className={`checkbox${respawnChanged && respawn.forced !== data.respawn?.forced ? ' world-data-changed-field' : ''}`}
+            title="Without this, the game uses the point only while a bed or a charged respawn anchor is there, as when the player slept in a bed or used an anchor; /spawnpoint sets points that hold anywhere."
+          >
+            <input type="checkbox" checked={respawn.forced} onChange={(e) => setRespawn({ forced: e.target.checked })} />
+            Holds without a bed or respawn anchor there
+          </label>
+        </>
+      )}
+      <span className="world-data-k" />
+      <div className="world-data-inline world-data-wrap">
+        <button
+          className="button small"
+          disabled={!has('pos_x')}
+          title={keepsDimension ? 'The block the player stands on, the way they face' : 'The block the player stands on; before 1.16 only in the overworld'}
+          onClick={() => respawnAt([num('pos_x'), num('pos_y'), num('pos_z')], playerDimension, yaw, pitch)}
+        >
+          Where they stand
+        </button>
+        {camera && (
+          <button
+            className="button small"
+            disabled={!cam || (!keepsDimension && cam.dimension !== 'overworld')}
+            title={cam && !keepsDimension && cam.dimension !== 'overworld' ? 'Before 1.16 a respawn point is always in the overworld.' : 'The block the camera is in'}
+            onClick={() => cam && respawnAt(cam.position, dimensionId(cam.dimension), yaw, 0)}
+          >
+            Where the camera is
+          </button>
+        )}
+        {respawn && (
+          <button className="button small" onClick={() => onRespawn(null)} title="They come back at the world spawn">
+            Clear
+          </button>
+        )}
+        {respawnChanged && <span className="world-data-was">was {respawnWords(data.respawn)}</span>}
+      </div>
+    </>
+  );
+
   const whereCard = (
     <section className="world-data-card" aria-labelledby="wd-p-where">
       <h2 id="wd-p-where">Where</h2>
@@ -241,6 +362,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
             </button>
           )}
         </div>
+        {respawnRows}
       </div>
     </section>
   );

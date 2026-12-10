@@ -11,7 +11,9 @@
 //    pearls in the ender chest's first slot. The sword gets a name in gold,
 //    bold and not italic, two lines of lore, Sharpness V and Unbreaking
 //    III, 100 damage and Unbreakable; the new elytra 40 damage; an
-//    enchanted book in the ender chest's slot 1 Mending to give. 17 ender
+//    enchanted book in the ender chest's slot 1 Mending to give. Their
+//    respawn point goes 3 blocks east and south of them, facing west (yaw
+//    90, pitch -15), forced as /spawnpoint sets it. 17 ender
 //    pearls, more than a stack holds, and 1562 damage, more than a diamond
 //    sword takes, are refused.
 // 3. The server runs again, Cubit logs in, and the server says what it
@@ -20,6 +22,10 @@
 //    `enchant Cubit minecraft:smite 1`, the sword in hand: the game must
 //    refuse it because the sword has Sharpness, which it reads from what
 //    Cubit wrote (a sword without it takes Smite).
+//    `cubit raw` then changes tags as they are stored: the player's tag
+//    old_tag taken out of Tags and cubit_tag added, and their score in the
+//    objective `cubit` set from 5 to 42 in the scoreboard's file. The server
+//    answers `tag Cubit list` and `scoreboard players get Cubit cubit`.
 // 4. After that server saved them, `cubit player` reads the values back.
 //
 // With --negative step 2 is left out: none of the changed values may be
@@ -101,6 +107,9 @@ await runGates(versions, async (version) => {
     say(itemCommand('hotbar.3', 'minecraft:diamond_sword'));
     say(itemCommand('armor.head', 'minecraft:iron_helmet'));
     say(itemCommand('enderchest.4', 'minecraft:emerald 3'));
+    say('tag Cubit add old_tag');
+    say('scoreboard objectives add cubit dummy');
+    say('scoreboard players set Cubit cubit 5');
     await sleep(1000);
   });
   const file = ['playerdata', 'players/data'].map((f) => `${f}/${uuid}.dat`).find((f) => existsSync(path.join(world, f)));
@@ -114,6 +123,7 @@ await runGates(versions, async (version) => {
   const posZ = Number(before.match(/^pos_z\s+(\S+)/m)?.[1]);
   const posY = Number(before.match(/^pos_y\s+(\S+)/m)?.[1]);
   const target = { x: Math.floor(posX) + 6.5, y: Math.floor(posY) + 3, z: Math.floor(posZ) - 4.5 };
+  const respawn = { x: Math.floor(posX) + 3, y: Math.floor(posY), z: Math.floor(posZ) + 3 };
 
   // 2. Cubit's changes.
   const edits = [
@@ -145,6 +155,7 @@ await runGates(versions, async (version) => {
     ['damage', 'inventory', 'chest', '40'],
     ['item', 'ender_chest', '1', 'enchanted_book', '1'],
     ['enchantments', 'ender_chest', '1', 'mending=1'],
+    ['respawn', String(respawn.x), String(respawn.y), String(respawn.z), 'minecraft:overworld', '90', '-15', 'forced'],
   ];
   // More than a stack holds: refused, the world untouched.
   const overstack = cubit(['player', world, uuid, 'item', 'inventory', '3', 'ender_pearl', '17'], env);
@@ -156,6 +167,17 @@ await runGates(versions, async (version) => {
     const r = cubit(['player', world, uuid, ...edits.flat()], env);
     console.log(`  player: ${r.out.split(/\r?\n/).filter(Boolean).pop()}`);
     if (!r.ok) return false;
+    // Raw changes: found in the files' trees as `cubit raw` prints them, path, kind, value.
+    const tree = (f) => cubit(['raw', world, f], env).out.split(/\r?\n/).map((l) => l.split('\t'));
+    const tagAt = tree(file).find(([p, , v]) => /^Tags\/\d+$/.test(p) && v === '"old_tag"')?.[0];
+    const scoreFile = cubit(['raw', world], env).out.split(/\r?\n/).map((l) => l.split(/\s+/)[0]).find((f) => /(^|\/)scoreboard\.dat$/.test(f) && !f.startsWith('DIM'));
+    const scores = scoreFile ? tree(scoreFile) : [];
+    const entry = scores.find(([p, , v]) => /PlayerScores\/\d+\/Name$/.test(p) && v === '"Cubit"' && scores.some(([q, , w]) => q === p.replace(/Name$/, 'Objective') && w === '"cubit"'))?.[0]?.replace(/\/Name$/, '');
+    console.log(`  raw: tag at ${tagAt ?? 'none'}, score at ${scoreFile ?? 'no file'} ${entry ?? 'none'}`);
+    if (!tagAt || !entry) return false;
+    const raw = cubit(['raw', world, 'remove', file, tagAt, 'add', file, 'Tags', '-', '"cubit_tag"', 'set', scoreFile, `${entry}/Score`, '42'], env);
+    console.log(`  raw: ${raw.out.split(/\r?\n/).filter(Boolean).pop()}`);
+    if (!raw.ok) return false;
   }
 
   // 3. The second visit: what the game loaded.
@@ -163,6 +185,9 @@ await runGates(versions, async (version) => {
     say('data get entity Cubit');
     await sleep(1000);
     say('enchant Cubit minecraft:smite 1');
+    await sleep(1000);
+    say('tag Cubit list');
+    say('scoreboard players get Cubit cubit');
     await sleep(1000);
   });
   const line = second.split(/\r?\n/).find((l) => /Cubit has the following entity data/.test(l)) ?? '';
@@ -225,6 +250,19 @@ await runGates(versions, async (version) => {
    */
   const level = (text, id, n) => new RegExp(`minecraft:${id}"(?:, ?lvl: ?${n}s|: ?${n}\\b)|lvl: ?${n}s, ?id: ?"minecraft:${id}"`).test(text);
   const smite = /(Diamond Sword|Cubit's Blade) cannot support that enchantment/.test(second);
+  /**
+   * The respawn point the server loaded, in its version's form: SpawnX/Y/Z
+   * (with SpawnAngle from 1.16), or `respawn: {pos: [I; x, y, z], ...}`
+   * with `angle` (1.21.5) or `yaw` and `pitch` (1.21.9 on).
+   */
+  const respawnLoaded = (() => {
+    const old = new RegExp(`SpawnX: ?${respawn.x}\\b`).test(data) && new RegExp(`SpawnY: ?${respawn.y}\\b`).test(data) && new RegExp(`SpawnZ: ?${respawn.z}\\b`).test(data);
+    if (old) return !/SpawnAngle/.test(data) ? minor < 16 && major === 1 : /SpawnAngle: ?90(\.0)?f/.test(data);
+    const compound = data.match(/respawn: ?\{[^}]*\}/)?.[0] ?? '';
+    const at = new RegExp(`pos: ?\\[I; ?${respawn.x}, ?${respawn.y}, ?${respawn.z}\\]`).test(compound);
+    const facing = /angle: ?90(\.0)?f/.test(compound) || (/yaw: ?90(\.0)?f/.test(compound) && /pitch: ?-15(\.0)?f/.test(compound));
+    return at && facing && /forced: ?1b/.test(compound);
+  })();
   const checks = [
     ['game mode creative', v('playerGameType') === '1'],
     ['health 7.5', near(v('Health'), 7.5)],
@@ -257,6 +295,9 @@ await runGates(versions, async (version) => {
     ['the new elytra 40 damage', /(Damage|"minecraft:damage"): ?40\b/.test(elytra)],
     ['the book gives Mending', /(StoredEnchantments|stored_enchantments)/.test(book) && level(book, 'mending', 1)],
     ['1562 damage refused', wornRefused],
+    ['the respawn point 3 east and south, facing west', respawnLoaded],
+    ['raw: old_tag taken out, cubit_tag added', /Cubit has 1 tag(s|\(s\))?: cubit_tag/.test(second)],
+    ['raw: the score set to 42', /Cubit has 42 \[cubit\]/.test(second)],
   ];
   // What holds whether or not Cubit changed anything.
   const either = new Set(['the diamonds kept', '17 ender pearls refused', '1562 damage refused']);

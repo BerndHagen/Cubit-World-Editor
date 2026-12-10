@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 cubit-world.workspace = true
+cubit-nbt.workspace = true
 cubit-chunk.workspace = true
 cubit-session.workspace = true
 

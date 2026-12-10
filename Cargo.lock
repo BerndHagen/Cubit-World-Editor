@@ -81,6 +81,7 @@ name = "cubit-cli"
 version = "0.1.0"
 dependencies = [
  "cubit-chunk",
+ "cubit-nbt",
  "cubit-session",
  "cubit-world",
 ]
@@ -120,6 +121,7 @@ dependencies = [
  "cubit-assets",
  "cubit-chunk",
  "cubit-mesh",
+ "cubit-nbt",
  "cubit-registry",
  "cubit-session",
  "cubit-world",

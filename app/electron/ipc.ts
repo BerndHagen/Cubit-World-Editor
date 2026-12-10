@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, TextLine, WorldData } from '../src/shared/api';
+import type { BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -16,7 +16,7 @@ import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { WorldPictures } from './worldPictures';
-import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -67,6 +67,27 @@ function detailsOk(value: unknown): value is DetailsChange {
 
 /** A line as the core takes it: no colour is a missing one, as the binding takes no null. */
 const lineSpec = ({ text, color, bold, italic }: TextLine): NativeTextLineSpec => (color === null ? { text, bold, italic } : { text, color, bold, italic });
+
+/** A data file named relative to the world: .dat, no way out of the folder. */
+const isDataFile = (f: unknown): f is string => typeof f === 'string' && f.length <= 512 && f.endsWith('.dat') && !f.split(/[\\/]/).some((p) => p === '..' || p === '') && !/^[a-zA-Z]:|^[\\/]/.test(f);
+
+const rawNodeOf = (n: NativeRawNode): RawNode => ({ name: n.name, kind: n.kind, value: n.value ?? null, len: n.len, children: n.children.map(rawNodeOf), known: n.known ?? null });
+
+/** A respawn point as the page sends it; the core checks it against the world's border and version. */
+function respawnOk(value: unknown): value is RespawnPoint {
+  const r = value as Partial<RespawnPoint> | null;
+  return (
+    !!r &&
+    Array.isArray(r.pos) &&
+    r.pos.length === 3 &&
+    r.pos.every((n) => Number.isInteger(n) && Math.abs(n) <= 30_000_000) &&
+    typeof r.dimension === 'string' &&
+    /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(r.dimension) &&
+    Number.isFinite(r.yaw) &&
+    Number.isFinite(r.pitch) &&
+    typeof r.forced === 'boolean'
+  );
+}
 
 /** The core's form of a change: a name taken away is `removeName`. */
 function detailsSpec(d: DetailsChange): NativeDetailsSpec {
@@ -241,11 +262,22 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       values: p.values.map((v) => ({ key: v.key, value: { kind: kind(v.value.kind), value: v.value.value }, editable: v.editable })),
       items: p.items.map((i) => ({ container: i.container === 'ender_chest' ? 'ender_chest' : 'inventory', slot: i.slot, id: i.id, count: i.count, extra: i.extra, details: detailsOf(i.details) })),
       equipmentCompound: p.equipmentCompound,
+      respawn: p.respawn ? { pos: [p.respawn.pos[0] ?? 0, p.respawn.pos[1] ?? 0, p.respawn.pos[2] ?? 0], dimension: p.respawn.dimension, yaw: p.respawn.yaw, pitch: p.respawn.pitch, forced: p.respawn.forced } : null,
     };
   });
   handle('world:items', async (_e, dataVersion): Promise<ItemTableEntry[]> => {
     if (!Number.isInteger(dataVersion)) throw new Error('items take a data version');
     return native.itemTable(dataVersion as number);
+  });
+  handle('world:raw-files', async (_e, value): Promise<RawFileEntry[]> => native.rawFiles(world(value)));
+  handle('world:raw-read', async (_e, value, file): Promise<RawNode> => {
+    if (!isDataFile(file)) throw new Error('That is not a data file of the world');
+    return rawNodeOf(await native.readRaw(world(value), file));
+  });
+  handle('world:parse-snbt', async (_e, text): Promise<SnbtValue> => {
+    if (typeof text !== 'string' || text.length > 1_000_000) throw new Error('A value is text');
+    const r = native.parseSnbt(text);
+    return { kind: r.kind ?? null, text: r.text ?? null, error: r.error ?? null };
   });
   handle('world:enchantments', async (_e, dataVersion): Promise<EnchantmentTableEntry[]> => {
     if (!Number.isInteger(dataVersion)) throw new Error('enchantments take a data version');
@@ -255,9 +287,22 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const folder = world(value);
     const ok = (e: unknown): e is DataEdit => {
       const d = e as Partial<DataEdit> | null;
-      if (!d || !['setting', 'rule', 'player', 'remove_item', 'set_item', 'item_count', 'item_details'].includes(d.target ?? '')) return false;
+      if (!d || !['setting', 'rule', 'player', 'remove_item', 'set_item', 'item_count', 'item_details', 'respawn', 'raw_set', 'raw_add', 'raw_remove'].includes(d.target ?? '')) return false;
+      if (d.target === 'raw_set' || d.target === 'raw_add' || d.target === 'raw_remove') {
+        // The core checks the file is one of the world's data files and the path is there.
+        return (
+          isDataFile(d.file) &&
+          Array.isArray(d.path) &&
+          d.path.length <= 512 &&
+          d.path.every((p) => typeof p === 'string' && p.length <= 1024) &&
+          !!d.value &&
+          typeof d.value.value === 'string' &&
+          d.value.value.length <= 1_000_000 &&
+          (d.rawKey === undefined || (typeof d.rawKey === 'string' && d.rawKey.length > 0 && d.rawKey.length <= 1024))
+        );
+      }
       const item = d.target === 'remove_item' || d.target === 'set_item' || d.target === 'item_count' || d.target === 'item_details';
-      const player = d.target === 'player' || item;
+      const player = d.target === 'player' || d.target === 'respawn' || item;
       const counted = d.target === 'set_item' || d.target === 'item_count';
       return (
         typeof d.key === 'string' &&
@@ -270,14 +315,16 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
         (!item || d.container === 'inventory' || d.container === 'ender_chest') &&
         (!counted || (Number.isInteger(d.count) && d.count! >= 1 && d.count! <= 99)) &&
         (d.target !== 'set_item' || ITEM_ID.test(d.value.value)) &&
-        (d.target !== 'item_details' || detailsOk(d.details))
+        (d.target !== 'item_details' || detailsOk(d.details)) &&
+        (d.target !== 'respawn' || d.respawn === null || respawnOk(d.respawn))
       );
     };
     if (!Array.isArray(edits) || edits.length === 0 || edits.length > 512 || !edits.every(ok)) throw new Error('Changes to world data are settings or rules with a value each');
     await refuseInUse(folder);
     return native.saveWorldData(
       folder,
-      (edits as DataEdit[]).map(({ details, ...e }) => (details ? { ...e, details: detailsSpec(details) } : e)),
+      // A respawn point cleared goes to the core as none: its binding takes no null.
+      (edits as DataEdit[]).map(({ details, respawn, ...e }) => ({ ...e, ...(details ? { details: detailsSpec(details) } : {}), ...(respawn ? { respawn } : {}) })),
     );
   });
 

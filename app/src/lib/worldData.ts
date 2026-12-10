@@ -2,7 +2,7 @@
  * World data: the page's view of a world's settings and game rules, and
  * the edits waiting to be saved. Pure, so it can be tested without the app.
  */
-import type { DataEdit, DataRule, DataValue, DetailsChange, EnchantmentLevel, ItemContainer, ItemDetails, ItemStack, PlayerData, PlayerInfo, TextLine, WorldData } from '../shared/api';
+import type { DataEdit, DataRule, DataValue, DetailsChange, EnchantmentLevel, ItemContainer, ItemDetails, ItemStack, PlayerData, PlayerInfo, RespawnPoint, TextLine, WorldData } from '../shared/api';
 
 /** The groups of the game's Edit Game Rules screen, in its order. */
 export const GROUP_ORDER = ['player', 'mobs', 'spawning', 'drops', 'updates', 'chat', 'misc'];
@@ -21,18 +21,22 @@ export interface PendingEdit extends DataEdit {
   where: string;
   /** The file it is written into, relative to the world. */
   writtenTo: string;
+  /** For a raw change that sets or adds a tag: the kind of its new value, as the page shows kinds. */
+  rawKind?: string;
 }
 
 export type Pending = Record<string, PendingEdit>;
 
 /** An edit's place in the list: one per value, per player and per slot. */
-export const editKey = (target: DataEdit['target'] | 'item', key: string, file = '', container = '') =>
+export const editKey = (target: DataEdit['target'] | 'item' | 'raw', key: string, file = '', container = '') =>
   file || container ? `${target}:${file}:${container}:${key}` : `${target}:${key}`;
 
 /** The edits of a slot: taking out, putting in and counting are one change per slot, the last one made. */
 const ITEM_TARGETS: readonly DataEdit['target'][] = ['remove_item', 'set_item', 'item_count'];
 
-const keyOf = (e: DataEdit) => editKey(ITEM_TARGETS.includes(e.target) ? 'item' : e.target, e.key, e.file, e.container);
+/** Setting a tag and taking it out are one change per tag, the last one made. */
+const keyOf = (e: DataEdit) =>
+  editKey(ITEM_TARGETS.includes(e.target) ? 'item' : e.target === 'raw_set' || e.target === 'raw_remove' ? 'raw' : e.target, e.key, e.file, e.container);
 
 /** The key of a slot's change in the list. */
 export const slotKey = (file: string, container: ItemContainer, slot: string) => editKey('item', slot, file, container);
@@ -206,6 +210,33 @@ export function playerBlock(player: PlayerData, pending: Pending): Spawn | null 
   const [x, y, z] = [n('pos_x'), n('pos_y'), n('pos_z')];
   if (x === null || y === null || z === null || ![x, y, z].every(Number.isFinite)) return null;
   return { block: [x, y, z], dimension: dimensionOf(playerValue(player, pending, 'dimension')?.value) };
+}
+
+/** The key of a player's respawn change: one per player. */
+export const respawnKey = (file: string) => editKey('respawn', 'respawn', file);
+
+/** A player's respawn point as it will be: the change waiting (null: cleared), else theirs. */
+export function respawnOf(player: PlayerData, pending: Pending): RespawnPoint | null {
+  const edit = pending[respawnKey(player.file)];
+  return edit ? (edit.respawn ?? null) : player.respawn;
+}
+
+/** The dimensions a respawn point can be in, as the game names them. */
+export const DIMENSION_NAMES: Record<string, string> = {
+  'minecraft:overworld': 'Overworld',
+  'minecraft:the_nether': 'The Nether',
+  'minecraft:the_end': 'The End',
+};
+
+/** The first data versions keeping a respawn point's dimension and angle (1.16), and its pitch (1.21.9). */
+export const RESPAWN_DIMENSION_FORM = 2566;
+export const RESPAWN_PITCH_FORM = 4554;
+
+/** A respawn point as the list of changes words it: "10 70 -20, The Nether, facing west, anywhere". */
+export function respawnWords(r: RespawnPoint | null): string {
+  if (!r) return 'the world spawn';
+  const where = DIMENSION_NAMES[r.dimension] ?? r.dimension;
+  return `${r.pos.join(' ')}, ${where}, facing ${facingOf(r.yaw)}, ${r.forced ? 'anywhere' : 'with a bed or anchor'}`;
 }
 
 /** The view's dimension for a dimension's id; a dimension of a data pack or server is shown as the folder's own. */

@@ -31,6 +31,9 @@ import {
   ticksText,
   withEdit,
   withoutEdit,
+  respawnKey,
+  respawnOf,
+  respawnWords,
   type Pending,
   type PendingEdit,
 } from './worldData.ts';
@@ -153,6 +156,7 @@ const player: PlayerData = {
   ],
   items: [{ container: 'inventory', slot: '4', id: 'minecraft:iron_nautilus_armor', count: 1, extra: [], details: NO_DETAILS }],
   equipmentCompound: true,
+  respawn: { pos: [10, 70, -20], dimension: 'minecraft:overworld', yaw: 90, pitch: 0, forced: true },
 };
 
 test("a player's edits are their own: another player's same value or slot is apart", () => {
@@ -244,4 +248,23 @@ test("a stack's extra data changes as one change per slot, only what differs", (
   assert.equal(slotState(p, both, 'inventory', '2').detailsBase?.enchantments.length, 0);
   // Saved after the item change it may follow, whatever order they were made in.
   assert.deepEqual(saveOrder([edit, put]).map((e) => e.target), ['set_item', 'item_details']);
+});
+
+test('a respawn point waits as one change per player, cleared to the world spawn', () => {
+  assert.equal(respawnOf(player, {}), player.respawn);
+  const moved = { ...player.respawn!, pos: [1, 64, 2] as [number, number, number], dimension: 'minecraft:the_nether', forced: false };
+  const edit: PendingEdit = {
+    target: 'respawn', key: 'respawn', file: player.file, respawn: moved,
+    value: { kind: 'text', value: JSON.stringify(moved) }, from: { kind: 'text', value: JSON.stringify(player.respawn) }, label: 'x', section: '', where: '', writtenTo: '',
+  };
+  let pending = withEdit({}, edit);
+  assert.deepEqual(respawnOf(player, pending), moved);
+  assert.equal(respawnWords(moved), '1 64 2, The Nether, facing west, with a bed or anchor');
+  pending = withEdit(pending, { ...edit, respawn: null, value: { kind: 'text', value: 'null' } });
+  assert.equal(Object.keys(pending).length, 1, 'one change per player');
+  assert.equal(respawnOf(player, pending), null);
+  assert.equal(respawnWords(null), 'the world spawn');
+  // Back to what the player has: no change.
+  pending = withEdit(pending, { ...edit, respawn: player.respawn, value: edit.from });
+  assert.equal(pending[respawnKey(player.file)], undefined);
 });

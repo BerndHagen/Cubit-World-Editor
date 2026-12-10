@@ -87,6 +87,8 @@ const GRID_REGION_COLOR = [0.98, 0.82, 0.26, 0.95];
 const MARKER_COLOR = [0.96, 0.44, 0.86, 1];
 /** Each player, marked while World data is in use. */
 const PLAYER_MARKER_COLOR = [0.36, 0.86, 0.94, 1];
+/** Where the players come back after dying: the game's respawn anchor glow. */
+const RESPAWN_MARKER_COLOR = [0.98, 0.78, 0.3, 1];
 /** How many chunks around the camera's the grid shows. */
 const GRID_RADIUS = 2;
 /** How wide the map can show the land, in blocks. */
@@ -689,6 +691,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const playerMarks = marking?.players.filter((p) => p.dimension === dimension) ?? [];
     c.setLines('marker', spawnMark ? markerLines(spawnMark.block) : null, MARKER_COLOR);
     c.setLines('playerMarker', playerMarks.length > 0 ? playerMarks.flatMap((p) => markerLines(p.block)) : null, PLAYER_MARKER_COLOR);
+    const respawnMarks = marking?.respawns.filter((p) => p.dimension === dimension) ?? [];
+    c.setLines('respawnMarker', respawnMarks.length > 0 ? respawnMarks.flatMap((p) => markerLines(p.block)) : null, RESPAWN_MARKER_COLOR);
     c.setCut(cut.on ? cut.y : null);
   };
   const overlaysRef = useRef(drawOverlays);

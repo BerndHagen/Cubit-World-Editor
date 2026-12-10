@@ -261,7 +261,7 @@ pub struct ListItemMut<'a> {
     tag: &'a mut Tag,
 }
 
-impl ListItemMut<'_> {
+impl<'a> ListItemMut<'a> {
     /// The current value.
     pub fn get(&self) -> &Tag {
         self.tag
@@ -278,6 +278,44 @@ impl ListItemMut<'_> {
     /// The compound, mutably, when the list holds compounds.
     pub fn as_compound_mut(&mut self) -> Option<&mut Compound> {
         self.tag.as_compound_mut()
+    }
+
+    /// What the item holds, mutably, for a change inside it: the item
+    /// itself keeps its kind, so the list keeps its own.
+    pub fn into_inner(self) -> Option<Inner<'a>> {
+        match self.tag {
+            Tag::Compound(c) => Some(Inner::Compound(c)),
+            Tag::List(l) => Some(Inner::List(l)),
+            Tag::ByteArray(v) => Some(Inner::Bytes(v)),
+            Tag::IntArray(v) => Some(Inner::Ints(v)),
+            Tag::LongArray(v) => Some(Inner::Longs(v)),
+            _ => None,
+        }
+    }
+}
+
+/// The contents of a tag that holds others, to change inside it without
+/// changing its kind.
+#[derive(Debug)]
+pub enum Inner<'a> {
+    Compound(&'a mut Compound),
+    List(&'a mut List),
+    Bytes(&'a mut Vec<i8>),
+    Ints(&'a mut Vec<i32>),
+    Longs(&'a mut Vec<i64>),
+}
+
+impl<'a> Inner<'a> {
+    /// The contents of `tag`, when it holds others.
+    pub fn of(tag: &'a mut Tag) -> Option<Self> {
+        match tag {
+            Tag::Compound(c) => Some(Self::Compound(c)),
+            Tag::List(l) => Some(Self::List(l)),
+            Tag::ByteArray(v) => Some(Self::Bytes(v)),
+            Tag::IntArray(v) => Some(Self::Ints(v)),
+            Tag::LongArray(v) => Some(Self::Longs(v)),
+            _ => None,
+        }
     }
 }
 

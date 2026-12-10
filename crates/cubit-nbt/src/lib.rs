@@ -19,6 +19,7 @@
 mod error;
 mod mutf8;
 mod read;
+pub mod snbt;
 mod string;
 mod tag;
 mod write;
@@ -26,7 +27,7 @@ mod write;
 pub use error::{Error, Result};
 pub use read::{from_slice, from_slice_prefix};
 pub use string::NbtString;
-pub use tag::{Compound, List, Tag, TagKind};
+pub use tag::{Compound, Inner, List, ListItemMut, Tag, TagKind};
 pub use write::{to_vec, write_into};
 
 /// The byte layout of an NBT document.

@@ -1,0 +1,279 @@
+/* Raw data: the files' tree beside the tags of the one chosen; each pane scrolls on its own. */
+.world-data-content.raw {
+  overflow: hidden;
+}
+
+.raw-data {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.raw-tree {
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 0;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  outline: none;
+}
+
+.raw-tree:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--line), var(--focus-ring);
+}
+
+.raw-tree-note {
+  margin: 8px 12px;
+}
+
+.raw-tree-group {
+  padding-top: 8px;
+  padding-bottom: 2px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.raw-tree-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding-right: 10px;
+  color: var(--text-soft);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.raw-tree-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.raw-tree-item.selected {
+  background: var(--accent-tint);
+  color: var(--text);
+}
+
+.raw-tree-twist {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-muted);
+}
+
+.raw-tree-twist.open svg {
+  transform: rotate(90deg);
+}
+
+.raw-tree-file,
+.raw-tree-tag {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.raw-tree-tag {
+  font-size: var(--text-xs);
+}
+
+.raw-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.raw-empty {
+  max-width: 560px;
+}
+
+.raw-empty p {
+  margin: 0 0 8px;
+}
+
+.raw-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.raw-path {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  font-weight: 600;
+}
+
+.raw-path-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-muted);
+}
+
+.raw-path .link-button {
+  color: var(--text);
+}
+
+.raw-head-count {
+  flex: none;
+  font-size: var(--text-xs);
+}
+
+.raw-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.raw-filter {
+  width: 280px;
+}
+
+/* The table is a pane of its own: its head stays as its rows scroll. */
+.raw-table-pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.raw-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.world-data-table.raw-table th:nth-child(1) {
+  width: 26%;
+}
+
+.world-data-table.raw-table th:nth-child(2) {
+  width: 17%;
+}
+
+.world-data-table.raw-table th:nth-child(3) {
+  width: auto;
+}
+
+.world-data-table.raw-table th:nth-child(4) {
+  width: 92px;
+}
+
+.world-data-table.raw-table th:nth-child(5) {
+  width: 84px;
+}
+
+.raw-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent-line);
+}
+
+.raw-row:hover td {
+  background: var(--surface-hover);
+}
+
+.raw-row.set td {
+  background: var(--warning-tint);
+}
+
+.raw-row.added td {
+  background: var(--accent-tint);
+}
+
+.raw-row.removed td:nth-child(-n + 2) {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.raw-table td.raw-known {
+  color: var(--text-muted);
+}
+
+.raw-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: text;
+}
+
+.raw-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.raw-open {
+  font-variant-numeric: tabular-nums;
+}
+
+.raw-table td.raw-editing {
+  overflow: visible;
+}
+
+.raw-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.raw-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-sm);
+  background: var(--input);
+  color: var(--text);
+}
+
+.raw-input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.raw-error {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--danger);
+  font-size: var(--text-xs);
+}
+
+.raw-actions {
+  text-align: right;
+}
+
+.raw-more {
+  margin: 8px 10px;
+}
+
+.raw-notation {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  white-space: pre;
+}

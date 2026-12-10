@@ -308,10 +308,13 @@ export interface Native {
   }>;
   saveWorldData(
     folder: string,
-    edits: { target: string; key: string; value: { kind: string; value: string }; file?: string; container?: string; count?: number; details?: NativeDetailsSpec }[],
+    edits: { target: string; key: string; value: { kind: string; value: string }; file?: string; container?: string; count?: number; details?: NativeDetailsSpec; respawn?: NativeRespawn; path?: string[]; rawKey?: string }[],
   ): Promise<{ edits: number; files: number }>;
   /** The items of a world at this data version, with stack sizes, durability and names. */
   itemTable(dataVersion: number): { id: string; maxStack: number; maxDamage: number; name: string }[];
+  rawFiles(folder: string): { file: string; bytes: number }[];
+  readRaw(folder: string, file: string): Promise<NativeRawNode>;
+  parseSnbt(text: string): { kind?: string | null; text?: string | null; error?: string | null };
   /** The enchantments of a world at this data version. */
   enchantmentTable(dataVersion: number): { id: string; maxLevel: number; name: string; items: string[]; exclusive: string[] }[];
   readPlayerData(
@@ -322,6 +325,7 @@ export interface Native {
     values: { key: string; value: { kind: string; value: string }; editable: boolean }[];
     items: { container: string; slot: string; id: string; count: number; extra: string[]; details: NativeItemDetails }[];
     equipmentCompound: boolean;
+    respawn?: NativeRespawn | null;
   }>;
   worldInUse(folder: string): Promise<boolean>;
   /** Opens a dimension of a world; the core knows where each version keeps it. */
@@ -385,4 +389,23 @@ export interface NativeItemDetails {
   maxDamage?: number | null;
   unbreakable: boolean;
   other: string[];
+}
+
+/** A respawn point as the core gives and takes it. */
+export interface NativeRespawn {
+  pos: number[];
+  dimension: string;
+  yaw: number;
+  pitch: number;
+  forced: boolean;
+}
+
+/** A tag of a data file as the core gives it. */
+export interface NativeRawNode {
+  name: string;
+  kind: string;
+  value?: string | null;
+  len: number;
+  children: NativeRawNode[];
+  known?: string | null;
 }

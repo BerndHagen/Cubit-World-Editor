@@ -98,6 +98,8 @@ pub struct PlayerData {
     pub items: Vec<ItemStack>,
     /// True when armour and the off hand are kept in `equipment` (1.21.5 on).
     pub equipment_compound: bool,
+    /// Where they come back after dying; none for the world spawn.
+    pub respawn: Option<crate::respawn::Respawn>,
 }
 
 impl PlayerData {
@@ -163,6 +165,19 @@ const FIELDS: &[Field] = &[
     field("walk_speed", &["abilities", "walkSpeed"], Plain, Some((0.0, 1.0))),
     field("fly_speed", &["abilities", "flySpeed"], Plain, Some((0.0, 1.0))),
 ];
+
+/// Every place a player's value is kept under their compound, as `(key,
+/// path)`, the path's last part an element's index for `Pos` and
+/// `Rotation`: for the Raw data view to name the tags the Player page edits.
+pub(crate) fn value_places() -> impl Iterator<Item = (&'static str, Vec<String>)> {
+    FIELDS.iter().map(|f| {
+        let mut path: Vec<String> = f.path.iter().map(|s| (*s).to_owned()).collect();
+        if let Encoding::Element(i) = f.encoding {
+            path.push(i.to_string());
+        }
+        (f.key, path)
+    })
+}
 
 /// The values Cubit knows, with whether each can be changed.
 pub fn value_keys() -> impl Iterator<Item = (&'static str, bool)> {
@@ -237,7 +252,13 @@ pub fn read_player(world: &std::path::Path, file: &str) -> Result<PlayerData> {
             }
         }
     }
-    Ok(PlayerData { file: file.to_owned(), values, items, equipment_compound: equipment.is_some() })
+    Ok(PlayerData {
+        file: file.to_owned(),
+        values,
+        items,
+        equipment_compound: equipment.is_some(),
+        respawn: crate::respawn::read_respawn(player),
+    })
 }
 
 fn stack(
@@ -430,6 +451,18 @@ pub(crate) fn set_item(
         }
     }
     Ok(())
+}
+
+/// Sets or clears a player's respawn point ([`crate::respawn`]).
+pub(crate) fn set_respawn(
+    files: &mut Files<'_>,
+    file: &str,
+    respawn: Option<&crate::respawn::Respawn>,
+) -> Result<()> {
+    let file_version = file_version(files, file)?;
+    let tag = player_tag(files, file)?;
+    let player = tag.as_compound_mut().ok_or_else(|| data_error(format!("{file} holds no player")))?;
+    crate::respawn::write_respawn(player, respawn, file_version)
 }
 
 /// Runs `change` on the stack in a slot; an empty slot is an error, so a

@@ -275,7 +275,7 @@ export interface WorldData {
  * (`item_details`).
  */
 export interface DataEdit {
-  target: 'setting' | 'rule' | 'player' | 'remove_item' | 'set_item' | 'item_count' | 'item_details';
+  target: 'setting' | 'rule' | 'player' | 'remove_item' | 'set_item' | 'item_count' | 'item_details' | 'respawn' | 'raw_set' | 'raw_add' | 'raw_remove';
   key: string;
   value: DataValue;
   /** For `player` and `remove_item`: the player's file, as PlayerInfo.file. */
@@ -286,6 +286,58 @@ export interface DataEdit {
   count?: number;
   /** For `item_details`: what changes of the stack's extra data. */
   details?: DetailsChange;
+  /** For `respawn`: the player's new respawn point; null clears it, so they come back at the world spawn. */
+  respawn?: RespawnPoint | null;
+  /**
+   * For the raw edits: the tag's path from the file's root, as the file has
+   * it when read (for `raw_add`, the compound's or list's). `file` is the
+   * data file; `value.value` the value in the game's notation.
+   */
+  path?: string[];
+  /** For `raw_add` into a compound: the new tag's name; absent appends to a list. */
+  rawKey?: string;
+}
+
+/** One of the world's data files. */
+export interface RawFileEntry {
+  /** Relative to the world folder, with /. */
+  file: string;
+  bytes: number;
+}
+
+/** A tag of a data file, with those in it. */
+export interface RawNode {
+  /** Its key in a compound or its index in a list; empty for the file's root. */
+  name: string;
+  /** Byte, Short, Int, Long, Float, Double, Text, Byte array, Int array, Long array, List, Compound. */
+  kind: string;
+  /** In the game's notation; null for compounds, lists and arrays too long to show. */
+  value: string | null;
+  /** Tags in a compound or list, items in an array. */
+  len: number;
+  children: RawNode[];
+  /** What Cubit's pages call it: setting:<key>, rule:<id>, player:<key>, items, respawn. */
+  known: string | null;
+}
+
+/** A value read from the game's notation: its kind and how the game writes it, or why it is not one. */
+export interface SnbtValue {
+  kind: string | null;
+  text: string | null;
+  error: string | null;
+}
+
+/** Where a player comes back after dying: a bed's or anchor's block, or one /spawnpoint set. */
+export interface RespawnPoint {
+  pos: [number, number, number];
+  /** Such as minecraft:the_nether; always the overworld before 1.16. */
+  dimension: string;
+  /** The way they face, in degrees; kept from 1.16. */
+  yaw: number;
+  /** Looking up or down, kept from 1.21.9. */
+  pitch: number;
+  /** Holds without a bed or charged respawn anchor there, as /spawnpoint sets it. */
+  forced: boolean;
 }
 
 /** A line of text with one style: a custom name or a lore line. */
@@ -393,6 +445,8 @@ export interface PlayerData {
   items: ItemStack[];
   /** True when armour and the off hand are kept apart from the inventory (1.21.5 on). */
   equipmentCompound: boolean;
+  /** Null: they come back at the world spawn. */
+  respawn: RespawnPoint | null;
 }
 
 export interface PlaceInfo {
@@ -819,6 +873,12 @@ export interface CubitApi {
     playerData(folder: string, file: string): Promise<PlayerData>;
     /** The items of a world at this data version, by id: what a slot can hold and how many. */
     items(dataVersion: number): Promise<ItemTableEntry[]>;
+    /** The world's data files, for Raw data. */
+    rawFiles(folder: string): Promise<RawFileEntry[]>;
+    /** Every tag of one data file. */
+    rawRead(folder: string, file: string): Promise<RawNode>;
+    /** Reads a value in the game's notation, such as 5b or {a: 1}. */
+    parseSnbt(text: string): Promise<SnbtValue>;
     /** The enchantments of a world at this data version: levels, names, the items each goes on. */
     enchantments(dataVersion: number): Promise<EnchantmentTableEntry[]>;
     /** Icons of items, from the game files of the world's version already on this computer; null where there are none. Never downloads. */

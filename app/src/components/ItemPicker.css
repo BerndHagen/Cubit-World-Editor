@@ -1,0 +1,128 @@
+/* The item picker: the confirm dialog's surface, larger, with a dense list. */
+.item-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgb(5 8 7 / 60%);
+}
+
+.item-picker {
+  width: 620px;
+  max-width: calc(100vw - 48px);
+  height: min(640px, calc(100vh - 64px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 45%);
+}
+
+.item-picker h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.item-picker-search input {
+  flex: 1;
+}
+
+.item-picker-count {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.item-picker-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--line);
+  background: var(--surface);
+  outline: none;
+}
+
+.item-picker-list:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.item-picker-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) 100px;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.item-picker-row:hover {
+  background: var(--surface-hover);
+}
+
+.item-picker-row.chosen {
+  background: var(--accent-tint);
+  color: var(--text);
+}
+
+.item-picker-name,
+.item-picker-id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-picker-id {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.item-picker-stack {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+
+.item-picker-none {
+  margin: 0;
+  padding: 14px;
+  color: var(--text-muted);
+}
+
+.item-picker-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.item-picker-chosen {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.item-picker-amount {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-soft);
+}
+
+.item-picker-amount .number-field {
+  width: 56px;
+}
+
+.item-picker-of {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}

@@ -17,6 +17,8 @@ import {
   playerValue,
   removing,
   ruleGroups,
+  slotState,
+  stackText,
   settingValue,
   slotName,
   spawnOf,
@@ -163,6 +165,21 @@ test("a player's edits are their own: another player's same value or slot is apa
   assert.equal(removing(pending, player.file, 'ender_chest', '4'), false, 'the ender chest is a container of its own');
   pending = withoutEdit(pending, take(player.file));
   assert.equal(removing(pending, player.file, 'inventory', '4'), false);
+  // Putting an item in the same slot replaces taking it out: one change per slot.
+  pending = withEdit(pending, take(player.file));
+  const put: PendingEdit = {
+    target: 'set_item', key: '4', container: 'inventory', file: player.file, count: 16,
+    value: { kind: 'text', value: 'minecraft:ender_pearl' }, from: { kind: 'text', value: 'minecraft:iron_nautilus_armor 1' }, label: 'x', section: '', where: '', writtenTo: '',
+  };
+  pending = withEdit(pending, put);
+  assert.equal(removing(pending, player.file, 'inventory', '4'), false);
+  assert.deepEqual(slotState(player, pending, 'inventory', '4').stack, { container: 'inventory', slot: '4', id: 'minecraft:ender_pearl', count: 16, extra: [] });
+  assert.equal(slotState(player, pending, 'inventory', '4').change, 'set');
+  const count: PendingEdit = { ...put, target: 'item_count', count: 1, value: { kind: 'int', value: '1' }, from: { kind: 'int', value: '1' } };
+  // A count back to what the world has is no change: the slot is as it was.
+  pending = withEdit(pending, count);
+  assert.equal(slotState(player, pending, 'inventory', '4').change, null);
+  assert.equal(stackText('minecraft:ender_pearl', 16), '16 Ender Pearl');
   // A setting's key stays as it was, so the settings' lookups still find their edits.
   assert.equal(editKey('setting', 'game_mode'), 'setting:game_mode');
 });

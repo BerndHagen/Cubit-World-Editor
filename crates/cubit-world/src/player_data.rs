@@ -17,6 +17,10 @@
 //!   103 the feet to the head, -106 the off hand. Since, they are items of
 //!   the `equipment` compound under `head`, `chest`, `legs`, `feet` and
 //!   `offhand`, and `Inventory` holds only slots 0 to 35.
+//!
+//! A stack Cubit puts in a slot is new: the item's id and a count no larger
+//! than the version's stack size for it ([`cubit_registry::item`]), in the
+//! form the file already uses, else the form of the world's version.
 
 use cubit_nbt::Tag;
 
@@ -267,6 +271,188 @@ fn whole(n: i64) -> f64 {
     n as f64
 }
 
+/// The first data versions with `count` and `components` (1.20.5) and with
+/// armour in `equipment` (1.21.5): for a player whose file shows neither.
+const COUNT_FORM: i32 = 3837;
+const EQUIPMENT_FORM: i32 = 4325;
+
+/// Where a slot's stack is kept: an entry of `Inventory` or `EnderItems`
+/// with its `Slot` number, or for armour and the off hand since 1.21.5 an
+/// item of `equipment`.
+enum Place {
+    Listed { key: &'static str, number: i8 },
+    Equipment(&'static str),
+}
+
+fn place(player: &cubit_nbt::Compound, container: Container, slot: &str, data_version: i32) -> Result<Place> {
+    let bad = || data_error(format!("{slot} is not a slot of the {}", container.name()));
+    if container == Container::EnderChest {
+        let n: i8 = slot.parse().map_err(|_| bad())?;
+        return if (0..=26).contains(&n) {
+            Ok(Place::Listed { key: "EnderItems", number: n })
+        } else {
+            Err(bad())
+        };
+    }
+    if let Some((name, number)) = EQUIPMENT_SLOTS.iter().find(|(name, _)| *name == slot) {
+        let separate =
+            player.contains_key("equipment") || (data_version >= EQUIPMENT_FORM && !listed_equipment(player));
+        return Ok(if separate {
+            Place::Equipment(name)
+        } else {
+            Place::Listed { key: "Inventory", number: *number }
+        });
+    }
+    let n: i8 = slot.parse().map_err(|_| bad())?;
+    if (0..=35).contains(&n) { Ok(Place::Listed { key: "Inventory", number: n }) } else { Err(bad()) }
+}
+
+/// True when armour or the off hand is kept in `Inventory`'s numbered slots.
+fn listed_equipment(player: &cubit_nbt::Compound) -> bool {
+    player.get_list("Inventory").is_some_and(|l| {
+        l.iter()
+            .any(|i| i.as_compound().and_then(|c| c.get_i64("Slot")).is_some_and(|s| s >= 100 || s == -106))
+    })
+}
+
+/// True when the player's stacks keep `count` (1.20.5 on): as their file
+/// already does, else as the world's version does.
+fn count_form(player: &cubit_nbt::Compound, data_version: i32) -> bool {
+    let listed = ["Inventory", "EnderItems"].iter().filter_map(|k| player.get_list(k)).flat_map(|l| l.iter());
+    let equipped = player.get_compound("equipment").into_iter().flat_map(|e| e.iter().map(|(_, t)| t));
+    for stack in listed.chain(equipped).filter_map(Tag::as_compound) {
+        if stack.contains_key("count") {
+            return true;
+        }
+        if stack.contains_key("Count") {
+            return false;
+        }
+    }
+    data_version >= COUNT_FORM
+}
+
+/// The version's stack size for `id`, refusing an item the version lacks.
+fn stack_size(data_version: i32, id: &str) -> Result<u8> {
+    cubit_registry::item(data_version, id)
+        .map(|i| i.max_stack)
+        .ok_or_else(|| data_error(format!("{id} is not an item of this world's version")))
+}
+
+fn check_count(id: &str, count: u8, most: u8) -> Result<()> {
+    if count == 0 || count > most {
+        return Err(data_error(format!("a stack of {id} holds 1 to {most}, not {count}")));
+    }
+    Ok(())
+}
+
+/// Puts a new stack of `count` of `id` into a slot; what was there goes.
+pub(crate) fn set_item(
+    files: &mut Files<'_>,
+    file: &str,
+    container: Container,
+    slot: &str,
+    id: &str,
+    count: u8,
+) -> Result<()> {
+    let data_version = crate::data_version(files.world())?.unwrap_or(0);
+    check_count(id, count, stack_size(data_version, id)?)?;
+    let tag = player_tag(files, file)?;
+    let player = tag.as_compound_mut().ok_or_else(|| data_error(format!("{file} holds no player")))?;
+    let new_form = count_form(player, data_version);
+    let place = place(player, container, slot, data_version)?;
+    let mut stack = cubit_nbt::Compound::new();
+    // Slot first, as the game writes a listed stack.
+    if let Place::Listed { number, .. } = place {
+        stack.insert("Slot", Tag::Byte(number));
+    }
+    stack.insert("id", Tag::String(id.into()));
+    if new_form {
+        stack.insert("count", Tag::Int(i32::from(count)));
+    } else {
+        // Stack sizes are at most 64: a byte holds them.
+        stack.insert(
+            "Count",
+            Tag::Byte(i8::try_from(count).map_err(|_| data_error("a count beyond a byte"))?),
+        );
+    }
+    match place {
+        Place::Equipment(name) => {
+            if !player.contains_key("equipment") {
+                player.insert("equipment", Tag::Compound(cubit_nbt::Compound::new()));
+            }
+            let Some(Tag::Compound(equipment)) = player.get_mut("equipment") else {
+                return Err(data_error("the player's equipment is not a compound"));
+            };
+            equipment.insert(name, Tag::Compound(stack));
+        }
+        Place::Listed { key, number } => {
+            if !player.contains_key(key) {
+                player.insert(key, Tag::List(cubit_nbt::List::empty(cubit_nbt::TagKind::Compound)));
+            }
+            let Some(Tag::List(list)) = player.get_mut(key) else {
+                return Err(data_error(format!("the player's {key} is not a list")));
+            };
+            let slot_of = |t: &Tag| t.as_compound().and_then(|c| c.get_i64("Slot"));
+            list.retain(|t| slot_of(t) != Some(i64::from(number)));
+            // In slot order, as the game keeps the list.
+            let at = list
+                .iter()
+                .position(|t| slot_of(t).is_some_and(|s| s > i64::from(number)))
+                .unwrap_or(list.len());
+            list.insert(at, Tag::Compound(stack)).map_err(|e| data_error(e.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Changes the count of the stack in a slot, in the type it is kept in.
+pub(crate) fn set_count(
+    files: &mut Files<'_>,
+    file: &str,
+    container: Container,
+    slot: &str,
+    count: u8,
+) -> Result<()> {
+    let data_version = crate::data_version(files.world())?.unwrap_or(0);
+    let tag = player_tag(files, file)?;
+    let player = tag.as_compound_mut().ok_or_else(|| data_error(format!("{file} holds no player")))?;
+    let gone = || data_error(format!("the {} slot {slot} is empty", container.name()));
+    match place(player, container, slot, data_version)? {
+        Place::Equipment(name) => match player.get_mut("equipment") {
+            Some(Tag::Compound(e)) => match e.get_mut(name) {
+                Some(Tag::Compound(stack)) => set_stack_count(stack, data_version, count),
+                _ => Err(gone()),
+            },
+            _ => Err(gone()),
+        },
+        Place::Listed { key, number } => {
+            let Some(Tag::List(list)) = player.get_mut(key) else { return Err(gone()) };
+            let index = list
+                .iter()
+                .position(|t| t.as_compound().and_then(|c| c.get_i64("Slot")) == Some(i64::from(number)))
+                .ok_or_else(gone)?;
+            let mut item = list.get_mut(index).ok_or_else(gone)?;
+            let stack = item.as_compound_mut().ok_or_else(gone)?;
+            set_stack_count(stack, data_version, count)
+        }
+    }
+}
+
+fn set_stack_count(stack: &mut cubit_nbt::Compound, data_version: i32, count: u8) -> Result<()> {
+    let id = stack.get_str("id").ok_or_else(|| data_error("the stack has no item id"))?.to_owned();
+    check_count(&id, count, stack_size(data_version, &id)?)?;
+    if stack.contains_key("Count") {
+        stack.insert(
+            "Count",
+            Tag::Byte(i8::try_from(count).map_err(|_| data_error("a count beyond a byte"))?),
+        );
+    } else {
+        // The game leaves `count` out at 1 in some versions; Cubit writes it, as an int.
+        stack.insert("count", Tag::Int(i32::from(count)));
+    }
+    Ok(())
+}
+
 /// Takes the item out of a slot. An empty slot is an error, so a stale
 /// page cannot remove what the game has put there since.
 pub(crate) fn remove_item(files: &mut Files<'_>, file: &str, container: Container, slot: &str) -> Result<()> {
@@ -351,11 +537,15 @@ mod tests {
     }
 
     fn world_with(name: &str, file: &str, player: Compound) -> std::path::PathBuf {
+        world_at(name, file, player, 3700)
+    }
+
+    fn world_at(name: &str, file: &str, player: Compound, data_version: i32) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("cubit-player-data-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("playerdata")).unwrap();
         let mut data = Compound::new();
-        data.insert("DataVersion", Tag::Int(3700));
+        data.insert("DataVersion", Tag::Int(data_version));
         let mut root = Compound::new();
         if file == "level.dat" {
             data.insert("Player", Tag::Compound(player));
@@ -476,6 +666,161 @@ mod tests {
                 "{bad}"
             );
         }
+        std::fs::remove_dir_all(world).unwrap();
+    }
+
+    /// Saves `edits` into the world and reads the player again.
+    fn apply(world: &std::path::Path, file: &str, edits: &[DataEdit]) -> crate::Result<PlayerData> {
+        let changes = world_data_changes(world, edits)?;
+        let Some(cubit_session::Contents::Bytes(bytes)) = &changes[0].contents else { panic!("a write") };
+        std::fs::write(world.join(file), bytes).unwrap();
+        read_player(world, file)
+    }
+
+    fn stack_at<'p>(p: &'p PlayerData, container: Container, slot: &str) -> Option<(&'p str, i64)> {
+        p.items.iter().find(|i| i.container == container && i.slot == slot).map(|i| (i.id.as_str(), i.count))
+    }
+
+    /// The raw player compound, to see the form a stack was written in.
+    fn raw(world: &std::path::Path) -> Compound {
+        let bytes = crate::read_nbt_bytes(&world.join(FILE)).unwrap();
+        let doc = cubit_nbt::from_slice_prefix(&bytes, Flavor::Java).unwrap().0;
+        doc.tag.as_compound().unwrap().clone()
+    }
+
+    #[test]
+    fn new_stacks_take_the_form_the_file_has() {
+        let set = |container, slot: &str, id: &str, count| DataEdit::PlayerSetItem {
+            file: FILE.into(),
+            container,
+            slot: slot.into(),
+            id: id.into(),
+            count,
+        };
+        for new_form in [false, true] {
+            // Old form at 1.20.4, new form at 1.21.11: as the files hold them.
+            let world = world_at(
+                &format!("set{new_form}"),
+                FILE,
+                player(new_form),
+                if new_form { 4671 } else { 3700 },
+            );
+            let p = apply(
+                &world,
+                FILE,
+                &[
+                    set(Container::Inventory, "5", "minecraft:ender_pearl", 16),
+                    set(Container::Inventory, "head", "minecraft:diamond_helmet", 1),
+                    set(Container::EnderChest, "0", "minecraft:emerald", 64),
+                    DataEdit::PlayerItemCount {
+                        file: FILE.into(),
+                        container: Container::Inventory,
+                        slot: "0".into(),
+                        count: 64,
+                    },
+                ],
+            )
+            .unwrap();
+            assert_eq!(stack_at(&p, Container::Inventory, "5"), Some(("minecraft:ender_pearl", 16)));
+            assert_eq!(
+                stack_at(&p, Container::Inventory, "head"),
+                Some(("minecraft:diamond_helmet", 1)),
+                "the iron helmet replaced"
+            );
+            assert_eq!(stack_at(&p, Container::EnderChest, "0"), Some(("minecraft:emerald", 64)));
+            assert_eq!(stack_at(&p, Container::Inventory, "0"), Some(("minecraft:stone", 64)));
+            let raw = raw(&world);
+            let inventory = raw.get_list("Inventory").unwrap();
+            let slots: Vec<i64> =
+                inventory.iter().map(|i| i.as_compound().unwrap().get_i64("Slot").unwrap()).collect();
+            let mut sorted = slots.clone();
+            sorted.sort_unstable();
+            assert_eq!(slots, sorted, "the list stays in slot order");
+            let pearl = inventory
+                .iter()
+                .map(|i| i.as_compound().unwrap())
+                .find(|c| c.get_i64("Slot") == Some(5))
+                .unwrap();
+            if new_form {
+                assert!(matches!(pearl.get("count"), Some(Tag::Int(16))));
+                assert!(raw.get_compound("equipment").unwrap().contains_key("head"));
+            } else {
+                assert!(matches!(pearl.get("Count"), Some(Tag::Byte(16))));
+                assert!(slots.contains(&103), "armour stays a numbered slot");
+            }
+            std::fs::remove_dir_all(world).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_player_with_nothing_gets_the_form_of_the_version() {
+        let mut empty = Compound::new();
+        empty.insert("Pos", list(vec![Tag::Double(0.0), Tag::Double(64.0), Tag::Double(0.0)]));
+        let world = world_at("empty", FILE, empty, 4671);
+        let edits = [
+            DataEdit::PlayerSetItem {
+                file: FILE.into(),
+                container: Container::Inventory,
+                slot: "2".into(),
+                id: "minecraft:bread".into(),
+                count: 3,
+            },
+            DataEdit::PlayerSetItem {
+                file: FILE.into(),
+                container: Container::Inventory,
+                slot: "offhand".into(),
+                id: "minecraft:shield".into(),
+                count: 1,
+            },
+        ];
+        let p = apply(&world, FILE, &edits).unwrap();
+        assert_eq!(stack_at(&p, Container::Inventory, "2"), Some(("minecraft:bread", 3)));
+        assert_eq!(stack_at(&p, Container::Inventory, "offhand"), Some(("minecraft:shield", 1)));
+        let raw = raw(&world);
+        assert!(
+            raw.get_compound("equipment").unwrap().contains_key("offhand"),
+            "1.21.5 on: the off hand in equipment"
+        );
+        assert!(
+            raw.get_list("Inventory").unwrap().iter().all(|i| i.as_compound().unwrap().contains_key("count"))
+        );
+        std::fs::remove_dir_all(world).unwrap();
+    }
+
+    #[test]
+    fn stacks_the_game_would_drop_are_refused() {
+        let world = world_at("refuse-items", FILE, player(true), 4671);
+        let try_set = |slot: &str, id: &str, count| {
+            world_data_changes(
+                &world,
+                &[DataEdit::PlayerSetItem {
+                    file: FILE.into(),
+                    container: Container::Inventory,
+                    slot: slot.into(),
+                    id: id.into(),
+                    count,
+                }],
+            )
+        };
+        assert!(try_set("3", "minecraft:ender_pearl", 17).is_err(), "pearls stack to 16");
+        assert!(try_set("3", "minecraft:diamond_sword", 2).is_err(), "swords do not stack");
+        assert!(try_set("3", "minecraft:stone", 0).is_err());
+        assert!(try_set("3", "minecraft:not_an_item", 1).is_err());
+        assert!(try_set("36", "minecraft:stone", 1).is_err(), "no slot 36");
+        assert!(try_set("3", "minecraft:ender_pearl", 16).is_ok());
+        let count = |slot: &str, count| {
+            world_data_changes(
+                &world,
+                &[DataEdit::PlayerItemCount {
+                    file: FILE.into(),
+                    container: Container::Inventory,
+                    slot: slot.into(),
+                    count,
+                }],
+            )
+        };
+        assert!(count("0", 65).is_err(), "stone stacks to 64");
+        assert!(count("7", 2).is_err(), "an empty slot");
         std::fs::remove_dir_all(world).unwrap();
     }
 }

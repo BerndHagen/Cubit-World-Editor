@@ -99,6 +99,23 @@ pub enum DataEdit {
         container: crate::player_data::Container,
         slot: String,
     },
+    /// Puts a new stack of `count` of item `id` into a player's slot, empty
+    /// or not: what was there goes, extra data and all.
+    PlayerSetItem {
+        file: String,
+        container: crate::player_data::Container,
+        slot: String,
+        id: String,
+        count: u8,
+    },
+    /// Changes how many the stack in a player's slot holds, keeping the
+    /// rest of it.
+    PlayerItemCount {
+        file: String,
+        container: crate::player_data::Container,
+        slot: String,
+        count: u8,
+    },
 }
 
 /// How a value is stored at a place.
@@ -248,6 +265,10 @@ pub(crate) struct Files<'a> {
 impl<'a> Files<'a> {
     pub(crate) fn new(world: &'a Path) -> Self {
         Self { world, docs: BTreeMap::new() }
+    }
+
+    pub(crate) fn world(&self) -> &Path {
+        self.world
     }
 
     pub(crate) fn doc(&mut self, file: &str) -> Result<Option<&mut NamedTag>> {
@@ -510,6 +531,14 @@ pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change
             }
             DataEdit::PlayerRemoveItem { file, container, slot } => {
                 crate::player_data::remove_item(&mut files, file, *container, slot)?;
+                touch(file);
+            }
+            DataEdit::PlayerSetItem { file, container, slot, id, count } => {
+                crate::player_data::set_item(&mut files, file, *container, slot, id, *count)?;
+                touch(file);
+            }
+            DataEdit::PlayerItemCount { file, container, slot, count } => {
+                crate::player_data::set_count(&mut files, file, *container, slot, *count)?;
                 touch(file);
             }
         }

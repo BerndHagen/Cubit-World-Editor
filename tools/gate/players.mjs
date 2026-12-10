@@ -4,11 +4,14 @@
 //    server gives them a stack of diamonds, an iron helmet and three
 //    emeralds in the ender chest's slot 4, and saves them when it stops.
 // 2. `cubit player` changes their game mode, health, food, saturation,
-//    experience, position, facing, abilities, speed and selected slot, and
-//    takes the helmet and the emeralds away.
+//    experience, position, facing, abilities, speed and selected slot,
+//    takes the helmet and the emeralds away, makes the diamonds 9, puts 7
+//    golden apples in hotbar slot 3, an elytra on their chest and 16 ender
+//    pearls in the ender chest's first slot. 17 ender pearls, more than a
+//    stack holds, are refused.
 // 3. The server runs again, Cubit logs in, and the server says what it
 //    loaded: `data get entity Cubit`. Each value must be Cubit's, the
-//    diamonds still there, the helmet and the emeralds gone.
+//    helmet and the emeralds gone, the new stacks there as written.
 // 4. After that server saved them, `cubit player` reads the values back.
 //
 // With --negative step 2 is left out: none of the changed values may be
@@ -121,7 +124,14 @@ await runGates(versions, async (version) => {
     ['set', 'selected_slot', '3'],
     ['remove', 'inventory', 'head'],
     ['remove', 'ender_chest', '4'],
+    ['count', 'inventory', '0', '9'],
+    ['item', 'inventory', '2', 'golden_apple', '7'],
+    ['item', 'inventory', 'chest', 'elytra', '1'],
+    ['item', 'ender_chest', '0', 'ender_pearl', '16'],
   ];
+  // More than a stack holds: refused, the world untouched.
+  const overstack = cubit(['player', world, uuid, 'item', 'inventory', '3', 'ender_pearl', '17'], env);
+  const refused = !overstack.ok && /holds 1 to 16/.test(overstack.out);
   if (!negative) {
     const r = cubit(['player', world, uuid, ...edits.flat()], env);
     console.log(`  player: ${r.out.split(/\r?\n/).filter(Boolean).pop()}`);
@@ -136,6 +146,15 @@ await runGates(versions, async (version) => {
   const line = second.split(/\r?\n/).find((l) => /Cubit has the following entity data/.test(l)) ?? '';
   const data = line.replace(/^.*?entity data: /, '');
   const v = (key) => snbtValue(data, key);
+  /**
+   * The stack of `id` the server printed, if it holds `count`: `count: 9`
+   * since 1.20.5, `Count: 9b` before. A stack may hold one level of its own
+   * data, such as the `tag: {Damage: 0}` the game gives an elytra it loads.
+   */
+  const stackOf = (id, count) => {
+    const part = '(?:[^{}]|\\{[^{}]*\\})*';
+    return [...data.matchAll(new RegExp(`\\{${part}"minecraft:${id}"${part}\\}`, 'g'))].some((m) => new RegExp(`[{,] ?[cC]ount: ?${count}b?[,}]`).test(m[0]));
+  };
   const checks = [
     ['game mode creative', v('playerGameType') === '1'],
     ['health 7.5', near(v('Health'), 7.5)],
@@ -153,9 +172,14 @@ await runGates(versions, async (version) => {
     ['the diamonds kept', /minecraft:diamond"/.test(data)],
     ['the helmet gone', !/iron_helmet/.test(data)],
     ['the emeralds gone', !/minecraft:emerald"/.test(data)],
+    ['the diamonds 9', stackOf('diamond', 9)],
+    ['7 golden apples', stackOf('golden_apple', 7)],
+    ['an elytra worn', stackOf('elytra', 1)],
+    ['16 ender pearls in the ender chest', /EnderItems: ?\[[^\]]*"minecraft:ender_pearl"/.test(data) && stackOf('ender_pearl', 16)],
+    ['17 ender pearls refused', refused],
   ];
   // What holds whether or not Cubit changed anything.
-  const either = new Set(['the diamonds kept']);
+  const either = new Set(['the diamonds kept', '17 ender pearls refused']);
   for (const [name, ok] of checks) console.log(`  ${ok ? 'yes' : 'no '}  ${name}`);
   if (!line) console.log(`  the server did not answer: ${second.match(/GATE: .*/)?.[0] ?? 'no entity data line'}`);
 

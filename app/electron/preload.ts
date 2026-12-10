@@ -47,6 +47,7 @@ const api: CubitApi = {
     saveData: (folder, edits) => invoke('world:save-data', folder, edits),
     playerData: (folder, file) => invoke('world:player-data', folder, file),
     itemIcons: (folder, ids) => invoke('world:item-icons', folder, ids),
+    items: (dataVersion) => invoke('world:items', dataVersion),
     preview: (folder, texturesKey) => invoke('world:preview', folder, texturesKey),
     picture: (folder) => invoke('world:picture', folder),
     storePicture: (folder, png) => invoke('world:store-picture', folder, png),

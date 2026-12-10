@@ -22,14 +22,17 @@ import {
   ruleGroups,
   ruleName,
   ruleValue,
+  itemIn,
   itemName,
   lookoutFor,
   playerBlock,
   playerLabel,
   sameValue,
   settingValue,
+  slotKey,
   slotName,
   spawnOf,
+  stackText,
   ticksText,
   withEdit,
   withoutEdit,
@@ -38,7 +41,7 @@ import {
   type Spawn,
 } from '../lib/worldData';
 export type { Spawn };
-import type { DataRule, DataValue, ItemStack, PlayerData, PlayerInfo, ViewStart, WorldData, WorldInfo } from '../shared/api';
+import type { DataRule, DataValue, ItemContainer, ItemStack, ItemTableEntry, PlayerData, PlayerInfo, ViewStart, WorldData, WorldInfo } from '../shared/api';
 import { ConfirmDialog } from './ConfirmDialog';
 import { faceUrl } from './faceUrl';
 import { PLAYER_LABEL, PlayerSection, playerShown } from './PlayerSection';
@@ -182,16 +185,35 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
   // Item icons for every item of the players read, drawn into one sheet;
   // drawn again when a player brings items the sheet lacks.
   const [itemSheet, setItemSheet] = useState<{ sheet: IconSheet; ids: Set<string> } | null>(null);
+  // The items of the world's version, for the picker and stack sizes; with
+  // the picker once opened, a picture of every one.
+  const [itemTable, setItemTable] = useState<ItemTableEntry[] | null>(null);
+  const [allIcons, setAllIcons] = useState(false);
+  const dataVersion = data?.dataVersion;
+  useEffect(() => {
+    if (dataVersion === undefined) return;
+    let stale = false;
+    api.world.items(dataVersion).then(
+      (t) => !stale && setItemTable(t),
+      () => !stale && setItemTable([]),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [dataVersion]);
+  const itemNames = useMemo(() => new Map((itemTable ?? []).map((i) => [i.id, i.name])), [itemTable]);
   const itemIds = useMemo(() => {
     const ids = new Set<string>();
     for (const p of Object.values(playerData)) for (const i of p.data?.items ?? []) ids.add(i.id);
+    for (const e of Object.values(pending)) if (e.target === 'set_item') ids.add(e.value.value);
+    if (allIcons) for (const i of itemTable ?? []) ids.add(i.id);
     return [...ids].sort();
-  }, [playerData]);
+  }, [playerData, pending, allIcons, itemTable]);
   useEffect(() => {
     if (itemIds.length === 0 || itemIds.every((id) => itemSheet?.ids.has(id))) return;
     let stale = false;
     api.world
-      .itemIcons(folder, itemIds.slice(0, 512))
+      .itemIcons(folder, itemIds.slice(0, 2048))
       .then(async (drawn) => {
         if (stale || !drawn) return;
         const sheet = await drawIcons(drawn.icons, drawn.level0, drawn.size);
@@ -246,18 +268,65 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     setNotice(null);
     setPending((p) => withEdit(p, { target: 'player', key, file, value, from: v.value, label: PLAYER_LABEL[key] ?? key, section: `player:${file}`, where: playerNamed(file), writtenTo: file }));
   };
-  const removeEdit = (file: string, item: ItemStack): PendingEdit => ({
-    target: 'remove_item',
-    key: item.slot,
-    container: item.container,
+  /** A change to a slot, for the list: what it was, what it will be. */
+  const slotEdit = (file: string, container: ItemContainer, slot: string, edit: Pick<PendingEdit, 'target' | 'value' | 'from' | 'count'>, words: string): PendingEdit => ({
+    ...edit,
+    key: slot,
+    container,
     file,
-    value: { kind: 'text', value: '' },
-    from: { kind: 'text', value: item.id },
-    label: `${slotName(item.container, item.slot)}: ${itemName(item.id)}${item.count > 1 ? ` x${item.count}` : ''}`,
+    label: `${slotName(container, slot)}: ${words}`,
     section: `player:${file}`,
     where: playerNamed(file),
     writtenTo: file,
   });
+  const stackWords = (s: ItemStack | null) => (s ? stackText(s.id, s.count, itemNames) : 'empty');
+  const slotHandlers = (file: string) => {
+    const player = playerData[file]?.data;
+    const was = (c: ItemContainer, s: string) => (player ? itemIn(player, c, s) : null);
+    return {
+      onRemove: (c: ItemContainer, s: string) => {
+        const before = was(c, s);
+        setNotice(null);
+        setPending((p) =>
+          before
+            ? withEdit(p, slotEdit(file, c, s, { target: 'remove_item', value: { kind: 'text', value: '' }, from: { kind: 'text', value: before.id } }, stackWords(before)))
+            : // Only a stack put in by a change waiting: taking it out is taking the change back.
+              withoutEdit(p, { target: 'remove_item', key: s, file, container: c, value: { kind: 'text', value: '' } }),
+        );
+      },
+      onPut: (c: ItemContainer, s: string, id: string, count: number) => {
+        const before = was(c, s);
+        setNotice(null);
+        // The same item and count the world has, with no extra data to lose: no change.
+        if (before && before.id === id && before.count === count && before.extra.length === 0) {
+          setPending((p) => withoutEdit(p, { target: 'set_item', key: s, file, container: c, value: { kind: 'text', value: id } }));
+          return;
+        }
+        setPending((p) =>
+          withEdit(
+            p,
+            slotEdit(file, c, s, { target: 'set_item', value: { kind: 'text', value: id }, from: { kind: 'text', value: stackWords(before) }, count }, stackText(id, count, itemNames)),
+          ),
+        );
+      },
+      onCount: (c: ItemContainer, s: string, count: number) => {
+        if (!player) return;
+        setNotice(null);
+        const waiting = pending[slotKey(file, c, s)];
+        const before = was(c, s);
+        if (waiting?.target === 'set_item') {
+          // A stack put in by a change waiting: that change gets the count.
+          const id = waiting.value.value;
+          setPending((p) => withEdit(p, { ...waiting, count, label: `${slotName(c, s)}: ${stackText(id, count, itemNames)}` }));
+        } else if (before) {
+          setPending((p) =>
+            withEdit(p, slotEdit(file, c, s, { target: 'item_count', value: { kind: 'int', value: String(count) }, from: { kind: 'int', value: String(before.count) }, count }, itemNames.get(before.id) ?? itemName(before.id))),
+          );
+        }
+      },
+      onUndoSlot: (c: ItemContainer, s: string) => setPending((p) => withoutEdit(p, { target: 'item_count', key: s, file, container: c, value: { kind: 'int', value: '' } })),
+    };
+  };
 
   // The places the world view marks, as they will be with the changes waiting.
   const spawnNow = data ? spawnOf(data, pending) : null;
@@ -284,7 +353,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     try {
       const r = await api.world.saveData(
         folder,
-        edits.map((e) => ({ target: e.target, key: e.key, value: e.value, ...(e.file ? { file: e.file } : {}), ...(e.container ? { container: e.container } : {}) })),
+        edits.map((e) => ({ target: e.target, key: e.key, value: e.value, ...(e.file ? { file: e.file } : {}), ...(e.container ? { container: e.container } : {}), ...(e.count !== undefined ? { count: e.count } : {}) })),
       );
       setPending({});
       load();
@@ -402,8 +471,9 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
                   spawn={spawnNow}
                   camera={camera}
                   onSet={(key, value) => setPlayerValue(info.file, key, value)}
-                  onRemove={(item) => setPending((p) => withEdit(p, removeEdit(info.file, item)))}
-                  onUndoRemove={(item) => setPending((p) => withoutEdit(p, removeEdit(info.file, item)))}
+                  items={itemTable}
+                  onWantAllIcons={() => setAllIcons(true)}
+                  {...slotHandlers(info.file)}
                   showLabel={onShowPlace ? 'Show in view' : 'Open the view here'}
                   onShow={
                     onShowPlace && start
@@ -431,6 +501,14 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
                     <span className="world-data-from">
                       {e.target === 'remove_item' ? (
                         <b>Taken out</b>
+                      ) : e.target === 'set_item' ? (
+                        <>
+                          {e.from.value} to <b>{stackText(e.value.value, e.count ?? 1, itemNames)}</b>
+                        </>
+                      ) : e.target === 'item_count' ? (
+                        <>
+                          {e.from.value} to <b>{e.value.value}</b>
+                        </>
                       ) : (
                         <>
                           {e.target === 'player' ? playerShown(e.key, e.from) : shown(e.key, e.from)} to <b>{e.target === 'player' ? playerShown(e.key, e.value) : shown(e.key, e.value)}</b>

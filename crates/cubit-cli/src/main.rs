@@ -28,11 +28,15 @@ Usage:
                                 change them in one commit, backed up first
   cubit player <world-folder> [<player>] [set <key> <value>]...
                                 [remove inventory|ender_chest <slot>]...
+                                [item inventory|ender_chest <slot> <id> <n>]...
+                                [count inventory|ender_chest <slot> <n>]...
                                 List the world's players, show one (by UUID,
                                 name, or host), or change them in one commit,
                                 backed up first. Slots are 0 to 35, head,
                                 chest, legs, feet and offhand, or 0 to 26 in
-                                the ender chest.
+                                the ender chest. item puts a new stack in a
+                                slot; count changes a stack's count. Counts
+                                are at most the item's stack size.
   cubit structure <file>        Show what a structure file holds (.schem,
                                 .nbt or .litematic)
   cubit verify [--all] <world-folder>
@@ -309,21 +313,41 @@ fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
     let file = player.file.clone();
     let mut edits = Vec::new();
     let mut tail = rest;
-    while let [kind, a, b, more @ ..] = tail {
-        edits.push(match *kind {
-            "set" => DataEdit::PlayerValue { file: file.clone(), key: (*a).to_owned(), value: data_value(b) },
-            "remove" => DataEdit::PlayerRemoveItem {
-                file: file.clone(),
-                container: Container::parse(a)
-                    .ok_or_else(|| format!("{a} is not inventory or ender_chest"))?,
-                slot: (*b).to_owned(),
-            },
-            other => return Err(format!("{other} is not set or remove").into()),
-        });
-        tail = more;
+    let container =
+        |name: &str| Container::parse(name).ok_or_else(|| format!("{name} is not inventory or ender_chest"));
+    let count = |n: &str| n.parse::<u8>().map_err(|_| format!("{n} is not a count"));
+    loop {
+        tail = match tail {
+            ["set", key, value, more @ ..] => {
+                edits.push(DataEdit::PlayerValue { file: file.clone(), key: (*key).to_owned(), value: data_value(value) });
+                more
+            }
+            ["remove", c, slot, more @ ..] => {
+                edits.push(DataEdit::PlayerRemoveItem { file: file.clone(), container: container(c)?, slot: (*slot).to_owned() });
+                more
+            }
+            ["item", c, slot, id, n, more @ ..] => {
+                // An id without its namespace is the game's own.
+                let id = if id.contains(':') { (*id).to_owned() } else { format!("minecraft:{id}") };
+                edits.push(DataEdit::PlayerSetItem {
+                    file: file.clone(),
+                    container: container(c)?,
+                    slot: (*slot).to_owned(),
+                    id,
+                    count: count(n)?,
+                });
+                more
+            }
+            ["count", c, slot, n, more @ ..] => {
+                edits.push(DataEdit::PlayerItemCount { file: file.clone(), container: container(c)?, slot: (*slot).to_owned(), count: count(n)? });
+                more
+            }
+            [] => break,
+            _ => return Err("give set <key> <value>, remove <container> <slot>, item <container> <slot> <id> <count> or count <container> <slot> <count>, any number of them".into()),
+        };
     }
-    if !tail.is_empty() || edits.is_empty() {
-        return Err("give set <key> <value> or remove <container> <slot>, any number of them".into());
+    if edits.is_empty() {
+        return Err("give at least one change".into());
     }
     let changes = world_data_changes(world, &edits)?;
     let mut session = edit_session(world)?;

@@ -273,13 +273,24 @@ export interface WorldData {
  * taken out, `key` being the slot.
  */
 export interface DataEdit {
-  target: 'setting' | 'rule' | 'player' | 'remove_item';
+  target: 'setting' | 'rule' | 'player' | 'remove_item' | 'set_item' | 'item_count';
   key: string;
   value: DataValue;
   /** For `player` and `remove_item`: the player's file, as PlayerInfo.file. */
   file?: string;
-  /** For `remove_item`. */
+  /** For the item edits. */
   container?: ItemContainer;
+  /** For `set_item` (whose value is the item's id) and `item_count`: the stack's count. */
+  count?: number;
+}
+
+/** An item of the world's version, for choosing one. */
+export interface ItemTableEntry {
+  id: string;
+  /** The most a stack holds: the game drops a larger one since 1.20.5. */
+  maxStack: number;
+  /** As the game names it in English. */
+  name: string;
 }
 
 export type ItemContainer = 'inventory' | 'ender_chest';
@@ -742,6 +753,8 @@ export interface CubitApi {
     saveData(folder: string, edits: DataEdit[]): Promise<{ edits: number; files: number }>;
     /** One player's values and items; `file` as PlayerInfo.file names them. */
     playerData(folder: string, file: string): Promise<PlayerData>;
+    /** The items of a world at this data version, by id: what a slot can hold and how many. */
+    items(dataVersion: number): Promise<ItemTableEntry[]>;
     /** Icons of items, from the game files of the world's version already on this computer; null where there are none. Never downloads. */
     itemIcons(folder: string, ids: string[]): Promise<ItemIcons | null>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;

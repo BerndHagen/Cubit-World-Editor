@@ -26,10 +26,16 @@ export interface PendingEdit extends DataEdit {
 export type Pending = Record<string, PendingEdit>;
 
 /** An edit's place in the list: one per value, per player and per slot. */
-export const editKey = (target: DataEdit['target'], key: string, file = '', container = '') =>
+export const editKey = (target: DataEdit['target'] | 'item', key: string, file = '', container = '') =>
   file || container ? `${target}:${file}:${container}:${key}` : `${target}:${key}`;
 
-const keyOf = (e: DataEdit) => editKey(e.target, e.key, e.file, e.container);
+/** The edits of a slot: taking out, putting in and counting are one change per slot, the last one made. */
+const ITEM_TARGETS: readonly DataEdit['target'][] = ['remove_item', 'set_item', 'item_count'];
+
+const keyOf = (e: DataEdit) => editKey(ITEM_TARGETS.includes(e.target) ? 'item' : e.target, e.key, e.file, e.container);
+
+/** The key of a slot's change in the list. */
+export const slotKey = (file: string, container: ItemContainer, slot: string) => editKey('item', slot, file, container);
 
 export const sameValue = (a: DataValue, b: DataValue) => a.kind === b.kind && a.value === b.value;
 
@@ -52,7 +58,30 @@ export function playerValue(player: PlayerData, pending: Pending, key: string): 
 }
 
 /** True when taking the item out of the slot is waiting to be saved. */
-export const removing = (pending: Pending, file: string, container: ItemContainer, slot: string) => !!pending[editKey('remove_item', slot, file, container)];
+export const removing = (pending: Pending, file: string, container: ItemContainer, slot: string) => pending[slotKey(file, container, slot)]?.target === 'remove_item';
+
+/** What a slot will hold once the changes waiting are saved, and how it changed. */
+export interface SlotState {
+  stack: ItemStack | null;
+  /** The stack the world has there now. */
+  was: ItemStack | null;
+  change: null | 'removed' | 'set' | 'count';
+}
+
+export function slotState(player: PlayerData, pending: Pending, container: ItemContainer, slot: string): SlotState {
+  const was = itemIn(player, container, slot);
+  const edit = pending[slotKey(player.file, container, slot)];
+  if (!edit) return { stack: was, was, change: null };
+  if (edit.target === 'remove_item') return { stack: null, was, change: 'removed' };
+  if (edit.target === 'set_item') return { stack: { container, slot, id: edit.value.value, count: edit.count ?? 1, extra: [] }, was, change: 'set' };
+  return { stack: was ? { ...was, count: edit.count ?? was.count } : null, was, change: 'count' };
+}
+
+/** A stack as the list of changes words it: "16 Ender Pearl" or "Ender Pearl". */
+export function stackText(id: string, count: number, names?: ReadonlyMap<string, string>): string {
+  const name = names?.get(id) ?? itemName(id);
+  return count > 1 ? `${count} ${name}` : name;
+}
 
 /** The slots of a container as the page lays them out: armour top to bottom, the 27 above the hotbar, the hotbar, the off hand. */
 export const ARMOUR_SLOTS = ['head', 'chest', 'legs', 'feet'] as const;

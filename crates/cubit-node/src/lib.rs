@@ -756,17 +756,21 @@ pub fn read_world_data(folder: String) -> AsyncTask<ReadDataTask> {
 #[napi(object)]
 #[derive(Clone, Debug)]
 pub struct DataEditSpec {
-    /// `setting`, `rule`, `player` or `remove_item`.
+    /// `setting`, `rule`, `player`, `remove_item`, `set_item` or `item_count`.
     pub target: String,
-    /// The setting's key, the rule's id, the player's value, or for
-    /// `remove_item` the slot.
+    /// The setting's key, the rule's id, the player's value, or for an
+    /// item edit the slot.
     pub key: String,
     /// Unused by `remove_item`.
     pub value: DataValue,
     /// For `player` and `remove_item`: the player's file.
     pub file: Option<String>,
-    /// For `remove_item`: `inventory` or `ender_chest`.
+    /// For `remove_item`, `set_item` and `item_count`: `inventory` or
+    /// `ender_chest`.
     pub container: Option<String>,
+    /// For `set_item` and `item_count`: the stack's count. `set_item`'s
+    /// item id is its value.
+    pub count: Option<u32>,
 }
 
 /// What saving the world's data did.
@@ -818,18 +822,36 @@ pub fn save_world_data(folder: String, edits: Vec<DataEditSpec>) -> Result<Async
         .map(|e| {
             let value = data_value(&e.value)?;
             let file = || e.file.clone().ok_or_else(|| io_error("a player's edit names their file"));
+            let container = || {
+                e.container
+                    .as_deref()
+                    .and_then(cubit_world::player_data::Container::parse)
+                    .ok_or_else(|| io_error("an item is in the inventory or the ender chest"))
+            };
+            let count = || {
+                e.count
+                    .and_then(|c| u8::try_from(c).ok())
+                    .ok_or_else(|| io_error("an item edit names a count up to 99"))
+            };
             Ok(match e.target.as_str() {
                 "setting" => DataEdit::Setting { key: e.key.clone(), value },
                 "rule" => DataEdit::Rule { id: e.key.clone(), value },
                 "player" => DataEdit::PlayerValue { file: file()?, key: e.key.clone(), value },
-                "remove_item" => DataEdit::PlayerRemoveItem {
+                "remove_item" => {
+                    DataEdit::PlayerRemoveItem { file: file()?, container: container()?, slot: e.key.clone() }
+                }
+                "set_item" => DataEdit::PlayerSetItem {
                     file: file()?,
-                    container: e
-                        .container
-                        .as_deref()
-                        .and_then(cubit_world::player_data::Container::parse)
-                        .ok_or_else(|| io_error("an item is in the inventory or the ender chest"))?,
+                    container: container()?,
                     slot: e.key.clone(),
+                    id: e.value.value.clone(),
+                    count: count()?,
+                },
+                "item_count" => DataEdit::PlayerItemCount {
+                    file: file()?,
+                    container: container()?,
+                    slot: e.key.clone(),
+                    count: count()?,
                 },
                 other => return Err(io_error(format!("{other} is not a kind of world data edit"))),
             })
@@ -926,4 +948,30 @@ impl Task for ReadPlayerTask {
 #[napi]
 pub fn read_player_data(folder: String, file: String) -> AsyncTask<ReadPlayerTask> {
     AsyncTask::new(ReadPlayerTask { folder: PathBuf::from(folder), file })
+}
+
+/// An item of a game version, for a picker.
+#[napi(object)]
+#[derive(Debug)]
+pub struct ItemTableEntry {
+    /// Such as `minecraft:ender_pearl`.
+    pub id: String,
+    /// The most a stack of it holds.
+    pub max_stack: u32,
+    /// As the game names it in English.
+    pub name: String,
+}
+
+/// The items of a world at `data_version`, with their stack sizes and
+/// names, from the game's code or data report.
+#[napi]
+pub fn item_table(data_version: i32) -> Vec<ItemTableEntry> {
+    cubit_registry::items_of_world(data_version)
+        .into_iter()
+        .map(|i| ItemTableEntry {
+            id: i.id.to_owned(),
+            max_stack: u32::from(i.max_stack),
+            name: i.name.to_owned(),
+        })
+        .collect()
 }

@@ -1,0 +1,1102 @@
+# The items of 1.18.2 (data version 2975), from the game's code and its English
+# language file: tools/registry/items.mjs. "<id> <most in a stack> <name>", tab separated.
+minecraft:acacia_boat	1	Acacia Boat
+minecraft:acacia_button	64	Acacia Button
+minecraft:acacia_door	64	Acacia Door
+minecraft:acacia_fence	64	Acacia Fence
+minecraft:acacia_fence_gate	64	Acacia Fence Gate
+minecraft:acacia_leaves	64	Acacia Leaves
+minecraft:acacia_log	64	Acacia Log
+minecraft:acacia_planks	64	Acacia Planks
+minecraft:acacia_pressure_plate	64	Acacia Pressure Plate
+minecraft:acacia_sapling	64	Acacia Sapling
+minecraft:acacia_sign	16	Acacia Sign
+minecraft:acacia_slab	64	Acacia Slab
+minecraft:acacia_stairs	64	Acacia Stairs
+minecraft:acacia_trapdoor	64	Acacia Trapdoor
+minecraft:acacia_wood	64	Acacia Wood
+minecraft:activator_rail	64	Activator Rail
+minecraft:allium	64	Allium
+minecraft:amethyst_block	64	Block of Amethyst
+minecraft:amethyst_cluster	64	Amethyst Cluster
+minecraft:amethyst_shard	64	Amethyst Shard
+minecraft:ancient_debris	64	Ancient Debris
+minecraft:andesite	64	Andesite
+minecraft:andesite_slab	64	Andesite Slab
+minecraft:andesite_stairs	64	Andesite Stairs
+minecraft:andesite_wall	64	Andesite Wall
+minecraft:anvil	64	Anvil
+minecraft:apple	64	Apple
+minecraft:armor_stand	16	Armor Stand
+minecraft:arrow	64	Arrow
+minecraft:axolotl_bucket	1	Bucket of Axolotl
+minecraft:axolotl_spawn_egg	64	Axolotl Spawn Egg
+minecraft:azalea	64	Azalea
+minecraft:azalea_leaves	64	Azalea Leaves
+minecraft:azure_bluet	64	Azure Bluet
+minecraft:baked_potato	64	Baked Potato
+minecraft:bamboo	64	Bamboo
+minecraft:barrel	64	Barrel
+minecraft:barrier	64	Barrier
+minecraft:basalt	64	Basalt
+minecraft:bat_spawn_egg	64	Bat Spawn Egg
+minecraft:beacon	64	Beacon
+minecraft:bedrock	64	Bedrock
+minecraft:bee_nest	64	Bee Nest
+minecraft:bee_spawn_egg	64	Bee Spawn Egg
+minecraft:beef	64	Raw Beef
+minecraft:beehive	64	Beehive
+minecraft:beetroot	64	Beetroot
+minecraft:beetroot_seeds	64	Beetroot Seeds
+minecraft:beetroot_soup	1	Beetroot Soup
+minecraft:bell	64	Bell
+minecraft:big_dripleaf	64	Big Dripleaf
+minecraft:birch_boat	1	Birch Boat
+minecraft:birch_button	64	Birch Button
+minecraft:birch_door	64	Birch Door
+minecraft:birch_fence	64	Birch Fence
+minecraft:birch_fence_gate	64	Birch Fence Gate
+minecraft:birch_leaves	64	Birch Leaves
+minecraft:birch_log	64	Birch Log
+minecraft:birch_planks	64	Birch Planks
+minecraft:birch_pressure_plate	64	Birch Pressure Plate
+minecraft:birch_sapling	64	Birch Sapling
+minecraft:birch_sign	16	Birch Sign
+minecraft:birch_slab	64	Birch Slab
+minecraft:birch_stairs	64	Birch Stairs
+minecraft:birch_trapdoor	64	Birch Trapdoor
+minecraft:birch_wood	64	Birch Wood
+minecraft:black_banner	16	Black Banner
+minecraft:black_bed	1	Black Bed
+minecraft:black_candle	64	Black Candle
+minecraft:black_carpet	64	Black Carpet
+minecraft:black_concrete	64	Black Concrete
+minecraft:black_concrete_powder	64	Black Concrete Powder
+minecraft:black_dye	64	Black Dye
+minecraft:black_glazed_terracotta	64	Black Glazed Terracotta
+minecraft:black_shulker_box	1	Black Shulker Box
+minecraft:black_stained_glass	64	Black Stained Glass
+minecraft:black_stained_glass_pane	64	Black Stained Glass Pane
+minecraft:black_terracotta	64	Black Terracotta
+minecraft:black_wool	64	Black Wool
+minecraft:blackstone	64	Blackstone
+minecraft:blackstone_slab	64	Blackstone Slab
+minecraft:blackstone_stairs	64	Blackstone Stairs
+minecraft:blackstone_wall	64	Blackstone Wall
+minecraft:blast_furnace	64	Blast Furnace
+minecraft:blaze_powder	64	Blaze Powder
+minecraft:blaze_rod	64	Blaze Rod
+minecraft:blaze_spawn_egg	64	Blaze Spawn Egg
+minecraft:blue_banner	16	Blue Banner
+minecraft:blue_bed	1	Blue Bed
+minecraft:blue_candle	64	Blue Candle
+minecraft:blue_carpet	64	Blue Carpet
+minecraft:blue_concrete	64	Blue Concrete
+minecraft:blue_concrete_powder	64	Blue Concrete Powder
+minecraft:blue_dye	64	Blue Dye
+minecraft:blue_glazed_terracotta	64	Blue Glazed Terracotta
+minecraft:blue_ice	64	Blue Ice
+minecraft:blue_orchid	64	Blue Orchid
+minecraft:blue_shulker_box	1	Blue Shulker Box
+minecraft:blue_stained_glass	64	Blue Stained Glass
+minecraft:blue_stained_glass_pane	64	Blue Stained Glass Pane
+minecraft:blue_terracotta	64	Blue Terracotta
+minecraft:blue_wool	64	Blue Wool
+minecraft:bone	64	Bone
+minecraft:bone_block	64	Bone Block
+minecraft:bone_meal	64	Bone Meal
+minecraft:book	64	Book
+minecraft:bookshelf	64	Bookshelf
+minecraft:bow	1	Bow
+minecraft:bowl	64	Bowl
+minecraft:brain_coral	64	Brain Coral
+minecraft:brain_coral_block	64	Brain Coral Block
+minecraft:brain_coral_fan	64	Brain Coral Fan
+minecraft:bread	64	Bread
+minecraft:brewing_stand	64	Brewing Stand
+minecraft:brick	64	Brick
+minecraft:brick_slab	64	Brick Slab
+minecraft:brick_stairs	64	Brick Stairs
+minecraft:brick_wall	64	Brick Wall
+minecraft:bricks	64	Bricks
+minecraft:brown_banner	16	Brown Banner
+minecraft:brown_bed	1	Brown Bed
+minecraft:brown_candle	64	Brown Candle
+minecraft:brown_carpet	64	Brown Carpet
+minecraft:brown_concrete	64	Brown Concrete
+minecraft:brown_concrete_powder	64	Brown Concrete Powder
+minecraft:brown_dye	64	Brown Dye
+minecraft:brown_glazed_terracotta	64	Brown Glazed Terracotta
+minecraft:brown_mushroom	64	Brown Mushroom
+minecraft:brown_mushroom_block	64	Brown Mushroom Block
+minecraft:brown_shulker_box	1	Brown Shulker Box
+minecraft:brown_stained_glass	64	Brown Stained Glass
+minecraft:brown_stained_glass_pane	64	Brown Stained Glass Pane
+minecraft:brown_terracotta	64	Brown Terracotta
+minecraft:brown_wool	64	Brown Wool
+minecraft:bubble_coral	64	Bubble Coral
+minecraft:bubble_coral_block	64	Bubble Coral Block
+minecraft:bubble_coral_fan	64	Bubble Coral Fan
+minecraft:bucket	16	Bucket
+minecraft:budding_amethyst	64	Budding Amethyst
+minecraft:bundle	1	Bundle
+minecraft:cactus	64	Cactus
+minecraft:cake	1	Cake
+minecraft:calcite	64	Calcite
+minecraft:campfire	64	Campfire
+minecraft:candle	64	Candle
+minecraft:carrot	64	Carrot
+minecraft:carrot_on_a_stick	1	Carrot on a Stick
+minecraft:cartography_table	64	Cartography Table
+minecraft:carved_pumpkin	64	Carved Pumpkin
+minecraft:cat_spawn_egg	64	Cat Spawn Egg
+minecraft:cauldron	64	Cauldron
+minecraft:cave_spider_spawn_egg	64	Cave Spider Spawn Egg
+minecraft:chain	64	Chain
+minecraft:chain_command_block	64	Chain Command Block
+minecraft:chainmail_boots	1	Chainmail Boots
+minecraft:chainmail_chestplate	1	Chainmail Chestplate
+minecraft:chainmail_helmet	1	Chainmail Helmet
+minecraft:chainmail_leggings	1	Chainmail Leggings
+minecraft:charcoal	64	Charcoal
+minecraft:chest	64	Chest
+minecraft:chest_minecart	1	Minecart with Chest
+minecraft:chicken	64	Raw Chicken
+minecraft:chicken_spawn_egg	64	Chicken Spawn Egg
+minecraft:chipped_anvil	64	Chipped Anvil
+minecraft:chiseled_deepslate	64	Chiseled Deepslate
+minecraft:chiseled_nether_bricks	64	Chiseled Nether Bricks
+minecraft:chiseled_polished_blackstone	64	Chiseled Polished Blackstone
+minecraft:chiseled_quartz_block	64	Chiseled Quartz Block
+minecraft:chiseled_red_sandstone	64	Chiseled Red Sandstone
+minecraft:chiseled_sandstone	64	Chiseled Sandstone
+minecraft:chiseled_stone_bricks	64	Chiseled Stone Bricks
+minecraft:chorus_flower	64	Chorus Flower
+minecraft:chorus_fruit	64	Chorus Fruit
+minecraft:chorus_plant	64	Chorus Plant
+minecraft:clay	64	Clay
+minecraft:clay_ball	64	Clay Ball
+minecraft:clock	64	Clock
+minecraft:coal	64	Coal
+minecraft:coal_block	64	Block of Coal
+minecraft:coal_ore	64	Coal Ore
+minecraft:coarse_dirt	64	Coarse Dirt
+minecraft:cobbled_deepslate	64	Cobbled Deepslate
+minecraft:cobbled_deepslate_slab	64	Cobbled Deepslate Slab
+minecraft:cobbled_deepslate_stairs	64	Cobbled Deepslate Stairs
+minecraft:cobbled_deepslate_wall	64	Cobbled Deepslate Wall
+minecraft:cobblestone	64	Cobblestone
+minecraft:cobblestone_slab	64	Cobblestone Slab
+minecraft:cobblestone_stairs	64	Cobblestone Stairs
+minecraft:cobblestone_wall	64	Cobblestone Wall
+minecraft:cobweb	64	Cobweb
+minecraft:cocoa_beans	64	Cocoa Beans
+minecraft:cod	64	Raw Cod
+minecraft:cod_bucket	1	Bucket of Cod
+minecraft:cod_spawn_egg	64	Cod Spawn Egg
+minecraft:command_block	64	Command Block
+minecraft:command_block_minecart	1	Minecart with Command Block
+minecraft:comparator	64	Redstone Comparator
+minecraft:compass	64	Compass
+minecraft:composter	64	Composter
+minecraft:conduit	64	Conduit
+minecraft:cooked_beef	64	Steak
+minecraft:cooked_chicken	64	Cooked Chicken
+minecraft:cooked_cod	64	Cooked Cod
+minecraft:cooked_mutton	64	Cooked Mutton
+minecraft:cooked_porkchop	64	Cooked Porkchop
+minecraft:cooked_rabbit	64	Cooked Rabbit
+minecraft:cooked_salmon	64	Cooked Salmon
+minecraft:cookie	64	Cookie
+minecraft:copper_block	64	Block of Copper
+minecraft:copper_ingot	64	Copper Ingot
+minecraft:copper_ore	64	Copper Ore
+minecraft:cornflower	64	Cornflower
+minecraft:cow_spawn_egg	64	Cow Spawn Egg
+minecraft:cracked_deepslate_bricks	64	Cracked Deepslate Bricks
+minecraft:cracked_deepslate_tiles	64	Cracked Deepslate Tiles
+minecraft:cracked_nether_bricks	64	Cracked Nether Bricks
+minecraft:cracked_polished_blackstone_bricks	64	Cracked Polished Blackstone Bricks
+minecraft:cracked_stone_bricks	64	Cracked Stone Bricks
+minecraft:crafting_table	64	Crafting Table
+minecraft:creeper_banner_pattern	1	Banner Pattern
+minecraft:creeper_head	64	Creeper Head
+minecraft:creeper_spawn_egg	64	Creeper Spawn Egg
+minecraft:crimson_button	64	Crimson Button
+minecraft:crimson_door	64	Crimson Door
+minecraft:crimson_fence	64	Crimson Fence
+minecraft:crimson_fence_gate	64	Crimson Fence Gate
+minecraft:crimson_fungus	64	Crimson Fungus
+minecraft:crimson_hyphae	64	Crimson Hyphae
+minecraft:crimson_nylium	64	Crimson Nylium
+minecraft:crimson_planks	64	Crimson Planks
+minecraft:crimson_pressure_plate	64	Crimson Pressure Plate
+minecraft:crimson_roots	64	Crimson Roots
+minecraft:crimson_sign	16	Crimson Sign
+minecraft:crimson_slab	64	Crimson Slab
+minecraft:crimson_stairs	64	Crimson Stairs
+minecraft:crimson_stem	64	Crimson Stem
+minecraft:crimson_trapdoor	64	Crimson Trapdoor
+minecraft:crossbow	1	Crossbow
+minecraft:crying_obsidian	64	Crying Obsidian
+minecraft:cut_copper	64	Cut Copper
+minecraft:cut_copper_slab	64	Cut Copper Slab
+minecraft:cut_copper_stairs	64	Cut Copper Stairs
+minecraft:cut_red_sandstone	64	Cut Red Sandstone
+minecraft:cut_red_sandstone_slab	64	Cut Red Sandstone Slab
+minecraft:cut_sandstone	64	Cut Sandstone
+minecraft:cut_sandstone_slab	64	Cut Sandstone Slab
+minecraft:cyan_banner	16	Cyan Banner
+minecraft:cyan_bed	1	Cyan Bed
+minecraft:cyan_candle	64	Cyan Candle
+minecraft:cyan_carpet	64	Cyan Carpet
+minecraft:cyan_concrete	64	Cyan Concrete
+minecraft:cyan_concrete_powder	64	Cyan Concrete Powder
+minecraft:cyan_dye	64	Cyan Dye
+minecraft:cyan_glazed_terracotta	64	Cyan Glazed Terracotta
+minecraft:cyan_shulker_box	1	Cyan Shulker Box
+minecraft:cyan_stained_glass	64	Cyan Stained Glass
+minecraft:cyan_stained_glass_pane	64	Cyan Stained Glass Pane
+minecraft:cyan_terracotta	64	Cyan Terracotta
+minecraft:cyan_wool	64	Cyan Wool
+minecraft:damaged_anvil	64	Damaged Anvil
+minecraft:dandelion	64	Dandelion
+minecraft:dark_oak_boat	1	Dark Oak Boat
+minecraft:dark_oak_button	64	Dark Oak Button
+minecraft:dark_oak_door	64	Dark Oak Door
+minecraft:dark_oak_fence	64	Dark Oak Fence
+minecraft:dark_oak_fence_gate	64	Dark Oak Fence Gate
+minecraft:dark_oak_leaves	64	Dark Oak Leaves
+minecraft:dark_oak_log	64	Dark Oak Log
+minecraft:dark_oak_planks	64	Dark Oak Planks
+minecraft:dark_oak_pressure_plate	64	Dark Oak Pressure Plate
+minecraft:dark_oak_sapling	64	Dark Oak Sapling
+minecraft:dark_oak_sign	16	Dark Oak Sign
+minecraft:dark_oak_slab	64	Dark Oak Slab
+minecraft:dark_oak_stairs	64	Dark Oak Stairs
+minecraft:dark_oak_trapdoor	64	Dark Oak Trapdoor
+minecraft:dark_oak_wood	64	Dark Oak Wood
+minecraft:dark_prismarine	64	Dark Prismarine
+minecraft:dark_prismarine_slab	64	Dark Prismarine Slab
+minecraft:dark_prismarine_stairs	64	Dark Prismarine Stairs
+minecraft:daylight_detector	64	Daylight Detector
+minecraft:dead_brain_coral	64	Dead Brain Coral
+minecraft:dead_brain_coral_block	64	Dead Brain Coral Block
+minecraft:dead_brain_coral_fan	64	Dead Brain Coral Fan
+minecraft:dead_bubble_coral	64	Dead Bubble Coral
+minecraft:dead_bubble_coral_block	64	Dead Bubble Coral Block
+minecraft:dead_bubble_coral_fan	64	Dead Bubble Coral Fan
+minecraft:dead_bush	64	Dead Bush
+minecraft:dead_fire_coral	64	Dead Fire Coral
+minecraft:dead_fire_coral_block	64	Dead Fire Coral Block
+minecraft:dead_fire_coral_fan	64	Dead Fire Coral Fan
+minecraft:dead_horn_coral	64	Dead Horn Coral
+minecraft:dead_horn_coral_block	64	Dead Horn Coral Block
+minecraft:dead_horn_coral_fan	64	Dead Horn Coral Fan
+minecraft:dead_tube_coral	64	Dead Tube Coral
+minecraft:dead_tube_coral_block	64	Dead Tube Coral Block
+minecraft:dead_tube_coral_fan	64	Dead Tube Coral Fan
+minecraft:debug_stick	1	Debug Stick
+minecraft:deepslate	64	Deepslate
+minecraft:deepslate_brick_slab	64	Deepslate Brick Slab
+minecraft:deepslate_brick_stairs	64	Deepslate Brick Stairs
+minecraft:deepslate_brick_wall	64	Deepslate Brick Wall
+minecraft:deepslate_bricks	64	Deepslate Bricks
+minecraft:deepslate_coal_ore	64	Deepslate Coal Ore
+minecraft:deepslate_copper_ore	64	Deepslate Copper Ore
+minecraft:deepslate_diamond_ore	64	Deepslate Diamond Ore
+minecraft:deepslate_emerald_ore	64	Deepslate Emerald Ore
+minecraft:deepslate_gold_ore	64	Deepslate Gold Ore
+minecraft:deepslate_iron_ore	64	Deepslate Iron Ore
+minecraft:deepslate_lapis_ore	64	Deepslate Lapis Lazuli Ore
+minecraft:deepslate_redstone_ore	64	Deepslate Redstone Ore
+minecraft:deepslate_tile_slab	64	Deepslate Tile Slab
+minecraft:deepslate_tile_stairs	64	Deepslate Tile Stairs
+minecraft:deepslate_tile_wall	64	Deepslate Tile Wall
+minecraft:deepslate_tiles	64	Deepslate Tiles
+minecraft:detector_rail	64	Detector Rail
+minecraft:diamond	64	Diamond
+minecraft:diamond_axe	1	Diamond Axe
+minecraft:diamond_block	64	Block of Diamond
+minecraft:diamond_boots	1	Diamond Boots
+minecraft:diamond_chestplate	1	Diamond Chestplate
+minecraft:diamond_helmet	1	Diamond Helmet
+minecraft:diamond_hoe	1	Diamond Hoe
+minecraft:diamond_horse_armor	1	Diamond Horse Armor
+minecraft:diamond_leggings	1	Diamond Leggings
+minecraft:diamond_ore	64	Diamond Ore
+minecraft:diamond_pickaxe	1	Diamond Pickaxe
+minecraft:diamond_shovel	1	Diamond Shovel
+minecraft:diamond_sword	1	Diamond Sword
+minecraft:diorite	64	Diorite
+minecraft:diorite_slab	64	Diorite Slab
+minecraft:diorite_stairs	64	Diorite Stairs
+minecraft:diorite_wall	64	Diorite Wall
+minecraft:dirt	64	Dirt
+minecraft:dirt_path	64	Dirt Path
+minecraft:dispenser	64	Dispenser
+minecraft:dolphin_spawn_egg	64	Dolphin Spawn Egg
+minecraft:donkey_spawn_egg	64	Donkey Spawn Egg
+minecraft:dragon_breath	64	Dragon's Breath
+minecraft:dragon_egg	64	Dragon Egg
+minecraft:dragon_head	64	Dragon Head
+minecraft:dried_kelp	64	Dried Kelp
+minecraft:dried_kelp_block	64	Dried Kelp Block
+minecraft:dripstone_block	64	Dripstone Block
+minecraft:dropper	64	Dropper
+minecraft:drowned_spawn_egg	64	Drowned Spawn Egg
+minecraft:egg	16	Egg
+minecraft:elder_guardian_spawn_egg	64	Elder Guardian Spawn Egg
+minecraft:elytra	1	Elytra
+minecraft:emerald	64	Emerald
+minecraft:emerald_block	64	Block of Emerald
+minecraft:emerald_ore	64	Emerald Ore
+minecraft:enchanted_book	1	Enchanted Book
+minecraft:enchanted_golden_apple	64	Enchanted Golden Apple
+minecraft:enchanting_table	64	Enchanting Table
+minecraft:end_crystal	64	End Crystal
+minecraft:end_portal_frame	64	End Portal Frame
+minecraft:end_rod	64	End Rod
+minecraft:end_stone	64	End Stone
+minecraft:end_stone_brick_slab	64	End Stone Brick Slab
+minecraft:end_stone_brick_stairs	64	End Stone Brick Stairs
+minecraft:end_stone_brick_wall	64	End Stone Brick Wall
+minecraft:end_stone_bricks	64	End Stone Bricks
+minecraft:ender_chest	64	Ender Chest
+minecraft:ender_eye	64	Eye of Ender
+minecraft:ender_pearl	16	Ender Pearl
+minecraft:enderman_spawn_egg	64	Enderman Spawn Egg
+minecraft:endermite_spawn_egg	64	Endermite Spawn Egg
+minecraft:evoker_spawn_egg	64	Evoker Spawn Egg
+minecraft:experience_bottle	64	Bottle o' Enchanting
+minecraft:exposed_copper	64	Exposed Copper
+minecraft:exposed_cut_copper	64	Exposed Cut Copper
+minecraft:exposed_cut_copper_slab	64	Exposed Cut Copper Slab
+minecraft:exposed_cut_copper_stairs	64	Exposed Cut Copper Stairs
+minecraft:farmland	64	Farmland
+minecraft:feather	64	Feather
+minecraft:fermented_spider_eye	64	Fermented Spider Eye
+minecraft:fern	64	Fern
+minecraft:filled_map	64	Map
+minecraft:fire_charge	64	Fire Charge
+minecraft:fire_coral	64	Fire Coral
+minecraft:fire_coral_block	64	Fire Coral Block
+minecraft:fire_coral_fan	64	Fire Coral Fan
+minecraft:firework_rocket	64	Firework Rocket
+minecraft:firework_star	64	Firework Star
+minecraft:fishing_rod	1	Fishing Rod
+minecraft:fletching_table	64	Fletching Table
+minecraft:flint	64	Flint
+minecraft:flint_and_steel	1	Flint and Steel
+minecraft:flower_banner_pattern	1	Banner Pattern
+minecraft:flower_pot	64	Flower Pot
+minecraft:flowering_azalea	64	Flowering Azalea
+minecraft:flowering_azalea_leaves	64	Flowering Azalea Leaves
+minecraft:fox_spawn_egg	64	Fox Spawn Egg
+minecraft:furnace	64	Furnace
+minecraft:furnace_minecart	1	Minecart with Furnace
+minecraft:ghast_spawn_egg	64	Ghast Spawn Egg
+minecraft:ghast_tear	64	Ghast Tear
+minecraft:gilded_blackstone	64	Gilded Blackstone
+minecraft:glass	64	Glass
+minecraft:glass_bottle	64	Glass Bottle
+minecraft:glass_pane	64	Glass Pane
+minecraft:glistering_melon_slice	64	Glistering Melon Slice
+minecraft:globe_banner_pattern	1	Banner Pattern
+minecraft:glow_berries	64	Glow Berries
+minecraft:glow_ink_sac	64	Glow Ink Sac
+minecraft:glow_item_frame	64	Glow Item Frame
+minecraft:glow_lichen	64	Glow Lichen
+minecraft:glow_squid_spawn_egg	64	Glow Squid Spawn Egg
+minecraft:glowstone	64	Glowstone
+minecraft:glowstone_dust	64	Glowstone Dust
+minecraft:goat_spawn_egg	64	Goat Spawn Egg
+minecraft:gold_block	64	Block of Gold
+minecraft:gold_ingot	64	Gold Ingot
+minecraft:gold_nugget	64	Gold Nugget
+minecraft:gold_ore	64	Gold Ore
+minecraft:golden_apple	64	Golden Apple
+minecraft:golden_axe	1	Golden Axe
+minecraft:golden_boots	1	Golden Boots
+minecraft:golden_carrot	64	Golden Carrot
+minecraft:golden_chestplate	1	Golden Chestplate
+minecraft:golden_helmet	1	Golden Helmet
+minecraft:golden_hoe	1	Golden Hoe
+minecraft:golden_horse_armor	1	Golden Horse Armor
+minecraft:golden_leggings	1	Golden Leggings
+minecraft:golden_pickaxe	1	Golden Pickaxe
+minecraft:golden_shovel	1	Golden Shovel
+minecraft:golden_sword	1	Golden Sword
+minecraft:granite	64	Granite
+minecraft:granite_slab	64	Granite Slab
+minecraft:granite_stairs	64	Granite Stairs
+minecraft:granite_wall	64	Granite Wall
+minecraft:grass	64	Grass
+minecraft:grass_block	64	Grass Block
+minecraft:gravel	64	Gravel
+minecraft:gray_banner	16	Gray Banner
+minecraft:gray_bed	1	Gray Bed
+minecraft:gray_candle	64	Gray Candle
+minecraft:gray_carpet	64	Gray Carpet
+minecraft:gray_concrete	64	Gray Concrete
+minecraft:gray_concrete_powder	64	Gray Concrete Powder
+minecraft:gray_dye	64	Gray Dye
+minecraft:gray_glazed_terracotta	64	Gray Glazed Terracotta
+minecraft:gray_shulker_box	1	Gray Shulker Box
+minecraft:gray_stained_glass	64	Gray Stained Glass
+minecraft:gray_stained_glass_pane	64	Gray Stained Glass Pane
+minecraft:gray_terracotta	64	Gray Terracotta
+minecraft:gray_wool	64	Gray Wool
+minecraft:green_banner	16	Green Banner
+minecraft:green_bed	1	Green Bed
+minecraft:green_candle	64	Green Candle
+minecraft:green_carpet	64	Green Carpet
+minecraft:green_concrete	64	Green Concrete
+minecraft:green_concrete_powder	64	Green Concrete Powder
+minecraft:green_dye	64	Green Dye
+minecraft:green_glazed_terracotta	64	Green Glazed Terracotta
+minecraft:green_shulker_box	1	Green Shulker Box
+minecraft:green_stained_glass	64	Green Stained Glass
+minecraft:green_stained_glass_pane	64	Green Stained Glass Pane
+minecraft:green_terracotta	64	Green Terracotta
+minecraft:green_wool	64	Green Wool
+minecraft:grindstone	64	Grindstone
+minecraft:guardian_spawn_egg	64	Guardian Spawn Egg
+minecraft:gunpowder	64	Gunpowder
+minecraft:hanging_roots	64	Hanging Roots
+minecraft:hay_block	64	Hay Bale
+minecraft:heart_of_the_sea	64	Heart of the Sea
+minecraft:heavy_weighted_pressure_plate	64	Heavy Weighted Pressure Plate
+minecraft:hoglin_spawn_egg	64	Hoglin Spawn Egg
+minecraft:honey_block	64	Honey Block
+minecraft:honey_bottle	16	Honey Bottle
+minecraft:honeycomb	64	Honeycomb
+minecraft:honeycomb_block	64	Honeycomb Block
+minecraft:hopper	64	Hopper
+minecraft:hopper_minecart	1	Minecart with Hopper
+minecraft:horn_coral	64	Horn Coral
+minecraft:horn_coral_block	64	Horn Coral Block
+minecraft:horn_coral_fan	64	Horn Coral Fan
+minecraft:horse_spawn_egg	64	Horse Spawn Egg
+minecraft:husk_spawn_egg	64	Husk Spawn Egg
+minecraft:ice	64	Ice
+minecraft:infested_chiseled_stone_bricks	64	Infested Chiseled Stone Bricks
+minecraft:infested_cobblestone	64	Infested Cobblestone
+minecraft:infested_cracked_stone_bricks	64	Infested Cracked Stone Bricks
+minecraft:infested_deepslate	64	Infested Deepslate
+minecraft:infested_mossy_stone_bricks	64	Infested Mossy Stone Bricks
+minecraft:infested_stone	64	Infested Stone
+minecraft:infested_stone_bricks	64	Infested Stone Bricks
+minecraft:ink_sac	64	Ink Sac
+minecraft:iron_axe	1	Iron Axe
+minecraft:iron_bars	64	Iron Bars
+minecraft:iron_block	64	Block of Iron
+minecraft:iron_boots	1	Iron Boots
+minecraft:iron_chestplate	1	Iron Chestplate
+minecraft:iron_door	64	Iron Door
+minecraft:iron_helmet	1	Iron Helmet
+minecraft:iron_hoe	1	Iron Hoe
+minecraft:iron_horse_armor	1	Iron Horse Armor
+minecraft:iron_ingot	64	Iron Ingot
+minecraft:iron_leggings	1	Iron Leggings
+minecraft:iron_nugget	64	Iron Nugget
+minecraft:iron_ore	64	Iron Ore
+minecraft:iron_pickaxe	1	Iron Pickaxe
+minecraft:iron_shovel	1	Iron Shovel
+minecraft:iron_sword	1	Iron Sword
+minecraft:iron_trapdoor	64	Iron Trapdoor
+minecraft:item_frame	64	Item Frame
+minecraft:jack_o_lantern	64	Jack o'Lantern
+minecraft:jigsaw	64	Jigsaw Block
+minecraft:jukebox	64	Jukebox
+minecraft:jungle_boat	1	Jungle Boat
+minecraft:jungle_button	64	Jungle Button
+minecraft:jungle_door	64	Jungle Door
+minecraft:jungle_fence	64	Jungle Fence
+minecraft:jungle_fence_gate	64	Jungle Fence Gate
+minecraft:jungle_leaves	64	Jungle Leaves
+minecraft:jungle_log	64	Jungle Log
+minecraft:jungle_planks	64	Jungle Planks
+minecraft:jungle_pressure_plate	64	Jungle Pressure Plate
+minecraft:jungle_sapling	64	Jungle Sapling
+minecraft:jungle_sign	16	Jungle Sign
+minecraft:jungle_slab	64	Jungle Slab
+minecraft:jungle_stairs	64	Jungle Stairs
+minecraft:jungle_trapdoor	64	Jungle Trapdoor
+minecraft:jungle_wood	64	Jungle Wood
+minecraft:kelp	64	Kelp
+minecraft:knowledge_book	1	Knowledge Book
+minecraft:ladder	64	Ladder
+minecraft:lantern	64	Lantern
+minecraft:lapis_block	64	Block of Lapis Lazuli
+minecraft:lapis_lazuli	64	Lapis Lazuli
+minecraft:lapis_ore	64	Lapis Lazuli Ore
+minecraft:large_amethyst_bud	64	Large Amethyst Bud
+minecraft:large_fern	64	Large Fern
+minecraft:lava_bucket	1	Lava Bucket
+minecraft:lead	64	Lead
+minecraft:leather	64	Leather
+minecraft:leather_boots	1	Leather Boots
+minecraft:leather_chestplate	1	Leather Tunic
+minecraft:leather_helmet	1	Leather Cap
+minecraft:leather_horse_armor	1	Leather Horse Armor
+minecraft:leather_leggings	1	Leather Pants
+minecraft:lectern	64	Lectern
+minecraft:lever	64	Lever
+minecraft:light	64	Light
+minecraft:light_blue_banner	16	Light Blue Banner
+minecraft:light_blue_bed	1	Light Blue Bed
+minecraft:light_blue_candle	64	Light Blue Candle
+minecraft:light_blue_carpet	64	Light Blue Carpet
+minecraft:light_blue_concrete	64	Light Blue Concrete
+minecraft:light_blue_concrete_powder	64	Light Blue Concrete Powder
+minecraft:light_blue_dye	64	Light Blue Dye
+minecraft:light_blue_glazed_terracotta	64	Light Blue Glazed Terracotta
+minecraft:light_blue_shulker_box	1	Light Blue Shulker Box
+minecraft:light_blue_stained_glass	64	Light Blue Stained Glass
+minecraft:light_blue_stained_glass_pane	64	Light Blue Stained Glass Pane
+minecraft:light_blue_terracotta	64	Light Blue Terracotta
+minecraft:light_blue_wool	64	Light Blue Wool
+minecraft:light_gray_banner	16	Light Gray Banner
+minecraft:light_gray_bed	1	Light Gray Bed
+minecraft:light_gray_candle	64	Light Gray Candle
+minecraft:light_gray_carpet	64	Light Gray Carpet
+minecraft:light_gray_concrete	64	Light Gray Concrete
+minecraft:light_gray_concrete_powder	64	Light Gray Concrete Powder
+minecraft:light_gray_dye	64	Light Gray Dye
+minecraft:light_gray_glazed_terracotta	64	Light Gray Glazed Terracotta
+minecraft:light_gray_shulker_box	1	Light Gray Shulker Box
+minecraft:light_gray_stained_glass	64	Light Gray Stained Glass
+minecraft:light_gray_stained_glass_pane	64	Light Gray Stained Glass Pane
+minecraft:light_gray_terracotta	64	Light Gray Terracotta
+minecraft:light_gray_wool	64	Light Gray Wool
+minecraft:light_weighted_pressure_plate	64	Light Weighted Pressure Plate
+minecraft:lightning_rod	64	Lightning Rod
+minecraft:lilac	64	Lilac
+minecraft:lily_of_the_valley	64	Lily of the Valley
+minecraft:lily_pad	64	Lily Pad
+minecraft:lime_banner	16	Lime Banner
+minecraft:lime_bed	1	Lime Bed
+minecraft:lime_candle	64	Lime Candle
+minecraft:lime_carpet	64	Lime Carpet
+minecraft:lime_concrete	64	Lime Concrete
+minecraft:lime_concrete_powder	64	Lime Concrete Powder
+minecraft:lime_dye	64	Lime Dye
+minecraft:lime_glazed_terracotta	64	Lime Glazed Terracotta
+minecraft:lime_shulker_box	1	Lime Shulker Box
+minecraft:lime_stained_glass	64	Lime Stained Glass
+minecraft:lime_stained_glass_pane	64	Lime Stained Glass Pane
+minecraft:lime_terracotta	64	Lime Terracotta
+minecraft:lime_wool	64	Lime Wool
+minecraft:lingering_potion	1	Lingering Potion
+minecraft:llama_spawn_egg	64	Llama Spawn Egg
+minecraft:lodestone	64	Lodestone
+minecraft:loom	64	Loom
+minecraft:magenta_banner	16	Magenta Banner
+minecraft:magenta_bed	1	Magenta Bed
+minecraft:magenta_candle	64	Magenta Candle
+minecraft:magenta_carpet	64	Magenta Carpet
+minecraft:magenta_concrete	64	Magenta Concrete
+minecraft:magenta_concrete_powder	64	Magenta Concrete Powder
+minecraft:magenta_dye	64	Magenta Dye
+minecraft:magenta_glazed_terracotta	64	Magenta Glazed Terracotta
+minecraft:magenta_shulker_box	1	Magenta Shulker Box
+minecraft:magenta_stained_glass	64	Magenta Stained Glass
+minecraft:magenta_stained_glass_pane	64	Magenta Stained Glass Pane
+minecraft:magenta_terracotta	64	Magenta Terracotta
+minecraft:magenta_wool	64	Magenta Wool
+minecraft:magma_block	64	Magma Block
+minecraft:magma_cream	64	Magma Cream
+minecraft:magma_cube_spawn_egg	64	Magma Cube Spawn Egg
+minecraft:map	64	Empty Map
+minecraft:medium_amethyst_bud	64	Medium Amethyst Bud
+minecraft:melon	64	Melon
+minecraft:melon_seeds	64	Melon Seeds
+minecraft:melon_slice	64	Melon Slice
+minecraft:milk_bucket	1	Milk Bucket
+minecraft:minecart	1	Minecart
+minecraft:mojang_banner_pattern	1	Banner Pattern
+minecraft:mooshroom_spawn_egg	64	Mooshroom Spawn Egg
+minecraft:moss_block	64	Moss Block
+minecraft:moss_carpet	64	Moss Carpet
+minecraft:mossy_cobblestone	64	Mossy Cobblestone
+minecraft:mossy_cobblestone_slab	64	Mossy Cobblestone Slab
+minecraft:mossy_cobblestone_stairs	64	Mossy Cobblestone Stairs
+minecraft:mossy_cobblestone_wall	64	Mossy Cobblestone Wall
+minecraft:mossy_stone_brick_slab	64	Mossy Stone Brick Slab
+minecraft:mossy_stone_brick_stairs	64	Mossy Stone Brick Stairs
+minecraft:mossy_stone_brick_wall	64	Mossy Stone Brick Wall
+minecraft:mossy_stone_bricks	64	Mossy Stone Bricks
+minecraft:mule_spawn_egg	64	Mule Spawn Egg
+minecraft:mushroom_stem	64	Mushroom Stem
+minecraft:mushroom_stew	1	Mushroom Stew
+minecraft:music_disc_11	1	Music Disc
+minecraft:music_disc_13	1	Music Disc
+minecraft:music_disc_blocks	1	Music Disc
+minecraft:music_disc_cat	1	Music Disc
+minecraft:music_disc_chirp	1	Music Disc
+minecraft:music_disc_far	1	Music Disc
+minecraft:music_disc_mall	1	Music Disc
+minecraft:music_disc_mellohi	1	Music Disc
+minecraft:music_disc_otherside	1	Music Disc
+minecraft:music_disc_pigstep	1	Music Disc
+minecraft:music_disc_stal	1	Music Disc
+minecraft:music_disc_strad	1	Music Disc
+minecraft:music_disc_wait	1	Music Disc
+minecraft:music_disc_ward	1	Music Disc
+minecraft:mutton	64	Raw Mutton
+minecraft:mycelium	64	Mycelium
+minecraft:name_tag	64	Name Tag
+minecraft:nautilus_shell	64	Nautilus Shell
+minecraft:nether_brick	64	Nether Brick
+minecraft:nether_brick_fence	64	Nether Brick Fence
+minecraft:nether_brick_slab	64	Nether Brick Slab
+minecraft:nether_brick_stairs	64	Nether Brick Stairs
+minecraft:nether_brick_wall	64	Nether Brick Wall
+minecraft:nether_bricks	64	Nether Bricks
+minecraft:nether_gold_ore	64	Nether Gold Ore
+minecraft:nether_quartz_ore	64	Nether Quartz Ore
+minecraft:nether_sprouts	64	Nether Sprouts
+minecraft:nether_star	64	Nether Star
+minecraft:nether_wart	64	Nether Wart
+minecraft:nether_wart_block	64	Nether Wart Block
+minecraft:netherite_axe	1	Netherite Axe
+minecraft:netherite_block	64	Block of Netherite
+minecraft:netherite_boots	1	Netherite Boots
+minecraft:netherite_chestplate	1	Netherite Chestplate
+minecraft:netherite_helmet	1	Netherite Helmet
+minecraft:netherite_hoe	1	Netherite Hoe
+minecraft:netherite_ingot	64	Netherite Ingot
+minecraft:netherite_leggings	1	Netherite Leggings
+minecraft:netherite_pickaxe	1	Netherite Pickaxe
+minecraft:netherite_scrap	64	Netherite Scrap
+minecraft:netherite_shovel	1	Netherite Shovel
+minecraft:netherite_sword	1	Netherite Sword
+minecraft:netherrack	64	Netherrack
+minecraft:note_block	64	Note Block
+minecraft:oak_boat	1	Oak Boat
+minecraft:oak_button	64	Oak Button
+minecraft:oak_door	64	Oak Door
+minecraft:oak_fence	64	Oak Fence
+minecraft:oak_fence_gate	64	Oak Fence Gate
+minecraft:oak_leaves	64	Oak Leaves
+minecraft:oak_log	64	Oak Log
+minecraft:oak_planks	64	Oak Planks
+minecraft:oak_pressure_plate	64	Oak Pressure Plate
+minecraft:oak_sapling	64	Oak Sapling
+minecraft:oak_sign	16	Oak Sign
+minecraft:oak_slab	64	Oak Slab
+minecraft:oak_stairs	64	Oak Stairs
+minecraft:oak_trapdoor	64	Oak Trapdoor
+minecraft:oak_wood	64	Oak Wood
+minecraft:observer	64	Observer
+minecraft:obsidian	64	Obsidian
+minecraft:ocelot_spawn_egg	64	Ocelot Spawn Egg
+minecraft:orange_banner	16	Orange Banner
+minecraft:orange_bed	1	Orange Bed
+minecraft:orange_candle	64	Orange Candle
+minecraft:orange_carpet	64	Orange Carpet
+minecraft:orange_concrete	64	Orange Concrete
+minecraft:orange_concrete_powder	64	Orange Concrete Powder
+minecraft:orange_dye	64	Orange Dye
+minecraft:orange_glazed_terracotta	64	Orange Glazed Terracotta
+minecraft:orange_shulker_box	1	Orange Shulker Box
+minecraft:orange_stained_glass	64	Orange Stained Glass
+minecraft:orange_stained_glass_pane	64	Orange Stained Glass Pane
+minecraft:orange_terracotta	64	Orange Terracotta
+minecraft:orange_tulip	64	Orange Tulip
+minecraft:orange_wool	64	Orange Wool
+minecraft:oxeye_daisy	64	Oxeye Daisy
+minecraft:oxidized_copper	64	Oxidized Copper
+minecraft:oxidized_cut_copper	64	Oxidized Cut Copper
+minecraft:oxidized_cut_copper_slab	64	Oxidized Cut Copper Slab
+minecraft:oxidized_cut_copper_stairs	64	Oxidized Cut Copper Stairs
+minecraft:packed_ice	64	Packed Ice
+minecraft:painting	64	Painting
+minecraft:panda_spawn_egg	64	Panda Spawn Egg
+minecraft:paper	64	Paper
+minecraft:parrot_spawn_egg	64	Parrot Spawn Egg
+minecraft:peony	64	Peony
+minecraft:petrified_oak_slab	64	Petrified Oak Slab
+minecraft:phantom_membrane	64	Phantom Membrane
+minecraft:phantom_spawn_egg	64	Phantom Spawn Egg
+minecraft:pig_spawn_egg	64	Pig Spawn Egg
+minecraft:piglin_banner_pattern	1	Banner Pattern
+minecraft:piglin_brute_spawn_egg	64	Piglin Brute Spawn Egg
+minecraft:piglin_spawn_egg	64	Piglin Spawn Egg
+minecraft:pillager_spawn_egg	64	Pillager Spawn Egg
+minecraft:pink_banner	16	Pink Banner
+minecraft:pink_bed	1	Pink Bed
+minecraft:pink_candle	64	Pink Candle
+minecraft:pink_carpet	64	Pink Carpet
+minecraft:pink_concrete	64	Pink Concrete
+minecraft:pink_concrete_powder	64	Pink Concrete Powder
+minecraft:pink_dye	64	Pink Dye
+minecraft:pink_glazed_terracotta	64	Pink Glazed Terracotta
+minecraft:pink_shulker_box	1	Pink Shulker Box
+minecraft:pink_stained_glass	64	Pink Stained Glass
+minecraft:pink_stained_glass_pane	64	Pink Stained Glass Pane
+minecraft:pink_terracotta	64	Pink Terracotta
+minecraft:pink_tulip	64	Pink Tulip
+minecraft:pink_wool	64	Pink Wool
+minecraft:piston	64	Piston
+minecraft:player_head	64	Player Head
+minecraft:podzol	64	Podzol
+minecraft:pointed_dripstone	64	Pointed Dripstone
+minecraft:poisonous_potato	64	Poisonous Potato
+minecraft:polar_bear_spawn_egg	64	Polar Bear Spawn Egg
+minecraft:polished_andesite	64	Polished Andesite
+minecraft:polished_andesite_slab	64	Polished Andesite Slab
+minecraft:polished_andesite_stairs	64	Polished Andesite Stairs
+minecraft:polished_basalt	64	Polished Basalt
+minecraft:polished_blackstone	64	Polished Blackstone
+minecraft:polished_blackstone_brick_slab	64	Polished Blackstone Brick Slab
+minecraft:polished_blackstone_brick_stairs	64	Polished Blackstone Brick Stairs
+minecraft:polished_blackstone_brick_wall	64	Polished Blackstone Brick Wall
+minecraft:polished_blackstone_bricks	64	Polished Blackstone Bricks
+minecraft:polished_blackstone_button	64	Polished Blackstone Button
+minecraft:polished_blackstone_pressure_plate	64	Polished Blackstone Pressure Plate
+minecraft:polished_blackstone_slab	64	Polished Blackstone Slab
+minecraft:polished_blackstone_stairs	64	Polished Blackstone Stairs
+minecraft:polished_blackstone_wall	64	Polished Blackstone Wall
+minecraft:polished_deepslate	64	Polished Deepslate
+minecraft:polished_deepslate_slab	64	Polished Deepslate Slab
+minecraft:polished_deepslate_stairs	64	Polished Deepslate Stairs
+minecraft:polished_deepslate_wall	64	Polished Deepslate Wall
+minecraft:polished_diorite	64	Polished Diorite
+minecraft:polished_diorite_slab	64	Polished Diorite Slab
+minecraft:polished_diorite_stairs	64	Polished Diorite Stairs
+minecraft:polished_granite	64	Polished Granite
+minecraft:polished_granite_slab	64	Polished Granite Slab
+minecraft:polished_granite_stairs	64	Polished Granite Stairs
+minecraft:popped_chorus_fruit	64	Popped Chorus Fruit
+minecraft:poppy	64	Poppy
+minecraft:porkchop	64	Raw Porkchop
+minecraft:potato	64	Potato
+minecraft:potion	1	Potion
+minecraft:powder_snow_bucket	1	Powder Snow Bucket
+minecraft:powered_rail	64	Powered Rail
+minecraft:prismarine	64	Prismarine
+minecraft:prismarine_brick_slab	64	Prismarine Brick Slab
+minecraft:prismarine_brick_stairs	64	Prismarine Brick Stairs
+minecraft:prismarine_bricks	64	Prismarine Bricks
+minecraft:prismarine_crystals	64	Prismarine Crystals
+minecraft:prismarine_shard	64	Prismarine Shard
+minecraft:prismarine_slab	64	Prismarine Slab
+minecraft:prismarine_stairs	64	Prismarine Stairs
+minecraft:prismarine_wall	64	Prismarine Wall
+minecraft:pufferfish	64	Pufferfish
+minecraft:pufferfish_bucket	1	Bucket of Pufferfish
+minecraft:pufferfish_spawn_egg	64	Pufferfish Spawn Egg
+minecraft:pumpkin	64	Pumpkin
+minecraft:pumpkin_pie	64	Pumpkin Pie
+minecraft:pumpkin_seeds	64	Pumpkin Seeds
+minecraft:purple_banner	16	Purple Banner
+minecraft:purple_bed	1	Purple Bed
+minecraft:purple_candle	64	Purple Candle
+minecraft:purple_carpet	64	Purple Carpet
+minecraft:purple_concrete	64	Purple Concrete
+minecraft:purple_concrete_powder	64	Purple Concrete Powder
+minecraft:purple_dye	64	Purple Dye
+minecraft:purple_glazed_terracotta	64	Purple Glazed Terracotta
+minecraft:purple_shulker_box	1	Purple Shulker Box
+minecraft:purple_stained_glass	64	Purple Stained Glass
+minecraft:purple_stained_glass_pane	64	Purple Stained Glass Pane
+minecraft:purple_terracotta	64	Purple Terracotta
+minecraft:purple_wool	64	Purple Wool
+minecraft:purpur_block	64	Purpur Block
+minecraft:purpur_pillar	64	Purpur Pillar
+minecraft:purpur_slab	64	Purpur Slab
+minecraft:purpur_stairs	64	Purpur Stairs
+minecraft:quartz	64	Nether Quartz
+minecraft:quartz_block	64	Block of Quartz
+minecraft:quartz_bricks	64	Quartz Bricks
+minecraft:quartz_pillar	64	Quartz Pillar
+minecraft:quartz_slab	64	Quartz Slab
+minecraft:quartz_stairs	64	Quartz Stairs
+minecraft:rabbit	64	Raw Rabbit
+minecraft:rabbit_foot	64	Rabbit's Foot
+minecraft:rabbit_hide	64	Rabbit Hide
+minecraft:rabbit_spawn_egg	64	Rabbit Spawn Egg
+minecraft:rabbit_stew	1	Rabbit Stew
+minecraft:rail	64	Rail
+minecraft:ravager_spawn_egg	64	Ravager Spawn Egg
+minecraft:raw_copper	64	Raw Copper
+minecraft:raw_copper_block	64	Block of Raw Copper
+minecraft:raw_gold	64	Raw Gold
+minecraft:raw_gold_block	64	Block of Raw Gold
+minecraft:raw_iron	64	Raw Iron
+minecraft:raw_iron_block	64	Block of Raw Iron
+minecraft:red_banner	16	Red Banner
+minecraft:red_bed	1	Red Bed
+minecraft:red_candle	64	Red Candle
+minecraft:red_carpet	64	Red Carpet
+minecraft:red_concrete	64	Red Concrete
+minecraft:red_concrete_powder	64	Red Concrete Powder
+minecraft:red_dye	64	Red Dye
+minecraft:red_glazed_terracotta	64	Red Glazed Terracotta
+minecraft:red_mushroom	64	Red Mushroom
+minecraft:red_mushroom_block	64	Red Mushroom Block
+minecraft:red_nether_brick_slab	64	Red Nether Brick Slab
+minecraft:red_nether_brick_stairs	64	Red Nether Brick Stairs
+minecraft:red_nether_brick_wall	64	Red Nether Brick Wall
+minecraft:red_nether_bricks	64	Red Nether Bricks
+minecraft:red_sand	64	Red Sand
+minecraft:red_sandstone	64	Red Sandstone
+minecraft:red_sandstone_slab	64	Red Sandstone Slab
+minecraft:red_sandstone_stairs	64	Red Sandstone Stairs
+minecraft:red_sandstone_wall	64	Red Sandstone Wall
+minecraft:red_shulker_box	1	Red Shulker Box
+minecraft:red_stained_glass	64	Red Stained Glass
+minecraft:red_stained_glass_pane	64	Red Stained Glass Pane
+minecraft:red_terracotta	64	Red Terracotta
+minecraft:red_tulip	64	Red Tulip
+minecraft:red_wool	64	Red Wool
+minecraft:redstone	64	Redstone Dust
+minecraft:redstone_block	64	Block of Redstone
+minecraft:redstone_lamp	64	Redstone Lamp
+minecraft:redstone_ore	64	Redstone Ore
+minecraft:redstone_torch	64	Redstone Torch
+minecraft:repeater	64	Redstone Repeater
+minecraft:repeating_command_block	64	Repeating Command Block
+minecraft:respawn_anchor	64	Respawn Anchor
+minecraft:rooted_dirt	64	Rooted Dirt
+minecraft:rose_bush	64	Rose Bush
+minecraft:rotten_flesh	64	Rotten Flesh
+minecraft:saddle	1	Saddle
+minecraft:salmon	64	Raw Salmon
+minecraft:salmon_bucket	1	Bucket of Salmon
+minecraft:salmon_spawn_egg	64	Salmon Spawn Egg
+minecraft:sand	64	Sand
+minecraft:sandstone	64	Sandstone
+minecraft:sandstone_slab	64	Sandstone Slab
+minecraft:sandstone_stairs	64	Sandstone Stairs
+minecraft:sandstone_wall	64	Sandstone Wall
+minecraft:scaffolding	64	Scaffolding
+minecraft:sculk_sensor	64	Sculk Sensor
+minecraft:scute	64	Scute
+minecraft:sea_lantern	64	Sea Lantern
+minecraft:sea_pickle	64	Sea Pickle
+minecraft:seagrass	64	Seagrass
+minecraft:shears	1	Shears
+minecraft:sheep_spawn_egg	64	Sheep Spawn Egg
+minecraft:shield	1	Shield
+minecraft:shroomlight	64	Shroomlight
+minecraft:shulker_box	1	Shulker Box
+minecraft:shulker_shell	64	Shulker Shell
+minecraft:shulker_spawn_egg	64	Shulker Spawn Egg
+minecraft:silverfish_spawn_egg	64	Silverfish Spawn Egg
+minecraft:skeleton_horse_spawn_egg	64	Skeleton Horse Spawn Egg
+minecraft:skeleton_skull	64	Skeleton Skull
+minecraft:skeleton_spawn_egg	64	Skeleton Spawn Egg
+minecraft:skull_banner_pattern	1	Banner Pattern
+minecraft:slime_ball	64	Slimeball
+minecraft:slime_block	64	Slime Block
+minecraft:slime_spawn_egg	64	Slime Spawn Egg
+minecraft:small_amethyst_bud	64	Small Amethyst Bud
+minecraft:small_dripleaf	64	Small Dripleaf
+minecraft:smithing_table	64	Smithing Table
+minecraft:smoker	64	Smoker
+minecraft:smooth_basalt	64	Smooth Basalt
+minecraft:smooth_quartz	64	Smooth Quartz Block
+minecraft:smooth_quartz_slab	64	Smooth Quartz Slab
+minecraft:smooth_quartz_stairs	64	Smooth Quartz Stairs
+minecraft:smooth_red_sandstone	64	Smooth Red Sandstone
+minecraft:smooth_red_sandstone_slab	64	Smooth Red Sandstone Slab
+minecraft:smooth_red_sandstone_stairs	64	Smooth Red Sandstone Stairs
+minecraft:smooth_sandstone	64	Smooth Sandstone
+minecraft:smooth_sandstone_slab	64	Smooth Sandstone Slab
+minecraft:smooth_sandstone_stairs	64	Smooth Sandstone Stairs
+minecraft:smooth_stone	64	Smooth Stone
+minecraft:smooth_stone_slab	64	Smooth Stone Slab
+minecraft:snow	64	Snow
+minecraft:snow_block	64	Snow Block
+minecraft:snowball	16	Snowball
+minecraft:soul_campfire	64	Soul Campfire
+minecraft:soul_lantern	64	Soul Lantern
+minecraft:soul_sand	64	Soul Sand
+minecraft:soul_soil	64	Soul Soil
+minecraft:soul_torch	64	Soul Torch
+minecraft:spawner	64	Spawner
+minecraft:spectral_arrow	64	Spectral Arrow
+minecraft:spider_eye	64	Spider Eye
+minecraft:spider_spawn_egg	64	Spider Spawn Egg
+minecraft:splash_potion	1	Splash Potion
+minecraft:sponge	64	Sponge
+minecraft:spore_blossom	64	Spore Blossom
+minecraft:spruce_boat	1	Spruce Boat
+minecraft:spruce_button	64	Spruce Button
+minecraft:spruce_door	64	Spruce Door
+minecraft:spruce_fence	64	Spruce Fence
+minecraft:spruce_fence_gate	64	Spruce Fence Gate
+minecraft:spruce_leaves	64	Spruce Leaves
+minecraft:spruce_log	64	Spruce Log
+minecraft:spruce_planks	64	Spruce Planks
+minecraft:spruce_pressure_plate	64	Spruce Pressure Plate
+minecraft:spruce_sapling	64	Spruce Sapling
+minecraft:spruce_sign	16	Spruce Sign
+minecraft:spruce_slab	64	Spruce Slab
+minecraft:spruce_stairs	64	Spruce Stairs
+minecraft:spruce_trapdoor	64	Spruce Trapdoor
+minecraft:spruce_wood	64	Spruce Wood
+minecraft:spyglass	1	Spyglass
+minecraft:squid_spawn_egg	64	Squid Spawn Egg
+minecraft:stick	64	Stick
+minecraft:sticky_piston	64	Sticky Piston
+minecraft:stone	64	Stone
+minecraft:stone_axe	1	Stone Axe
+minecraft:stone_brick_slab	64	Stone Brick Slab
+minecraft:stone_brick_stairs	64	Stone Brick Stairs
+minecraft:stone_brick_wall	64	Stone Brick Wall
+minecraft:stone_bricks	64	Stone Bricks
+minecraft:stone_button	64	Stone Button
+minecraft:stone_hoe	1	Stone Hoe
+minecraft:stone_pickaxe	1	Stone Pickaxe
+minecraft:stone_pressure_plate	64	Stone Pressure Plate
+minecraft:stone_shovel	1	Stone Shovel
+minecraft:stone_slab	64	Stone Slab
+minecraft:stone_stairs	64	Stone Stairs
+minecraft:stone_sword	1	Stone Sword
+minecraft:stonecutter	64	Stonecutter
+minecraft:stray_spawn_egg	64	Stray Spawn Egg
+minecraft:strider_spawn_egg	64	Strider Spawn Egg
+minecraft:string	64	String
+minecraft:stripped_acacia_log	64	Stripped Acacia Log
+minecraft:stripped_acacia_wood	64	Stripped Acacia Wood
+minecraft:stripped_birch_log	64	Stripped Birch Log
+minecraft:stripped_birch_wood	64	Stripped Birch Wood
+minecraft:stripped_crimson_hyphae	64	Stripped Crimson Hyphae
+minecraft:stripped_crimson_stem	64	Stripped Crimson Stem
+minecraft:stripped_dark_oak_log	64	Stripped Dark Oak Log
+minecraft:stripped_dark_oak_wood	64	Stripped Dark Oak Wood
+minecraft:stripped_jungle_log	64	Stripped Jungle Log
+minecraft:stripped_jungle_wood	64	Stripped Jungle Wood
+minecraft:stripped_oak_log	64	Stripped Oak Log
+minecraft:stripped_oak_wood	64	Stripped Oak Wood
+minecraft:stripped_spruce_log	64	Stripped Spruce Log
+minecraft:stripped_spruce_wood	64	Stripped Spruce Wood
+minecraft:stripped_warped_hyphae	64	Stripped Warped Hyphae
+minecraft:stripped_warped_stem	64	Stripped Warped Stem
+minecraft:structure_block	64	Structure Block
+minecraft:structure_void	64	Structure Void
+minecraft:sugar	64	Sugar
+minecraft:sugar_cane	64	Sugar Cane
+minecraft:sunflower	64	Sunflower
+minecraft:suspicious_stew	1	Suspicious Stew
+minecraft:sweet_berries	64	Sweet Berries
+minecraft:tall_grass	64	Tall Grass
+minecraft:target	64	Target
+minecraft:terracotta	64	Terracotta
+minecraft:tinted_glass	64	Tinted Glass
+minecraft:tipped_arrow	64	Tipped Arrow
+minecraft:tnt	64	TNT
+minecraft:tnt_minecart	1	Minecart with TNT
+minecraft:torch	64	Torch
+minecraft:totem_of_undying	1	Totem of Undying
+minecraft:trader_llama_spawn_egg	64	Trader Llama Spawn Egg
+minecraft:trapped_chest	64	Trapped Chest
+minecraft:trident	1	Trident
+minecraft:tripwire_hook	64	Tripwire Hook
+minecraft:tropical_fish	64	Tropical Fish
+minecraft:tropical_fish_bucket	1	Bucket of Tropical Fish
+minecraft:tropical_fish_spawn_egg	64	Tropical Fish Spawn Egg
+minecraft:tube_coral	64	Tube Coral
+minecraft:tube_coral_block	64	Tube Coral Block
+minecraft:tube_coral_fan	64	Tube Coral Fan
+minecraft:tuff	64	Tuff
+minecraft:turtle_egg	64	Turtle Egg
+minecraft:turtle_helmet	1	Turtle Shell
+minecraft:turtle_spawn_egg	64	Turtle Spawn Egg
+minecraft:twisting_vines	64	Twisting Vines
+minecraft:vex_spawn_egg	64	Vex Spawn Egg
+minecraft:villager_spawn_egg	64	Villager Spawn Egg
+minecraft:vindicator_spawn_egg	64	Vindicator Spawn Egg
+minecraft:vine	64	Vines
+minecraft:wandering_trader_spawn_egg	64	Wandering Trader Spawn Egg
+minecraft:warped_button	64	Warped Button
+minecraft:warped_door	64	Warped Door
+minecraft:warped_fence	64	Warped Fence
+minecraft:warped_fence_gate	64	Warped Fence Gate
+minecraft:warped_fungus	64	Warped Fungus
+minecraft:warped_fungus_on_a_stick	1	Warped Fungus on a Stick
+minecraft:warped_hyphae	64	Warped Hyphae
+minecraft:warped_nylium	64	Warped Nylium
+minecraft:warped_planks	64	Warped Planks
+minecraft:warped_pressure_plate	64	Warped Pressure Plate
+minecraft:warped_roots	64	Warped Roots
+minecraft:warped_sign	16	Warped Sign
+minecraft:warped_slab	64	Warped Slab
+minecraft:warped_stairs	64	Warped Stairs
+minecraft:warped_stem	64	Warped Stem
+minecraft:warped_trapdoor	64	Warped Trapdoor
+minecraft:warped_wart_block	64	Warped Wart Block
+minecraft:water_bucket	1	Water Bucket
+minecraft:waxed_copper_block	64	Waxed Block of Copper
+minecraft:waxed_cut_copper	64	Waxed Cut Copper
+minecraft:waxed_cut_copper_slab	64	Waxed Cut Copper Slab
+minecraft:waxed_cut_copper_stairs	64	Waxed Cut Copper Stairs
+minecraft:waxed_exposed_copper	64	Waxed Exposed Copper
+minecraft:waxed_exposed_cut_copper	64	Waxed Exposed Cut Copper
+minecraft:waxed_exposed_cut_copper_slab	64	Waxed Exposed Cut Copper Slab
+minecraft:waxed_exposed_cut_copper_stairs	64	Waxed Exposed Cut Copper Stairs
+minecraft:waxed_oxidized_copper	64	Waxed Oxidized Copper
+minecraft:waxed_oxidized_cut_copper	64	Waxed Oxidized Cut Copper
+minecraft:waxed_oxidized_cut_copper_slab	64	Waxed Oxidized Cut Copper Slab
+minecraft:waxed_oxidized_cut_copper_stairs	64	Waxed Oxidized Cut Copper Stairs
+minecraft:waxed_weathered_copper	64	Waxed Weathered Copper
+minecraft:waxed_weathered_cut_copper	64	Waxed Weathered Cut Copper
+minecraft:waxed_weathered_cut_copper_slab	64	Waxed Weathered Cut Copper Slab
+minecraft:waxed_weathered_cut_copper_stairs	64	Waxed Weathered Cut Copper Stairs
+minecraft:weathered_copper	64	Weathered Copper
+minecraft:weathered_cut_copper	64	Weathered Cut Copper
+minecraft:weathered_cut_copper_slab	64	Weathered Cut Copper Slab
+minecraft:weathered_cut_copper_stairs	64	Weathered Cut Copper Stairs
+minecraft:weeping_vines	64	Weeping Vines
+minecraft:wet_sponge	64	Wet Sponge
+minecraft:wheat	64	Wheat
+minecraft:wheat_seeds	64	Wheat Seeds
+minecraft:white_banner	16	White Banner
+minecraft:white_bed	1	White Bed
+minecraft:white_candle	64	White Candle
+minecraft:white_carpet	64	White Carpet
+minecraft:white_concrete	64	White Concrete
+minecraft:white_concrete_powder	64	White Concrete Powder
+minecraft:white_dye	64	White Dye
+minecraft:white_glazed_terracotta	64	White Glazed Terracotta
+minecraft:white_shulker_box	1	White Shulker Box
+minecraft:white_stained_glass	64	White Stained Glass
+minecraft:white_stained_glass_pane	64	White Stained Glass Pane
+minecraft:white_terracotta	64	White Terracotta
+minecraft:white_tulip	64	White Tulip
+minecraft:white_wool	64	White Wool
+minecraft:witch_spawn_egg	64	Witch Spawn Egg
+minecraft:wither_rose	64	Wither Rose
+minecraft:wither_skeleton_skull	64	Wither Skeleton Skull
+minecraft:wither_skeleton_spawn_egg	64	Wither Skeleton Spawn Egg
+minecraft:wolf_spawn_egg	64	Wolf Spawn Egg
+minecraft:wooden_axe	1	Wooden Axe
+minecraft:wooden_hoe	1	Wooden Hoe
+minecraft:wooden_pickaxe	1	Wooden Pickaxe
+minecraft:wooden_shovel	1	Wooden Shovel
+minecraft:wooden_sword	1	Wooden Sword
+minecraft:writable_book	1	Book and Quill
+minecraft:written_book	16	Written Book
+minecraft:yellow_banner	16	Yellow Banner
+minecraft:yellow_bed	1	Yellow Bed
+minecraft:yellow_candle	64	Yellow Candle
+minecraft:yellow_carpet	64	Yellow Carpet
+minecraft:yellow_concrete	64	Yellow Concrete
+minecraft:yellow_concrete_powder	64	Yellow Concrete Powder
+minecraft:yellow_dye	64	Yellow Dye
+minecraft:yellow_glazed_terracotta	64	Yellow Glazed Terracotta
+minecraft:yellow_shulker_box	1	Yellow Shulker Box
+minecraft:yellow_stained_glass	64	Yellow Stained Glass
+minecraft:yellow_stained_glass_pane	64	Yellow Stained Glass Pane
+minecraft:yellow_terracotta	64	Yellow Terracotta
+minecraft:yellow_wool	64	Yellow Wool
+minecraft:zoglin_spawn_egg	64	Zoglin Spawn Egg
+minecraft:zombie_head	64	Zombie Head
+minecraft:zombie_horse_spawn_egg	64	Zombie Horse Spawn Egg
+minecraft:zombie_spawn_egg	64	Zombie Spawn Egg
+minecraft:zombie_villager_spawn_egg	64	Zombie Villager Spawn Egg
+minecraft:zombified_piglin_spawn_egg	64	Zombified Piglin Spawn Egg

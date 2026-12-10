@@ -17,8 +17,10 @@ pub use cubit_chunk::ID_PALETTE;
 
 mod collision;
 mod game_rules;
+mod items;
 pub use collision::{Collision, collision, collision_table_versions};
 pub use game_rules::{GameRules, RuleInfo, RuleKind, game_rule_table_versions, game_rules};
+pub use items::{ItemInfo, Items, item, item_table_versions, items, items_of_world};
 
 /// Every block rename between the 1.13.2 and 26.3 registries, old name then
 /// new: `sign` and `wall_sign` (1.14), `grass_path` (1.17), `grass` (1.20.3)

@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { BiomeMap, BiomeOperation, DataEdit, DataValue, ItemIcons, PaletteEntry, PlaceInfo, PlayerData, WorldData } from '../src/shared/api';
+import type { BiomeMap, BiomeOperation, DataEdit, DataValue, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -29,6 +29,9 @@ function requireString(value: unknown, name: string): string {
   }
   return value;
 }
+
+/** An item's id, as the game writes it. */
+const ITEM_ID = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
 
 /** A palette entry from the core: a block's or an item's icon. */
 function paletteEntry(e: NativePaletteEntry): PaletteEntry {
@@ -177,12 +180,18 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       equipmentCompound: p.equipmentCompound,
     };
   });
+  handle('world:items', async (_e, dataVersion): Promise<ItemTableEntry[]> => {
+    if (!Number.isInteger(dataVersion)) throw new Error('items take a data version');
+    return native.itemTable(dataVersion as number);
+  });
   handle('world:save-data', async (_e, value, edits) => {
     const folder = world(value);
     const ok = (e: unknown): e is DataEdit => {
       const d = e as Partial<DataEdit> | null;
-      if (!d || !['setting', 'rule', 'player', 'remove_item'].includes(d.target ?? '')) return false;
-      const player = d.target === 'player' || d.target === 'remove_item';
+      if (!d || !['setting', 'rule', 'player', 'remove_item', 'set_item', 'item_count'].includes(d.target ?? '')) return false;
+      const item = d.target === 'remove_item' || d.target === 'set_item' || d.target === 'item_count';
+      const player = d.target === 'player' || item;
+      const counted = d.target === 'set_item' || d.target === 'item_count';
       return (
         typeof d.key === 'string' &&
         /^[\w:./-]{1,128}$/.test(d.key) &&
@@ -191,7 +200,9 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
         typeof d.value.value === 'string' &&
         d.value.value.length <= 512 &&
         (!player || isPlayerFile(d.file)) &&
-        (d.target !== 'remove_item' || d.container === 'inventory' || d.container === 'ender_chest')
+        (!item || d.container === 'inventory' || d.container === 'ender_chest') &&
+        (!counted || (Number.isInteger(d.count) && d.count! >= 1 && d.count! <= 99)) &&
+        (d.target !== 'set_item' || ITEM_ID.test(d.value.value))
       );
     };
     if (!Array.isArray(edits) || edits.length === 0 || edits.length > 512 || !edits.every(ok)) throw new Error('Changes to world data are settings or rules with a value each');
@@ -345,8 +356,9 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
 
   handle('world:item-icons', async (_e, value, ids): Promise<ItemIcons | null> => {
     const folder = world(value);
-    if (!Array.isArray(ids) || ids.length > 512 || !ids.every((id) => typeof id === 'string' && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id))) {
-      throw new Error('item icons take up to 512 item ids');
+    // Every item of a version, for the item picker: about 1,700 in 26.3.
+    if (!Array.isArray(ids) || ids.length > 2048 || !ids.every((id) => typeof id === 'string' && ITEM_ID.test(id))) {
+      throw new Error('item icons take up to 2048 item ids');
     }
     // The game files already on this computer: item icons never download.
     const jars = await localJarsFor(library.entry(folder)?.world?.version);

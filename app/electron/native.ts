@@ -306,7 +306,9 @@ export interface Native {
     rulesFile: string;
     groups: { key: string; name: string }[];
   }>;
-  saveWorldData(folder: string, edits: { target: string; key: string; value: { kind: string; value: string }; file?: string; container?: string }[]): Promise<{ edits: number; files: number }>;
+  saveWorldData(folder: string, edits: { target: string; key: string; value: { kind: string; value: string }; file?: string; container?: string; count?: number }[]): Promise<{ edits: number; files: number }>;
+  /** The items of a world at this data version, with stack sizes and names. */
+  itemTable(dataVersion: number): { id: string; maxStack: number; name: string }[];
   readPlayerData(
     folder: string,
     file: string,

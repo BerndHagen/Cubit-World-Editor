@@ -169,14 +169,39 @@ try {
   await pageEl.getByRole('button', { name: /^Hotbar slot 5: Iron Nautilus Armor/ }).click();
   await pageEl.getByRole('button', { name: 'Take out' }).click();
   check('The taken item shows as taken out', /taken out when saved/.test((await pageEl.getByRole('button', { name: /^Hotbar slot 5:/ }).getAttribute('aria-label')) ?? ''));
-  check('A setting and three player changes wait together', /^4 changes not saved$/.test(await badge()), await badge());
+  // An item put in an empty slot through the picker: more than a stack holds is held to the stack.
+  await pageEl.getByRole('button', { name: /^Hotbar slot 9: empty/ }).dblclick();
+  const picker = page.getByRole('dialog', { name: /^Put an item in Hotbar slot 9/ });
+  await picker.waitFor({ timeout: 20000 });
+  await picker.getByRole('textbox', { name: 'Find an item' }).fill('ender pearl');
+  await picker.getByRole('option', { name: /Ender Pearl/ }).first().click();
+  const amount = picker.getByRole('textbox', { name: 'Count' });
+  await amount.fill('20');
+  await amount.press('Enter');
+  check('The picker holds a count to the stack size', (await amount.inputValue()) === '16', await amount.inputValue());
+  await picker.locator('.item-picker-row .block-icon:not(.empty)').first().waitFor({ timeout: 60000 }).catch(() => {});
+  await shot('item-picker');
+  await picker.getByRole('button', { name: 'Put in' }).click();
+  check('The slot shows the stack put in', /^Hotbar slot 9: Ender Pearl, 16, put in when saved$/.test((await pageEl.getByRole('button', { name: /^Hotbar slot 9:/ }).getAttribute('aria-label')) ?? ''));
+  // A count changed on a stack the world has.
+  await pageEl.getByRole('button', { name: /^Hotbar slot 1: Small Dripleaf/ }).click();
+  const stackCount = pageEl.getByRole('textbox', { name: 'Count' });
+  await stackCount.fill('32');
+  await stackCount.press('Enter');
+  check('The count waits as a change', /count changed when saved/.test((await pageEl.getByRole('button', { name: /^Hotbar slot 1:/ }).getAttribute('aria-label')) ?? ''));
+  check('A setting and five player changes wait together', /^6 changes not saved$/.test(await badge()), await badge());
+  await shot('player-items');
   await page.keyboard.press('Control+s');
-  await pageEl.locator('.world-data-saved').waitFor({ timeout: 30000 });
-  check('Saving says so', /Saved 4 changes into the world/.test(await pageEl.locator('.world-data-saved').innerText()));
+  // Saved, or why not.
+  await pageEl.locator('.world-data-saved, .world-data-changes .world-data-error').first().waitFor({ timeout: 30000 });
+  const said = await pageEl.locator('.world-data-saved, .world-data-changes .world-data-error').first().innerText();
+  check('Saving says so', /Saved 6 changes into the world/.test(said), said);
   const host = run('player', hosted, 'host').stdout;
   check('On disk: the host plays Survival', /^game_mode\s+0\b/m.test(host));
   check('On disk: the host has 7.5 health', /^health\s+7\.5\b/m.test(host));
   check('On disk: hotbar slot 5 is empty, the other items kept', !/^inventory\s+4\s/m.test(host) && /^inventory\s+7\s+minecraft:saddle/m.test(host));
+  check('On disk: 16 ender pearls in hotbar slot 9', /^inventory\s+8\s+minecraft:ender_pearl\s+16\b/m.test(host));
+  check('On disk: 32 small dripleaf in hotbar slot 1', /^inventory\s+0\s+minecraft:small_dripleaf\s+32\b/m.test(host));
   check('On disk: the difficulty is hard, in the same level.dat', disk(hosted, 'difficulty') === 'hard');
   check('The world verifies after saving', run('verify', hosted).status === 0);
 

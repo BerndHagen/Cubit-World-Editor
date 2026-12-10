@@ -278,13 +278,30 @@ try {
   // The same view without the outline again: the difference is the outline, not streaming.
   const bareAgain = await bareCentre();
   check('The block under the cursor is outlined', bare.equals(bareAgain) && !bare.equals(outlined), bare.equals(bareAgain) ? '' : 'the view changed meanwhile');
+  // What the browser says about the lock: each request, how it ended, and pointerlockerror events.
+  await page.evaluate(() => {
+    const log = [];
+    window.__lockLog = log;
+    document.addEventListener('pointerlockerror', () => log.push('pointerlockerror event'));
+    document.addEventListener('pointerlockchange', () => log.push(`change: ${document.pointerLockElement ? 'locked' : 'free'}`));
+    const request = Element.prototype.requestPointerLock;
+    Element.prototype.requestPointerLock = function (...args) {
+      log.push('requested');
+      const p = request.apply(this, args);
+      if (p && typeof p.then === 'function') p.then(() => log.push('request resolved'), (e) => log.push(`request rejected: ${e?.name}: ${e?.message}`));
+      return p;
+    };
+  });
   await page.locator('.world-view-canvas').click({ position: { x: canvasBox.width / 2, y: canvasBox.height / 2 } });
   const crosshairShown = () =>
     page.evaluate(
       () => document.pointerLockElement?.classList.contains('world-view-canvas') === true && document.querySelectorAll('.world-view-crosshair').length === 1,
     );
   const lockedNow = await until(crosshairShown, (v) => v);
-  check('A click locks the pointer and shows the crosshair', lockedNow.ok, `after ${lockedNow.ms} ms`);
+  // Pointer lock and held keys need the window focused; a failure says whether it was.
+  const focus = async () => ((await page.evaluate(() => document.hasFocus())) ? 'window focused' : 'window not focused');
+  const lockLog = lockedNow.ok ? '' : `; ${(await page.evaluate(() => window.__lockLog)).join(', ') || 'no request made'}`;
+  check('A click locks the pointer and shows the crosshair', lockedNow.ok, `after ${lockedNow.ms} ms, ${await focus()}${lockLog}`);
   const crosshair = await until(hoverText, (t) => t === free.value);
   check('The crosshair picks the block the cursor did', crosshair.ok, crosshair.value);
   // Held, the mouse turns the camera: the crosshair moves on, and back.
@@ -333,7 +350,7 @@ try {
   const w = await flown('KeyW', 800);
   check('W flies forward with the pointer over the view, the focus elsewhere', w.d > 3, `${w.a.join(' ')} -> ${w.b.join(' ')}`);
   const down = await flown('ShiftLeft', 800);
-  check('Shift sinks', down.dy < -3, `${down.dy.toFixed(1)} blocks`);
+  check('Shift sinks', down.dy < -3, `${down.dy.toFixed(1)} blocks, ${await focus()}`);
   const up = await flown('Space', 800);
   check('Space rises', up.dy > 3, `${up.dy.toFixed(1)} blocks`);
   await page.keyboard.down('ControlLeft');

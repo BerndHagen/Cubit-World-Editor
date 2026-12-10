@@ -46,6 +46,9 @@ const paths = {
   minus: 'M3 8h10',
   biome: 'M3 13.5c0-6.5 4-10.5 10.5-10.5 0 6.5-4 10.5-10.5 10.5zM3 13.5l6.5-6.5',
   ruler: 'M1.5 11 11 1.5l3.5 3.5L5 14.5zM4.5 8l1.5 1.5M6.5 6l1 1M8.5 4l1.5 1.5',
+  floorUp: 'M2 7.5h12M8 14V2M5 5l3-3 3 3',
+  floorDown: 'M2 8.5h12M8 2v12M5 11l3 3 3-3',
+  through: 'M8 2.5v11M2 8h12M11 5l3 3-3 3',
   play: 'M5 3.5 12 8l-7 4.5z',
   pause: 'M5.5 3.5v9M10.5 3.5v9',
 } as const;

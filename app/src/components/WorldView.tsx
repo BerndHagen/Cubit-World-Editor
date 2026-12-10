@@ -29,8 +29,9 @@ import {
 import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as resizeBox, type Face } from '../lib/handles';
 import { formatBytes, formatCount } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
+import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { drawnBounds } from '../view/picture';
@@ -121,6 +122,8 @@ interface ViewControl {
   goTo(position: Vec3, yaw?: number, pitch?: number): void;
   /** Leaves out blocks above height `y`; null draws them all. */
   setCut(y: number | null): void;
+  /** Where the camera is now, as the loop moves it. */
+  camera(): Camera;
   /** Draws a meshed structure file as a picture for the schematic library; null when it cannot. */
   drawStructure(preview: StructurePreview): Promise<Blob | null>;
 }
@@ -1065,6 +1068,31 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     }
   };
 
+  /** Up or down a floor, onto the block under the cursor, or through the wall ahead, as WorldEdit moves. */
+  const doMove = async (kind: MoveKind) => {
+    const c = control.current?.camera();
+    if (!c || phase.kind !== 'ready') return;
+    const target = hover;
+    if (kind === 'onto' && !target) {
+      setNotice({ text: 'Point at a block to jump onto it.', error: false });
+      return;
+    }
+    const at: Vec3 = kind === 'onto' ? (target!.block as Vec3) : kind === 'through' ? [c.x, c.y, c.z] : [c.x, c.y - EYE_HEIGHT, c.z];
+    try {
+      const feet = await api.viewer.move(kind, at, kind === 'through' ? forward(c.yaw, c.pitch) : undefined);
+      if (!feet) {
+        setNotice({ text: MOVE_NOWHERE[kind], error: false });
+        return;
+      }
+      // Up and down keep the camera where it is across; the others go to the middle of the block.
+      const across = kind === 'up' || kind === 'down' ? [c.x, c.z] : [feet[0], feet[2]];
+      control.current?.goTo([across[0]!, feet[1] + EYE_HEIGHT, across[1]!]);
+      setNotice(null);
+    } catch (e) {
+      setNotice({ text: `Could not move: ${(e as Error).message}`, error: true });
+    }
+  };
+
   // Shortcuts, as the prototype lists them; never while typing or looking around.
   const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcuts.current = (e: KeyboardEvent) => {
@@ -1077,6 +1105,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     if (slot !== null && usesBlocks && !typing && !ctrl && !e.altKey) {
       e.preventDefault();
       selectSlot(slot);
+      return;
+    }
+    // Moves work while flying too.
+    const move: MoveKind | null =
+      typing || ctrl || e.altKey ? null : ({ e: 'up', q: 'down', j: e.shiftKey ? 'through' : 'onto' } as Record<string, MoveKind>)[e.key.toLowerCase()] ?? null;
+    if (move) {
+      e.preventDefault();
+      void doMove(move);
       return;
     }
     if (document.pointerLockElement) return;
@@ -1240,6 +1276,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           velocity.fill(0);
         },
         setCut: (y) => drawn.setCut(y),
+        camera: () => ({ ...camera }),
         drawStructure: (preview) => {
           if (!pictureContext) {
             const canvas = document.createElement('canvas');
@@ -1931,6 +1968,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             onRemove={(id) => changeBookmarks(removeBookmark(bookmarks, id))}
             cut={cut}
             onCut={setCut}
+            onMove={(kind) => void doMove(kind)}
             goToRef={goToRef}
             disabled={phase.kind !== 'ready'}
           />
@@ -2116,8 +2154,17 @@ function toolHint(tool: Tool, mode: Mode): string {
   }
 }
 
+/** What a move says when there is nowhere to go. */
+const MOVE_NOWHERE: Record<MoveKind, string> = {
+  up: 'There is no floor above here to go up to.',
+  down: 'There is no floor below here to go down to.',
+  onto: 'There is no room to stand on or above that block.',
+  through: 'There is no wall within 64 blocks ahead, or no room beyond it.',
+};
+
 const LOOK_DETAIL =
   'Click the view, then W A S D to fly, Space and Shift to rise and sink, Ctrl to fly faster, scroll to change speed, Esc to let go. ' +
+  'E and Q go up and down a floor, J onto the block under the cursor, Shift+J through the wall ahead. ' +
   'In the other tools, hold the right mouse button to look around.';
 
 function ToolButton(props: { icon: IconName; label: string; keys: string; detail?: string; pressed?: boolean; disabled?: boolean; onClick(): void }) {

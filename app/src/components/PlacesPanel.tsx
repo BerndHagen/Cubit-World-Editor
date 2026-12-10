@@ -2,7 +2,7 @@ import { useEffect, useState, type RefObject } from 'react';
 
 import { formatBytes, formatCount, formatDate } from '../lib/format';
 import { chunkOf, duration, facing, parseGoTo, regionFile } from '../lib/places';
-import type { Dimension, PlaceInfo } from '../shared/api';
+import type { Dimension, MoveKind, PlaceInfo } from '../shared/api';
 import { Icon } from './Icon';
 import './PlacesPanel.css';
 
@@ -31,6 +31,8 @@ interface Props {
   /** Blocks above `y` are left out of the view when `on`. */
   cut: { on: boolean; y: number };
   onCut(cut: { on: boolean; y: number }): void;
+  /** Up or down a floor, or through the wall ahead. */
+  onMove(kind: MoveKind): void;
   /** The first coordinate field, which Ctrl+G focuses. */
   goToRef: RefObject<HTMLInputElement | null>;
   disabled: boolean;
@@ -112,11 +114,24 @@ export function PlacesPanel(props: Props) {
         ) : (
           <p className="places-muted">The view is still opening.</p>
         )}
-        <label className="checkbox places-cut" title="Leaves out every block above this height, to see inside buildings and caves. X turns it on at the camera's height.">
-          <input type="checkbox" checked={props.cut.on} onChange={(e) => props.onCut({ ...props.cut, on: e.target.checked })} />
-          Cut away above Y
-          <CutField value={props.cut.y} onCommit={(v) => props.onCut({ on: true, y: v })} />
-        </label>
+        <div className="places-cut-row">
+          <label className="checkbox places-cut" title="Leaves out every block above this height, to see inside buildings and caves. X turns it on at the camera's height.">
+            <input type="checkbox" checked={props.cut.on} onChange={(e) => props.onCut({ ...props.cut, on: e.target.checked })} />
+            Cut away above Y
+            <CutField value={props.cut.y} onCommit={(v) => props.onCut({ on: true, y: v })} />
+          </label>
+          <div className="places-moves" role="group" aria-label="Move">
+            <button className="icon-button" disabled={props.disabled} aria-label="Up a floor" title="Up a floor: through the ceiling, onto the floor above  E" onClick={() => props.onMove('up')}>
+              <Icon name="floorUp" />
+            </button>
+            <button className="icon-button" disabled={props.disabled} aria-label="Down a floor" title="Down a floor: below the floor, onto the one under it  Q" onClick={() => props.onMove('down')}>
+              <Icon name="floorDown" />
+            </button>
+            <button className="icon-button" disabled={props.disabled} aria-label="Through the wall" title="Through the wall ahead, to the first room beyond it  Shift+J. J goes onto the block under the cursor." onClick={() => props.onMove('through')}>
+              <Icon name="through" />
+            </button>
+          </div>
+        </div>
       </div>
       <div className="places-list" role="table" aria-label="Places">
         <div className="places-row places-header" role="row">

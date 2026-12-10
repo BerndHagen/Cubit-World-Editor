@@ -112,6 +112,7 @@ const api: CubitApi = {
     palette: () => invoke('viewer:palette'),
     pick: (origin, direction, maxDistance, fluids) => invoke('viewer:pick', origin, direction, maxDistance, fluids),
     placeInfo: (x, y, z) => invoke('viewer:place-info', x, y, z),
+    move: (kind, at, direction) => invoke('viewer:move', kind, at, direction),
     biomes: () => invoke('viewer:biomes'),
     biomeMap: (x, z, width, height, step) => invoke('viewer:biome-map', x, z, width, height, step),
     close: () => invoke('viewer:close'),

@@ -11,6 +11,7 @@ mod entity;
 mod error;
 mod files;
 mod layout;
+pub mod moves;
 pub mod place;
 pub mod players;
 pub mod region;

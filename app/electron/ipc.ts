@@ -11,6 +11,7 @@ import type { BiomeMap, BiomeOperation, PlaceInfo } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
+import { EYE_HEIGHT } from '../src/lib/players';
 import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
@@ -321,6 +322,22 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (!whole(x) || !whole(y) || !whole(z)) throw new Error('A place is three whole block coordinates');
     const r = await viewer.placeInfo(x as number, y as number, z as number);
     return { chunk: r.chunk ?? null, top: r.top ?? null, biome: r.biome ?? null };
+  });
+
+  handle('viewer:move', async (_e, kind, at, direction): Promise<[number, number, number] | null> => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    const point = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((c) => typeof c === 'number' && Number.isFinite(c) && Math.abs(c) <= 30_000_000);
+    if (!point(at)) throw new Error('A move starts at three coordinates');
+    const [x, y, z] = at as [number, number, number];
+    let r: number[] | null;
+    if (kind === 'up') r = await viewer.floorAbove(x, y, z);
+    else if (kind === 'down') r = await viewer.floorBelow(x, y, z);
+    else if (kind === 'onto') r = await viewer.standAbove(Math.floor(x), Math.floor(y), Math.floor(z));
+    else if (kind === 'through') {
+      if (!point(direction)) throw new Error('Going through a wall needs the direction looked in');
+      r = await viewer.through([x, y, z], direction as number[], EYE_HEIGHT);
+    } else throw new Error('A move is up, down, onto or through');
+    return r && r.length === 3 ? [r[0]!, r[1]!, r[2]!] : null;
   });
 
   handle('viewer:close', () => {

@@ -712,6 +712,94 @@ impl Task for PickTask {
     }
 }
 
+/// A move of the viewpoint; see `cubit_world::moves`.
+#[derive(Debug, Clone, Copy)]
+enum Move {
+    /// Up a floor from feet at this height in the column.
+    Up {
+        x: i32,
+        z: i32,
+        feet: f64,
+    },
+    Down {
+        x: i32,
+        z: i32,
+        feet: f64,
+    },
+    /// Onto the block at x, y, z.
+    Onto {
+        at: [i32; 3],
+    },
+    /// Through the wall in front of the eyes.
+    Through {
+        eye: [f64; 3],
+        direction: [f64; 3],
+        eye_height: f64,
+    },
+}
+
+#[derive(Debug)]
+pub struct MoveTask {
+    source: Arc<WorldSource>,
+    data_version: i32,
+    step: Move,
+}
+
+/// How far through a wall a move looks.
+const THROUGH_DISTANCE: f64 = 64.0;
+
+impl MoveTask {
+    /// The collision of the block at x, y, z as the view has it, staged edits included.
+    fn collision(&self, [x, y, z]: [i32; 3]) -> cubit_registry::Collision {
+        let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
+        self.source
+            .chunk(x.div_euclid(16), z.div_euclid(16))
+            .and_then(|c| {
+                c.block(local(x), y, local(z)).map(|s| cubit_registry::collision(s, self.data_version))
+            })
+            .unwrap_or(cubit_registry::Collision::None)
+    }
+
+    /// The lowest and highest block height of the column's chunk.
+    fn heights(&self, x: i32, z: i32) -> Option<(i32, i32)> {
+        let chunk = self.source.chunk(x.div_euclid(16), z.div_euclid(16))?;
+        let sections = chunk.sections();
+        Some((sections.first()?.y * 16, sections.last()?.y * 16 + 15))
+    }
+}
+
+impl Task for MoveTask {
+    /// The feet x, y, z to move to; absent when there is nowhere.
+    type Output = Option<Vec<f64>>;
+    type JsValue = Option<Vec<f64>>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        use cubit_world::moves;
+        Ok(match self.step {
+            Move::Up { x, z, feet } => self.heights(x, z).and_then(|(_, max)| {
+                moves::floor_above(feet, max, |y| self.collision([x, y, z]))
+                    .map(|y| vec![f64::from(x) + 0.5, y, f64::from(z) + 0.5])
+            }),
+            Move::Down { x, z, feet } => self.heights(x, z).and_then(|(min, _)| {
+                moves::floor_below(feet, min, |y| self.collision([x, y, z]))
+                    .map(|y| vec![f64::from(x) + 0.5, y, f64::from(z) + 0.5])
+            }),
+            Move::Onto { at: [x, y, z] } => self.heights(x, z).and_then(|(_, max)| {
+                moves::stand_above(y, max, |b| self.collision([x, b, z]))
+                    .map(|y| vec![f64::from(x) + 0.5, y, f64::from(z) + 0.5])
+            }),
+            Move::Through { eye, direction, eye_height } => {
+                moves::through(eye, direction, eye_height, THROUGH_DISTANCE, |b| self.collision(b))
+                    .map(|[x, y, z]| vec![x, y - eye_height, z])
+            }
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
 /// What is known about a place: its chunk's facts, the column's highest
 /// block and the biome there.
 #[napi(object)]
@@ -869,6 +957,55 @@ impl Viewer {
             size: [width, height],
             step,
         }))
+    }
+
+    /// Feet x, y, z one floor up from feet at x, y, z: through the
+    /// ceiling, onto the floor above. Absent when there is none.
+    #[napi]
+    pub fn floor_above(&self, x: f64, y: f64, z: f64) -> AsyncTask<MoveTask> {
+        self.move_task(Move::Up { x: cubit_world::moves::block(x), z: cubit_world::moves::block(z), feet: y })
+    }
+
+    /// Feet x, y, z one floor down from feet at x, y, z: below the floor
+    /// under them, onto the next one. Absent when there is none.
+    #[napi]
+    pub fn floor_below(&self, x: f64, y: f64, z: f64) -> AsyncTask<MoveTask> {
+        self.move_task(Move::Down {
+            x: cubit_world::moves::block(x),
+            z: cubit_world::moves::block(z),
+            feet: y,
+        })
+    }
+
+    /// Feet x, y, z standing on the block at x, y, z, or on the first place
+    /// to stand above it. Absent when there is none.
+    #[napi]
+    pub fn stand_above(&self, x: i32, y: i32, z: i32) -> AsyncTask<MoveTask> {
+        self.move_task(Move::Onto { at: [x, y, z] })
+    }
+
+    /// Feet x, y, z beyond the wall in front of eyes at `eye` looking along
+    /// `direction`, within 64 blocks. Absent when nothing is in the way or
+    /// there is no room beyond it.
+    #[napi]
+    pub fn through(
+        &self,
+        eye: Vec<f64>,
+        direction: Vec<f64>,
+        eye_height: f64,
+    ) -> Result<AsyncTask<MoveTask>> {
+        let three = |v: &[f64]| match v {
+            [x, y, z] if v.iter().all(|c| c.is_finite()) => Ok([*x, *y, *z]),
+            _ => Err(error("eye and direction are three finite numbers each")),
+        };
+        if !(0.0..=4.0).contains(&eye_height) {
+            return Err(error("the eye height is 0 to 4 blocks"));
+        }
+        Ok(self.move_task(Move::Through { eye: three(&eye)?, direction: three(&direction)?, eye_height }))
+    }
+
+    fn move_task(&self, step: Move) -> AsyncTask<MoveTask> {
+        AsyncTask::new(MoveTask { source: self.source.clone(), data_version: self.data_version, step })
     }
 
     /// What is known about the place at block x, y, z: its chunk, its

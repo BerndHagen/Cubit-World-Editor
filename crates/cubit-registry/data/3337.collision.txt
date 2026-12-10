@@ -1,0 +1,1047 @@
+# Collision of the blocks of 1.19.4 (data version 3337), as the game's own code
+# computes it: tools/registry/collision.mjs. "<id> <kind> <top>": kind none (nothing
+# stops movement), full (a whole cube) or partial, top in sixteenths. "<id> <property>[,<property>]
+# <value>[,<value>]:<kind>:<top>..." when one property or two decide; "<id>[<state>] <kind> <top>" for a
+# state that differs from its block's line before it.
+minecraft:acacia_button none 0
+minecraft:acacia_door partial 16
+minecraft:acacia_fence partial 24
+minecraft:acacia_fence_gate open true:none:0 false:partial:24
+minecraft:acacia_hanging_sign none 0
+minecraft:acacia_leaves full 16
+minecraft:acacia_log full 16
+minecraft:acacia_planks full 16
+minecraft:acacia_pressure_plate none 0
+minecraft:acacia_sapling none 0
+minecraft:acacia_sign none 0
+minecraft:acacia_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:acacia_stairs partial 16
+minecraft:acacia_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:acacia_wall_hanging_sign partial 16
+minecraft:acacia_wall_sign none 0
+minecraft:acacia_wood full 16
+minecraft:activator_rail none 0
+minecraft:air none 0
+minecraft:allium none 0
+minecraft:amethyst_block full 16
+minecraft:amethyst_cluster facing north:partial:13 east:partial:13 south:partial:13 west:partial:13 up:partial:7 down:partial:16
+minecraft:ancient_debris full 16
+minecraft:andesite full 16
+minecraft:andesite_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:andesite_stairs partial 16
+minecraft:andesite_wall partial 24
+minecraft:andesite_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:andesite_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:anvil partial 16
+minecraft:attached_melon_stem none 0
+minecraft:attached_pumpkin_stem none 0
+minecraft:azalea partial 16
+minecraft:azalea_leaves full 16
+minecraft:azure_bluet none 0
+minecraft:bamboo partial 16
+minecraft:bamboo_block full 16
+minecraft:bamboo_button none 0
+minecraft:bamboo_door partial 16
+minecraft:bamboo_fence partial 24
+minecraft:bamboo_fence_gate open true:none:0 false:partial:24
+minecraft:bamboo_hanging_sign none 0
+minecraft:bamboo_mosaic full 16
+minecraft:bamboo_mosaic_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:bamboo_mosaic_stairs partial 16
+minecraft:bamboo_planks full 16
+minecraft:bamboo_pressure_plate none 0
+minecraft:bamboo_sapling none 0
+minecraft:bamboo_sign none 0
+minecraft:bamboo_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:bamboo_stairs partial 16
+minecraft:bamboo_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:bamboo_wall_hanging_sign partial 16
+minecraft:bamboo_wall_sign none 0
+minecraft:barrel full 16
+minecraft:barrier full 16
+minecraft:basalt full 16
+minecraft:beacon full 16
+minecraft:bedrock full 16
+minecraft:bee_nest full 16
+minecraft:beehive full 16
+minecraft:beetroots none 0
+minecraft:bell attachment floor:partial:16 ceiling:partial:16 single_wall:partial:15 double_wall:partial:15
+minecraft:big_dripleaf tilt none:partial:15 unstable:partial:15 partial:partial:13 full:none:0
+minecraft:big_dripleaf_stem none 0
+minecraft:birch_button none 0
+minecraft:birch_door partial 16
+minecraft:birch_fence partial 24
+minecraft:birch_fence_gate open true:none:0 false:partial:24
+minecraft:birch_hanging_sign none 0
+minecraft:birch_leaves full 16
+minecraft:birch_log full 16
+minecraft:birch_planks full 16
+minecraft:birch_pressure_plate none 0
+minecraft:birch_sapling none 0
+minecraft:birch_sign none 0
+minecraft:birch_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:birch_stairs partial 16
+minecraft:birch_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:birch_wall_hanging_sign partial 16
+minecraft:birch_wall_sign none 0
+minecraft:birch_wood full 16
+minecraft:black_banner none 0
+minecraft:black_bed partial 9
+minecraft:black_candle partial 6
+minecraft:black_candle_cake partial 14
+minecraft:black_carpet partial 1
+minecraft:black_concrete full 16
+minecraft:black_concrete_powder full 16
+minecraft:black_glazed_terracotta full 16
+minecraft:black_shulker_box full 16
+minecraft:black_stained_glass full 16
+minecraft:black_stained_glass_pane partial 16
+minecraft:black_terracotta full 16
+minecraft:black_wall_banner none 0
+minecraft:black_wool full 16
+minecraft:blackstone full 16
+minecraft:blackstone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:blackstone_stairs partial 16
+minecraft:blackstone_wall partial 24
+minecraft:blackstone_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:blackstone_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:blast_furnace full 16
+minecraft:blue_banner none 0
+minecraft:blue_bed partial 9
+minecraft:blue_candle partial 6
+minecraft:blue_candle_cake partial 14
+minecraft:blue_carpet partial 1
+minecraft:blue_concrete full 16
+minecraft:blue_concrete_powder full 16
+minecraft:blue_glazed_terracotta full 16
+minecraft:blue_ice full 16
+minecraft:blue_orchid none 0
+minecraft:blue_shulker_box full 16
+minecraft:blue_stained_glass full 16
+minecraft:blue_stained_glass_pane partial 16
+minecraft:blue_terracotta full 16
+minecraft:blue_wall_banner none 0
+minecraft:blue_wool full 16
+minecraft:bone_block full 16
+minecraft:bookshelf full 16
+minecraft:brain_coral none 0
+minecraft:brain_coral_block full 16
+minecraft:brain_coral_fan none 0
+minecraft:brain_coral_wall_fan none 0
+minecraft:brewing_stand partial 14
+minecraft:brick_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:brick_stairs partial 16
+minecraft:brick_wall partial 24
+minecraft:brick_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:brick_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:bricks full 16
+minecraft:brown_banner none 0
+minecraft:brown_bed partial 9
+minecraft:brown_candle partial 6
+minecraft:brown_candle_cake partial 14
+minecraft:brown_carpet partial 1
+minecraft:brown_concrete full 16
+minecraft:brown_concrete_powder full 16
+minecraft:brown_glazed_terracotta full 16
+minecraft:brown_mushroom none 0
+minecraft:brown_mushroom_block full 16
+minecraft:brown_shulker_box full 16
+minecraft:brown_stained_glass full 16
+minecraft:brown_stained_glass_pane partial 16
+minecraft:brown_terracotta full 16
+minecraft:brown_wall_banner none 0
+minecraft:brown_wool full 16
+minecraft:bubble_column none 0
+minecraft:bubble_coral none 0
+minecraft:bubble_coral_block full 16
+minecraft:bubble_coral_fan none 0
+minecraft:bubble_coral_wall_fan none 0
+minecraft:budding_amethyst full 16
+minecraft:cactus partial 15
+minecraft:cake partial 8
+minecraft:calcite full 16
+minecraft:campfire partial 7
+minecraft:candle partial 6
+minecraft:candle_cake partial 14
+minecraft:carrots none 0
+minecraft:cartography_table full 16
+minecraft:carved_pumpkin full 16
+minecraft:cauldron partial 16
+minecraft:cave_air none 0
+minecraft:cave_vines none 0
+minecraft:cave_vines_plant none 0
+minecraft:chain axis x:partial:10 y:partial:16 z:partial:10
+minecraft:chain_command_block full 16
+minecraft:cherry_button none 0
+minecraft:cherry_door partial 16
+minecraft:cherry_fence partial 24
+minecraft:cherry_fence_gate open true:none:0 false:partial:24
+minecraft:cherry_hanging_sign none 0
+minecraft:cherry_leaves full 16
+minecraft:cherry_log full 16
+minecraft:cherry_planks full 16
+minecraft:cherry_pressure_plate none 0
+minecraft:cherry_sapling none 0
+minecraft:cherry_sign none 0
+minecraft:cherry_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:cherry_stairs partial 16
+minecraft:cherry_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:cherry_wall_hanging_sign partial 16
+minecraft:cherry_wall_sign none 0
+minecraft:cherry_wood full 16
+minecraft:chest partial 14
+minecraft:chipped_anvil partial 16
+minecraft:chiseled_bookshelf full 16
+minecraft:chiseled_deepslate full 16
+minecraft:chiseled_nether_bricks full 16
+minecraft:chiseled_polished_blackstone full 16
+minecraft:chiseled_quartz_block full 16
+minecraft:chiseled_red_sandstone full 16
+minecraft:chiseled_sandstone full 16
+minecraft:chiseled_stone_bricks full 16
+minecraft:chorus_flower full 16
+minecraft:chorus_plant up true:partial:16 false:partial:13
+minecraft:clay full 16
+minecraft:coal_block full 16
+minecraft:coal_ore full 16
+minecraft:coarse_dirt full 16
+minecraft:cobbled_deepslate full 16
+minecraft:cobbled_deepslate_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:cobbled_deepslate_stairs partial 16
+minecraft:cobbled_deepslate_wall partial 24
+minecraft:cobbled_deepslate_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:cobbled_deepslate_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:cobblestone full 16
+minecraft:cobblestone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:cobblestone_stairs partial 16
+minecraft:cobblestone_wall partial 24
+minecraft:cobblestone_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:cobblestone_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:cobweb none 0
+minecraft:cocoa partial 12
+minecraft:command_block full 16
+minecraft:comparator partial 2
+minecraft:composter partial 16
+minecraft:conduit partial 11
+minecraft:copper_block full 16
+minecraft:copper_ore full 16
+minecraft:cornflower none 0
+minecraft:cracked_deepslate_bricks full 16
+minecraft:cracked_deepslate_tiles full 16
+minecraft:cracked_nether_bricks full 16
+minecraft:cracked_polished_blackstone_bricks full 16
+minecraft:cracked_stone_bricks full 16
+minecraft:crafting_table full 16
+minecraft:creeper_head partial 8
+minecraft:creeper_wall_head partial 12
+minecraft:crimson_button none 0
+minecraft:crimson_door partial 16
+minecraft:crimson_fence partial 24
+minecraft:crimson_fence_gate open true:none:0 false:partial:24
+minecraft:crimson_fungus none 0
+minecraft:crimson_hanging_sign none 0
+minecraft:crimson_hyphae full 16
+minecraft:crimson_nylium full 16
+minecraft:crimson_planks full 16
+minecraft:crimson_pressure_plate none 0
+minecraft:crimson_roots none 0
+minecraft:crimson_sign none 0
+minecraft:crimson_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:crimson_stairs partial 16
+minecraft:crimson_stem full 16
+minecraft:crimson_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:crimson_wall_hanging_sign partial 16
+minecraft:crimson_wall_sign none 0
+minecraft:crying_obsidian full 16
+minecraft:cut_copper full 16
+minecraft:cut_copper_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:cut_copper_stairs partial 16
+minecraft:cut_red_sandstone full 16
+minecraft:cut_red_sandstone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:cut_sandstone full 16
+minecraft:cut_sandstone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:cyan_banner none 0
+minecraft:cyan_bed partial 9
+minecraft:cyan_candle partial 6
+minecraft:cyan_candle_cake partial 14
+minecraft:cyan_carpet partial 1
+minecraft:cyan_concrete full 16
+minecraft:cyan_concrete_powder full 16
+minecraft:cyan_glazed_terracotta full 16
+minecraft:cyan_shulker_box full 16
+minecraft:cyan_stained_glass full 16
+minecraft:cyan_stained_glass_pane partial 16
+minecraft:cyan_terracotta full 16
+minecraft:cyan_wall_banner none 0
+minecraft:cyan_wool full 16
+minecraft:damaged_anvil partial 16
+minecraft:dandelion none 0
+minecraft:dark_oak_button none 0
+minecraft:dark_oak_door partial 16
+minecraft:dark_oak_fence partial 24
+minecraft:dark_oak_fence_gate open true:none:0 false:partial:24
+minecraft:dark_oak_hanging_sign none 0
+minecraft:dark_oak_leaves full 16
+minecraft:dark_oak_log full 16
+minecraft:dark_oak_planks full 16
+minecraft:dark_oak_pressure_plate none 0
+minecraft:dark_oak_sapling none 0
+minecraft:dark_oak_sign none 0
+minecraft:dark_oak_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:dark_oak_stairs partial 16
+minecraft:dark_oak_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:dark_oak_wall_hanging_sign partial 16
+minecraft:dark_oak_wall_sign none 0
+minecraft:dark_oak_wood full 16
+minecraft:dark_prismarine full 16
+minecraft:dark_prismarine_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:dark_prismarine_stairs partial 16
+minecraft:daylight_detector partial 6
+minecraft:dead_brain_coral none 0
+minecraft:dead_brain_coral_block full 16
+minecraft:dead_brain_coral_fan none 0
+minecraft:dead_brain_coral_wall_fan none 0
+minecraft:dead_bubble_coral none 0
+minecraft:dead_bubble_coral_block full 16
+minecraft:dead_bubble_coral_fan none 0
+minecraft:dead_bubble_coral_wall_fan none 0
+minecraft:dead_bush none 0
+minecraft:dead_fire_coral none 0
+minecraft:dead_fire_coral_block full 16
+minecraft:dead_fire_coral_fan none 0
+minecraft:dead_fire_coral_wall_fan none 0
+minecraft:dead_horn_coral none 0
+minecraft:dead_horn_coral_block full 16
+minecraft:dead_horn_coral_fan none 0
+minecraft:dead_horn_coral_wall_fan none 0
+minecraft:dead_tube_coral none 0
+minecraft:dead_tube_coral_block full 16
+minecraft:dead_tube_coral_fan none 0
+minecraft:dead_tube_coral_wall_fan none 0
+minecraft:decorated_pot partial 16
+minecraft:deepslate full 16
+minecraft:deepslate_brick_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:deepslate_brick_stairs partial 16
+minecraft:deepslate_brick_wall partial 24
+minecraft:deepslate_brick_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:deepslate_brick_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:deepslate_bricks full 16
+minecraft:deepslate_coal_ore full 16
+minecraft:deepslate_copper_ore full 16
+minecraft:deepslate_diamond_ore full 16
+minecraft:deepslate_emerald_ore full 16
+minecraft:deepslate_gold_ore full 16
+minecraft:deepslate_iron_ore full 16
+minecraft:deepslate_lapis_ore full 16
+minecraft:deepslate_redstone_ore full 16
+minecraft:deepslate_tile_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:deepslate_tile_stairs partial 16
+minecraft:deepslate_tile_wall partial 24
+minecraft:deepslate_tile_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:deepslate_tile_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:deepslate_tiles full 16
+minecraft:detector_rail none 0
+minecraft:diamond_block full 16
+minecraft:diamond_ore full 16
+minecraft:diorite full 16
+minecraft:diorite_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:diorite_stairs partial 16
+minecraft:diorite_wall partial 24
+minecraft:diorite_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:diorite_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:dirt full 16
+minecraft:dirt_path partial 15
+minecraft:dispenser full 16
+minecraft:dragon_egg partial 16
+minecraft:dragon_head partial 8
+minecraft:dragon_wall_head partial 12
+minecraft:dried_kelp_block full 16
+minecraft:dripstone_block full 16
+minecraft:dropper full 16
+minecraft:emerald_block full 16
+minecraft:emerald_ore full 16
+minecraft:enchanting_table partial 12
+minecraft:end_gateway none 0
+minecraft:end_portal none 0
+minecraft:end_portal_frame eye true:partial:16 false:partial:13
+minecraft:end_rod facing north:partial:10 east:partial:10 south:partial:10 west:partial:10 up:partial:16 down:partial:16
+minecraft:end_stone full 16
+minecraft:end_stone_brick_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:end_stone_brick_stairs partial 16
+minecraft:end_stone_brick_wall partial 24
+minecraft:end_stone_brick_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:end_stone_brick_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:end_stone_bricks full 16
+minecraft:ender_chest partial 14
+minecraft:exposed_copper full 16
+minecraft:exposed_cut_copper full 16
+minecraft:exposed_cut_copper_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:exposed_cut_copper_stairs partial 16
+minecraft:farmland partial 15
+minecraft:fern none 0
+minecraft:fire none 0
+minecraft:fire_coral none 0
+minecraft:fire_coral_block full 16
+minecraft:fire_coral_fan none 0
+minecraft:fire_coral_wall_fan none 0
+minecraft:fletching_table full 16
+minecraft:flower_pot partial 6
+minecraft:flowering_azalea partial 16
+minecraft:flowering_azalea_leaves full 16
+minecraft:frogspawn none 0
+minecraft:frosted_ice full 16
+minecraft:furnace full 16
+minecraft:gilded_blackstone full 16
+minecraft:glass full 16
+minecraft:glass_pane partial 16
+minecraft:glow_lichen none 0
+minecraft:glowstone full 16
+minecraft:gold_block full 16
+minecraft:gold_ore full 16
+minecraft:granite full 16
+minecraft:granite_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:granite_stairs partial 16
+minecraft:granite_wall partial 24
+minecraft:granite_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:granite_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:grass none 0
+minecraft:grass_block full 16
+minecraft:gravel full 16
+minecraft:gray_banner none 0
+minecraft:gray_bed partial 9
+minecraft:gray_candle partial 6
+minecraft:gray_candle_cake partial 14
+minecraft:gray_carpet partial 1
+minecraft:gray_concrete full 16
+minecraft:gray_concrete_powder full 16
+minecraft:gray_glazed_terracotta full 16
+minecraft:gray_shulker_box full 16
+minecraft:gray_stained_glass full 16
+minecraft:gray_stained_glass_pane partial 16
+minecraft:gray_terracotta full 16
+minecraft:gray_wall_banner none 0
+minecraft:gray_wool full 16
+minecraft:green_banner none 0
+minecraft:green_bed partial 9
+minecraft:green_candle partial 6
+minecraft:green_candle_cake partial 14
+minecraft:green_carpet partial 1
+minecraft:green_concrete full 16
+minecraft:green_concrete_powder full 16
+minecraft:green_glazed_terracotta full 16
+minecraft:green_shulker_box full 16
+minecraft:green_stained_glass full 16
+minecraft:green_stained_glass_pane partial 16
+minecraft:green_terracotta full 16
+minecraft:green_wall_banner none 0
+minecraft:green_wool full 16
+minecraft:grindstone face floor:partial:16 wall:partial:14 ceiling:partial:16
+minecraft:hanging_roots none 0
+minecraft:hay_block full 16
+minecraft:heavy_weighted_pressure_plate none 0
+minecraft:honey_block partial 15
+minecraft:honeycomb_block full 16
+minecraft:hopper partial 16
+minecraft:horn_coral none 0
+minecraft:horn_coral_block full 16
+minecraft:horn_coral_fan none 0
+minecraft:horn_coral_wall_fan none 0
+minecraft:ice full 16
+minecraft:infested_chiseled_stone_bricks full 16
+minecraft:infested_cobblestone full 16
+minecraft:infested_cracked_stone_bricks full 16
+minecraft:infested_deepslate full 16
+minecraft:infested_mossy_stone_bricks full 16
+minecraft:infested_stone full 16
+minecraft:infested_stone_bricks full 16
+minecraft:iron_bars partial 16
+minecraft:iron_block full 16
+minecraft:iron_door partial 16
+minecraft:iron_ore full 16
+minecraft:iron_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:jack_o_lantern full 16
+minecraft:jigsaw full 16
+minecraft:jukebox full 16
+minecraft:jungle_button none 0
+minecraft:jungle_door partial 16
+minecraft:jungle_fence partial 24
+minecraft:jungle_fence_gate open true:none:0 false:partial:24
+minecraft:jungle_hanging_sign none 0
+minecraft:jungle_leaves full 16
+minecraft:jungle_log full 16
+minecraft:jungle_planks full 16
+minecraft:jungle_pressure_plate none 0
+minecraft:jungle_sapling none 0
+minecraft:jungle_sign none 0
+minecraft:jungle_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:jungle_stairs partial 16
+minecraft:jungle_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:jungle_wall_hanging_sign partial 16
+minecraft:jungle_wall_sign none 0
+minecraft:jungle_wood full 16
+minecraft:kelp none 0
+minecraft:kelp_plant none 0
+minecraft:ladder partial 16
+minecraft:lantern hanging true:partial:10 false:partial:9
+minecraft:lapis_block full 16
+minecraft:lapis_ore full 16
+minecraft:large_amethyst_bud facing north:partial:13 east:partial:13 south:partial:13 west:partial:13 up:partial:5 down:partial:16
+minecraft:large_fern none 0
+minecraft:lava none 0
+minecraft:lava_cauldron partial 16
+minecraft:lectern partial 14
+minecraft:lever none 0
+minecraft:light none 0
+minecraft:light_blue_banner none 0
+minecraft:light_blue_bed partial 9
+minecraft:light_blue_candle partial 6
+minecraft:light_blue_candle_cake partial 14
+minecraft:light_blue_carpet partial 1
+minecraft:light_blue_concrete full 16
+minecraft:light_blue_concrete_powder full 16
+minecraft:light_blue_glazed_terracotta full 16
+minecraft:light_blue_shulker_box full 16
+minecraft:light_blue_stained_glass full 16
+minecraft:light_blue_stained_glass_pane partial 16
+minecraft:light_blue_terracotta full 16
+minecraft:light_blue_wall_banner none 0
+minecraft:light_blue_wool full 16
+minecraft:light_gray_banner none 0
+minecraft:light_gray_bed partial 9
+minecraft:light_gray_candle partial 6
+minecraft:light_gray_candle_cake partial 14
+minecraft:light_gray_carpet partial 1
+minecraft:light_gray_concrete full 16
+minecraft:light_gray_concrete_powder full 16
+minecraft:light_gray_glazed_terracotta full 16
+minecraft:light_gray_shulker_box full 16
+minecraft:light_gray_stained_glass full 16
+minecraft:light_gray_stained_glass_pane partial 16
+minecraft:light_gray_terracotta full 16
+minecraft:light_gray_wall_banner none 0
+minecraft:light_gray_wool full 16
+minecraft:light_weighted_pressure_plate none 0
+minecraft:lightning_rod facing north:partial:10 east:partial:10 south:partial:10 west:partial:10 up:partial:16 down:partial:16
+minecraft:lilac none 0
+minecraft:lily_of_the_valley none 0
+minecraft:lily_pad partial 2
+minecraft:lime_banner none 0
+minecraft:lime_bed partial 9
+minecraft:lime_candle partial 6
+minecraft:lime_candle_cake partial 14
+minecraft:lime_carpet partial 1
+minecraft:lime_concrete full 16
+minecraft:lime_concrete_powder full 16
+minecraft:lime_glazed_terracotta full 16
+minecraft:lime_shulker_box full 16
+minecraft:lime_stained_glass full 16
+minecraft:lime_stained_glass_pane partial 16
+minecraft:lime_terracotta full 16
+minecraft:lime_wall_banner none 0
+minecraft:lime_wool full 16
+minecraft:lodestone full 16
+minecraft:loom full 16
+minecraft:magenta_banner none 0
+minecraft:magenta_bed partial 9
+minecraft:magenta_candle partial 6
+minecraft:magenta_candle_cake partial 14
+minecraft:magenta_carpet partial 1
+minecraft:magenta_concrete full 16
+minecraft:magenta_concrete_powder full 16
+minecraft:magenta_glazed_terracotta full 16
+minecraft:magenta_shulker_box full 16
+minecraft:magenta_stained_glass full 16
+minecraft:magenta_stained_glass_pane partial 16
+minecraft:magenta_terracotta full 16
+minecraft:magenta_wall_banner none 0
+minecraft:magenta_wool full 16
+minecraft:magma_block full 16
+minecraft:mangrove_button none 0
+minecraft:mangrove_door partial 16
+minecraft:mangrove_fence partial 24
+minecraft:mangrove_fence_gate open true:none:0 false:partial:24
+minecraft:mangrove_hanging_sign none 0
+minecraft:mangrove_leaves full 16
+minecraft:mangrove_log full 16
+minecraft:mangrove_planks full 16
+minecraft:mangrove_pressure_plate none 0
+minecraft:mangrove_propagule none 0
+minecraft:mangrove_roots full 16
+minecraft:mangrove_sign none 0
+minecraft:mangrove_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:mangrove_stairs partial 16
+minecraft:mangrove_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:mangrove_wall_hanging_sign partial 16
+minecraft:mangrove_wall_sign none 0
+minecraft:mangrove_wood full 16
+minecraft:medium_amethyst_bud facing north:partial:13 east:partial:13 south:partial:13 west:partial:13 up:partial:4 down:partial:16
+minecraft:melon full 16
+minecraft:melon_stem none 0
+minecraft:moss_block full 16
+minecraft:moss_carpet partial 1
+minecraft:mossy_cobblestone full 16
+minecraft:mossy_cobblestone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:mossy_cobblestone_stairs partial 16
+minecraft:mossy_cobblestone_wall partial 24
+minecraft:mossy_cobblestone_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:mossy_cobblestone_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:mossy_stone_brick_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:mossy_stone_brick_stairs partial 16
+minecraft:mossy_stone_brick_wall partial 24
+minecraft:mossy_stone_brick_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:mossy_stone_brick_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:mossy_stone_bricks full 16
+minecraft:moving_piston none 0
+minecraft:mud partial 14
+minecraft:mud_brick_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:mud_brick_stairs partial 16
+minecraft:mud_brick_wall partial 24
+minecraft:mud_brick_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:mud_brick_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:mud_bricks full 16
+minecraft:muddy_mangrove_roots full 16
+minecraft:mushroom_stem full 16
+minecraft:mycelium full 16
+minecraft:nether_brick_fence partial 24
+minecraft:nether_brick_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:nether_brick_stairs partial 16
+minecraft:nether_brick_wall partial 24
+minecraft:nether_brick_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:nether_brick_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:nether_bricks full 16
+minecraft:nether_gold_ore full 16
+minecraft:nether_portal none 0
+minecraft:nether_quartz_ore full 16
+minecraft:nether_sprouts none 0
+minecraft:nether_wart none 0
+minecraft:nether_wart_block full 16
+minecraft:netherite_block full 16
+minecraft:netherrack full 16
+minecraft:note_block full 16
+minecraft:oak_button none 0
+minecraft:oak_door partial 16
+minecraft:oak_fence partial 24
+minecraft:oak_fence_gate open true:none:0 false:partial:24
+minecraft:oak_hanging_sign none 0
+minecraft:oak_leaves full 16
+minecraft:oak_log full 16
+minecraft:oak_planks full 16
+minecraft:oak_pressure_plate none 0
+minecraft:oak_sapling none 0
+minecraft:oak_sign none 0
+minecraft:oak_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:oak_stairs partial 16
+minecraft:oak_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:oak_wall_hanging_sign partial 16
+minecraft:oak_wall_sign none 0
+minecraft:oak_wood full 16
+minecraft:observer full 16
+minecraft:obsidian full 16
+minecraft:ochre_froglight full 16
+minecraft:orange_banner none 0
+minecraft:orange_bed partial 9
+minecraft:orange_candle partial 6
+minecraft:orange_candle_cake partial 14
+minecraft:orange_carpet partial 1
+minecraft:orange_concrete full 16
+minecraft:orange_concrete_powder full 16
+minecraft:orange_glazed_terracotta full 16
+minecraft:orange_shulker_box full 16
+minecraft:orange_stained_glass full 16
+minecraft:orange_stained_glass_pane partial 16
+minecraft:orange_terracotta full 16
+minecraft:orange_tulip none 0
+minecraft:orange_wall_banner none 0
+minecraft:orange_wool full 16
+minecraft:oxeye_daisy none 0
+minecraft:oxidized_copper full 16
+minecraft:oxidized_cut_copper full 16
+minecraft:oxidized_cut_copper_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:oxidized_cut_copper_stairs partial 16
+minecraft:packed_ice full 16
+minecraft:packed_mud full 16
+minecraft:pearlescent_froglight full 16
+minecraft:peony none 0
+minecraft:petrified_oak_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:piglin_head partial 8
+minecraft:piglin_wall_head partial 12
+minecraft:pink_banner none 0
+minecraft:pink_bed partial 9
+minecraft:pink_candle partial 6
+minecraft:pink_candle_cake partial 14
+minecraft:pink_carpet partial 1
+minecraft:pink_concrete full 16
+minecraft:pink_concrete_powder full 16
+minecraft:pink_glazed_terracotta full 16
+minecraft:pink_petals none 0
+minecraft:pink_shulker_box full 16
+minecraft:pink_stained_glass full 16
+minecraft:pink_stained_glass_pane partial 16
+minecraft:pink_terracotta full 16
+minecraft:pink_tulip none 0
+minecraft:pink_wall_banner none 0
+minecraft:pink_wool full 16
+minecraft:piston extended,facing true,north:partial:16 true,east:partial:16 true,south:partial:16 true,west:partial:16 true,up:partial:12 true,down:partial:16 false,north:full:16 false,east:full:16 false,south:full:16 false,west:full:16 false,up:full:16 false,down:full:16
+minecraft:piston_head facing,short north,true:partial:16 north,false:partial:16 east,true:partial:16 east,false:partial:16 south,true:partial:16 south,false:partial:16 west,true:partial:16 west,false:partial:16 up,true:partial:16 up,false:partial:16 down,true:partial:16 down,false:partial:20
+minecraft:player_head partial 8
+minecraft:player_wall_head partial 12
+minecraft:podzol full 16
+minecraft:pointed_dripstone thickness,vertical_direction tip_merge,up:partial:16 tip_merge,down:partial:16 tip,up:partial:11 tip,down:partial:16 frustum,up:partial:16 frustum,down:partial:16 middle,up:partial:16 middle,down:partial:16 base,up:partial:16 base,down:partial:16
+minecraft:polished_andesite full 16
+minecraft:polished_andesite_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:polished_andesite_stairs partial 16
+minecraft:polished_basalt full 16
+minecraft:polished_blackstone full 16
+minecraft:polished_blackstone_brick_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:polished_blackstone_brick_stairs partial 16
+minecraft:polished_blackstone_brick_wall partial 24
+minecraft:polished_blackstone_brick_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:polished_blackstone_brick_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:polished_blackstone_bricks full 16
+minecraft:polished_blackstone_button none 0
+minecraft:polished_blackstone_pressure_plate none 0
+minecraft:polished_blackstone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:polished_blackstone_stairs partial 16
+minecraft:polished_blackstone_wall partial 24
+minecraft:polished_blackstone_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:polished_blackstone_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:polished_deepslate full 16
+minecraft:polished_deepslate_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:polished_deepslate_stairs partial 16
+minecraft:polished_deepslate_wall partial 24
+minecraft:polished_deepslate_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:polished_deepslate_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:polished_diorite full 16
+minecraft:polished_diorite_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:polished_diorite_stairs partial 16
+minecraft:polished_granite full 16
+minecraft:polished_granite_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:polished_granite_stairs partial 16
+minecraft:poppy none 0
+minecraft:potatoes none 0
+minecraft:potted_acacia_sapling partial 6
+minecraft:potted_allium partial 6
+minecraft:potted_azalea_bush partial 6
+minecraft:potted_azure_bluet partial 6
+minecraft:potted_bamboo partial 6
+minecraft:potted_birch_sapling partial 6
+minecraft:potted_blue_orchid partial 6
+minecraft:potted_brown_mushroom partial 6
+minecraft:potted_cactus partial 6
+minecraft:potted_cherry_sapling partial 6
+minecraft:potted_cornflower partial 6
+minecraft:potted_crimson_fungus partial 6
+minecraft:potted_crimson_roots partial 6
+minecraft:potted_dandelion partial 6
+minecraft:potted_dark_oak_sapling partial 6
+minecraft:potted_dead_bush partial 6
+minecraft:potted_fern partial 6
+minecraft:potted_flowering_azalea_bush partial 6
+minecraft:potted_jungle_sapling partial 6
+minecraft:potted_lily_of_the_valley partial 6
+minecraft:potted_mangrove_propagule partial 6
+minecraft:potted_oak_sapling partial 6
+minecraft:potted_orange_tulip partial 6
+minecraft:potted_oxeye_daisy partial 6
+minecraft:potted_pink_tulip partial 6
+minecraft:potted_poppy partial 6
+minecraft:potted_red_mushroom partial 6
+minecraft:potted_red_tulip partial 6
+minecraft:potted_spruce_sapling partial 6
+minecraft:potted_torchflower partial 6
+minecraft:potted_warped_fungus partial 6
+minecraft:potted_warped_roots partial 6
+minecraft:potted_white_tulip partial 6
+minecraft:potted_wither_rose partial 6
+minecraft:powder_snow none 0
+minecraft:powder_snow_cauldron partial 16
+minecraft:powered_rail none 0
+minecraft:prismarine full 16
+minecraft:prismarine_brick_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:prismarine_brick_stairs partial 16
+minecraft:prismarine_bricks full 16
+minecraft:prismarine_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:prismarine_stairs partial 16
+minecraft:prismarine_wall partial 24
+minecraft:prismarine_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:prismarine_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:pumpkin full 16
+minecraft:pumpkin_stem none 0
+minecraft:purple_banner none 0
+minecraft:purple_bed partial 9
+minecraft:purple_candle partial 6
+minecraft:purple_candle_cake partial 14
+minecraft:purple_carpet partial 1
+minecraft:purple_concrete full 16
+minecraft:purple_concrete_powder full 16
+minecraft:purple_glazed_terracotta full 16
+minecraft:purple_shulker_box full 16
+minecraft:purple_stained_glass full 16
+minecraft:purple_stained_glass_pane partial 16
+minecraft:purple_terracotta full 16
+minecraft:purple_wall_banner none 0
+minecraft:purple_wool full 16
+minecraft:purpur_block full 16
+minecraft:purpur_pillar full 16
+minecraft:purpur_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:purpur_stairs partial 16
+minecraft:quartz_block full 16
+minecraft:quartz_bricks full 16
+minecraft:quartz_pillar full 16
+minecraft:quartz_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:quartz_stairs partial 16
+minecraft:rail none 0
+minecraft:raw_copper_block full 16
+minecraft:raw_gold_block full 16
+minecraft:raw_iron_block full 16
+minecraft:red_banner none 0
+minecraft:red_bed partial 9
+minecraft:red_candle partial 6
+minecraft:red_candle_cake partial 14
+minecraft:red_carpet partial 1
+minecraft:red_concrete full 16
+minecraft:red_concrete_powder full 16
+minecraft:red_glazed_terracotta full 16
+minecraft:red_mushroom none 0
+minecraft:red_mushroom_block full 16
+minecraft:red_nether_brick_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:red_nether_brick_stairs partial 16
+minecraft:red_nether_brick_wall partial 24
+minecraft:red_nether_brick_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:red_nether_brick_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:red_nether_bricks full 16
+minecraft:red_sand full 16
+minecraft:red_sandstone full 16
+minecraft:red_sandstone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:red_sandstone_stairs partial 16
+minecraft:red_sandstone_wall partial 24
+minecraft:red_sandstone_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:red_sandstone_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:red_shulker_box full 16
+minecraft:red_stained_glass full 16
+minecraft:red_stained_glass_pane partial 16
+minecraft:red_terracotta full 16
+minecraft:red_tulip none 0
+minecraft:red_wall_banner none 0
+minecraft:red_wool full 16
+minecraft:redstone_block full 16
+minecraft:redstone_lamp full 16
+minecraft:redstone_ore full 16
+minecraft:redstone_torch none 0
+minecraft:redstone_wall_torch none 0
+minecraft:redstone_wire none 0
+minecraft:reinforced_deepslate full 16
+minecraft:repeater partial 2
+minecraft:repeating_command_block full 16
+minecraft:respawn_anchor full 16
+minecraft:rooted_dirt full 16
+minecraft:rose_bush none 0
+minecraft:sand full 16
+minecraft:sandstone full 16
+minecraft:sandstone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:sandstone_stairs partial 16
+minecraft:sandstone_wall partial 24
+minecraft:sandstone_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:sandstone_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:scaffolding partial 16
+minecraft:sculk full 16
+minecraft:sculk_catalyst full 16
+minecraft:sculk_sensor partial 8
+minecraft:sculk_shrieker partial 8
+minecraft:sculk_vein none 0
+minecraft:sea_lantern full 16
+minecraft:sea_pickle pickles 1:partial:6 2:partial:6 3:partial:6 4:partial:7
+minecraft:seagrass none 0
+minecraft:shroomlight full 16
+minecraft:shulker_box full 16
+minecraft:skeleton_skull partial 8
+minecraft:skeleton_wall_skull partial 12
+minecraft:slime_block full 16
+minecraft:small_amethyst_bud facing north:partial:12 east:partial:12 south:partial:12 west:partial:12 up:partial:3 down:partial:16
+minecraft:small_dripleaf none 0
+minecraft:smithing_table full 16
+minecraft:smoker full 16
+minecraft:smooth_basalt full 16
+minecraft:smooth_quartz full 16
+minecraft:smooth_quartz_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:smooth_quartz_stairs partial 16
+minecraft:smooth_red_sandstone full 16
+minecraft:smooth_red_sandstone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:smooth_red_sandstone_stairs partial 16
+minecraft:smooth_sandstone full 16
+minecraft:smooth_sandstone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:smooth_sandstone_stairs partial 16
+minecraft:smooth_stone full 16
+minecraft:smooth_stone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:snow layers 1:none:0 2:partial:2 3:partial:4 4:partial:6 5:partial:8 6:partial:10 7:partial:12 8:partial:14
+minecraft:snow_block full 16
+minecraft:soul_campfire partial 7
+minecraft:soul_fire none 0
+minecraft:soul_lantern hanging true:partial:10 false:partial:9
+minecraft:soul_sand partial 14
+minecraft:soul_soil full 16
+minecraft:soul_torch none 0
+minecraft:soul_wall_torch none 0
+minecraft:spawner full 16
+minecraft:sponge full 16
+minecraft:spore_blossom none 0
+minecraft:spruce_button none 0
+minecraft:spruce_door partial 16
+minecraft:spruce_fence partial 24
+minecraft:spruce_fence_gate open true:none:0 false:partial:24
+minecraft:spruce_hanging_sign none 0
+minecraft:spruce_leaves full 16
+minecraft:spruce_log full 16
+minecraft:spruce_planks full 16
+minecraft:spruce_pressure_plate none 0
+minecraft:spruce_sapling none 0
+minecraft:spruce_sign none 0
+minecraft:spruce_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:spruce_stairs partial 16
+minecraft:spruce_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:spruce_wall_hanging_sign partial 16
+minecraft:spruce_wall_sign none 0
+minecraft:spruce_wood full 16
+minecraft:sticky_piston extended,facing true,north:partial:16 true,east:partial:16 true,south:partial:16 true,west:partial:16 true,up:partial:12 true,down:partial:16 false,north:full:16 false,east:full:16 false,south:full:16 false,west:full:16 false,up:full:16 false,down:full:16
+minecraft:stone full 16
+minecraft:stone_brick_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:stone_brick_stairs partial 16
+minecraft:stone_brick_wall partial 24
+minecraft:stone_brick_wall[east=none,north=none,south=none,up=false,waterlogged=true,west=none] none 0
+minecraft:stone_brick_wall[east=none,north=none,south=none,up=false,waterlogged=false,west=none] none 0
+minecraft:stone_bricks full 16
+minecraft:stone_button none 0
+minecraft:stone_pressure_plate none 0
+minecraft:stone_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:stone_stairs partial 16
+minecraft:stonecutter partial 9
+minecraft:stripped_acacia_log full 16
+minecraft:stripped_acacia_wood full 16
+minecraft:stripped_bamboo_block full 16
+minecraft:stripped_birch_log full 16
+minecraft:stripped_birch_wood full 16
+minecraft:stripped_cherry_log full 16
+minecraft:stripped_cherry_wood full 16
+minecraft:stripped_crimson_hyphae full 16
+minecraft:stripped_crimson_stem full 16
+minecraft:stripped_dark_oak_log full 16
+minecraft:stripped_dark_oak_wood full 16
+minecraft:stripped_jungle_log full 16
+minecraft:stripped_jungle_wood full 16
+minecraft:stripped_mangrove_log full 16
+minecraft:stripped_mangrove_wood full 16
+minecraft:stripped_oak_log full 16
+minecraft:stripped_oak_wood full 16
+minecraft:stripped_spruce_log full 16
+minecraft:stripped_spruce_wood full 16
+minecraft:stripped_warped_hyphae full 16
+minecraft:stripped_warped_stem full 16
+minecraft:structure_block full 16
+minecraft:structure_void none 0
+minecraft:sugar_cane none 0
+minecraft:sunflower none 0
+minecraft:suspicious_sand full 16
+minecraft:sweet_berry_bush none 0
+minecraft:tall_grass none 0
+minecraft:tall_seagrass none 0
+minecraft:target full 16
+minecraft:terracotta full 16
+minecraft:tinted_glass full 16
+minecraft:tnt full 16
+minecraft:torch none 0
+minecraft:torchflower none 0
+minecraft:torchflower_crop none 0
+minecraft:trapped_chest partial 14
+minecraft:tripwire none 0
+minecraft:tripwire_hook none 0
+minecraft:tube_coral none 0
+minecraft:tube_coral_block full 16
+minecraft:tube_coral_fan none 0
+minecraft:tube_coral_wall_fan none 0
+minecraft:tuff full 16
+minecraft:turtle_egg partial 7
+minecraft:twisting_vines none 0
+minecraft:twisting_vines_plant none 0
+minecraft:verdant_froglight full 16
+minecraft:vine none 0
+minecraft:void_air none 0
+minecraft:wall_torch none 0
+minecraft:warped_button none 0
+minecraft:warped_door partial 16
+minecraft:warped_fence partial 24
+minecraft:warped_fence_gate open true:none:0 false:partial:24
+minecraft:warped_fungus none 0
+minecraft:warped_hanging_sign none 0
+minecraft:warped_hyphae full 16
+minecraft:warped_nylium full 16
+minecraft:warped_planks full 16
+minecraft:warped_pressure_plate none 0
+minecraft:warped_roots none 0
+minecraft:warped_sign none 0
+minecraft:warped_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:warped_stairs partial 16
+minecraft:warped_stem full 16
+minecraft:warped_trapdoor half,open top,true:partial:16 top,false:partial:16 bottom,true:partial:16 bottom,false:partial:3
+minecraft:warped_wall_hanging_sign partial 16
+minecraft:warped_wall_sign none 0
+minecraft:warped_wart_block full 16
+minecraft:water none 0
+minecraft:water_cauldron partial 16
+minecraft:waxed_copper_block full 16
+minecraft:waxed_cut_copper full 16
+minecraft:waxed_cut_copper_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:waxed_cut_copper_stairs partial 16
+minecraft:waxed_exposed_copper full 16
+minecraft:waxed_exposed_cut_copper full 16
+minecraft:waxed_exposed_cut_copper_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:waxed_exposed_cut_copper_stairs partial 16
+minecraft:waxed_oxidized_copper full 16
+minecraft:waxed_oxidized_cut_copper full 16
+minecraft:waxed_oxidized_cut_copper_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:waxed_oxidized_cut_copper_stairs partial 16
+minecraft:waxed_weathered_copper full 16
+minecraft:waxed_weathered_cut_copper full 16
+minecraft:waxed_weathered_cut_copper_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:waxed_weathered_cut_copper_stairs partial 16
+minecraft:weathered_copper full 16
+minecraft:weathered_cut_copper full 16
+minecraft:weathered_cut_copper_slab type top:partial:16 bottom:partial:8 double:full:16
+minecraft:weathered_cut_copper_stairs partial 16
+minecraft:weeping_vines none 0
+minecraft:weeping_vines_plant none 0
+minecraft:wet_sponge full 16
+minecraft:wheat none 0
+minecraft:white_banner none 0
+minecraft:white_bed partial 9
+minecraft:white_candle partial 6
+minecraft:white_candle_cake partial 14
+minecraft:white_carpet partial 1
+minecraft:white_concrete full 16
+minecraft:white_concrete_powder full 16
+minecraft:white_glazed_terracotta full 16
+minecraft:white_shulker_box full 16
+minecraft:white_stained_glass full 16
+minecraft:white_stained_glass_pane partial 16
+minecraft:white_terracotta full 16
+minecraft:white_tulip none 0
+minecraft:white_wall_banner none 0
+minecraft:white_wool full 16
+minecraft:wither_rose none 0
+minecraft:wither_skeleton_skull partial 8
+minecraft:wither_skeleton_wall_skull partial 12
+minecraft:yellow_banner none 0
+minecraft:yellow_bed partial 9
+minecraft:yellow_candle partial 6
+minecraft:yellow_candle_cake partial 14
+minecraft:yellow_carpet partial 1
+minecraft:yellow_concrete full 16
+minecraft:yellow_concrete_powder full 16
+minecraft:yellow_glazed_terracotta full 16
+minecraft:yellow_shulker_box full 16
+minecraft:yellow_stained_glass full 16
+minecraft:yellow_stained_glass_pane partial 16
+minecraft:yellow_terracotta full 16
+minecraft:yellow_wall_banner none 0
+minecraft:yellow_wool full 16
+minecraft:zombie_head partial 8
+minecraft:zombie_wall_head partial 12

@@ -82,8 +82,17 @@
   color: var(--danger);
 }
 
-.places-cut {
+.places-cut-row {
   margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.places-moves {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
 }
 
 .places-cut-y {

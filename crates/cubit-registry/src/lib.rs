@@ -15,6 +15,9 @@ use std::sync::OnceLock;
 use cubit_chunk::BlockState;
 pub use cubit_chunk::ID_PALETTE;
 
+mod collision;
+pub use collision::{Collision, collision, collision_table_versions};
+
 /// Every block rename between the 1.13.2 and 26.3 registries, old name then
 /// new: `sign` and `wall_sign` (1.14), `grass_path` (1.17), `grass` (1.20.3)
 /// and `chain` (1.21.9). Besides these, walls changed their sides from

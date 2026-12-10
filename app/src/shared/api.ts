@@ -224,6 +224,9 @@ export interface ChunkInfo {
 }
 
 /** What is known about a place: its chunk, its column's highest block, its biome. */
+/** up: a floor up; down: a floor down; onto: onto a block; through: through the wall ahead. */
+export type MoveKind = 'up' | 'down' | 'onto' | 'through';
+
 export interface PlaceInfo {
   /** Null where the game has not generated the chunk. */
   chunk: ChunkInfo | null;
@@ -656,6 +659,11 @@ export interface CubitApi {
     pick(origin: [number, number, number], direction: [number, number, number], maxDistance: number, fluids: boolean): Promise<PickHit | null>;
     /** What is known about the place at block x, y, z. */
     placeInfo(x: number, y: number, z: number): Promise<PlaceInfo>;
+    /**
+     * Where the feet go for a move: up or down a floor from feet at `at`, onto the block at `at`,
+     * or through the wall in front of eyes at `at` looking along `direction`. Null when there is nowhere.
+     */
+    move(kind: MoveKind, at: [number, number, number], direction?: [number, number, number]): Promise<[number, number, number] | null>;
     /** The biomes of the world's game version, by name. */
     biomes(): Promise<string[]>;
     /** The biomes of `width` x `height` cells of `step` blocks from block x, z, each at its centre column's surface. */

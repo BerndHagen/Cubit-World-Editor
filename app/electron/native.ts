@@ -103,6 +103,11 @@ export interface NativeViewer {
   biomes(): string[];
   biomeMap(x: number, z: number, width: number, height: number, step: number): Promise<{ palette: string[]; cells: number[] }>;
   placeInfo(x: number, y: number, z: number): Promise<{ chunk?: ChunkInfo | null; top?: number | null; biome?: string | null }>;
+  /** Feet x, y, z for a move; null when there is nowhere. */
+  floorAbove(x: number, y: number, z: number): Promise<number[] | null>;
+  floorBelow(x: number, y: number, z: number): Promise<number[] | null>;
+  standAbove(x: number, y: number, z: number): Promise<number[] | null>;
+  through(eye: number[], direction: number[], eyeHeight: number): Promise<number[] | null>;
   mesh(columns: number[]): Promise<Buffer>;
   pastePreview(quarters: number, mirror: string): Promise<Buffer | null>;
   /** A structure file meshed in this world's version, without touching the clipboard. */

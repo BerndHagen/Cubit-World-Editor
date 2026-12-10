@@ -89,10 +89,10 @@ Sources, read in full on 2026-12-08:
 | Capability | Reference | Cubit |
 |---|---|---|
 | Pencil and sphere or cylinder brush, with fill and smooth | WorldEdit `/brush sphere`, `/brush cylinder`, `/brush smooth` | **Have** |
-| Raise and lower, erode, dilate, morph | WorldEdit `/brush raise`, `/brush lower`, `/brush erode`, `/brush dilate`, `/brush morph` | **Missing** |
-| Gravity, splatter, snow, extinguish | WorldEdit `/brush gravity`, `/brush splatter`, `/brush snow`, `/brush extinguish` | **Missing** |
-| Paint features or forests; clipboard as a brush | WorldEdit `/brush feature`, `/brush forest`, `/brush clipboard` | **Missing** |
-| Terrain from a heightmap image | WorldEdit `/brush heightmap` | **Missing** |
+| Raise and lower, erode, dilate, morph | WorldEdit `/brush raise`, `/brush lower`, `/brush erode`, `/brush dilate`, `/brush morph` | **Have**: WorldEdit's rules on the region a stroke covers; checked by each game, 1.13 to 26.3 |
+| Gravity, splatter, snow, extinguish | WorldEdit `/brush gravity`, `/brush splatter`, `/brush snow`, `/brush extinguish` | **Have**: snow only where the game keeps it; splatter seeded so a preview is its result |
+| Paint features or forests; clipboard as a brush | WorldEdit `/brush feature`, `/brush forest`, `/brush clipboard` | **Partial**: the copy stamped at each click; features and forests missing (they need the game's tree and feature generators for each version) |
+| Terrain from a heightmap image | WorldEdit `/brush heightmap` | **Have**: PNG, JPEG, WebP, BMP or GIF in the app; PGM on the command line |
 | Biome brush | WorldEdit `/brush biome` | **Have** |
 | Flood fill, tree tool, long-range build | WorldEdit `/tool floodfill`, `/tool tree`, `/tool lrbuild` | **Missing** |
 | Block info and block state cycler | WorldEdit `/tool info`, `/tool cycler` | **Partial**: hover names the state; no cycler |
@@ -104,10 +104,10 @@ Sources, read in full on 2026-12-08:
 | Capability | Reference | Cubit |
 |---|---|---|
 | Set and replace biomes in a region | WorldEdit `//setbiome`, `//replacebiome`, `//generatebiome` | **Partial**: set and replace on any selection, 1.13 to 26.3 (each version's own biome list; whole columns where the game reads by column), checked by each game; `//generatebiome` missing |
-| Delete chunks so the game regenerates them; prune chunks outside an area | Amulet delete chunks; WorldEdit `/delchunks` | **Missing** |
+| Delete chunks so the game regenerates them; prune chunks outside an area | Amulet delete chunks; WorldEdit `/delchunks` | **Partial**: delete done; prune missing |
 | List, remove and edit entities | WorldEdit `/remove`, `/butcher`; Amulet: not supported | **Missing** |
 | Edit block entity data: chest contents, sign text, spawners | MCEdit Unified | **Missing** |
-| NBT editor for any tag | MCEdit Unified | **Missing** |
+| NBT editor for any tag | MCEdit Unified | **Have** for the world's data files (Raw data); chunk and block entity data missing |
 
 ## History, automation, everything else
 
@@ -128,8 +128,8 @@ Cubit's base is strong where the two references are weak: exact writing with a c
 3. Shapes: done.
 4. Navigation: `/up`, `/ascend`, `/descend`, `/thru` (go to, spawn, players, bookmarks, map, chunk grid, chunk info and cut-away done).
 5. Biomes: `//generatebiome` (show, set, replace, brush and the map layer done).
-6. World data: `level.dat` settings, players, entities, block entities, an NBT editor.
-7. Chunks: delete and prune.
-8. Brushes: raise, lower, erode, dilate, gravity, features, heightmap.
+6. World data: entities, block entities (settings, game rules, players with items, the respawn point and Raw data done).
+7. Chunks: prune (delete done).
+8. Brushes: features and forests, the tree and flood-fill tools, a state cycler (raise, lower, erode, dilate, morph, gravity, snow, splatter, extinguish, heightmap and stamping the copy done).
 9. Restore a selection from a backup (whole backups done).
 10. Bedrock, conversion between versions, scripting.

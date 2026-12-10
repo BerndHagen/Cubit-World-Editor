@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { boxSize, columnsToRedraw, maskProblem, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
-import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeLines, strokeRegion, tipAt, tipLines, tipName, type BrushSettings } from '../lib/brush';
+import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, strokeLines, strokeRegion, terrainStroke, TERRAIN_ACTIONS, tipAt, tipLines, tipName, type BrushSettings, type HeightmapPicture } from '../lib/brush';
 import { boxHint, growingBox, lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
 import {
@@ -234,6 +234,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [wandExact, setWandExact] = useState(false);
   // Painting, smoothing, stacking, measuring.
   const [brush, setBrush] = useState<BrushSettings>(DEFAULT_BRUSH);
+  /** The heightmap brush's picture, chosen in the panel. */
+  const [heightmapPicture, setHeightmapPicture] = useState<HeightmapPicture | null>(null);
   const [ground, setGround] = useState('');
   const [smoothPasses, setSmoothPasses] = useState(2);
   const [hollowThickness, setHollowThickness] = useState(1);
@@ -679,7 +681,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       tool === 'ruler' && measure ? [...ends.flatMap((e) => tipLines(e, brush, true)), ...(measure.b ? strokeLines([measure.a, measure.b]) : [])] : null,
       MEASURE_COLOR,
     );
-    c.setLines('brush', PAINTING(tool) && hover ? tipLines(tipAt([...hover.block] as Vec3, hover.face, brush.place), brush, tool === 'pencil') : null, TIP_COLOR);
+    // A heightmap covers the square around the block: its tip is a cube.
+    const tip = brush.action === 'heightmap' ? { ...brush, shape: 'cube' as const } : brush;
+    c.setLines('brush', PAINTING(tool) && hover ? tipLines(tipAt([...hover.block] as Vec3, hover.face, brush.place), tip, tool === 'pencil') : null, TIP_COLOR);
     c.setLines('handle', grab && handleBox ? faceLines(handleBox, grab, OUTLINE_PAD * 2) : null, HANDLE_COLOR);
     const grid = chunkGrid && cameraChunk ? gridLines(cameraChunk[0], cameraChunk[1], GRID_RADIUS, gridRange[0], gridRange[1] + 1) : null;
     c.setLines('grid', grid?.chunks ?? null, GRID_COLOR);
@@ -932,7 +936,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** The painting and placing tools and the ruler have their own inspector; the modes work on the selection. */
   const inspectsTool = PAINTING(tool) || PLACING(tool) || tool === 'ruler';
   /** The tool or operation places blocks from the pattern, so the hotbar shows. */
-  const usesBlocks = tool === 'pencil' || PLACING(tool) || (tool === 'brush' && brush.action === 'paint') || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay'));
+  const usesBlocks = tool === 'pencil' || PLACING(tool) || (tool === 'brush' && (brush.action === 'paint' || brush.action === 'splatter')) || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay'));
   /** A mode for the selection, leaving a tool whose inspector would hide it. */
   const chooseMode = (m: Mode) => {
     setMode(m);
@@ -1001,6 +1005,45 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return;
     }
     const smoothing = !pencil && brush.action === 'smooth';
+    // Once per click: a heightmap or the copy stamped at the stroke's first block.
+    if (!pencil && brush.action === 'heightmap') {
+      const at = points[0]!;
+      const range = await api.editor.heightRange(dimension, at[0], at[2]).catch(() => null);
+      if (!heightmapPicture) setEditError('Choose a picture for the heightmap first.');
+      else if (!range) setEditError('The game has not made the chunk there yet.');
+      else {
+        const op = heightmapStamp(dimension, at, brush, heightmapPicture, range);
+        await run('apply', op.name, () => api.editor.brush(op), undefined, 'The picture is black there, or the ground is as it would make it; nothing changed.');
+      }
+      clear();
+      return;
+    }
+    if (!pencil && brush.action === 'clipboard') {
+      if (!clipboard) setEditError('Copy something first: the brush stamps the copy.');
+      else {
+        const op = pasteOperation(clipboard, dimension, stampCorner(points[0]!, clipboard.size, quarters), quarters, mirror, includeAir);
+        await run('apply', `Stamp: ${op.name}`, () => api.editor.paste({ ...op, name: `Stamp: ${op.name}` }));
+      }
+      clear();
+      return;
+    }
+    if (!pencil && brush.action === 'extinguish') {
+      const op = extinguishStroke(dimension, points, brush);
+      await run('apply', op.name, () => api.editor.apply(op), undefined, 'Nothing burns under the stroke; nothing changed.');
+      clear();
+      return;
+    }
+    if (!pencil && TERRAIN_ACTIONS.includes(brush.action)) {
+      const why = brush.action === 'splatter' ? patternProblem(rows) : null;
+      if (why) setEditError(why);
+      else {
+        // A fresh seed per stroke: its draws are fixed once made, so undo and redo give the same blocks.
+        const op = terrainStroke(dimension, points, brush, rows, Math.floor(Math.random() * 2 ** 48));
+        await run('apply', op.name, () => api.editor.brush(op), undefined, 'The brush finds nothing to change under the stroke.');
+      }
+      clear();
+      return;
+    }
     if (!pencil && brush.action === 'biome') {
       if (biomeTrouble) {
         setEditError(biomeTrouble);
@@ -2052,6 +2095,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onWandExact={setWandExact}
         brush={brush}
         onBrush={setBrush}
+        heightmap={heightmapPicture}
+        onHeightmap={setHeightmapPicture}
+        hasClipboard={clipboard !== null}
         ground={ground}
         onGround={setGround}
         smoothPasses={smoothPasses}

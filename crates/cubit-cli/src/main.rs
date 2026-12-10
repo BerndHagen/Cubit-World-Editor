@@ -123,6 +123,18 @@ Usage:
                                 delete every chunk the area reaches, top to
                                 bottom, with its entities and points of
                                 interest: the game makes them anew
+      brush erode|dilate|raise|lower|gravity <x> <y> <z> <radius> [nether|end]
+      brush morph <x> <y> <z> <radius> <erode faces> <erode passes>
+            <dilate faces> <dilate passes> [nether|end]
+      brush snow <x> <y> <z> <radius> [stack] [nether|end]
+      brush splatter <x> <y> <z> <radius> <decay> <seed> <pattern> [nether|end]
+      brush heightmap <x> <y> <z> <size> <intensity> <picture.pgm>
+            [erase] [flatten] [nether|end]
+                                a terrain brush, as WorldEdit's brushes of
+                                those names, on the sphere of the radius
+                                around a block; a heightmap's picture is a
+                                grey PGM laid over the square 2 x size + 1
+                                wide around the block
       naturalize <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
                                 make the grass, dirt and stone of each column
                                 as the ground is: grass, three of dirt, stone
@@ -791,6 +803,14 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let op = parse_region_operation(&stage, kind, rest)?;
             print_summary("Staged", &stage.apply(&op)?);
         }
+        ["brush", kind, rest @ ..] => {
+            let op = parse_brush(&stage, kind, rest)?;
+            print_summary("Staged", &stage.apply(&op)?);
+        }
+        ["preview", "brush", kind, rest @ ..] => {
+            let op = parse_brush(&stage, kind, rest)?;
+            print_summary("Would change", &stage.preview(&op)?);
+        }
         [
             "preview",
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
@@ -910,6 +930,148 @@ impl PasteOptions {
             self.include_air,
         )
     }
+}
+
+/// A terrain brush from its arguments after `brush`: see the usage text.
+fn parse_brush(stage: &Stage, kind: &str, args: &[&str]) -> Result<Operation> {
+    use cubit_world::region::BrushShape;
+    use cubit_world::terrain::{Heightmap, Terrain};
+    let is_dimension = |w: &str| matches!(w, "overworld" | "nether" | "end");
+    let dimension = parse_dimension(args.iter().find(|w| is_dimension(w)))?;
+    let words: Vec<&str> = args.iter().copied().filter(|w| !is_dimension(w)).collect();
+    let at: [i32; 3] = whole_numbers(&words)?;
+    let radius: f64 = words
+        .get(3)
+        .ok_or("a brush needs a block and a radius")?
+        .parse()
+        .map_err(|_| "the radius is a number")?;
+    if !(0.5..=64.0).contains(&radius) {
+        return Err("the radius is 0.5 to 64".into());
+    }
+    let rest = &words[4..];
+    let small = |i: usize, what: &str| -> Result<u8> {
+        rest.get(i)
+            .ok_or_else(|| format!("{kind} needs its {what}"))?
+            .parse::<u8>()
+            .map_err(|_| format!("{what} is a small whole number").into())
+    };
+    let sphere = Region::Brush { points: vec![at], radius, shape: BrushShape::Sphere };
+    let (name, region, terrain) = match kind {
+        "erode" => (
+            "Erode",
+            sphere,
+            Terrain::Morph { erode_faces: 2, erode_passes: 1, dilate_faces: 5, dilate_passes: 1 },
+        ),
+        "dilate" => (
+            "Dilate",
+            sphere,
+            Terrain::Morph { erode_faces: 5, erode_passes: 1, dilate_faces: 2, dilate_passes: 1 },
+        ),
+        "morph" => (
+            "Morph",
+            sphere,
+            Terrain::Morph {
+                erode_faces: small(0, "erode faces")?.min(6),
+                erode_passes: small(1, "erode passes")?,
+                dilate_faces: small(2, "dilate faces")?.min(6),
+                dilate_passes: small(3, "dilate passes")?,
+            },
+        ),
+        "raise" => ("Raise", sphere, Terrain::Raise),
+        "lower" => ("Lower", sphere, Terrain::Lower),
+        "gravity" => ("Gravity", sphere, Terrain::Gravity),
+        "snow" => ("Snow", sphere, Terrain::Snow { stack: rest.contains(&"stack") }),
+        "splatter" => {
+            let decay = small(0, "decay")?;
+            if decay > 10 {
+                return Err("the decay is 0 to 10".into());
+            }
+            let seed: u64 = rest
+                .get(1)
+                .ok_or("splatter needs a seed")?
+                .parse()
+                .map_err(|_| "the seed is a whole number")?;
+            let pattern = parse_pattern(rest.get(2).ok_or("splatter needs a pattern")?)?;
+            ("Splatter", sphere, Terrain::Splatter { pattern, decay, seed, points: vec![at], radius })
+        }
+        "heightmap" => {
+            #[allow(clippy::cast_possible_truncation)] // Checked from 0.5 to 64 above.
+            let size = radius.ceil() as i32;
+            let intensity: f64 = rest
+                .first()
+                .ok_or("heightmap needs an intensity")?
+                .parse()
+                .map_err(|_| "the intensity is a number")?;
+            let file = rest.get(1).ok_or("heightmap needs a picture")?;
+            let (width, height, grey) = read_pgm(Path::new(file))?;
+            let (bottom, top) = stage
+                .height_range(dimension, at[0], at[2])?
+                .ok_or("the game has not made the chunk of that block")?;
+            let region = Region::Box(Selection::between(
+                [at[0] - size, bottom, at[2] - size],
+                [at[0] + size, top, at[2] + size],
+            ));
+            let map = Heightmap {
+                grey: Arc::new(grey),
+                width,
+                height,
+                intensity,
+                erase: rest.contains(&"erase"),
+                flatten: rest.contains(&"flatten"),
+                centre: at,
+                size,
+            };
+            ("Heightmap", region, Terrain::Heightmap(map))
+        }
+        other => return Err(format!("{other} is not a brush; see cubit help").into()),
+    };
+    Operation::terrain(format!("{name}, brush {radius}"), dimension, region, terrain)
+        .ok_or_else(|| "the brush holds no blocks".into())
+}
+
+/// A grey picture in the PGM format (P5 bytes or P2 text, 8 bits): width, height, brightness row by row.
+fn read_pgm(path: &Path) -> Result<(u32, u32, Vec<u8>)> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut fields: Vec<String> = Vec::new();
+    let mut i = 0;
+    // The header: the magic, width, height and the largest value, with comments.
+    while fields.len() < 4 && i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if bytes.get(i) == Some(&b'#') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        fields.push(String::from_utf8_lossy(&bytes[start..i]).into_owned());
+    }
+    let bad = || format!("{} is not an 8-bit grey PGM picture", path.display());
+    let [magic, w, h, max] = fields.as_slice() else { return Err(bad().into()) };
+    let (width, height, max): (u32, u32, u32) =
+        (w.parse().map_err(|_| bad())?, h.parse().map_err(|_| bad())?, max.parse().map_err(|_| bad())?);
+    if max == 0 || max > 255 || width == 0 || height == 0 {
+        return Err(bad().into());
+    }
+    let n = (width as usize) * (height as usize);
+    let raw: Vec<u8> = match magic.as_str() {
+        "P5" => bytes.get(i + 1..i + 1 + n).ok_or_else(bad)?.to_vec(),
+        "P2" => String::from_utf8_lossy(&bytes[i..])
+            .split_ascii_whitespace()
+            .map(|v| v.parse::<u8>().map_err(|_| bad()))
+            .collect::<std::result::Result<Vec<_>, _>>()?,
+        _ => return Err(bad().into()),
+    };
+    if raw.len() < n {
+        return Err(bad().into());
+    }
+    #[allow(clippy::cast_possible_truncation)] // Scaled to at most 255.
+    Ok((width, height, raw[..n].iter().map(|&v| (u32::from(v) * 255 / max) as u8).collect()))
 }
 
 /// A shape, the sides of a box, a line, an overlay or a move, from its

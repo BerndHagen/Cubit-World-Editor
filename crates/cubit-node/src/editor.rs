@@ -123,6 +123,41 @@ pub struct SmoothOperation {
     pub mask: Option<Vec<String>>,
 }
 
+/// A terrain brush over a region: `kind` `morph` (with the four numbers),
+/// `raise`, `lower`, `gravity`, `snow` (with `stack`), `splatter` (with the
+/// pattern, `decay`, `seed`, the stroke's `points` and `radius`) or
+/// `heightmap` (with the picture and its settings, `centre` and `size`).
+#[napi(object)]
+#[allow(missing_debug_implementations)] // Its picture is a Buffer, which has none.
+pub struct BrushOperation {
+    pub name: String,
+    pub dimension: String,
+    pub region: RegionSpec,
+    pub kind: String,
+    pub erode_faces: Option<u32>,
+    pub erode_passes: Option<u32>,
+    pub dilate_faces: Option<u32>,
+    pub dilate_passes: Option<u32>,
+    pub stack: Option<bool>,
+    pub pattern: Option<Vec<PatternEntry>>,
+    /// Splatter's decay, 0 to 10.
+    pub decay: Option<u32>,
+    /// Splatter's draws: the same seed gives the same blocks.
+    pub seed: Option<f64>,
+    /// Splatter's stroke, as x, y, z triples.
+    pub points: Option<Vec<i32>>,
+    pub radius: Option<f64>,
+    /// The heightmap's picture: brightness 0 to 255, row by row, `width` wide.
+    pub grey: Option<Buffer>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub intensity: Option<f64>,
+    pub erase: Option<bool>,
+    pub flatten: Option<bool>,
+    pub centre: Option<Vec<i32>>,
+    pub size: Option<u32>,
+}
+
 /// A region repeated `count` times next to itself in a direction.
 #[napi(object)]
 #[derive(Clone, Debug)]
@@ -1181,6 +1216,71 @@ impl Editor {
         .ok_or_else(|| error("the region holds no blocks"))
     }
 
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // The seed is a whole number below 2^53.
+    fn brush_operation(&self, op: &BrushOperation) -> Result<Operation> {
+        use cubit_world::terrain::{Heightmap, Terrain};
+        let small = |v: Option<u32>, default: u8, max: u8| {
+            u8::try_from(v.unwrap_or(u32::from(default)).min(u32::from(max))).unwrap_or(default)
+        };
+        let terrain = match op.kind.as_str() {
+            "morph" => Terrain::Morph {
+                erode_faces: small(op.erode_faces, 3, 6),
+                erode_passes: small(op.erode_passes, 1, 20),
+                dilate_faces: small(op.dilate_faces, 3, 6),
+                dilate_passes: small(op.dilate_passes, 1, 20),
+            },
+            "raise" => Terrain::Raise,
+            "lower" => Terrain::Lower,
+            "gravity" => Terrain::Gravity,
+            "snow" => Terrain::Snow { stack: op.stack.unwrap_or(false) },
+            "splatter" => {
+                let entries = op
+                    .pattern
+                    .as_ref()
+                    .ok_or_else(|| error("a splatter names its blocks"))?
+                    .iter()
+                    .map(|e| Ok((parse_state(&e.block)?, e.weight)))
+                    .collect::<Result<Vec<_>>>()?;
+                let points = op.points.as_deref().unwrap_or(&[]);
+                if points.is_empty() || !points.len().is_multiple_of(3) {
+                    return Err(error("a splatter gives its stroke as x, y, z points"));
+                }
+                Terrain::Splatter {
+                    pattern: Pattern::weighted(entries).map_err(error)?,
+                    decay: small(op.decay, 1, 10),
+                    seed: op.seed.unwrap_or(0.0).abs() as u64,
+                    points: points.as_chunks::<3>().0.to_vec(),
+                    radius: op.radius.unwrap_or(2.0).clamp(0.5, 64.0),
+                }
+            }
+            "heightmap" => {
+                let (width, height) = (op.width.unwrap_or(0), op.height.unwrap_or(0));
+                let grey = op.grey.as_ref().map(|b| b.to_vec()).unwrap_or_default();
+                if width == 0 || height == 0 || grey.len() != (width as usize) * (height as usize) {
+                    return Err(error("a heightmap needs its picture, width times height bytes"));
+                }
+                Terrain::Heightmap(Heightmap {
+                    grey: std::sync::Arc::new(grey),
+                    width,
+                    height,
+                    intensity: op.intensity.unwrap_or(5.0).clamp(0.0, 256.0),
+                    erase: op.erase.unwrap_or(false),
+                    flatten: op.flatten.unwrap_or(false),
+                    centre: corner(op.centre.as_deref().unwrap_or(&[]), "centre")?,
+                    size: i32::try_from(op.size.unwrap_or(5).clamp(1, 64)).unwrap_or(5),
+                })
+            }
+            other => return Err(error(format!("{other} is not a terrain brush"))),
+        };
+        Operation::terrain(
+            op.name.clone(),
+            dimension(&op.dimension)?,
+            region(&op.region, &self.wand)?,
+            terrain,
+        )
+        .ok_or_else(|| error("the region holds no blocks"))
+    }
+
     fn stack_spec(&self, op: &StackOperation) -> Result<StackSpec> {
         let direction = corner(&op.direction, "direction")?;
         if direction.iter().map(|v| v.abs()).sum::<i32>() != 1 {
@@ -1315,6 +1415,18 @@ impl Editor {
     #[napi]
     pub fn apply(&self, op: EditOperation) -> Result<AsyncTask<EditTask>> {
         Ok(self.task(Step::Apply(operation(&op, &self.wand)?)))
+    }
+
+    /// Counts what a terrain brush stroke would change.
+    #[napi]
+    pub fn preview_brush(&self, op: BrushOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Preview(self.brush_operation(&op)?)))
+    }
+
+    /// Stages a terrain brush stroke: morph, raise, lower, gravity, snow, splatter or a heightmap.
+    #[napi]
+    pub fn brush(&self, op: BrushOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Apply(self.brush_operation(&op)?)))
     }
 
     /// Counts what smoothing would change.

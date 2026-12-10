@@ -3,12 +3,62 @@
  * stroke, and a stroke is one operation on the blocks the tip passes over.
  * The pencil is the smallest brush, one block wide.
  */
-import type { BrushShape, Dimension, EditOperation, RegionSpec, SmoothOperation } from '../shared/api';
+import type { BrushOperation, BrushShape, Dimension, EditOperation, RegionSpec, SmoothOperation, TerrainBrush } from '../shared/api';
 import { patternEntries, maskItems, operationName, type Box, type PatternRow, type Vec3 } from './edit.ts';
 import { passes, smoothOperation } from './selection.ts';
 
-/** What a stroke does: set blocks to the pattern, even out the ground under it, or set the biome under it. */
-export type BrushAction = 'paint' | 'smooth' | 'biome';
+/**
+ * What a stroke does: set blocks to the pattern, even out the ground, set
+ * the biome; shape the ground as WorldEdit's brushes do (erode, dilate,
+ * morph, raise, lower, gravity); cover it (snow, splatter, extinguish); or,
+ * once per click, stamp a heightmap or the copy.
+ */
+export type BrushAction = 'paint' | 'smooth' | 'biome' | 'erode' | 'dilate' | 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'splatter' | 'extinguish' | 'heightmap' | 'clipboard';
+
+/** The actions in the order the panel lists them, grouped, each with a line on what it does. */
+export const BRUSH_ACTIONS: [string, [BrushAction, string, string][]][] = [
+  [
+    'Blocks',
+    [
+      ['paint', 'Paint', 'Sets the blocks under the tip to the pattern'],
+      ['splatter', 'Splatter', 'Sets the pattern by chance, surely at the stroke, rarer away from it'],
+      ['extinguish', 'Extinguish', 'Takes fire out under the tip'],
+      ['clipboard', 'Stamp the copy', 'Pastes the copy, turned as in Paste, at each click'],
+    ],
+  ],
+  [
+    'Ground',
+    [
+      ['smooth', 'Smooth', 'Evens out the ground under the tip'],
+      ['erode', 'Erode', 'Wears away what sticks out: WorldEdit\'s erode'],
+      ['dilate', 'Dilate', 'Fills in what dips: WorldEdit\'s dilate'],
+      ['morph', 'Morph', 'Erode, then dilate, with your own numbers'],
+      ['raise', 'Raise', 'Lifts every block under the tip by one'],
+      ['lower', 'Lower', 'Sinks every block under the tip by one'],
+      ['gravity', 'Gravity', 'Drops what floats onto what is below it'],
+      ['heightmap', 'Heightmap', 'Raises or cuts the ground by a grey picture, at each click'],
+    ],
+  ],
+  [
+    'Cover',
+    [
+      ['snow', 'Snow', 'A layer of snow where the game lets it lie; still water freezes'],
+      ['biome', 'Biome', 'Sets the biome of the cells under the tip'],
+    ],
+  ],
+];
+
+/** The actions that work out a terrain brush in the core. */
+export const TERRAIN_ACTIONS: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'splatter', 'heightmap'];
+
+/** A grey picture for the heightmap brush. */
+export interface HeightmapPicture {
+  name: string;
+  width: number;
+  height: number;
+  /** Brightness 0 to 255, row by row. */
+  grey: Uint8Array;
+}
 /** Where the tip sits for a block hit: on it (painting it over) or on the block before the face hit (building out). */
 export type BrushPlace = 'on' | 'against';
 
@@ -22,9 +72,38 @@ export interface BrushSettings {
   place: BrushPlace;
   /** Smoothing passes per stroke. */
   passes: number;
+  /** Morph: faces needed and passes, eroding then dilating; WorldEdit's defaults 3, 1, 3, 1. */
+  erodeFaces: number;
+  erodePasses: number;
+  dilateFaces: number;
+  dilatePasses: number;
+  /** Snow: a layer more on snow already there. */
+  stack: boolean;
+  /** Splatter: how fast the chance falls away from the stroke, 0 (not at all) to 10. */
+  decay: number;
+  /** Heightmap: blocks of height for white, cutting instead of raising, never above (or below) the block clicked. */
+  intensity: number;
+  erase: boolean;
+  flatten: boolean;
 }
 
-export const DEFAULT_BRUSH: BrushSettings = { shape: 'sphere', radius: 3, height: 5, action: 'paint', place: 'on', passes: 2 };
+export const DEFAULT_BRUSH: BrushSettings = {
+  shape: 'sphere',
+  radius: 3,
+  height: 5,
+  action: 'paint',
+  place: 'on',
+  passes: 2,
+  erodeFaces: 3,
+  erodePasses: 1,
+  dilateFaces: 3,
+  dilatePasses: 1,
+  stack: false,
+  decay: 1,
+  intensity: 5,
+  erase: false,
+  flatten: false,
+};
 export const RADIUS_MIN = 1;
 export const RADIUS_MAX = 32;
 export const HEIGHT_MAX = 64;
@@ -100,6 +179,81 @@ export function paintOperation(dimension: Dimension, points: readonly Vec3[], s:
     mask: masked.length > 0 ? masked : null,
     region: strokeRegion(points, s, pencil),
   };
+}
+
+const ACTION_NAMES: Partial<Record<BrushAction, string>> = {
+  erode: 'Erode',
+  dilate: 'Dilate',
+  morph: 'Morph',
+  raise: 'Raise',
+  lower: 'Lower',
+  gravity: 'Gravity',
+  snow: 'Snow',
+  splatter: 'Splatter',
+};
+
+/**
+ * A terrain stroke: the brush over the region the tip went through. Erode
+ * and dilate are WorldEdit's presets of morph (2, 1, 5, 1 and 5, 1, 2, 1).
+ * A splatter's `seed` makes its preview and its result the same.
+ */
+export function terrainStroke(dimension: Dimension, points: readonly Vec3[], s: BrushSettings, rows: readonly PatternRow[], seed: number): BrushOperation {
+  const kind: TerrainBrush = s.action === 'erode' || s.action === 'dilate' ? 'morph' : (s.action as TerrainBrush);
+  const morph =
+    s.action === 'erode'
+      ? { erodeFaces: 2, erodePasses: 1, dilateFaces: 5, dilatePasses: 1 }
+      : s.action === 'dilate'
+        ? { erodeFaces: 5, erodePasses: 1, dilateFaces: 2, dilatePasses: 1 }
+        : { erodeFaces: s.erodeFaces, erodePasses: s.erodePasses, dilateFaces: s.dilateFaces, dilatePasses: s.dilatePasses };
+  const base: BrushOperation = { name: `${ACTION_NAMES[s.action] ?? s.action}, ${tipName(s, false).replace(/^Brush, /, 'brush ')}`, dimension, region: strokeRegion(points, s, false), kind };
+  if (kind === 'morph') return { ...base, ...morph };
+  if (kind === 'snow') return { ...base, name: `${base.name}${s.stack ? ', stacked' : ''}`, stack: s.stack };
+  if (kind === 'splatter') {
+    return { ...base, pattern: patternEntries(rows), decay: s.decay, seed, points: points.map((p) => [...p] as Vec3), radius: s.radius };
+  }
+  return base;
+}
+
+/**
+ * A heightmap stamped at a block: the picture over the square of the tip's
+ * radius around it, every column from the world's bottom to its top.
+ */
+export function heightmapStamp(dimension: Dimension, at: Vec3, s: BrushSettings, picture: HeightmapPicture, range: [number, number]): BrushOperation {
+  const size = Math.max(1, Math.ceil(s.radius));
+  return {
+    name: `Heightmap ${picture.name}, ${s.erase ? 'cut' : 'raised'} ${s.intensity}${s.flatten ? ', flat' : ''}, ${size * 2 + 1} wide`,
+    dimension,
+    region: { kind: 'box', from: [at[0] - size, range[0], at[2] - size], to: [at[0] + size, range[1], at[2] + size] },
+    kind: 'heightmap',
+    grey: picture.grey,
+    width: picture.width,
+    height: picture.height,
+    intensity: s.intensity,
+    erase: s.erase,
+    flatten: s.flatten,
+    centre: [...at],
+    size,
+  };
+}
+
+/** Extinguishing: air where there is fire under the tip, as WorldEdit's extinguish brush. */
+export function extinguishStroke(dimension: Dimension, points: readonly Vec3[], s: BrushSettings): EditOperation {
+  const bounds = strokeBounds(points, s, false);
+  return {
+    name: `Extinguish, ${tipName(s, false).replace(/^Brush, /, 'brush ')}`,
+    dimension,
+    from: bounds.min,
+    to: bounds.max,
+    pattern: [{ block: 'minecraft:air', weight: 1 }],
+    mask: ['minecraft:fire', 'minecraft:soul_fire'],
+    region: strokeRegion(points, s, false),
+  };
+}
+
+/** The lowest corner for a copy stamped at a block: centred across, standing on the block. */
+export function stampCorner(at: Vec3, size: Vec3, quarters: number): Vec3 {
+  const [sx, sz] = quarters % 2 === 0 ? [size[0], size[2]] : [size[2], size[0]];
+  return [at[0] - Math.floor(sx / 2), at[1], at[2] - Math.floor(sz / 2)];
 }
 
 /** A smoothing stroke. */

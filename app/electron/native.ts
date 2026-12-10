@@ -228,6 +228,31 @@ export interface NativeTerrainOperation {
   pattern: { block: string; weight: number }[];
 }
 
+export interface NativeBrushOperation {
+  name: string;
+  dimension: Dimension;
+  region: NativeRegion;
+  kind: string;
+  erodeFaces?: number;
+  erodePasses?: number;
+  dilateFaces?: number;
+  dilatePasses?: number;
+  stack?: boolean;
+  pattern?: { block: string; weight: number }[];
+  decay?: number;
+  seed?: number;
+  points?: number[];
+  radius?: number;
+  grey?: Buffer;
+  width?: number;
+  height?: number;
+  intensity?: number;
+  erase?: boolean;
+  flatten?: boolean;
+  centre?: number[];
+  size?: number;
+}
+
 export interface NativeMoveOperation {
   name: string;
   dimension: Dimension;
@@ -273,6 +298,8 @@ export interface NativeEditor {
   overlay(op: NativeOverlayOperation): Promise<NativeEditResult>;
   previewTerrain(op: NativeTerrainOperation): Promise<NativeEditResult>;
   terrain(op: NativeTerrainOperation): Promise<NativeEditResult>;
+  previewBrush(op: NativeBrushOperation): Promise<NativeEditResult>;
+  brush(op: NativeBrushOperation): Promise<NativeEditResult>;
   previewMove(op: NativeMoveOperation): Promise<NativeEditResult>;
   moveRegion(op: NativeMoveOperation): Promise<NativeEditResult>;
   /** The lowest and highest heights blocks can be at in the chunk holding x, z; null where it is not generated. */

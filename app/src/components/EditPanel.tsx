@@ -16,7 +16,7 @@ import {
   type Vec3,
 } from '../lib/edit';
 import { pastedSize, type MirrorChoice, type Quarters } from '../lib/paste';
-import { HEIGHT_MAX, RADIUS_MAX, RADIUS_MIN, type BrushSettings } from '../lib/brush';
+import { BRUSH_ACTIONS, HEIGHT_MAX, RADIUS_MAX, RADIUS_MIN, type BrushSettings, type HeightmapPicture } from '../lib/brush';
 import { measure as measured, PASSES_MAX, selectionBounds, STACK_DIRECTIONS, STACK_MAX, type Shape, type StackDirection } from '../lib/selection';
 import {
   AMOUNT_MAX,
@@ -61,6 +61,11 @@ interface Props {
   onWandExact(exact: boolean): void;
   brush: BrushSettings;
   onBrush(brush: BrushSettings): void;
+  /** The heightmap brush's picture; null until one is chosen. */
+  heightmap: HeightmapPicture | null;
+  onHeightmap(picture: HeightmapPicture | null): void;
+  /** Something is copied: the clipboard brush can stamp it. */
+  hasClipboard: boolean;
   /** The blocks smoothing takes as ground; empty for every block but air. */
   ground: string;
   onGround(ground: string): void;
@@ -859,6 +864,108 @@ export function EditPanel(props: Props) {
     </>
   );
 
+  const actionSection = (heading: string, body: React.ReactNode) => (
+    <section className="edit-section" aria-labelledby="edit-brush-action">
+      <div className="edit-section-head">
+        <h3 id="edit-brush-action">{heading}</h3>
+      </div>
+      {body}
+    </section>
+  );
+  const chooseHeightmap = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      props.onHeightmap(await greyPicture(file));
+    } catch {
+      props.onHeightmap(null);
+    }
+  };
+  const terrainSection: React.ReactNode =
+    pencil || brush.action === 'paint' || brush.action === 'smooth' || brush.action === 'biome'
+      ? null
+      : brush.action === 'morph'
+        ? actionSection(
+            'Morph',
+            <>
+              <div className="edit-morph" role="group" aria-label="Morph numbers">
+                <span />
+                <span className="edit-muted">Faces</span>
+                <span className="edit-muted">Passes</span>
+                <span title="A solid block with at least this many of its six sides open (air or liquid) becomes the most common of them.">Erode</span>
+                <NumberField label="Erode faces" value={brush.erodeFaces} min={0} max={6} onCommit={(erodeFaces) => setBrush({ erodeFaces })} />
+                <NumberField label="Erode passes" value={brush.erodePasses} min={0} max={20} onCommit={(erodePasses) => setBrush({ erodePasses })} />
+                <span title="An open block with at least this many solid sides becomes the most common of them.">Dilate</span>
+                <NumberField label="Dilate faces" value={brush.dilateFaces} min={0} max={6} onCommit={(dilateFaces) => setBrush({ dilateFaces })} />
+                <NumberField label="Dilate passes" value={brush.dilatePasses} min={0} max={20} onCommit={(dilatePasses) => setBrush({ dilatePasses })} />
+              </div>
+              <p className="edit-meta">Erode is 2, 1, 5, 1 and dilate 5, 1, 2, 1, as in WorldEdit.</p>
+            </>,
+          )
+        : brush.action === 'snow'
+          ? actionSection(
+              'Snow',
+              <label className="checkbox edit-option">
+                <input type="checkbox" checked={brush.stack} onChange={(e) => setBrush({ stack: e.target.checked })} />
+                Stack: snow already there grows a layer
+              </label>,
+            )
+          : brush.action === 'splatter'
+            ? (
+                <>
+                  {actionSection(
+                    'Splatter',
+                    <div className="edit-field-row" title="0 sets every block under the tip; 10 keeps the pattern near the stroke's line.">
+                      <span>Decay</span>
+                      <NumberField label="Decay, 0 to 10" value={brush.decay} min={0} max={10} onCommit={(decay) => setBrush({ decay })} />
+                    </div>,
+                  )}
+                  {patternSection('Splatter with')}
+                </>
+              )
+            : brush.action === 'heightmap'
+              ? actionSection(
+                  'Heightmap',
+                  <>
+                    <label className="button small edit-file edit-wide">
+                      <Icon name="folder" size={12} />
+                      {props.heightmap ? 'Another picture' : 'Choose a picture'}
+                      <input type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif" aria-label="Heightmap picture" onChange={(e) => void chooseHeightmap(e.target.files?.[0])} />
+                    </label>
+                    <p className="edit-meta edit-file-name" title={props.heightmap?.name}>
+                      {props.heightmap ? `${props.heightmap.name}, ${props.heightmap.width} x ${props.heightmap.height}` : 'No picture yet: white raises most, black not at all.'}
+                    </p>
+                    <div className="edit-field-row" title="How many blocks white raises (or cuts); grey a share of it.">
+                      <span>Intensity</span>
+                      <NumberField label="Intensity" value={brush.intensity} min={0} max={256} decimals={1} onCommit={(intensity) => setBrush({ intensity })} />
+                    </div>
+                    <label className="checkbox edit-option">
+                      <input type="checkbox" checked={brush.erase} onChange={(e) => setBrush({ erase: e.target.checked })} />
+                      Cut down instead of raising
+                    </label>
+                    <label className="checkbox edit-option">
+                      <input type="checkbox" checked={brush.flatten} onChange={(e) => setBrush({ flatten: e.target.checked })} />
+                      Flatten: not above (or below) the block clicked
+                    </label>
+                    <p className="edit-meta">Stamped once per click, over the square of the radius around the block.</p>
+                  </>,
+                )
+              : brush.action === 'clipboard'
+                ? actionSection(
+                    'Stamp the copy',
+                    <>
+                      <p className="edit-meta">
+                        {props.hasClipboard
+                          ? "Each click pastes the copy centred on the block, standing on it, turned and mirrored as in Paste. [ and ] turn it there."
+                          : 'Copy something first (Ctrl+C): the brush stamps the copy.'}
+                      </p>
+                      <label className="checkbox edit-option">
+                        <input type="checkbox" checked={props.includeAir} onChange={(e) => props.onIncludeAir(e.target.checked)} />
+                        The copy's air replaces what is there
+                      </label>
+                    </>,
+                  )
+                : actionSection('Extinguish', <p className="edit-meta">Takes fire and soul fire out under the stroke.</p>);
+
   const brushView = (
     <>
       {!pencil && (
@@ -866,17 +973,24 @@ export function EditPanel(props: Props) {
           <div className="edit-section-head">
             <h3 id="edit-stroke">A stroke</h3>
           </div>
-          <Choice
-            label="A stroke"
-            className="edit-wide"
+          <select
+            className="select edit-wide"
+            aria-label="A stroke"
             value={brush.action}
-            onChange={(action) => setBrush({ action })}
-            options={[
-              ['paint', 'Paints', 'Sets the blocks under the tip to the pattern'],
-              ['smooth', 'Smooths', 'Evens out the ground under the tip'],
-              ['biome', 'Biome', 'Sets the biome of the cells under the tip'],
-            ]}
-          />
+            title={BRUSH_ACTIONS.flatMap(([, a]) => a).find(([k]) => k === brush.action)?.[2]}
+            onChange={(e) => setBrush({ action: e.target.value as BrushSettings['action'] })}
+          >
+            {BRUSH_ACTIONS.map(([group, actions]) => (
+              <optgroup key={group} label={group}>
+                {actions.map(([key, name]) => (
+                  <option key={key} value={key}>
+                    {name}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <p className="edit-meta">{BRUSH_ACTIONS.flatMap(([, a]) => a).find(([k]) => k === brush.action)?.[2]}</p>
         </section>
       )}
       <section className="edit-section" aria-labelledby="edit-tip">
@@ -892,7 +1006,8 @@ export function EditPanel(props: Props) {
           <p className="edit-meta">One block.</p>
         ) : (
           <>
-            <Choice label="Tip shape" className="edit-wide" value={brush.shape} onChange={(shape) => setBrush({ shape })} options={SHAPES} />
+            {brush.action !== 'heightmap' && brush.action !== 'clipboard' && <Choice label="Tip shape" className="edit-wide" value={brush.shape} onChange={(shape) => setBrush({ shape })} options={SHAPES} />}
+            {brush.action !== 'clipboard' && (
             <div className="edit-field-row edit-slider-row">
               <span>Radius</span>
               <input
@@ -906,7 +1021,8 @@ export function EditPanel(props: Props) {
               />
               <NumberField label="Radius" value={brush.radius} min={RADIUS_MIN} max={RADIUS_MAX} onCommit={(radius) => setBrush({ radius })} />
             </div>
-            {brush.shape === 'cylinder' && (
+            )}
+            {brush.shape === 'cylinder' && brush.action !== 'heightmap' && brush.action !== 'clipboard' && (
               <div className="edit-field-row">
                 <span>Height</span>
                 <NumberField label="Height" value={brush.height} min={1} max={HEIGHT_MAX} onCommit={(height) => setBrush({ height })} />
@@ -931,6 +1047,8 @@ export function EditPanel(props: Props) {
         biomeSection
       ) : smoothing ? (
         smoothSection(brush.passes, (n) => setBrush({ passes: n }))
+      ) : terrainSection ? (
+        terrainSection
       ) : (
         <>
           {blocksField('edit-only', 'Only change', mask, props.onMask, 'every block')}
@@ -1092,7 +1210,7 @@ export function EditPanel(props: Props) {
           )}
         </div>
       )}
-      {props.palette && (painting ? !smoothing && !biomeStroke : placing || (!ruler && (mode === 'fill' || mode === 'replace' || mode === 'overlay'))) && (
+      {props.palette && (painting ? pencil || brush.action === 'paint' || brush.action === 'splatter' : placing || (!ruler && (mode === 'fill' || mode === 'replace' || mode === 'overlay'))) && (
         <BlockPalette
           entries={props.palette.entries}
           tabs={props.palette.tabs}
@@ -1105,4 +1223,28 @@ export function EditPanel(props: Props) {
       )}
     </aside>
   );
+}
+
+/** The most a heightmap picture keeps across: a brush square is at most 129 blocks wide. */
+const PICTURE_MAX = 512;
+
+/** A picture file as grey brightness, scaled to at most PICTURE_MAX across. */
+async function greyPicture(file: File): Promise<HeightmapPicture> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, PICTURE_MAX / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('No canvas to read the picture');
+  context.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const rgba = context.getImageData(0, 0, width, height).data;
+  const grey = new Uint8Array(width * height);
+  // Luma as pictures weigh it; transparent counts as black.
+  for (let i = 0; i < grey.length; i++) {
+    const a = rgba[i * 4 + 3]! / 255;
+    grey[i] = Math.round((0.299 * rgba[i * 4]! + 0.587 * rgba[i * 4 + 1]! + 0.114 * rgba[i * 4 + 2]!) * a);
+  }
+  return { name: file.name, width, height, grey };
 }

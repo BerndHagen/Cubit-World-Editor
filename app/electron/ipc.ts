@@ -8,7 +8,7 @@ import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
 import type { BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
 import { EYE_HEIGHT } from '../src/lib/players';
@@ -16,7 +16,7 @@ import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { WorldPictures } from './worldPictures';
-import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -816,6 +816,55 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     }
     return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), kind: v.kind, thickness: v.thickness as number, pattern: patternOf(v.pattern, true) };
   };
+  /** A terrain brush stroke as the page sends it: each number in its range; the core checks the rest. */
+  const brushOf = (value: unknown): NativeBrushOperation => {
+    const v = value as Partial<BrushOperation> | null;
+    const kinds = ['morph', 'raise', 'lower', 'gravity', 'snow', 'splatter', 'heightmap'];
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || !kinds.includes(v.kind as string)) throw new Error('A brush stroke needs a name and a kind of brush');
+    const whole = (n: unknown, lo: number, hi: number): number | undefined => {
+      if (n === undefined) return undefined;
+      if (!Number.isInteger(n) || (n as number) < lo || (n as number) > hi) throw new Error(`A brush setting is a whole number from ${lo} to ${hi}`);
+      return n as number;
+    };
+    const op: NativeBrushOperation = { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), kind: v.kind as string };
+    const set = <K extends keyof NativeBrushOperation>(k: K, x: NativeBrushOperation[K] | undefined) => {
+      if (x !== undefined) op[k] = x;
+    };
+    set('erodeFaces', whole(v.erodeFaces, 0, 6));
+    set('erodePasses', whole(v.erodePasses, 0, 20));
+    set('dilateFaces', whole(v.dilateFaces, 0, 6));
+    set('dilatePasses', whole(v.dilatePasses, 0, 20));
+    set('decay', whole(v.decay, 0, 10));
+    set('seed', whole(v.seed, 0, Number.MAX_SAFE_INTEGER));
+    set('size', whole(v.size, 1, 64));
+    set('width', whole(v.width, 1, 4096));
+    set('height', whole(v.height, 1, 4096));
+    if (typeof v.stack === 'boolean') op.stack = v.stack;
+    if (typeof v.erase === 'boolean') op.erase = v.erase;
+    if (typeof v.flatten === 'boolean') op.flatten = v.flatten;
+    if (v.radius !== undefined) {
+      if (typeof v.radius !== 'number' || !(v.radius >= 0.5 && v.radius <= 64)) throw new Error('A brush radius is 0.5 to 64');
+      op.radius = v.radius;
+    }
+    if (v.intensity !== undefined) {
+      if (typeof v.intensity !== 'number' || !(v.intensity >= 0 && v.intensity <= 256)) throw new Error('A heightmap intensity is 0 to 256');
+      op.intensity = v.intensity;
+    }
+    if (v.pattern !== undefined) op.pattern = patternOf(v.pattern, false);
+    if (v.points !== undefined) {
+      if (!Array.isArray(v.points) || v.points.length === 0 || v.points.length > 65_536 || !v.points.every((p) => Array.isArray(p) && p.length === 3 && p.every(coordinate))) throw new Error('A stroke is up to 65,536 x, y, z points');
+      op.points = v.points.flat();
+    }
+    if (v.centre !== undefined) {
+      if (!Array.isArray(v.centre) || v.centre.length !== 3 || !v.centre.every(coordinate)) throw new Error('A heightmap is stamped at a block');
+      op.centre = [...v.centre];
+    }
+    if (v.grey !== undefined) {
+      if (!(v.grey instanceof Uint8Array) || v.grey.length !== (op.width ?? 0) * (op.height ?? 0)) throw new Error('A heightmap picture is width times height bytes');
+      op.grey = Buffer.from(v.grey.buffer, v.grey.byteOffset, v.grey.byteLength);
+    }
+    return op;
+  };
   const moveOf = (value: unknown): NativeMoveOperation => {
     const v = value as Partial<MoveOperation> | null;
     const by = v?.by;
@@ -1029,6 +1078,14 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:terrain', (event, op) => {
     const e = requireEditor();
     return tracked(event, e, e.terrain(terrainOf(op)));
+  });
+  handle('editor:preview-brush', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewBrush(brushOf(op)));
+  });
+  handle('editor:brush', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.brush(brushOf(op)));
   });
   handle('editor:overlay', (event, op) => {
     const e = requireEditor();

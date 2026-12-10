@@ -24,6 +24,7 @@ pub mod shape;
 pub mod stage;
 pub mod structure;
 mod summary;
+pub mod terrain;
 pub mod transform;
 mod verify;
 pub mod world_data;

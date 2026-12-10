@@ -107,7 +107,7 @@ impl Pattern {
         Ok(Self { entries, total })
     }
 
-    fn pick(&self, [x, y, z]: [i32; 3]) -> &BlockState {
+    pub(crate) fn pick(&self, [x, y, z]: [i32; 3]) -> &BlockState {
         if self.entries.len() == 1 {
             return &self.entries[0].0;
         }
@@ -324,6 +324,9 @@ pub enum Edit {
     /// the region, grass, then three of dirt, then stone. Other blocks stay,
     /// and still count towards the depth.
     Naturalize,
+    /// A terrain brush over the region: erode, dilate, morph, raise, lower,
+    /// gravity, snow, splatter or a heightmap; see [`crate::terrain`].
+    Terrain(crate::terrain::Terrain),
     /// Every chunk the region reaches deleted, top to bottom, with its
     /// entities and points of interest, for the game to make anew from the
     /// world's seed when a player comes near.
@@ -553,6 +556,19 @@ impl Operation {
             region: Region::Box(selection),
             edit: Edit::Paste(Paste { clipboard, transform, include_air, at }),
         }
+    }
+
+    /// A terrain brush over a region; `None` for a region without blocks.
+    /// The region's bounds are the box read, with one block more around
+    /// them for the neighbours the brushes look at.
+    pub fn terrain(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        terrain: crate::terrain::Terrain,
+    ) -> Option<Self> {
+        let selection = region.bounds()?;
+        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Terrain(terrain) })
     }
 
     /// Smooths the ground of a region; `None` for a region without blocks.
@@ -1302,6 +1318,7 @@ impl Stage {
             Edit::Fill { .. }
             | Edit::Cut
             | Edit::Smooth { .. }
+            | Edit::Terrain(_)
             | Edit::Overlay { .. }
             | Edit::Biome { .. }
             | Edit::Hollow { .. }
@@ -1318,6 +1335,11 @@ impl Stage {
             Edit::Smooth { iterations, mask } => {
                 Some(self.smooth_plan(op, *iterations, mask.as_ref(), &regions, progress)?)
             }
+            _ => None,
+        };
+        // A terrain brush: what it sets, worked out across the whole region first, by chunk.
+        let terrain = match &op.edit {
+            Edit::Terrain(t) => Some(self.terrain_plan(op, t, &regions, progress)?),
             _ => None,
         };
         // Hollowing: the blocks it replaces, found across the whole region first.
@@ -1384,6 +1406,7 @@ impl Stage {
                 Some(plan) => smooth_targets(&chunk, plan, cx, cz, &test, sel),
                 None => Smoothed::default(),
             };
+            let terrain_here = terrain.as_ref().and_then(|t| t.get(&(cx, cz)));
             // What naturalizing sets, kept here as the blocks below borrow it.
             let mut naturalized: Vec<([i32; 3], BlockState)> = Vec::new();
             let mut blocks: Vec<([i32; 3], &BlockState)> = Vec::new();
@@ -1457,6 +1480,7 @@ impl Stage {
                             // Smoothing and overlays work column by column, below.
                             (
                                 Edit::Smooth { .. }
+                                | Edit::Terrain(_)
                                 | Edit::Overlay { .. }
                                 | Edit::Naturalize
                                 | Edit::DeleteChunks,
@@ -1512,6 +1536,15 @@ impl Stage {
                 }
             }
             blocks.extend(smoothed.blocks.iter().map(|(p, s)| (*p, s)));
+            if let Some(planned) = terrain_here {
+                for (at, data, same) in &planned.data {
+                    entities.push(Clipboard::placed_entity(data, *at));
+                    if *same {
+                        same_block.insert(*at);
+                    }
+                }
+                blocks.extend(planned.blocks.iter().map(|(p, s)| (*p, s)));
+            }
             if let Edit::Overlay { pattern, layers, mask } = &op.edit {
                 for z in z0..=z1 {
                     for x in x0..=x1 {
@@ -1810,6 +1843,85 @@ impl Stage {
 
     /// The blocks hollowing replaces: what is solid in the region read
     /// chunk by chunk, then [`crate::hollow::interior`] over the whole of it.
+    /// What a terrain brush sets, by chunk: the box around the region read
+    /// (one block more on every side, for neighbours and what lies below
+    /// and above), then [`crate::terrain::plan`] on it. A chunk the game has
+    /// not made is left out: its blocks count as air and are not set.
+    fn terrain_plan(
+        &self,
+        op: &Operation,
+        terrain: &crate::terrain::Terrain,
+        regions: &RegionCache,
+        progress: &Progress,
+    ) -> Result<HashMap<(i32, i32), crate::terrain::Planned>> {
+        use crate::terrain::{Blocks, TERRAIN_MAX};
+        let sel = op.selection;
+        let min = [sel.min[0] - 1, sel.min[1] - 1, sel.min[2] - 1];
+        let max = [sel.max[0] + 1, sel.max[1] + 1, sel.max[2] + 1];
+        let volume: u64 = (0..3).map(|a| u64::from((max[a] - min[a] + 1).unsigned_abs())).product();
+        if volume > TERRAIN_MAX {
+            return Err(stage_error(format!(
+                "the brush reaches {volume} blocks; at most {TERRAIN_MAX} are worked on at once"
+            )));
+        }
+        let wide = Selection { min, max };
+        let chunks: Vec<(i32, i32)> = wide.chunks().collect();
+        let keep_data = terrain.moves_data();
+        // Each chunk's part of the box: its states, which the region holds, its blocks' data.
+        type Part = (Vec<([i32; 3], BlockState, bool)>, Vec<([i32; 3], Compound)>);
+        let parts: Vec<Part> = parallel(&chunks, progress, false, |&(cx, cz)| {
+            let Some(chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else {
+                return Ok((Vec::new(), Vec::new()));
+            };
+            let test = op.region.chunk_test(cx, cz);
+            let air = BlockState::new("minecraft:air");
+            let mut cells = Vec::new();
+            for y in min[1]..=max[1] {
+                if !holds_blocks(&chunk, y) {
+                    continue;
+                }
+                for z in min[2].max(cz * 16)..=max[2].min(cz * 16 + 15) {
+                    for x in min[0].max(cx * 16)..=max[0].min(cx * 16 + 15) {
+                        // A section the chunk does not store holds air, as the game reads it.
+                        let state =
+                            chunk.block(local(x), y, local(z)).cloned().unwrap_or_else(|| air.clone());
+                        cells.push(([x, y, z], state, test.contains([x, y, z])));
+                    }
+                }
+            }
+            let data = if keep_data {
+                chunk
+                    .block_entities()
+                    .filter_map(|b| Some((b.position()?, b.nbt().clone())))
+                    .filter(|(p, _)| (0..3).all(|a| (min[a]..=max[a]).contains(&p[a])))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            Ok((cells, data))
+        })?;
+        let mut blocks = Blocks::new(min, max, self.world_version);
+        for (cells, data) in parts {
+            for (p, state, inside) in cells {
+                let s = blocks.intern(&state);
+                if let Some(i) = blocks.slot(p) {
+                    blocks.states[i] = s;
+                    blocks.inside[i] = inside;
+                }
+            }
+            blocks.data.extend(data);
+        }
+        let planned = crate::terrain::plan(terrain, &mut blocks);
+        let mut by_chunk: HashMap<(i32, i32), crate::terrain::Planned> = HashMap::new();
+        for (p, s) in planned.blocks {
+            by_chunk.entry((p[0].div_euclid(16), p[2].div_euclid(16))).or_default().blocks.push((p, s));
+        }
+        for (p, d, same) in planned.data {
+            by_chunk.entry((p[0].div_euclid(16), p[2].div_euclid(16))).or_default().data.push((p, d, same));
+        }
+        Ok(by_chunk)
+    }
+
     fn hollow_plan(
         &self,
         op: &Operation,

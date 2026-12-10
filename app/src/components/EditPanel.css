@@ -344,3 +344,42 @@
   color: var(--text);
   user-select: text;
 }
+
+/* A file chooser drawn as a small button: the native input covers it, unseen, and takes the click and the keys. */
+.edit-file {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.edit-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.edit-file:focus-within {
+  box-shadow: var(--focus-ring);
+}
+
+/* Morph's four numbers: erode and dilate, faces and passes, as a small table. */
+.edit-morph {
+  display: grid;
+  grid-template-columns: 72px 64px 64px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  margin-top: 6px;
+  color: var(--text-soft);
+}
+
+.edit-morph .number-field {
+  width: 64px;
+}
+
+.edit-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

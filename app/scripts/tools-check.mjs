@@ -7,7 +7,8 @@
 //
 // The world (BuildMuseum by default) is copied to a temporary saves folder
 // first; the original is never written.
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import zlib from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -127,7 +128,8 @@ try {
   check('The view shows the brushed blocks', brushed.startsWith('minecraft:glass at'), brushed);
 
   // A smoothing stroke.
-  await page.getByRole('radio', { name: 'Smooths' }).click();
+  const stroke = page.getByRole('combobox', { name: 'A stroke' });
+  await stroke.selectOption('smooth');
   check('Smoothing hides the pattern and the palette', (await page.locator('#edit-pattern').count()) === 0 && (await page.locator('.palette-grid').count()) === 0);
   await page.getByRole('radio', { name: 'Cylinder' }).click();
   await page.getByRole('textbox', { name: 'Radius', exact: true }).fill('6');
@@ -148,7 +150,52 @@ try {
   const smoothRow = await firstRow(page);
   check('A smoothing stroke over a bump is one operation', /^2 Smooth, brush cylinder 6 x 5, 2 passes /.test(smoothRow) && rowBlocks(smoothRow) > 0, smoothRow);
   await page.screenshot({ path: path.join(out, '3-smooth-stroke.png') });
-  await page.getByRole('radio', { name: 'Paints' }).click();
+
+  // The terrain brushes, each one click on the glass: one operation each, with blocks changed.
+  await page.getByRole('radio', { name: 'Sphere' }).click();
+  await page.getByRole('textbox', { name: 'Radius', exact: true }).fill('3');
+  await page.getByRole('textbox', { name: 'Radius', exact: true }).press('Enter');
+  const clickBrush = async (n, pattern, what) => {
+    await blurInputs(page);
+    await page.mouse.move(...at(0.5, 0.5));
+    await page.waitForTimeout(300);
+    await page.mouse.down();
+    await page.mouse.up();
+    await waitChanges(page, n).catch(() => {});
+    const row = await firstRow(page);
+    check(`${what} is one operation that changes blocks`, pattern.test(row) && rowBlocks(row) > 0, row);
+  };
+  await stroke.selectOption('raise');
+  await clickBrush(3, /^3 Raise, brush sphere 3 /, 'A raise click');
+  await stroke.selectOption('heightmap');
+  check('The heightmap has no tip shape to choose: it is a square', (await page.getByRole('radio', { name: 'Sphere' }).count()) === 0);
+  const white = path.join(out, 'white.png');
+  writeFileSync(white, png(8, 8, 255));
+  await page.getByLabel('Heightmap picture').setInputFiles(white);
+  await page.getByText('white.png, 8 x 8').waitFor({ timeout: 5000 });
+  await page.getByRole('textbox', { name: 'Intensity' }).fill('3');
+  await page.getByRole('textbox', { name: 'Intensity' }).press('Enter');
+  check('The heightmap uses no blocks: no palette', (await page.locator('.palette-grid').count()) === 0);
+  await page.screenshot({ path: path.join(out, '3b-heightmap-panel.png') });
+  await clickBrush(4, /^4 Heightmap white\.png, raised 3, 7 wide /, 'A heightmap click');
+  await stroke.selectOption('snow');
+  await clickBrush(5, /^5 Snow, brush sphere 3 /, 'A snow click');
+  await stroke.selectOption('erode');
+  await clickBrush(6, /^6 Erode, brush sphere 3 /, 'An erode click on the raised edge');
+  await stroke.selectOption('morph');
+  check("Morph shows its four numbers, WorldEdit's defaults", (await page.getByRole('textbox', { name: 'Erode faces' }).inputValue()) === '3' && (await page.getByRole('textbox', { name: 'Dilate passes' }).inputValue()) === '1');
+  await page.screenshot({ path: path.join(out, '3c-morph-panel.png') });
+  await stroke.selectOption('splatter');
+  check('Splatter takes a pattern, as paint does', (await page.locator('#edit-pattern').count()) === 1);
+  await page.getByRole('textbox', { name: 'Decay, 0 to 10' }).fill('0');
+  await page.getByRole('textbox', { name: 'Decay, 0 to 10' }).press('Enter');
+  await clickBrush(7, /^7 Splatter, brush sphere 3 /, 'A splatter click');
+  // Taken back, so the steps below find the world as before.
+  for (const n of [6, 5, 4, 3, 2]) {
+    await press('Control+z');
+    await waitChanges(page, n);
+  }
+  await stroke.selectOption('paint');
 
   // The ruler: two clicks, the distance between their centres.
   await press('i');
@@ -348,3 +395,22 @@ try {
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed} passed, ${failed} failed. Screenshots in ${out}`);
 process.exit(failed ? 1 : 0);
+
+/** A grey PNG, every pixel `value`: the heightmap brush's picture. */
+function png(width, height, value) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bits per sample
+  header[9] = 0; // grey
+  const rows = Buffer.concat(Array.from({ length: height }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(width, value)])));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}

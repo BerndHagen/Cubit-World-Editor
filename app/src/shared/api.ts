@@ -632,6 +632,41 @@ export interface TerrainOperation {
   pattern: PatternEntry[];
 }
 
+/** The terrain brushes, as WorldEdit's of these names. */
+export type TerrainBrush = 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'splatter' | 'heightmap';
+
+/**
+ * A terrain brush stroke: morph (erode and dilate are its presets), raise,
+ * lower, gravity, snow, splatter, or a heightmap stamped at a point.
+ */
+export interface BrushOperation {
+  name: string;
+  dimension: Dimension;
+  region: RegionSpec;
+  kind: TerrainBrush;
+  erodeFaces?: number;
+  erodePasses?: number;
+  dilateFaces?: number;
+  dilatePasses?: number;
+  /** Snow: a layer more on snow already there. */
+  stack?: boolean;
+  /** Splatter: the blocks, how fast the chance falls off (0 to 10), the draws' seed, the stroke and the tip's radius. */
+  pattern?: PatternEntry[];
+  decay?: number;
+  seed?: number;
+  points?: [number, number, number][];
+  radius?: number;
+  /** Heightmap: the picture's brightness 0 to 255 row by row, its size, and the settings. */
+  grey?: Uint8Array;
+  width?: number;
+  height?: number;
+  intensity?: number;
+  erase?: boolean;
+  flatten?: boolean;
+  centre?: [number, number, number];
+  size?: number;
+}
+
 export interface MoveOperation {
   name: string;
   dimension: Dimension;
@@ -972,6 +1007,9 @@ export interface CubitApi {
     previewOverlay(op: OverlayOperation): Promise<EditResult>;
     overlay(op: OverlayOperation): Promise<EditResult>;
     previewTerrain(op: TerrainOperation): Promise<EditResult>;
+    /** A terrain brush stroke: what it would change, and staged. */
+    previewBrush(op: BrushOperation): Promise<EditResult>;
+    brush(op: BrushOperation): Promise<EditResult>;
     terrain(op: TerrainOperation): Promise<EditResult>;
     previewMove(op: MoveOperation): Promise<EditResult>;
     move(op: MoveOperation): Promise<EditResult>;

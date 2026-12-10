@@ -1,0 +1,448 @@
+/**
+ * One player on the World data page: where they are, their state and
+ * abilities, and what they carry, as the game keeps it. Changes wait in the
+ * page's list like every other; items can be taken out of their slots.
+ */
+import { useState } from 'react';
+
+import { formatRelative } from '../lib/format';
+import {
+  ARMOUR_SLOTS,
+  ENDER_SLOTS,
+  facingOf,
+  GAME_MODES,
+  HOTBAR_SLOTS,
+  itemIn,
+  itemName,
+  MAIN_SLOTS,
+  playerLabel,
+  playerValue,
+  removing,
+  slotName,
+  type Pending,
+  type Spawn,
+} from '../lib/worldData';
+import type { DataValue, ItemContainer, ItemStack, PlayerData, PlayerInfo } from '../shared/api';
+import type { IconSheet } from '../view/icons';
+import { BlockIcon } from './BlockPalette';
+import { Icon } from './Icon';
+import { NumberField } from './NumberField';
+
+export const PLAYER_LABEL: Record<string, string> = {
+  pos_x: 'Position X',
+  pos_y: 'Position Y',
+  pos_z: 'Position Z',
+  yaw: 'Facing',
+  pitch: 'Looking up or down',
+  game_mode: 'Game mode',
+  health: 'Health',
+  food: 'Food',
+  saturation: 'Saturation',
+  xp_level: 'Experience level',
+  xp_progress: 'Experience to the next level',
+  air: 'Air',
+  selected_slot: 'Selected hotbar slot',
+  may_fly: 'May fly',
+  flying: 'Flying now',
+  instabuild: 'Builds instantly',
+  invulnerable: 'Invulnerable',
+  may_build: 'May build',
+  walk_speed: 'Walk speed',
+  fly_speed: 'Fly speed',
+};
+
+/** How a player's value reads in the list of changes. */
+export function playerShown(key: string, v: DataValue): string {
+  if (key === 'game_mode') return GAME_MODES[Number(v.value)] ?? v.value;
+  if (v.kind === 'bool') return v.value === 'true' ? 'On' : 'Off';
+  if (key === 'xp_progress') return `${Math.round(Number(v.value) * 100)}%`;
+  if (key === 'selected_slot') return `Slot ${Number(v.value) + 1}`;
+  if (v.kind === 'float') return String(Number(Number(v.value).toFixed(2)));
+  return v.value;
+}
+
+interface Props {
+  info: PlayerInfo;
+  data: PlayerData | null;
+  error: string | null;
+  face: string | null;
+  /** Item icons from the game's files; null where there are none, and the slots name their items. */
+  icons: IconSheet | null;
+  pending: Pending;
+  /** The world spawn, for "To the world spawn". */
+  spawn: Spawn | null;
+  onSet(key: string, value: DataValue): void;
+  onRemove(item: ItemStack): void;
+  onUndoRemove(item: ItemStack): void;
+  /** Where the camera is, in the world view; absent in the library. */
+  camera?: (() => { position: [number, number, number]; dimension: Spawn['dimension'] } | null) | undefined;
+  /** Shows the player in the 3D view (the world view), or opens the world there (the library). */
+  onShow?: (() => void) | undefined;
+  showLabel: string;
+}
+
+export function PlayerSection({ info, data, error, face, icons, pending, spawn, onSet, onRemove, onUndoRemove, camera, onShow, showLabel }: Props) {
+  const [container, setContainer] = useState<ItemContainer>('inventory');
+  const [selected, setSelected] = useState<string | null>(null);
+  const name = playerLabel(info);
+  const where =
+    info.file === 'level.dat'
+      ? 'The player of this singleplayer world, kept in level.dat, which is the copy the game loads.'
+      : `Kept in ${info.file}${info.host ? ', the host of this singleplayer world' : ''}.`;
+
+  const head = (
+    <div className="world-data-player-head">
+      {face ? <img className="world-data-face" src={face} alt="" /> : <span className="world-data-face world-data-face-none" aria-hidden="true" />}
+      <div className="world-data-head-text">
+        <h1>{name}</h1>
+        <p className="world-data-muted">
+          {where}
+          {info.lastSeen ? ` Last seen ${formatRelative(info.lastSeen)}.` : ''}
+          {info.uuid ? <span className="mono"> {info.uuid}</span> : null}
+        </p>
+      </div>
+      {onShow && (
+        <button className="button" onClick={onShow}>
+          <Icon name="look" />
+          {showLabel}
+        </button>
+      )}
+    </div>
+  );
+  if (error) {
+    return (
+      <>
+        {head}
+        <p className="world-data-error" role="alert">
+          This player could not be read: {error}
+        </p>
+      </>
+    );
+  }
+  if (!data) {
+    return (
+      <>
+        {head}
+        <p className="world-data-muted">Reading the player...</p>
+      </>
+    );
+  }
+
+  const value = (key: string) => playerValue(data, pending, key);
+  const has = (key: string) => data.values.some((v) => v.key === key);
+  const num = (key: string) => Number(value(key)?.value ?? 0);
+  const changed = (key: string) => {
+    const v = value(key);
+    const was = data.values.find((x) => x.key === key)?.value;
+    return !!v && !!was && v.value !== was.value;
+  };
+  const was = (key: string) => {
+    const before = data.values.find((x) => x.key === key)?.value;
+    return changed(key) && before ? <span className="world-data-was">was {playerShown(key, before)}</span> : null;
+  };
+  const kindOf = (key: string): DataValue['kind'] => data.values.find((v) => v.key === key)?.value.kind ?? 'int';
+  const setNumber = (key: string, n: number) => onSet(key, { kind: kindOf(key) === 'float' ? 'float' : 'int', value: String(n) });
+  const numberField = (key: string, opts: { min: number; max: number; decimals?: number; label?: string }) => (
+    <span className={changed(key) ? 'world-data-changed-field' : ''}>
+      <NumberField label={opts.label ?? PLAYER_LABEL[key] ?? key} value={num(key)} min={opts.min} max={opts.max} decimals={opts.decimals ?? 0} onCommit={(n) => setNumber(key, n)} />
+    </span>
+  );
+  const flag = (key: string) =>
+    has(key) && (
+      <label className={`checkbox${changed(key) ? ' world-data-changed-field' : ''}`}>
+        <input type="checkbox" checked={value(key)?.value === 'true'} onChange={(e) => onSet(key, { kind: 'bool', value: e.target.checked ? 'true' : 'false' })} />
+        {PLAYER_LABEL[key]}
+      </label>
+    );
+  const dimension = (value('dimension')?.value ?? 'minecraft:overworld').replace(/^minecraft:/, '').replace(/_/g, ' ');
+  const yaw = num('yaw');
+  const pitch = num('pitch');
+  const health = num('health');
+  const cam = camera?.() ?? null;
+  const playerDimension = value('dimension')?.value ?? 'minecraft:overworld';
+  const sameDimension = (d: Spawn['dimension']) => (d === 'nether' ? 'minecraft:the_nether' : d === 'end' ? 'minecraft:the_end' : 'minecraft:overworld') === playerDimension || (d === 'overworld' && !/the_(nether|end)$/.test(playerDimension));
+  const moveTo = (x: number, y: number, z: number) => {
+    setNumber('pos_x', x);
+    setNumber('pos_y', y);
+    setNumber('pos_z', z);
+  };
+
+  const whereCard = (
+    <section className="world-data-card" aria-labelledby="wd-p-where">
+      <h2 id="wd-p-where">Where</h2>
+      <div className="world-data-rows">
+        <span className="world-data-k">Position</span>
+        <div className="world-data-inline world-data-wrap">
+          {(['pos_x', 'pos_y', 'pos_z'] as const).map((k, i) => (
+            <span key={k} className="world-data-inline">
+              <span className="world-data-muted">{'XYZ'[i]}</span>
+              {numberField(k, { min: i === 1 ? -20_000_000 : -30_000_000, max: i === 1 ? 20_000_000 : 30_000_000, decimals: 2 })}
+            </span>
+          ))}
+        </div>
+        <span className="world-data-k">Facing</span>
+        <div className="world-data-inline world-data-wrap">
+          {numberField('yaw', { min: -360, max: 360, decimals: 1 })}
+          <span className="world-data-muted">degrees, {facingOf(yaw)};</span>
+          {numberField('pitch', { min: -90, max: 90, decimals: 1 })}
+          <span className="world-data-muted">{Math.abs(pitch) < 1 ? 'looking ahead' : `looking ${Math.round(Math.abs(pitch))} degrees ${pitch < 0 ? 'up' : 'down'}`}</span>
+        </div>
+        <span className="world-data-k">Dimension</span>
+        <span>{dimension.charAt(0).toUpperCase() + dimension.slice(1)}</span>
+        <span className="world-data-k" />
+        <div className="world-data-inline world-data-wrap">
+          <button
+            className="button small"
+            disabled={!spawn || !sameDimension(spawn.dimension)}
+            title={spawn && !sameDimension(spawn.dimension) ? 'The world spawn is in another dimension; Cubit does not move players between dimensions.' : 'Stand on the world spawn'}
+            onClick={() => spawn && moveTo(spawn.block[0] + 0.5, spawn.block[1], spawn.block[2] + 0.5)}
+          >
+            To the world spawn
+          </button>
+          {camera && (
+            <button
+              className="button small"
+              disabled={!cam || !sameDimension(cam.dimension)}
+              title={cam && !sameDimension(cam.dimension) ? 'The camera is in another dimension.' : 'Stand where the camera is'}
+              onClick={() => cam && moveTo(Number(cam.position[0].toFixed(2)), Number(cam.position[1].toFixed(2)), Number(cam.position[2].toFixed(2)))}
+            >
+              Where the camera is
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+
+  const stateCard = (
+    <section className="world-data-card" aria-labelledby="wd-p-state">
+      <h2 id="wd-p-state">State and abilities</h2>
+      <div className="world-data-rows">
+        {has('game_mode') && (
+          <>
+            <span className="world-data-k">Game mode</span>
+            <div className="world-data-inline">
+              <div className={`segmented${changed('game_mode') ? ' world-data-changed-field' : ''}`} role="radiogroup" aria-label="Player game mode">
+                {GAME_MODES.map((m, i) => (
+                  <button key={m} role="radio" aria-checked={num('game_mode') === i} className={num('game_mode') === i ? 'active' : ''} onClick={() => onSet('game_mode', { kind: 'int', value: String(i) })}>
+                    {m}
+                  </button>
+                ))}
+              </div>
+              {was('game_mode')}
+            </div>
+          </>
+        )}
+        {has('health') && (
+          <>
+            <span className="world-data-k">Health</span>
+            <div className="world-data-inline">
+              {numberField('health', { min: 0, max: 1024, decimals: 1 })}
+              <span className="world-data-muted">of 20</span>
+              <span className="world-data-bar" aria-hidden="true">
+                <span style={{ width: `${Math.min(100, (health / 20) * 100)}%` }} />
+              </span>
+              {was('health')}
+            </div>
+          </>
+        )}
+        {has('food') && (
+          <>
+            <span className="world-data-k">Food, saturation</span>
+            <div className="world-data-inline">
+              {numberField('food', { min: 0, max: 20 })}
+              {has('saturation') && numberField('saturation', { min: 0, max: 20, decimals: 1 })}
+              <span className="world-data-muted">each 0 to 20</span>
+            </div>
+          </>
+        )}
+        {has('xp_level') && (
+          <>
+            <span className="world-data-k">Experience</span>
+            <div className="world-data-inline world-data-wrap">
+              <span className="world-data-muted">Level</span>
+              {numberField('xp_level', { min: 0, max: 21_863 })}
+              {has('xp_progress') && (
+                <>
+                  <span className="world-data-muted">and</span>
+                  <span className={changed('xp_progress') ? 'world-data-changed-field' : ''}>
+                    <NumberField label={PLAYER_LABEL.xp_progress!} value={Math.round(num('xp_progress') * 100)} min={0} max={99} onCommit={(n) => onSet('xp_progress', { kind: 'float', value: String(n / 100) })} />
+                  </span>
+                  <span className="world-data-muted">
+                    % to the next level{has('xp_total') ? `, ${value('xp_total')?.value} points in all` : ''}
+                  </span>
+                </>
+              )}
+            </div>
+          </>
+        )}
+        {has('air') && (
+          <>
+            <span className="world-data-k">Air</span>
+            <div className="world-data-inline">
+              {numberField('air', { min: -20, max: 300 })}
+              <span className="world-data-muted">ticks{num('air') >= 300 ? ', full' : ''}</span>
+            </div>
+          </>
+        )}
+        {has('may_fly') && (
+          <>
+            <span className="world-data-k">Abilities</span>
+            <div className="world-data-abilities">
+              {flag('may_fly')}
+              {flag('flying')}
+              {flag('instabuild')}
+              {flag('invulnerable')}
+              {flag('may_build')}
+            </div>
+          </>
+        )}
+        {has('walk_speed') && (
+          <>
+            <span className="world-data-k">Speeds</span>
+            <div className="world-data-inline">
+              <span className="world-data-muted">Walk</span>
+              {numberField('walk_speed', { min: 0, max: 1, decimals: 3 })}
+              <span className="world-data-muted">Fly</span>
+              {numberField('fly_speed', { min: 0, max: 1, decimals: 3 })}
+              <span className="world-data-muted">the game's are 0.1 and 0.05</span>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+
+  const inventoryCount = data.items.filter((i) => i.container === 'inventory').length;
+  const enderCount = data.items.filter((i) => i.container === 'ender_chest').length;
+  const chosenSlot = num('selected_slot');
+  const slot = (c: ItemContainer, s: string) => {
+    const item = itemIn(data, c, s);
+    const gone = item ? removing(pending, data.file, c, s) : false;
+    const hotbarSelected = c === 'inventory' && has('selected_slot') && s === String(chosenSlot);
+    const isSelected = selected === `${c}:${s}`;
+    return (
+      <button
+        key={`${c}:${s}`}
+        className={`world-data-slot${item && !gone ? ' filled' : ''}${gone ? ' removed' : ''}${hotbarSelected ? ' hotbar-selected' : ''}${isSelected ? ' selected' : ''}`}
+        aria-label={`${slotName(c, s)}: ${item ? `${itemName(item.id)}${item.count > 1 ? `, ${item.count}` : ''}${gone ? ', taken out when saved' : ''}` : 'empty'}`}
+        aria-pressed={isSelected}
+        title={item ? `${itemName(item.id)}\n${item.id}${item.count > 1 ? ` x${item.count}` : ''}${item.extra.length ? `\n${item.extra.join(', ')}` : ''}` : slotName(c, s)}
+        onClick={() => setSelected(isSelected ? null : `${c}:${s}`)}
+      >
+        {item && (icons?.index.has(item.id) ? <BlockIcon id={item.id} sheet={icons} size={28} /> : <span className="world-data-slot-name">{itemName(item.id)}</span>)}
+        {item && item.count > 1 && <span className="world-data-slot-count">{item.count}</span>}
+      </button>
+    );
+  };
+  const picked = selected ? (() => {
+    const [c, s] = selected.split(':') as [ItemContainer, string];
+    return { container: c, slot: s, item: itemIn(data, c, s) };
+  })() : null;
+  const pickedGone = picked?.item ? removing(pending, data.file, picked.container, picked.slot) : false;
+
+  const inventoryCard = (
+    <section className="world-data-card" aria-labelledby="wd-p-inv">
+      <h2 id="wd-p-inv">
+        Items
+        <div className="segmented" role="radiogroup" aria-label="Container">
+          <button role="radio" aria-checked={container === 'inventory'} className={container === 'inventory' ? 'active' : ''} onClick={() => setContainer('inventory')}>
+            Inventory {inventoryCount}
+          </button>
+          <button role="radio" aria-checked={container === 'ender_chest'} className={container === 'ender_chest' ? 'active' : ''} onClick={() => setContainer('ender_chest')}>
+            Ender chest {enderCount}
+          </button>
+        </div>
+      </h2>
+      <div className="world-data-items">
+        {container === 'inventory' ? (
+          <>
+            <div className="world-data-inv-top">
+              <div className="world-data-armour" role="group" aria-label="Armour">
+                {ARMOUR_SLOTS.map((s) => slot('inventory', s))}
+              </div>
+              <div className="world-data-grid" role="group" aria-label="Inventory">
+                {MAIN_SLOTS.map((s) => slot('inventory', s))}
+              </div>
+            </div>
+            <div className="world-data-inv-bottom">
+              <div className="world-data-slot-group">
+                <span className="world-data-muted">Off hand</span>
+                {slot('inventory', 'offhand')}
+              </div>
+              <div className="world-data-slot-group">
+                <span className="world-data-muted">Hotbar{has('selected_slot') ? `, slot ${chosenSlot + 1} selected` : ''}</span>
+                <div className="world-data-grid" role="group" aria-label="Hotbar">
+                  {HOTBAR_SLOTS.map((s) => slot('inventory', s))}
+                </div>
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="world-data-grid" role="group" aria-label="Ender chest">
+            {ENDER_SLOTS.map((s) => slot('ender_chest', s))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+
+  const slotCard = (
+    <section className="world-data-card" aria-labelledby="wd-p-slot">
+      <h2 id="wd-p-slot">
+        {picked ? `${slotName(picked.container, picked.slot)}${picked.item ? `: ${itemName(picked.item.id)}` : ''}` : 'Slot'}
+        {picked?.item && (
+          <span className="world-data-inline">
+            {pickedGone ? (
+              <button className="button small" onClick={() => onUndoRemove(picked.item!)}>
+                <Icon name="undo" size={12} />
+                Keep it
+              </button>
+            ) : (
+              <button className="button small" onClick={() => onRemove(picked.item!)}>
+                <Icon name="trash" size={12} />
+                Take out
+              </button>
+            )}
+          </span>
+        )}
+      </h2>
+      <div className="world-data-rows">
+        {!picked ? (
+          <span className="world-data-muted world-data-span">Choose a slot to see its item.</span>
+        ) : !picked.item ? (
+          <span className="world-data-muted world-data-span">Empty.</span>
+        ) : (
+          <>
+            <span className="world-data-k">Item</span>
+            <span className="world-data-inline">
+              {icons?.index.has(picked.item.id) && <BlockIcon id={picked.item.id} sheet={icons} size={32} />}
+              <span className="mono world-data-soft">{picked.item.id}</span>
+            </span>
+            <span className="world-data-k">Count</span>
+            <span>{picked.item.count}</span>
+            <span className="world-data-k">Extra data</span>
+            <span className={picked.item.extra.length ? '' : 'world-data-muted'}>{picked.item.extra.length ? picked.item.extra.join(', ') : 'None: as the game makes it.'}</span>
+            {pickedGone && <span className="world-data-note world-data-span">Taken out when you save.</span>}
+          </>
+        )}
+      </div>
+    </section>
+  );
+
+  return (
+    <>
+      {head}
+      <div className="world-data-columns world-data-player-columns">
+        <div className="world-data-stack-col">
+          {whereCard}
+          {stateCard}
+        </div>
+        <div className="world-data-stack-col">
+          {inventoryCard}
+          {slotCard}
+        </div>
+      </div>
+    </>
+  );
+}

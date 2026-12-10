@@ -394,6 +394,83 @@ fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Ve
         .collect()
 }
 
+/// The item icons of a game version: each item as the palette draws it,
+/// and the texture array's first level they draw from.
+#[napi(object)]
+#[allow(missing_debug_implementations)] // napi's Buffer has no Debug.
+pub struct ItemIcons {
+    /// Texture size in pixels: `level0` holds layers of `size` x `size` RGBA.
+    pub size: u32,
+    pub level0: Buffer,
+    /// One per item asked, in the same order; `kind` is `none` for an item
+    /// these game files cannot draw.
+    pub icons: Vec<PaletteEntry>,
+}
+
+/// The mesher item icons were last drawn with, kept so a page showing
+/// items draws them again without loading the textures again.
+static ITEM_MESHER: Mutex<Option<Arc<Mesher>>> = Mutex::new(None);
+
+#[derive(Debug)]
+pub struct ItemIconsTask {
+    jars: Vec<PathBuf>,
+    ids: Vec<String>,
+}
+
+impl Task for ItemIconsTask {
+    type Output = ItemIcons;
+    type JsValue = ItemIcons;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mesher = mesher_for(&self.jars)?;
+        *ITEM_MESHER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mesher.clone());
+        let icons: Vec<PaletteEntry> = self
+            .ids
+            .iter()
+            .map(|id| {
+                let mut entry = PaletteEntry {
+                    id: id.clone(),
+                    state: id.clone(),
+                    kind: "none".into(),
+                    top: Vec::new(),
+                    south: Vec::new(),
+                    east: Vec::new(),
+                    flat: Vec::new(),
+                    tags: Vec::new(),
+                };
+                match mesher.item_icon(id) {
+                    PaletteIcon::Cube { top, south, east } => {
+                        entry.kind = "cube".into();
+                        entry.top = layers(&top);
+                        entry.south = layers(&south);
+                        entry.east = layers(&east);
+                    }
+                    PaletteIcon::Flat(l) => {
+                        entry.kind = "flat".into();
+                        entry.flat = layers(&l);
+                    }
+                    PaletteIcon::None => {}
+                }
+                entry
+            })
+            .collect();
+        // After the icons: their textures joined the array.
+        let array = mesher.assets().texture_array();
+        let level0 = array.mip_levels().into_iter().next().unwrap_or_default();
+        Ok(ItemIcons { size: array.size, level0: Buffer::from(level0), icons })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Item icons drawn from the game's own files in `jars`, never downloaded.
+#[napi]
+pub fn item_icons(jars: Vec<String>, ids: Vec<String>) -> AsyncTask<ItemIconsTask> {
+    AsyncTask::new(ItemIconsTask { jars: jars.into_iter().map(PathBuf::from).collect(), ids })
+}
+
 /// Meshers by their jars, kept while any viewer uses one: the library's
 /// preview and the 3D view of a world of the same version share theirs, so
 /// the block textures load once.

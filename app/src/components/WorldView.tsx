@@ -49,7 +49,7 @@ import { PlacesPanel, type PlaceRow } from './PlacesPanel';
 import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_WORDS, NO_PINS, pinsFor, togglePin, type Pins } from '../lib/biomes';
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
-import { WorldDataPage } from './WorldDataPage';
+import { WorldDataPage, type Marks } from './WorldDataPage';
 import { lookoutFor, markerLines, spawnOf } from '../lib/worldData';
 import { Icon, type IconName } from './Icon';
 import './WorldView.css';
@@ -83,8 +83,10 @@ const MEASURE_COLOR = [0x6c / 255, 0xb8 / 255, 0xf0 / 255, 1];
 const GRID_COLOR = [0.93, 0.36, 0.3, 0.75];
 const GRID_SECTION_COLOR = [0.38, 0.58, 0.96, 0.6];
 const GRID_REGION_COLOR = [0.98, 0.82, 0.26, 0.95];
-/** A marked place, such as the world spawn shown from World data: apart from every tool's colour. */
+/** The world spawn, marked while World data is in use: apart from every tool's colour. */
 const MARKER_COLOR = [0.96, 0.44, 0.86, 1];
+/** Each player, marked while World data is in use. */
+const PLAYER_MARKER_COLOR = [0.36, 0.86, 0.94, 1];
 /** How many chunks around the camera's the grid shows. */
 const GRID_RADIUS = 2;
 /** How wide the map can show the land, in blocks. */
@@ -203,10 +205,18 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setDataMounted(true);
     setDataOpen(true);
   };
+  /** Leaves World data to look at a place, its marks showing. */
+  const lookFromData = (place: Place) => {
+    setDataOpen(false);
+    setDataLook(true);
+    goToPlace(place);
+  };
   /** The world spawn as World data last read it; the library's until then. */
   const [spawnRead, setSpawnRead] = useState<Vec3 | null>(null);
-  /** A block marked in the view, such as the spawn from World data; until the view is left. */
-  const [mark, setMark] = useState<{ block: Vec3; dimension: Dimension } | null>(null);
+  /** The spawn and the players as World data has them, with its changes waiting. */
+  const [marks, setMarks] = useState<Marks | null>(null);
+  /** True after "Show in view" on World data, until its Back: the view is looked at from the page, so its marks show. */
+  const [dataLook, setDataLook] = useState(false);
   // A structure file dropped on the window is opened to paste, as from the library.
   const dragging = useFileDrop(editorReady && !libraryOpen && !dataOpen && !confirmDiscard, (paths) => void doOpenStructure(paths[0], true));
   const [palette, setPalette] = useState<{ entries: PaletteEntry[]; tabs: PaletteTab[]; sheet: IconSheet | null; version: string | null } | null>(null);
@@ -673,12 +683,17 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     c.setLines('grid', grid?.chunks ?? null, GRID_COLOR);
     c.setLines('gridRegion', grid?.regions ?? null, GRID_REGION_COLOR);
     c.setLines('gridSection', grid?.sections ?? null, GRID_SECTION_COLOR);
-    c.setLines('marker', mark && mark.dimension === dimension ? markerLines(mark.block) : null, MARKER_COLOR);
+    // Marked while World data is open or looked from; each in its own dimension.
+    const marking = (dataOpen || dataLook) && marks ? marks : null;
+    const spawnMark = marking?.spawn && marking.spawn.dimension === dimension ? marking.spawn : null;
+    const playerMarks = marking?.players.filter((p) => p.dimension === dimension) ?? [];
+    c.setLines('marker', spawnMark ? markerLines(spawnMark.block) : null, MARKER_COLOR);
+    c.setLines('playerMarker', playerMarks.length > 0 ? playerMarks.flatMap((p) => markerLines(p.block)) : null, PLAYER_MARKER_COLOR);
     c.setCut(cut.on ? cut.y : null);
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, mark, dimension]);
+  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, dimension]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -2157,16 +2172,18 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             backLabel="World"
             hidden={!dataOpen}
             onPendingChange={setDataPending}
-            onClose={() => setDataOpen(false)}
+            onClose={() => {
+              setDataOpen(false);
+              setDataLook(false);
+            }}
             onData={(d) => {
               const s = spawnOf(d);
               setSpawnRead(s && s.dimension === 'overworld' ? s.block : null);
             }}
-            onShowSpawn={(s) => {
-              setDataOpen(false);
-              setMark(s);
-              goToPlace({ dimension: s.dimension, ...lookoutFor(s.block) });
-            }}
+            onMarks={setMarks}
+            onShowSpawn={(s) => lookFromData({ dimension: s.dimension, ...lookoutFor(s.block) })}
+            onShowPlace={lookFromData}
+            camera={() => (stats && dimension ? { position: [stats.camera.x, stats.camera.y - EYE_HEIGHT, stats.camera.z], dimension } : null)}
           />
         </div>
       )}

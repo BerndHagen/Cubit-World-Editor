@@ -1,10 +1,11 @@
-// World data in the built app: a world's settings and game rules, opened
-// from the library and from the world view, changed, saved, and read back
-// from disk by the command line. Two worlds, one of each form: a world
-// before 26.1 keeps everything in level.dat; since 26.1 the time of day,
-// weather and game rules are in files of data/minecraft.
+// World data in the built app: a world's settings, game rules and players,
+// opened from the library and from the world view, changed, saved, and read
+// back from disk by the command line. A world before 26.1 keeps everything
+// in level.dat, its host player too; since 26.1 the time of day, weather
+// and game rules are in files of data/minecraft. In the world view, the
+// spawn and the players are marked while the page is looked from.
 //
-//   CUBIT_UI_SAVES=<folder with "BuildMuseum" (1.21.11) and "26.3"> node scripts/data-check.mjs
+//   CUBIT_UI_SAVES=<folder with "BuildMuseum" (1.21.11), "26.3" and "New World" (1.21.11, a host with items)> node scripts/data-check.mjs
 //
 // Needs the release command line: cargo build --release -p cubit-cli.
 // CUBIT_DATA_OUT keeps the screenshots (else the temp folder).
@@ -13,7 +14,7 @@ import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { launchApp, repoDir, resize } from './harness.mjs';
+import { differingPixels, launchApp, repoDir, resize } from './harness.mjs';
 
 const source = process.env.CUBIT_UI_SAVES;
 if (!source) throw new Error('Set CUBIT_UI_SAVES to a folder with the worlds BuildMuseum and 26.3');
@@ -27,12 +28,13 @@ const check = (name, ok, detail = '') => {
 };
 
 const saves = mkdtempSync(path.join(os.tmpdir(), 'cubit-data-'));
-for (const w of ['BuildMuseum', '26.3']) {
+for (const w of ['BuildMuseum', '26.3', 'New World']) {
   cpSync(path.join(source, w), path.join(saves, w), { recursive: true });
   rmSync(path.join(saves, w, 'session.lock'), { force: true });
 }
 const museum = path.join(saves, 'BuildMuseum');
 const modern = path.join(saves, '26.3');
+const hosted = path.join(saves, 'New World');
 
 const harness = await launchApp({ saves });
 try {
@@ -104,7 +106,7 @@ try {
   // Back with a change waiting asks first.
   await pageEl.locator('.world-data-link', { hasText: 'General' }).click();
   await mode.getByRole('radio', { name: 'Adventure' }).click();
-  await pageEl.getByRole('button', { name: 'Library' }).click();
+  await pageEl.getByRole('button', { name: 'Library', exact: true }).click();
   const confirm = page.getByRole('alertdialog');
   check('Going back with a change waiting asks first', await confirm.isVisible().catch(() => false));
   await confirm.getByRole('button', { name: 'Discard and go back' }).click();
@@ -142,10 +144,62 @@ try {
   await pageEl.locator('.world-data-saved').waitFor({ timeout: 30000 });
   check('On disk: time of day 6000, in world_clocks.dat', disk(modern, 'day_time') === '6000' && /day_time\s+6000\s+data\/minecraft\/world_clocks\.dat/.test(run('data', modern).stdout));
   check('Ctrl+S on the page saved no block edits: none were staged', /No unsaved changes/.test(await page.locator('.world-view-edit-state .badge').innerText()));
-  await pageEl.getByRole('button', { name: 'World' }).click();
+  await pageEl.getByRole('button', { name: 'World', exact: true }).click();
   check('Back returns to the view', await page.locator('.world-view-data').isHidden());
   const verifiedModern = run('verify', modern);
   check('The 26.3 world verifies after saving', verifiedModern.status === 0, verifiedModern.stdout.trim().split('\n').pop());
+
+  // ----- A player: the host of a 1.21.11 world, kept in level.dat with the world's settings.
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.waitForSelector('[data-world]', { timeout: 20000 });
+  await page.locator(`[data-world$="New World"]`).first().click();
+  await page.getByRole('button', { name: 'World data', exact: true }).click();
+  await pageEl.locator('.world-data-card').first().waitFor({ timeout: 20000 });
+  const playerLink = pageEl.locator('.world-data-link', { hasText: 'Host player' });
+  check('The players are listed, the host first', (await pageEl.locator('.world-data-link').nth(2).innerText()).includes('Host player'));
+  await pageEl.getByRole('radiogroup', { name: 'Difficulty' }).getByRole('radio', { name: 'Hard' }).click();
+  await playerLink.click();
+  await pageEl.locator('.world-data-slot').first().waitFor({ timeout: 20000 });
+  const icons = await pageEl.locator('.world-data-slot .block-icon').first().waitFor({ timeout: 60000 }).then(() => true, () => false);
+  check('Items are drawn from the game files', icons);
+  await pageEl.getByRole('radiogroup', { name: 'Player game mode' }).getByRole('radio', { name: 'Survival' }).click();
+  const health = pageEl.getByRole('textbox', { name: 'Health' });
+  await health.fill('7.5');
+  await health.press('Enter');
+  await pageEl.getByRole('button', { name: /^Hotbar slot 5: Iron Nautilus Armor/ }).click();
+  await pageEl.getByRole('button', { name: 'Take out' }).click();
+  check('The taken item shows as taken out', /taken out when saved/.test((await pageEl.getByRole('button', { name: /^Hotbar slot 5:/ }).getAttribute('aria-label')) ?? ''));
+  check('A setting and three player changes wait together', /^4 changes not saved$/.test(await badge()), await badge());
+  await page.keyboard.press('Control+s');
+  await pageEl.locator('.world-data-saved').waitFor({ timeout: 30000 });
+  check('Saving says so', /Saved 4 changes into the world/.test(await pageEl.locator('.world-data-saved').innerText()));
+  const host = run('player', hosted, 'host').stdout;
+  check('On disk: the host plays Survival', /^game_mode\s+0\b/m.test(host));
+  check('On disk: the host has 7.5 health', /^health\s+7\.5\b/m.test(host));
+  check('On disk: hotbar slot 5 is empty, the other items kept', !/^inventory\s+4\s/m.test(host) && /^inventory\s+7\s+minecraft:saddle/m.test(host));
+  check('On disk: the difficulty is hard, in the same level.dat', disk(hosted, 'difficulty') === 'hard');
+  check('The world verifies after saving', run('verify', hosted).status === 0);
+
+  // The marks: from the view, the host and the spawn are marked while the page is looked from.
+  await pageEl.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.waitForSelector('[data-world]', { timeout: 20000 });
+  await page.locator(`[data-world$="New World"]`).first().click();
+  await page.locator('.details-open').click();
+  await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
+  await page.getByRole('button', { name: /^World data/ }).click();
+  await pageEl.locator('.world-data-link', { hasText: 'Host player' }).click();
+  await pageEl.getByRole('button', { name: 'Show in view' }).click();
+  const settled = () => page.waitForFunction(() => document.querySelector('.world-view-canvas')?.dataset.pending === '0', null, { timeout: 120000, polling: 'raf' }).catch(() => {});
+  await settled();
+  await page.waitForTimeout(600);
+  const marked = (await page.screenshot()).toString('base64');
+  await shot('player-marker');
+  await page.getByRole('button', { name: /^World data/ }).click();
+  await pageEl.getByRole('button', { name: 'World', exact: true }).click();
+  await page.waitForTimeout(600);
+  const unmarked = (await page.screenshot()).toString('base64');
+  const differ = await differingPixels(page, marked, unmarked);
+  check('The marks show while looking from World data, and go with Back', differ > 40, `${differ} pixels`);
   check('No console errors', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 } finally {
   await harness.close();

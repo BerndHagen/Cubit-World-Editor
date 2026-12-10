@@ -78,13 +78,32 @@ impl WorldData {
 /// A change to the world's data.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DataEdit {
-    Setting { key: String, value: Value },
-    Rule { id: String, value: Value },
+    Setting {
+        key: String,
+        value: Value,
+    },
+    Rule {
+        id: String,
+        value: Value,
+    },
+    /// A value of a player, such as `health`; see [`crate::player_data`].
+    /// `file` names the player as [`crate::players::Player::file`] does.
+    PlayerValue {
+        file: String,
+        key: String,
+        value: Value,
+    },
+    /// Takes the item out of a player's slot.
+    PlayerRemoveItem {
+        file: String,
+        container: crate::player_data::Container,
+        slot: String,
+    },
 }
 
 /// How a value is stored at a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Encoding {
+pub(crate) enum Encoding {
     /// As its tag is: a number, or text.
     Plain,
     /// 0 or 1 in a number tag.
@@ -93,7 +112,8 @@ enum Encoding {
     DifficultyNumber,
     /// Difficulty as `peaceful`, `easy`, `normal` or `hard`.
     DifficultyName,
-    /// One element of an int array, such as `spawn.pos`.
+    /// One element of an int array, such as `spawn.pos`, or of a list of
+    /// numbers, such as a player's `Pos`.
     Element(usize),
 }
 
@@ -213,22 +233,24 @@ const RULE_PLACES: &[(&str, &[&str])] =
 
 const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
 
-fn data_error(reason: impl Into<String>) -> Error {
+pub(crate) fn data_error(reason: impl Into<String>) -> Error {
     Error::Edit { reason: reason.into() }
 }
 
-/// The files read, by path relative to the world folder; absent ones are `None`.
-struct Files<'a> {
+/// The files read, by path relative to the world folder; absent ones are
+/// `None`. Each is read once, so edits to one file in one save all land in
+/// it, such as a world setting and the host player, both in `level.dat`.
+pub(crate) struct Files<'a> {
     world: &'a Path,
-    docs: BTreeMap<&'static str, Option<NamedTag>>,
+    docs: BTreeMap<String, Option<NamedTag>>,
 }
 
 impl<'a> Files<'a> {
-    fn new(world: &'a Path) -> Self {
+    pub(crate) fn new(world: &'a Path) -> Self {
         Self { world, docs: BTreeMap::new() }
     }
 
-    fn doc(&mut self, file: &'static str) -> Result<Option<&mut NamedTag>> {
+    pub(crate) fn doc(&mut self, file: &str) -> Result<Option<&mut NamedTag>> {
         if !self.docs.contains_key(file) {
             let path = self.world.join(file);
             let doc = if path.is_file() {
@@ -241,21 +263,21 @@ impl<'a> Files<'a> {
             } else {
                 None
             };
-            self.docs.insert(file, doc);
+            self.docs.insert(file.to_owned(), doc);
         }
         Ok(self.docs.get_mut(file).and_then(Option::as_mut))
     }
 }
 
-fn walk<'t>(root: &'t Tag, path: &[&str]) -> Option<&'t Tag> {
+pub(crate) fn walk<'t>(root: &'t Tag, path: &[&str]) -> Option<&'t Tag> {
     path.iter().try_fold(root, |tag, key| tag.as_compound()?.get(key))
 }
 
-fn walk_mut<'t>(root: &'t mut Tag, path: &[&str]) -> Option<&'t mut Tag> {
+pub(crate) fn walk_mut<'t>(root: &'t mut Tag, path: &[&str]) -> Option<&'t mut Tag> {
     path.iter().try_fold(root, |tag, key| tag.as_compound_mut()?.get_mut(key))
 }
 
-fn decode(tag: &Tag, encoding: Encoding) -> Option<Value> {
+pub(crate) fn decode(tag: &Tag, encoding: Encoding) -> Option<Value> {
     Some(match encoding {
         Plain => match tag {
             Tag::String(s) => Value::Text(s.to_string_lossy().into_owned()),
@@ -268,13 +290,14 @@ fn decode(tag: &Tag, encoding: Encoding) -> Option<Value> {
         DifficultyName => Value::Text(tag.as_str()?.to_owned()),
         Element(i) => match tag {
             Tag::IntArray(a) => Value::Int(i64::from(*a.get(i)?)),
+            Tag::List(l) => decode(l.items().get(i)?, Plain)?,
             _ => return None,
         },
     })
 }
 
 /// Writes `value` into `tag`, keeping the tag's type.
-fn encode(tag: &mut Tag, encoding: Encoding, value: &Value, key: &str) -> Result<()> {
+pub(crate) fn encode(tag: &mut Tag, encoding: Encoding, value: &Value, key: &str) -> Result<()> {
     let bad = || data_error(format!("{key} cannot be set to {value:?}"));
     let int = |v: &Value| match v {
         Value::Int(n) => Some(*n),
@@ -282,13 +305,18 @@ fn encode(tag: &mut Tag, encoding: Encoding, value: &Value, key: &str) -> Result
         _ => None,
     };
     match encoding {
-        Element(i) => {
-            let n = i32::try_from(int(value).ok_or_else(bad)?).map_err(|_| bad())?;
-            match tag {
-                Tag::IntArray(a) if i < a.len() => a[i] = n,
-                _ => return Err(bad()),
+        Element(i) => match tag {
+            Tag::IntArray(a) if i < a.len() => {
+                a[i] = i32::try_from(int(value).ok_or_else(bad)?).map_err(|_| bad())?;
             }
-        }
+            Tag::List(l) => {
+                let mut item = l.get_mut(i).ok_or_else(bad)?;
+                let mut next = item.get().clone();
+                encode(&mut next, Plain, value, key)?;
+                item.set(next).map_err(|_| bad())?;
+            }
+            _ => return Err(bad()),
+        },
         DifficultyNumber | DifficultyName => {
             let Value::Text(name) = value else { return Err(bad()) };
             let index = DIFFICULTIES.iter().position(|d| d == name).ok_or_else(bad)?;
@@ -304,6 +332,8 @@ fn encode(tag: &mut Tag, encoding: Encoding, value: &Value, key: &str) -> Result
                 (Tag::Float(_), Value::Int(n)) => Tag::Float(narrow(whole(*n))),
                 (Tag::Double(_), Value::Float(f)) => Tag::Double(*f),
                 (Tag::Double(_), Value::Int(n)) => Tag::Double(whole(*n)),
+                // A flag kept as a byte, such as a player's `abilities.mayfly`.
+                (Tag::Byte(_), Value::Bool(b)) => Tag::Byte(i8::from(*b)),
                 (_, v) => number_like(tag, int(v).ok_or_else(bad)?).ok_or_else(bad)?,
             };
         }
@@ -429,9 +459,13 @@ pub fn read_world_data(world: &Path) -> Result<WorldData> {
 /// the base it had when read, so a game that changed it meanwhile makes the
 /// commit fail rather than be overwritten.
 pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change>> {
-    let layout = Layout::of(world)?;
     let mut files = Files::new(world);
-    let mut touched: Vec<&'static str> = Vec::new();
+    let mut touched: Vec<String> = Vec::new();
+    let mut touch = |file: &str| {
+        if !touched.iter().any(|t| t == file) {
+            touched.push(file.to_owned());
+        }
+    };
     for edit in edits {
         match edit {
             DataEdit::Setting { key, value } => {
@@ -448,9 +482,7 @@ pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change
                 let tag =
                     walk_mut(&mut doc.tag, place.path).ok_or_else(|| data_error("the value went away"))?;
                 encode(tag, place.encoding, value, name)?;
-                if !touched.contains(&place.file) {
-                    touched.push(place.file);
-                }
+                touch(place.file);
             }
             DataEdit::Rule { id, value } => {
                 let (file, path, text) =
@@ -470,18 +502,35 @@ pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change
                     (Value::Float(_), _) => return Err(data_error(format!("{id} takes no fraction"))),
                 };
                 rules.insert(id.as_str(), tag);
-                if !touched.contains(&file) {
-                    touched.push(file);
-                }
+                touch(file);
+            }
+            DataEdit::PlayerValue { file, key, value } => {
+                crate::player_data::set_value(&mut files, file, key, value)?;
+                touch(file);
+            }
+            DataEdit::PlayerRemoveItem { file, container, slot } => {
+                crate::player_data::remove_item(&mut files, file, *container, slot)?;
+                touch(file);
             }
         }
     }
-    let mut changes = Vec::new();
-    for file in touched {
-        let path = world.join(file);
+    files.changes(&touched)
+}
+
+impl Files<'_> {
+    /// The changes that write the `touched` files as they are now, each
+    /// based on the bytes it had when read, relative to the root of the
+    /// world's [`Layout`].
+    pub(crate) fn changes(&self, touched: &[String]) -> Result<Vec<Change>> {
+        let layout = Layout::of(self.world)?;
+        touched.iter().map(|file| self.change(&layout, file)).collect()
+    }
+
+    fn change(&self, layout: &Layout, file: &str) -> Result<Change> {
+        let path = self.world.join(file);
         let raw = std::fs::read(&path).map_err(|e| Error::io(&path, e))?;
         let doc =
-            files.docs.get(file).and_then(Option::as_ref).ok_or_else(|| data_error("the file went away"))?;
+            self.docs.get(file).and_then(Option::as_ref).ok_or_else(|| data_error("the file went away"))?;
         let nbt = cubit_nbt::to_vec(doc, Flavor::Java)
             .map_err(|source| Error::Nbt { path: path.clone(), source })?;
         // The game writes these files compressed with gzip; one that was not stays so.
@@ -493,7 +542,6 @@ pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change
             nbt
         };
         let base = Base::Is(cubit_session::hash::digest(&raw));
-        changes.push(Change::write(layout.from_main(file), base, bytes));
+        Ok(Change::write(layout.from_main(file), base, bytes))
     }
-    Ok(changes)
 }

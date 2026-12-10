@@ -12,6 +12,7 @@ const player = (over: Partial<PlayerInfo>): PlayerInfo => ({
   position: [212.7, 71, -88.2],
   rotation: [0, 0],
   dimension: 'minecraft:overworld',
+  file: 'playerdata/7c0b1e5a-2d3f-4a6b-8c9d-0e1f2a3b4c55.dat',
   lastSeen: null,
   ...over,
 });

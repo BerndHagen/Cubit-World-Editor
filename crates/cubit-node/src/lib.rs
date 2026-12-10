@@ -217,6 +217,9 @@ pub struct PlayerInfo {
     pub dimension: Option<String>,
     /// Milliseconds since the Unix epoch.
     pub last_seen: Option<f64>,
+    /// The file the game loads them from, relative to the world: how World
+    /// data names them.
+    pub file: String,
 }
 
 /// The players of a world, most recently seen first.
@@ -250,6 +253,7 @@ impl Task for PlayersTask {
                     rotation: p.rotation.map(|r| r.iter().map(|&v| f64::from(v)).collect()),
                     dimension: p.dimension,
                     last_seen: p.last_seen.map(|v| v as f64),
+                    file: p.file,
                 })
                 .collect(),
             unreadable: found.unreadable,
@@ -747,14 +751,22 @@ pub fn read_world_data(folder: String) -> AsyncTask<ReadDataTask> {
     AsyncTask::new(ReadDataTask(PathBuf::from(folder)))
 }
 
-/// A change to the world's data: a setting by its key, or a rule by its id.
+/// A change to the world's data: a setting by its key, a rule by its id,
+/// a player's value by its key, or an item taken out of a player's slot.
 #[napi(object)]
 #[derive(Clone, Debug)]
 pub struct DataEditSpec {
-    /// `setting` or `rule`.
+    /// `setting`, `rule`, `player` or `remove_item`.
     pub target: String,
+    /// The setting's key, the rule's id, the player's value, or for
+    /// `remove_item` the slot.
     pub key: String,
+    /// Unused by `remove_item`.
     pub value: DataValue,
+    /// For `player` and `remove_item`: the player's file.
+    pub file: Option<String>,
+    /// For `remove_item`: `inventory` or `ender_chest`.
+    pub container: Option<String>,
 }
 
 /// What saving the world's data did.
@@ -783,7 +795,10 @@ impl Task for SaveDataTask {
             cubit_session::Session::edit_folders(&folders_of(&self.folder)?, store()).map_err(io_error)?;
         let n = self.edits.len();
         session
-            .commit(&changes, &format!("Changed {n} world setting{} in Cubit", if n == 1 { "" } else { "s" }))
+            .commit(
+                &changes,
+                &format!("Changed {n} world data value{} in Cubit", if n == 1 { "" } else { "s" }),
+            )
             .map_err(io_error)?;
         Ok(DataSaved { edits: to_u32(n), files: to_u32(changes.len()) })
     }
@@ -802,10 +817,21 @@ pub fn save_world_data(folder: String, edits: Vec<DataEditSpec>) -> Result<Async
         .iter()
         .map(|e| {
             let value = data_value(&e.value)?;
+            let file = || e.file.clone().ok_or_else(|| io_error("a player's edit names their file"));
             Ok(match e.target.as_str() {
                 "setting" => DataEdit::Setting { key: e.key.clone(), value },
                 "rule" => DataEdit::Rule { id: e.key.clone(), value },
-                other => return Err(io_error(format!("{other} is not setting or rule"))),
+                "player" => DataEdit::PlayerValue { file: file()?, key: e.key.clone(), value },
+                "remove_item" => DataEdit::PlayerRemoveItem {
+                    file: file()?,
+                    container: e
+                        .container
+                        .as_deref()
+                        .and_then(cubit_world::player_data::Container::parse)
+                        .ok_or_else(|| io_error("an item is in the inventory or the ender chest"))?,
+                    slot: e.key.clone(),
+                },
+                other => return Err(io_error(format!("{other} is not a kind of world data edit"))),
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -813,4 +839,91 @@ pub fn save_world_data(folder: String, edits: Vec<DataEditSpec>) -> Result<Async
         return Err(io_error("there is nothing to save"));
     }
     Ok(AsyncTask::new(SaveDataTask { folder: PathBuf::from(folder), edits }))
+}
+
+// ----- World data: one player
+
+/// A player's value, such as `health`.
+#[napi(object)]
+#[derive(Debug)]
+pub struct PlayerValueInfo {
+    pub key: String,
+    pub value: DataValue,
+    pub editable: bool,
+}
+
+/// An item stack in a player's slot.
+#[napi(object)]
+#[derive(Debug)]
+pub struct ItemStackInfo {
+    /// `inventory` or `ender_chest`.
+    pub container: String,
+    /// `0` to `35` (`26` in the ender chest), or `head`, `chest`, `legs`,
+    /// `feet`, `offhand`.
+    pub slot: String,
+    pub id: String,
+    pub count: f64,
+    /// The keys of its extra data: components since 1.20.5, its tag before.
+    pub extra: Vec<String>,
+}
+
+/// One player's values and items.
+#[napi(object)]
+#[derive(Debug)]
+pub struct PlayerDataInfo {
+    pub file: String,
+    pub values: Vec<PlayerValueInfo>,
+    pub items: Vec<ItemStackInfo>,
+    /// True when armour and the off hand are kept in `equipment` (1.21.5 on).
+    pub equipment_compound: bool,
+}
+
+#[derive(Debug)]
+pub struct ReadPlayerTask {
+    folder: PathBuf,
+    file: String,
+}
+
+impl Task for ReadPlayerTask {
+    type Output = PlayerDataInfo;
+    type JsValue = PlayerDataInfo;
+
+    #[allow(clippy::cast_precision_loss)] // Item counts are at most 99.
+    fn compute(&mut self) -> Result<Self::Output> {
+        let p = cubit_world::player_data::read_player(&self.folder, &self.file).map_err(io_error)?;
+        Ok(PlayerDataInfo {
+            file: p.file,
+            values: p
+                .values
+                .iter()
+                .map(|v| PlayerValueInfo {
+                    key: v.key.to_owned(),
+                    value: DataValue::from(&v.value),
+                    editable: v.editable,
+                })
+                .collect(),
+            items: p
+                .items
+                .into_iter()
+                .map(|i| ItemStackInfo {
+                    container: i.container.name().to_owned(),
+                    slot: i.slot,
+                    id: i.id,
+                    count: i.count as f64,
+                    extra: i.extra,
+                })
+                .collect(),
+            equipment_compound: p.equipment_compound,
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Reads one player: `file` as the world's player list names them.
+#[napi]
+pub fn read_player_data(folder: String, file: String) -> AsyncTask<ReadPlayerTask> {
+    AsyncTask::new(ReadPlayerTask { folder: PathBuf::from(folder), file })
 }

@@ -1,8 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { DataRule, WorldData } from '../shared/api';
-import { clockOf, facingOf, lookoutFor, markerLines, spawnOf, MARKER_RISE, offDefault, ruleGroups, settingValue, ticksText, withEdit, withoutEdit, type PendingEdit } from './worldData.ts';
+import type { DataRule, PlayerData, WorldData } from '../shared/api';
+import {
+  clockOf,
+  editKey,
+  facingOf,
+  itemIn,
+  itemName,
+  lookoutFor,
+  markerLines,
+  MARKER_RISE,
+  offDefault,
+  playerBlock,
+  playerLabel,
+  playerValue,
+  removing,
+  ruleGroups,
+  settingValue,
+  slotName,
+  spawnOf,
+  ticksText,
+  withEdit,
+  withoutEdit,
+  type PendingEdit,
+} from './worldData.ts';
 
 const rule = (id: string, group: string, value: string, dflt: string | null, name = id): DataRule => ({
   id,
@@ -38,7 +60,8 @@ const edit = (key: string, value: string, from: string): PendingEdit => ({
   from: { kind: 'int', value: from },
   label: key,
   section: 'general',
-  file: 'level.dat',
+  where: 'General',
+  writtenTo: 'level.dat',
 });
 
 test('the clock: tick 0 is six in the morning of day 1', () => {
@@ -70,7 +93,7 @@ test('an edit back to what the world has leaves the list', () => {
   pending = withEdit(pending, edit('game_mode', '1', '1'));
   assert.deepEqual(pending, {});
   assert.equal(settingValue(data, pending, 'game_mode')?.value, '1');
-  assert.deepEqual(withoutEdit(withEdit({}, edit('game_mode', '2', '1')), 'setting', 'game_mode'), {});
+  assert.deepEqual(withoutEdit(withEdit({}, edit('game_mode', '2', '1')), edit('game_mode', '2', '1')), {});
 });
 
 test('rules come in the game groups, in its order, filtered and changed only', () => {
@@ -108,4 +131,56 @@ test('the lookout stands north and above, looking south and down at the block', 
   const f = [-Math.sin(at.yaw) * Math.cos(at.pitch), Math.sin(at.pitch), -Math.cos(at.yaw) * Math.cos(at.pitch)];
   const len = Math.hypot(...d);
   d.forEach((v, i) => assert.ok(Math.abs(v / len - f[i]!) < 1e-9, `looks at the block (${i})`));
+});
+
+const player: PlayerData = {
+  file: 'playerdata/7c0b1e5a-2d3f-4a6b-8c9d-0e1f2a3b4c55.dat',
+  values: [
+    { key: 'pos_x', value: { kind: 'float', value: '-41.12' }, editable: true },
+    { key: 'pos_y', value: { kind: 'float', value: '53.84' }, editable: true },
+    { key: 'pos_z', value: { kind: 'float', value: '-72.65' }, editable: true },
+    { key: 'dimension', value: { kind: 'text', value: 'minecraft:the_nether' }, editable: false },
+    { key: 'health', value: { kind: 'float', value: '20' }, editable: true },
+  ],
+  items: [{ container: 'inventory', slot: '4', id: 'minecraft:iron_nautilus_armor', count: 1, extra: [] }],
+  equipmentCompound: true,
+};
+
+test("a player's edits are their own: another player's same value or slot is apart", () => {
+  const other = 'playerdata/00000000-0000-0000-0000-000000000001.dat';
+  const health = (file: string, v: string): PendingEdit => ({
+    target: 'player', key: 'health', file, value: { kind: 'float', value: v }, from: { kind: 'float', value: '20' }, label: 'Health', section: `player:${file}`, where: 'P', writtenTo: file,
+  });
+  let pending = withEdit(withEdit({}, health(player.file, '7')), health(other, '3'));
+  assert.equal(Object.keys(pending).length, 2);
+  assert.equal(playerValue(player, pending, 'health')?.value, '7');
+  const take = (file: string): PendingEdit => ({
+    target: 'remove_item', key: '4', container: 'inventory', file, value: { kind: 'text', value: '' }, from: { kind: 'text', value: 'minecraft:iron_nautilus_armor' }, label: 'x', section: `player:${file}`, where: 'P', writtenTo: file,
+  });
+  pending = withEdit(pending, take(player.file));
+  assert.equal(removing(pending, player.file, 'inventory', '4'), true);
+  assert.equal(removing(pending, other, 'inventory', '4'), false);
+  assert.equal(removing(pending, player.file, 'ender_chest', '4'), false, 'the ender chest is a container of its own');
+  pending = withoutEdit(pending, take(player.file));
+  assert.equal(removing(pending, player.file, 'inventory', '4'), false);
+  // A setting's key stays as it was, so the settings' lookups still find their edits.
+  assert.equal(editKey('setting', 'game_mode'), 'setting:game_mode');
+});
+
+test('a player stands in the block under their feet, in their dimension, with the edits waiting', () => {
+  assert.deepEqual(playerBlock(player, {}), { block: [-42, 53, -73], dimension: 'nether' });
+  const moved: PendingEdit = { target: 'player', key: 'pos_y', file: player.file, value: { kind: 'float', value: '80.5' }, from: { kind: 'float', value: '53.84' }, label: 'Y', section: '', where: '', writtenTo: '' };
+  assert.deepEqual(playerBlock(player, withEdit({}, moved))?.block, [-42, 80, -73]);
+  assert.equal(itemIn(player, 'inventory', '4')?.id, 'minecraft:iron_nautilus_armor');
+  assert.equal(itemIn(player, 'inventory', '5'), null);
+});
+
+test('slots and items read as the game names them', () => {
+  assert.equal(itemName('minecraft:iron_nautilus_armor'), 'Iron Nautilus Armor');
+  assert.equal(slotName('inventory', '4'), 'Hotbar slot 5');
+  assert.equal(slotName('inventory', '9'), 'Inventory slot 1');
+  assert.equal(slotName('inventory', 'offhand'), 'Off hand');
+  assert.equal(slotName('ender_chest', '0'), 'Ender chest slot 1');
+  assert.equal(playerLabel({ name: null, host: true, uuid: 'x' }), 'Host player');
+  assert.equal(playerLabel({ name: null, host: false, uuid: '7c0b1e5a-2d3f-4a6b-8c9d-0e1f2a3b4c55' }), '7c0b1e5a...');
 });

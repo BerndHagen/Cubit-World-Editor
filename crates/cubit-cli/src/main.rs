@@ -26,6 +26,13 @@ Usage:
   cubit data <world-folder> [set <key> <value>]... [rule <id> <value>]...
                                 Show the world's settings and game rules, or
                                 change them in one commit, backed up first
+  cubit player <world-folder> [<player>] [set <key> <value>]...
+                                [remove inventory|ender_chest <slot>]...
+                                List the world's players, show one (by UUID,
+                                name, or host), or change them in one commit,
+                                backed up first. Slots are 0 to 35, head,
+                                chest, legs, feet and offhand, or 0 to 26 in
+                                the ender chest.
   cubit structure <file>        Show what a structure file holds (.schem,
                                 .nbt or .litematic)
   cubit verify [--all] <world-folder>
@@ -123,6 +130,7 @@ fn main() -> ExitCode {
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["info", world] => info(Path::new(world)),
         ["data", world, rest @ ..] => data_command(Path::new(world), rest),
+        ["player", world, rest @ ..] => player_command(Path::new(world), rest),
         ["biome-at", world, rest @ ..] if rest.len() == 3 || rest.len() == 4 => {
             biome_at(Path::new(world), rest)
         }
@@ -248,6 +256,79 @@ fn data_command(world: &Path, args: &[&str]) -> Result<bool> {
     let mut session = edit_session(world)?;
     report_recovery(&session);
     session.commit(&changes, &format!("Changed {} world setting(s)", edits.len()))?;
+    println!("Wrote {} edit(s) into {} file(s).", edits.len(), changes.len());
+    Ok(true)
+}
+
+/// Lists the world's players, shows one, or writes edits to one:
+/// `set <key> <value>` and `remove <container> <slot>`, in one commit.
+fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
+    use cubit_world::player_data::{Container, read_player};
+    use cubit_world::players::{format_uuid, read_players};
+    use cubit_world::world_data::{DataEdit, world_data_changes};
+    let players = read_players(world)?;
+    let Some((who, rest)) = args.split_first() else {
+        for p in &players.players {
+            let uuid = p.uuid.map_or_else(|| "-".to_owned(), format_uuid);
+            let name = p.name.as_deref().unwrap_or(if p.host { "host" } else { "" });
+            println!("{uuid:<38}{name:<18}{}", p.file);
+        }
+        for f in &players.unreadable {
+            println!("unreadable: {f}");
+        }
+        return Ok(true);
+    };
+    let player = players
+        .players
+        .iter()
+        .find(|p| {
+            (*who == "host" && p.host)
+                || p.uuid.is_some_and(|u| format_uuid(u) == *who)
+                || p.name.as_deref() == Some(*who)
+        })
+        .ok_or_else(|| format!("{world:?} has no player {who}", world = world.display()))?;
+    if rest.is_empty() {
+        let data = read_player(world, &player.file)?;
+        println!("{}", data.file);
+        for v in &data.values {
+            println!(
+                "{:<16}{:<24}{}",
+                v.key,
+                show_value(&v.value),
+                if v.editable { "" } else { "shown only" }
+            );
+        }
+        println!();
+        for i in &data.items {
+            let extra =
+                if i.extra.is_empty() { String::new() } else { format!("  [{}]", i.extra.join(", ")) };
+            println!("{:<12}{:<9}{:<40}{}{extra}", i.container.name(), i.slot, i.id, i.count);
+        }
+        return Ok(true);
+    }
+    let file = player.file.clone();
+    let mut edits = Vec::new();
+    let mut tail = rest;
+    while let [kind, a, b, more @ ..] = tail {
+        edits.push(match *kind {
+            "set" => DataEdit::PlayerValue { file: file.clone(), key: (*a).to_owned(), value: data_value(b) },
+            "remove" => DataEdit::PlayerRemoveItem {
+                file: file.clone(),
+                container: Container::parse(a)
+                    .ok_or_else(|| format!("{a} is not inventory or ender_chest"))?,
+                slot: (*b).to_owned(),
+            },
+            other => return Err(format!("{other} is not set or remove").into()),
+        });
+        tail = more;
+    }
+    if !tail.is_empty() || edits.is_empty() {
+        return Err("give set <key> <value> or remove <container> <slot>, any number of them".into());
+    }
+    let changes = world_data_changes(world, &edits)?;
+    let mut session = edit_session(world)?;
+    report_recovery(&session);
+    session.commit(&changes, &format!("Changed {} player value(s)", edits.len()))?;
     println!("Wrote {} edit(s) into {} file(s).", edits.len(), changes.len());
     Ok(true)
 }

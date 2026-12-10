@@ -73,6 +73,15 @@ button:disabled {
   background: var(--surface-hover);
 }
 
+/* The compact button, for actions inside a card's rows or header. */
+.button.small {
+  height: 24px;
+  padding: 0 8px;
+  gap: 4px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+
 .button.primary {
   background: var(--primary);
   border-color: var(--primary);

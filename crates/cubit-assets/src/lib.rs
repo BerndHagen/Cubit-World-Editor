@@ -276,7 +276,8 @@ impl Assets {
             if chain.len() > 32 {
                 return Err(AssetError::Asset { path: id, reason: "parent chain too long".into() });
             }
-            if current.starts_with("minecraft:builtin/") {
+            // `item/generated` names its parent `builtin/generated`, without a namespace.
+            if resource(&current).starts_with("minecraft:builtin/") {
                 break;
             }
             let path = resource_path(&current, "models", ".json");
@@ -324,6 +325,39 @@ impl Assets {
         let doc = Arc::new(doc);
         self.lock().states.insert(name.to_owned(), doc.clone());
         Ok(Some(doc))
+    }
+
+    /// How an item's inventory icon is drawn, from its model: since 1.21.4
+    /// the model its item definition (`items/<name>.json`) chooses when
+    /// nothing is special about the stack, before that `models/item/<name>`.
+    /// A model of flat layers (`item/generated` and its kin) gives those
+    /// layers with the tint the game gives each by default; a model with
+    /// elements is a block's; else its particle texture stands for it.
+    pub fn item_icon(&self, item: &str) -> Result<ItemIcon, AssetError> {
+        let name = item.strip_prefix("minecraft:").unwrap_or(item);
+        let (model_id, tints) = match self.json(&format!("assets/minecraft/items/{name}.json"))? {
+            Some(def) => match def.get("model").and_then(item_model) {
+                Some(found) => found,
+                None => return Ok(ItemIcon::None),
+            },
+            None => (format!("minecraft:item/{name}"), Vec::new()),
+        };
+        let Some(model) = self.model(&model_id)? else { return Ok(ItemIcon::None) };
+        if !model.elements.is_empty() {
+            return Ok(ItemIcon::Block);
+        }
+        let mut layers = Vec::new();
+        for i in 0..5 {
+            let Some(sprite) = model::resolve_texture(&model.textures, &format!("#layer{i}")) else { break };
+            let tint = tints.get(i).copied().flatten().or_else(|| older_default_tint(name, i));
+            layers.push((self.texture_layer(&sprite.id)?, tint));
+        }
+        if layers.is_empty()
+            && let Some(sprite) = model::resolve_texture(&model.textures, "#particle")
+        {
+            layers.push((self.texture_layer(&sprite.id)?, None));
+        }
+        Ok(if layers.is_empty() { ItemIcon::None } else { ItemIcon::Layers(layers) })
     }
 
     /// The layer number of a texture, loading it on first use. Missing or
@@ -588,6 +622,63 @@ impl Assets {
             .collect();
         TextureArray { size, layers, names: cache.textures.iter().map(|(n, _, _)| n.clone()).collect() }
     }
+}
+
+/// How an item's inventory icon is drawn; see [`Assets::item_icon`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ItemIcon {
+    /// Flat layers, bottom first: a texture layer and the RGB tint the game
+    /// gives it by default.
+    Layers(Vec<(u32, Option<u32>)>),
+    /// A block's model: drawn as the block is in a palette.
+    Block,
+    /// Nothing these assets can draw.
+    None,
+}
+
+/// The model an item definition's model chooses for a plain stack, with its
+/// layers' tints: the case for nothing special (a select's fallback, a
+/// condition's false, a dispatch's fallback), a composite's first, a
+/// special model's base.
+fn item_model(json: &Json) -> Option<(String, Vec<Option<u32>>)> {
+    let kind = json.get("type").and_then(Json::as_str).unwrap_or("minecraft:model");
+    match kind.strip_prefix("minecraft:").unwrap_or(kind) {
+        "model" => {
+            let id = json.get("model").and_then(Json::as_str)?.to_owned();
+            let tints = json
+                .get("tints")
+                .and_then(Json::as_array)
+                .map(|list| list.iter().map(default_tint).collect())
+                .unwrap_or_default();
+            Some((id, tints))
+        }
+        "select" => json
+            .get("fallback")
+            .and_then(item_model)
+            .or_else(|| json.get("cases")?.as_array()?.first()?.get("model").and_then(item_model)),
+        "condition" => json.get("on_false").and_then(item_model),
+        "range_dispatch" => json
+            .get("fallback")
+            .and_then(item_model)
+            .or_else(|| json.get("entries")?.as_array()?.first()?.get("model").and_then(item_model)),
+        "composite" => json.get("models")?.as_array()?.first().and_then(item_model),
+        "special" => Some((json.get("base").and_then(Json::as_str)?.to_owned(), Vec::new())),
+        _ => None,
+    }
+}
+
+/// A tint source's colour for a plain stack: its `default`, or a constant's
+/// `value`, as RGB.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Colours are 32-bit ARGB numbers in JSON.
+fn default_tint(source: &Json) -> Option<u32> {
+    let n = source.get("default").or_else(|| source.get("value")).and_then(Json::as_f64)?;
+    Some((n as i64 as u32) & 0x00FF_FFFF)
+}
+
+/// Before 1.21.4 tints were the game's code, not its assets. The one a
+/// plain stack shows that the eye misses most: leather armour's brown.
+fn older_default_tint(name: &str, layer: usize) -> Option<u32> {
+    (layer == 0 && name.starts_with("leather_") && !name.ends_with("horse_armor")).then_some(0x00A0_6540)
 }
 
 /// A biome's colours, as the game computes them for tinted blocks.

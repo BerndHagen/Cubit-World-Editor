@@ -218,3 +218,50 @@ fn pick_boxes_follow_the_model_elements_and_their_rotations() {
     // A flat element gets a sixteenth of thickness; an element without faces adds no box.
     assert_eq!(boxes("test_rail"), vec![[[0.0, 0.5, 0.0], [16.0, 1.5, 16.0]]]);
 }
+
+/// Item icons: a flat item through `item/generated`, whose parent names
+/// `builtin/generated` without a namespace; a block item; the 1.21.4 item
+/// definition with a select model and a dye tint; and nothing to draw.
+#[test]
+fn item_icons_come_from_their_models() {
+    let flat = br#"{"parent": "minecraft:item/generated", "textures": {"layer0": "minecraft:item/saddle"}}"#;
+    let generated = br#"{"parent": "builtin/generated"}"#;
+    let block_item =
+        br#"{"parent": "minecraft:block/cube_all", "textures": {"all": "minecraft:block/stone"}}"#;
+    let cube_all =
+        br##"{"elements": [{"from": [0,0,0], "to": [16,16,16], "faces": {"up": {"texture": "#all"}}}]}"##;
+    let helmet = br#"{"parent": "minecraft:item/generated", "textures": {"layer0": "minecraft:item/leather_helmet", "layer1": "minecraft:item/leather_helmet_overlay"}}"#;
+    // As 1.21.4 writes them: the plain stack is a select's fallback, its first layer dyed by default.
+    let helmet_def = br#"{"model": {"type": "minecraft:select", "property": "minecraft:trim_material", "cases": [], "fallback": {"type": "minecraft:model", "model": "minecraft:item/leather_helmet", "tints": [{"type": "minecraft:dye", "default": -6265536}]}}}"#;
+    let texture = png(255);
+    let assets = Assets::with_archives(vec![
+        Archive::from_bytes(zip(&[
+            ("assets/minecraft/models/item/saddle.json", flat),
+            ("assets/minecraft/models/item/generated.json", generated),
+            ("assets/minecraft/models/item/stone.json", block_item),
+            ("assets/minecraft/models/block/cube_all.json", cube_all),
+            ("assets/minecraft/models/item/leather_helmet.json", helmet),
+            ("assets/minecraft/items/leather_helmet.json", helmet_def),
+            ("assets/minecraft/textures/item/saddle.png", &texture),
+            ("assets/minecraft/textures/item/leather_helmet.png", &texture),
+            ("assets/minecraft/textures/item/leather_helmet_overlay.png", &texture),
+            ("assets/minecraft/textures/block/stone.png", &texture),
+        ]))
+        .unwrap(),
+    ]);
+    let cubit_assets::ItemIcon::Layers(saddle) = assets.item_icon("minecraft:saddle").unwrap() else {
+        panic!("the saddle is flat")
+    };
+    assert_eq!(saddle.len(), 1);
+    assert_ne!(saddle[0].0, 0, "the saddle's own texture, not the missing one");
+    assert_eq!(assets.item_icon("minecraft:stone").unwrap(), cubit_assets::ItemIcon::Block);
+    let cubit_assets::ItemIcon::Layers(helmet) = assets.item_icon("minecraft:leather_helmet").unwrap() else {
+        panic!("the helmet is flat")
+    };
+    assert_eq!(
+        helmet.iter().map(|l| l.1).collect::<Vec<_>>(),
+        [Some(0x00A0_6540), None],
+        "dyed brown, its overlay not"
+    );
+    assert_eq!(assets.item_icon("minecraft:nothing").unwrap(), cubit_assets::ItemIcon::None);
+}

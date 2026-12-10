@@ -2,7 +2,7 @@
  * World data: the page's view of a world's settings and game rules, and
  * the edits waiting to be saved. Pure, so it can be tested without the app.
  */
-import type { DataEdit, DataRule, DataValue, WorldData } from '../shared/api';
+import type { DataEdit, DataRule, DataValue, ItemContainer, ItemStack, PlayerData, PlayerInfo, WorldData } from '../shared/api';
 
 /** The groups of the game's Edit Game Rules screen, in its order. */
 export const GROUP_ORDER = ['player', 'mobs', 'spawning', 'drops', 'updates', 'chat', 'misc'];
@@ -15,27 +15,94 @@ export interface PendingEdit extends DataEdit {
   from: DataValue;
   /** Such as "Game mode" or "Keep inventory after death". */
   label: string;
-  /** The page it belongs to and the file it is written into. */
-  section: 'general' | 'rules';
-  file: string;
+  /** The section it belongs to: general, rules, or player:<file>. */
+  section: string;
+  /** The section's name for the list, such as "General" or a player's name. */
+  where: string;
+  /** The file it is written into, relative to the world. */
+  writtenTo: string;
 }
 
 export type Pending = Record<string, PendingEdit>;
 
-export const editKey = (target: DataEdit['target'], key: string) => `${target}:${key}`;
+/** An edit's place in the list: one per value, per player and per slot. */
+export const editKey = (target: DataEdit['target'], key: string, file = '', container = '') =>
+  file || container ? `${target}:${file}:${container}:${key}` : `${target}:${key}`;
+
+const keyOf = (e: DataEdit) => editKey(e.target, e.key, e.file, e.container);
 
 export const sameValue = (a: DataValue, b: DataValue) => a.kind === b.kind && a.value === b.value;
 
 /** The edits with one more; one that brings a value back to what the world has is dropped. */
 export function withEdit(pending: Pending, edit: PendingEdit): Pending {
-  const id = editKey(edit.target, edit.key);
+  const id = keyOf(edit);
   const { [id]: _, ...rest } = pending;
   return sameValue(edit.value, edit.from) ? rest : { ...rest, [id]: edit };
 }
 
-export function withoutEdit(pending: Pending, target: DataEdit['target'], key: string): Pending {
-  const { [editKey(target, key)]: _, ...rest } = pending;
+/** The edits without one: `edit` as it is in the list. */
+export function withoutEdit(pending: Pending, edit: DataEdit): Pending {
+  const { [keyOf(edit)]: _, ...rest } = pending;
   return rest;
+}
+
+/** A player's value as it will be: the edit waiting, else the player's. */
+export function playerValue(player: PlayerData, pending: Pending, key: string): DataValue | null {
+  return pending[editKey('player', key, player.file)]?.value ?? player.values.find((v) => v.key === key)?.value ?? null;
+}
+
+/** True when taking the item out of the slot is waiting to be saved. */
+export const removing = (pending: Pending, file: string, container: ItemContainer, slot: string) => !!pending[editKey('remove_item', slot, file, container)];
+
+/** The slots of a container as the page lays them out: armour top to bottom, the 27 above the hotbar, the hotbar, the off hand. */
+export const ARMOUR_SLOTS = ['head', 'chest', 'legs', 'feet'] as const;
+export const MAIN_SLOTS = Array.from({ length: 27 }, (_, i) => String(9 + i));
+export const HOTBAR_SLOTS = Array.from({ length: 9 }, (_, i) => String(i));
+export const ENDER_SLOTS = Array.from({ length: 27 }, (_, i) => String(i));
+
+/** The stack in a slot, or null. */
+export const itemIn = (player: PlayerData, container: ItemContainer, slot: string): ItemStack | null =>
+  player.items.find((i) => i.container === container && i.slot === slot) ?? null;
+
+/** An item's name from its id, as a fallback for the game's: minecraft:iron_nautilus_armor is "Iron Nautilus Armor". */
+export function itemName(id: string): string {
+  return id
+    .replace(/^minecraft:/, '')
+    .split('_')
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+/** What a slot is called on the page. */
+export function slotName(container: ItemContainer, slot: string): string {
+  if (container === 'ender_chest') return `Ender chest slot ${Number(slot) + 1}`;
+  if (slot === 'offhand') return 'Off hand';
+  if ((ARMOUR_SLOTS as readonly string[]).includes(slot)) return slot === 'head' ? 'Head' : slot === 'chest' ? 'Chest' : slot === 'legs' ? 'Legs' : 'Feet';
+  const n = Number(slot);
+  return n < 9 ? `Hotbar slot ${n + 1}` : `Inventory slot ${n - 8}`;
+}
+
+/** How the page names a player: their name, else "Host player" or the start of their UUID. */
+export function playerLabel(p: Pick<PlayerInfo, 'name' | 'host' | 'uuid'>): string {
+  if (p.name) return p.name;
+  if (p.host) return 'Host player';
+  return p.uuid ? `${p.uuid.slice(0, 8)}...` : 'Player';
+}
+
+/** The block a player stands in and their dimension, with the edits waiting; null without a position. */
+export function playerBlock(player: PlayerData, pending: Pending): Spawn | null {
+  const n = (key: string) => {
+    const v = playerValue(player, pending, key);
+    return v === null ? null : Math.floor(Number(v.value));
+  };
+  const [x, y, z] = [n('pos_x'), n('pos_y'), n('pos_z')];
+  if (x === null || y === null || z === null || ![x, y, z].every(Number.isFinite)) return null;
+  return { block: [x, y, z], dimension: dimensionOf(playerValue(player, pending, 'dimension')?.value) };
+}
+
+/** The view's dimension for a dimension's id; a dimension of a data pack or server is shown as the folder's own. */
+export function dimensionOf(id: string | undefined): Spawn['dimension'] {
+  return id === 'minecraft:the_nether' ? 'nether' : id === 'minecraft:the_end' ? 'end' : 'overworld';
 }
 
 /** A setting's value as it will be: the edit waiting, else the world's. */
@@ -150,9 +217,7 @@ export function spawnOf(data: WorldData, pending: Pending = {}): Spawn | null {
   const y = n('spawn_y');
   const z = n('spawn_z');
   if (x === null || y === null || z === null || ![x, y, z].every(Number.isFinite)) return null;
-  const named = settingValue(data, pending, 'spawn_dimension')?.value ?? 'minecraft:overworld';
-  const dimension: Spawn['dimension'] = named === 'minecraft:the_nether' ? 'nether' : named === 'minecraft:the_end' ? 'end' : 'overworld';
-  return { block: [x, y, z], dimension };
+  return { block: [x, y, z], dimension: dimensionOf(settingValue(data, pending, 'spawn_dimension')?.value) };
 }
 
 /** How far back and up the camera stands to show a marked block. */

@@ -172,6 +172,8 @@ export interface PlayerInfo {
   dimension: string | null;
   /** Milliseconds since the Unix epoch. */
   lastSeen: number | null;
+  /** The file the game loads them from, relative to the world: `level.dat` for the host before 26.1, else their own. World data names them by it. */
+  file: string;
 }
 
 /** How to show a player: their face and, from their account, their name. */
@@ -265,10 +267,57 @@ export interface WorldData {
   groups: { key: string; name: string }[];
 }
 
+/**
+ * A change to the world's data: a setting by its key, a rule by its id, a
+ * player's value by its key, or (`remove_item`) the item in a player's slot
+ * taken out, `key` being the slot.
+ */
 export interface DataEdit {
-  target: 'setting' | 'rule';
+  target: 'setting' | 'rule' | 'player' | 'remove_item';
   key: string;
   value: DataValue;
+  /** For `player` and `remove_item`: the player's file, as PlayerInfo.file. */
+  file?: string;
+  /** For `remove_item`. */
+  container?: ItemContainer;
+}
+
+export type ItemContainer = 'inventory' | 'ender_chest';
+
+/** A player's value, such as health, game_mode, pos_x or may_fly. */
+export interface PlayerValue {
+  key: string;
+  value: DataValue;
+  /** False for what is shown only: the dimension, the experience in all. */
+  editable: boolean;
+}
+
+export interface ItemStack {
+  container: ItemContainer;
+  /** '0' to '35' (the hotbar is 0 to 8), or head, chest, legs, feet, offhand; '0' to '26' in the ender chest. */
+  slot: string;
+  /** Such as minecraft:diamond_sword. */
+  id: string;
+  count: number;
+  /** The keys of its extra data, such as minecraft:enchantments or display; empty for an item as the game makes it. */
+  extra: string[];
+}
+
+/** Items drawn as the game's inventory draws them, from the game files on this computer. */
+export interface ItemIcons {
+  /** Texture size: `level0` holds layers of size x size RGBA. */
+  size: number;
+  level0: Uint8Array;
+  /** One per id asked, in order. */
+  icons: PaletteEntry[];
+}
+
+export interface PlayerData {
+  file: string;
+  values: PlayerValue[];
+  items: ItemStack[];
+  /** True when armour and the off hand are kept apart from the inventory (1.21.5 on). */
+  equipmentCompound: boolean;
 }
 
 export interface PlaceInfo {
@@ -691,6 +740,10 @@ export interface CubitApi {
     data(folder: string): Promise<WorldData>;
     /** Writes changes to the world's settings and game rules in one commit, backed up first. Fails while the game has the world open. */
     saveData(folder: string, edits: DataEdit[]): Promise<{ edits: number; files: number }>;
+    /** One player's values and items; `file` as PlayerInfo.file names them. */
+    playerData(folder: string, file: string): Promise<PlayerData>;
+    /** Icons of items, from the game files of the world's version already on this computer; null where there are none. Never downloads. */
+    itemIcons(folder: string, ids: string[]): Promise<ItemIcons | null>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;
     /** The world around its spawn as a player sees it, to turn in the library, from game files already on this computer; never downloads. */
     preview(folder: string, texturesKey: string | null): Promise<WorldPreviewResult>;

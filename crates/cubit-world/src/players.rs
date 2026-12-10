@@ -38,6 +38,10 @@ pub struct Player {
     pub dimension: Option<String>,
     /// When they last played, in milliseconds since the Unix epoch.
     pub last_seen: Option<i64>,
+    /// The file the game loads them from, relative to the world folder:
+    /// `level.dat` for the host before 26.1, else their own file. This is
+    /// how [`crate::player_data`] names them.
+    pub file: String,
 }
 
 /// The players of a world, most recently seen first, and the player files
@@ -92,7 +96,7 @@ fn entity_uuid(data: &Compound) -> Option<u128> {
 }
 
 /// The dimension's id: a string since 1.16, a number before.
-fn dimension(data: &Compound) -> Option<String> {
+pub(crate) fn dimension(data: &Compound) -> Option<String> {
     match data.get("Dimension")? {
         Tag::String(s) => s.as_str().map(str::to_owned),
         other => match other.as_i64()? {
@@ -123,7 +127,7 @@ fn position(data: &Compound) -> Option<[f64; 3]> {
 }
 
 /// What one saved player compound says; `last_seen` falls back to `fallback`.
-fn player(data: &Compound, uuid: Option<u128>, host: bool, fallback: Option<i64>) -> Player {
+fn player(data: &Compound, uuid: Option<u128>, host: bool, fallback: Option<i64>, file: String) -> Player {
     let bukkit = data.get_compound("bukkit");
     Player {
         uuid: uuid.or_else(|| entity_uuid(data)),
@@ -133,6 +137,7 @@ fn player(data: &Compound, uuid: Option<u128>, host: bool, fallback: Option<i64>
         rotation: rotation(data),
         dimension: dimension(data),
         last_seen: bukkit.and_then(|b| b.get_i64("lastPlayed")).or(fallback),
+        file,
     }
 }
 
@@ -160,7 +165,7 @@ pub fn read_players(world: &Path) -> Result<Players> {
     // The host: their data in level.dat before 26.1, only their UUID since.
     let host_uuid = uuid_from_ints(level.get("singleplayer_uuid"));
     if let Some(data) = level.get_compound("Player") {
-        let host = player(data, host_uuid, true, last_played);
+        let host = player(data, host_uuid, true, last_played, "level.dat".to_owned());
         if let Some(uuid) = host.uuid {
             by_uuid.insert(uuid, out.players.len());
         }
@@ -188,7 +193,7 @@ pub fn read_players(world: &Path) -> Result<Players> {
             };
             let host = host_uuid == Some(uuid);
             let seen = if host { last_played } else { modified_millis(&path) };
-            let found = player(&data, Some(uuid), host, seen);
+            let found = player(&data, Some(uuid), host, seen, relative);
             match by_uuid.get(&uuid) {
                 // The same player in both layouts: the newer file wins.
                 Some(&i) if out.players[i].last_seen >= found.last_seen => {}

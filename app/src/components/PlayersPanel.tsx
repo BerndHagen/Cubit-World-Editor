@@ -4,6 +4,7 @@ import { api } from '../api';
 import { formatQuantity, formatRelative } from '../lib/format';
 import { viewStartFor, whereLabel } from '../lib/players';
 import type { PlayerList, ViewStart } from '../shared/api';
+import { faceUrl } from './faceUrl';
 import './PlayersPanel.css';
 
 /** Rows shown before "Show all". */
@@ -11,14 +12,6 @@ const FIRST_ROWS = 6;
 
 type State = { kind: 'loading' } | { kind: 'ready'; list: PlayerList } | { kind: 'error'; message: string };
 
-/** An 8 x 8 face as a data URL, drawn large with crisp pixels by CSS. */
-function faceUrl(rgba: Uint8Array): string {
-  const canvas = document.createElement('canvas');
-  canvas.width = 8;
-  canvas.height = 8;
-  canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(rgba), 8, 8), 0, 0);
-  return canvas.toDataURL();
-}
 
 /**
  * Everyone the world has saved, with the face the game shows for them

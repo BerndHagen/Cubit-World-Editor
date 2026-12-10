@@ -90,10 +90,22 @@ export interface NativePaletteLayer {
   tint?: number | null;
 }
 
+/** A block's, or an item's, icon: a cube, a flat face, or none. */
+export interface NativePaletteEntry {
+  id: string;
+  state: string;
+  kind: string;
+  top: NativePaletteLayer[];
+  south: NativePaletteLayer[];
+  east: NativePaletteLayer[];
+  flat: NativePaletteLayer[];
+  tags: string[];
+}
+
 export interface NativeViewer {
   textures(): NativeViewerTextures;
   palette(): Promise<{
-    blocks: { id: string; state: string; kind: string; top: NativePaletteLayer[]; south: NativePaletteLayer[]; east: NativePaletteLayer[]; flat: NativePaletteLayer[]; tags: string[] }[];
+    blocks: NativePaletteEntry[];
     tabs: { id: string; name: string; blocks: number[] }[];
   }>;
   /** Forgets chunks given as x, z pairs, so they are read again. */
@@ -125,6 +137,7 @@ export interface NativePlayer {
   rotation?: number[] | null;
   dimension?: string | null;
   lastSeen?: number | null;
+  file: string;
 }
 
 export interface NativeVerifyJob {
@@ -293,7 +306,16 @@ export interface Native {
     rulesFile: string;
     groups: { key: string; name: string }[];
   }>;
-  saveWorldData(folder: string, edits: { target: string; key: string; value: { kind: string; value: string } }[]): Promise<{ edits: number; files: number }>;
+  saveWorldData(folder: string, edits: { target: string; key: string; value: { kind: string; value: string }; file?: string; container?: string }[]): Promise<{ edits: number; files: number }>;
+  readPlayerData(
+    folder: string,
+    file: string,
+  ): Promise<{
+    file: string;
+    values: { key: string; value: { kind: string; value: string }; editable: boolean }[];
+    items: { container: string; slot: string; id: string; count: number; extra: string[] }[];
+    equipmentCompound: boolean;
+  }>;
   worldInUse(folder: string): Promise<boolean>;
   /** Opens a dimension of a world; the core knows where each version keeps it. */
   openViewer(world: string, dimension: Dimension, jars: string[]): Promise<NativeViewer>;
@@ -303,6 +325,8 @@ export interface Native {
   skinFace(png: Buffer): Buffer | null;
   /** Each UUID's default face from the jars, 8 x 8 RGBA, or empty. */
   defaultFaces(jars: string[], uuids: string[]): Promise<Buffer[]>;
+  /** Item icons from the game's files in `jars`, one per id, as palette entries, and the texture layers they draw from. */
+  itemIcons(jars: string[], ids: string[]): Promise<{ size: number; level0: Buffer; icons: NativePaletteEntry[] }>;
   /** Opens a world's stage for editing. */
   openEditor(world: string): Promise<NativeEditor>;
   /** What the clipboard, shared by every world of the session, holds. */

@@ -194,7 +194,18 @@ export function App() {
     return (
       <div className="app" data-ready={library !== null}>
         <TitleBar platform={api.platform} section="World data" />
-        <WorldDataPage folder={dataOf.folder} world={dataOf.world} backLabel="Library" onClose={() => setDataOf(null)} onSaved={reload} />
+        <WorldDataPage
+          folder={dataOf.folder}
+          world={dataOf.world}
+          backLabel="Library"
+          onClose={() => setDataOf(null)}
+          onSaved={reload}
+          onOpenAt={(start) => {
+            const { folder, world } = dataOf;
+            setDataOf(null);
+            setViewing({ folder, world, start });
+          }}
+        />
       </div>
     );
   }

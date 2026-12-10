@@ -5,7 +5,10 @@
  * Save, which backs the world up first and refuses while the game has the
  * world open.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { viewStartFor } from '../lib/players';
+import { drawIcons, type IconSheet } from '../view/icons';
 
 import { api } from '../api';
 import { baseName, formatDate } from '../lib/format';
@@ -19,8 +22,13 @@ import {
   ruleGroups,
   ruleName,
   ruleValue,
+  itemName,
+  lookoutFor,
+  playerBlock,
+  playerLabel,
   sameValue,
   settingValue,
+  slotName,
   spawnOf,
   ticksText,
   withEdit,
@@ -29,13 +37,23 @@ import {
   type PendingEdit,
   type Spawn,
 } from '../lib/worldData';
-import type { DataRule, DataValue, WorldData, WorldInfo } from '../shared/api';
+export type { Spawn };
+import type { DataRule, DataValue, ItemStack, PlayerData, PlayerInfo, ViewStart, WorldData, WorldInfo } from '../shared/api';
 import { ConfirmDialog } from './ConfirmDialog';
+import { faceUrl } from './faceUrl';
+import { PLAYER_LABEL, PlayerSection, playerShown } from './PlayerSection';
 import { Icon } from './Icon';
 import { NumberField } from './NumberField';
 import './WorldDataPage.css';
 
-type Section = 'general' | 'rules';
+/** general, rules, or player:<file>. */
+type Section = string;
+
+/** A place in the 3D view to mark: the world spawn or a player. */
+export interface Marks {
+  spawn: Spawn | null;
+  players: Spawn[];
+}
 
 interface Props {
   folder: string;
@@ -57,6 +75,14 @@ interface Props {
   onSaved?(): void;
   /** The world's data as read, after each read: the world view marks the spawn from it. */
   onData?(data: WorldData): void;
+  /** The spawn and the players where they will be with the changes waiting, after each change: the world view marks them. */
+  onMarks?(marks: Marks): void;
+  /** Shows a place in the 3D view (the world view): a player. */
+  onShowPlace?(start: ViewStart): void;
+  /** Opens the world in the 3D view at a place (the library). */
+  onOpenAt?(start: ViewStart): void;
+  /** Where the camera is (the world view), for "Where the camera is". */
+  camera?(): { position: [number, number, number]; dimension: Spawn['dimension'] } | null;
 }
 
 const SETTING_LABEL: Record<string, string> = {
@@ -91,7 +117,9 @@ function shown(key: string, v: DataValue): string {
   return v.value;
 }
 
-export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, onSaved, onData, hidden = false, onPendingChange }: Props) {
+type PlayerState = { data: PlayerData | null; error: string | null };
+
+export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, onSaved, onData, hidden = false, onPendingChange, onMarks, onShowPlace, onOpenAt, camera }: Props) {
   const [data, setData] = useState<WorldData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [section, setSection] = useState<Section>('general');
@@ -100,7 +128,25 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
   const [changedOnly, setChangedOnly] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
-  const [confirmLeave, setConfirmLeave] = useState(false);
+  /** What leaving does once the changes are given up, and its button's words: go back, or open the world at a player. */
+  const [confirmLeave, setConfirmLeave] = useState<null | { go: () => void; words: string }>(null);
+  const [players, setPlayers] = useState<PlayerInfo[]>([]);
+  const [faces, setFaces] = useState<Map<string, string>>(new Map());
+  const [playerData, setPlayerData] = useState<Record<string, PlayerState>>({});
+
+  /** The players read so far, read again after a save. */
+  const readFiles = useRef(new Set<string>());
+  const readPlayer = useCallback(
+    (file: string) => {
+      readFiles.current.add(file);
+      setPlayerData((p) => ({ ...p, [file]: { data: p[file]?.data ?? null, error: null } }));
+      api.world.playerData(folder, file).then(
+        (d) => setPlayerData((p) => ({ ...p, [file]: { data: d, error: null } })),
+        (e: Error) => setPlayerData((p) => ({ ...p, [file]: { data: null, error: e.message } })),
+      );
+    },
+    [folder],
+  );
 
   const load = useCallback(() => {
     setLoadError(null);
@@ -111,10 +157,66 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
       },
       (e: Error) => setLoadError(e.message),
     );
+    api.world.players(folder).then(
+      (list) => {
+        // The host first, then as the game last saw them.
+        setPlayers([...list.players].sort((a, b) => Number(b.host) - Number(a.host)));
+        const uuids = list.players.map((p) => p.uuid).filter((u): u is string => u !== null).slice(0, 1000);
+        if (uuids.length > 0) {
+          void api.world.faces(folder, uuids).then((drawn) => {
+            const next = new Map<string, string>();
+            drawn.forEach((f, i) => f.face && next.set(uuids[i]!, faceUrl(f.face)));
+            setFaces(next);
+          });
+        }
+      },
+      () => setPlayers([]),
+    );
+    // Players read before are read again: a save changed them.
+    for (const file of readFiles.current) readPlayer(file);
     // onData is the caller's; reading again when it changes would loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folder]);
+  }, [folder, readPlayer]);
   useEffect(load, [load]);
+
+  // Item icons for every item of the players read, drawn into one sheet;
+  // drawn again when a player brings items the sheet lacks.
+  const [itemSheet, setItemSheet] = useState<{ sheet: IconSheet; ids: Set<string> } | null>(null);
+  const itemIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const p of Object.values(playerData)) for (const i of p.data?.items ?? []) ids.add(i.id);
+    return [...ids].sort();
+  }, [playerData]);
+  useEffect(() => {
+    if (itemIds.length === 0 || itemIds.every((id) => itemSheet?.ids.has(id))) return;
+    let stale = false;
+    api.world
+      .itemIcons(folder, itemIds.slice(0, 512))
+      .then(async (drawn) => {
+        if (stale || !drawn) return;
+        const sheet = await drawIcons(drawn.icons, drawn.level0, drawn.size);
+        if (stale) return URL.revokeObjectURL(sheet.url);
+        setItemSheet({ sheet, ids: new Set(itemIds) });
+      })
+      // Without icons the slots name their items.
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [folder, itemIds, itemSheet]);
+  // A sheet replaced, or the page gone: its picture is let go.
+  useEffect(
+    () => () => {
+      if (itemSheet) URL.revokeObjectURL(itemSheet.sheet.url);
+    },
+    [itemSheet],
+  );
+
+  // A player's section reads them when first shown.
+  const shownPlayer = section.startsWith('player:') ? section.slice('player:'.length) : null;
+  useEffect(() => {
+    if (shownPlayer && !playerData[shownPlayer]) readPlayer(shownPlayer);
+  }, [shownPlayer, playerData, readPlayer]);
 
   const edits = Object.values(pending);
   const count = edits.length;
@@ -127,13 +229,53 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     const s = data.settings.find((x) => x.key === key);
     if (!s || !s.editable) return;
     setNotice(null);
-    setPending((p) => withEdit(p, { target: 'setting', key, value, from: s.value, label: SETTING_LABEL[key] ?? key, section: 'general', file: s.file }));
+    setPending((p) => withEdit(p, { target: 'setting', key, value, from: s.value, label: SETTING_LABEL[key] ?? key, section: 'general', where: 'General', writtenTo: s.file }));
   };
   const setRule = (rule: DataRule, value: DataValue) => {
     if (!data) return;
     setNotice(null);
-    setPending((p) => withEdit(p, { target: 'rule', key: rule.id, value, from: rule.value, label: ruleName(rule), section: 'rules', file: data.rulesFile }));
+    setPending((p) => withEdit(p, { target: 'rule', key: rule.id, value, from: rule.value, label: ruleName(rule), section: 'rules', where: 'Game rules', writtenTo: data.rulesFile }));
   };
+  const playerNamed = (file: string) => {
+    const info = players.find((p) => p.file === file);
+    return info ? playerLabel(info) : file;
+  };
+  const setPlayerValue = (file: string, key: string, value: DataValue) => {
+    const v = playerData[file]?.data?.values.find((x) => x.key === key);
+    if (!v || !v.editable) return;
+    setNotice(null);
+    setPending((p) => withEdit(p, { target: 'player', key, file, value, from: v.value, label: PLAYER_LABEL[key] ?? key, section: `player:${file}`, where: playerNamed(file), writtenTo: file }));
+  };
+  const removeEdit = (file: string, item: ItemStack): PendingEdit => ({
+    target: 'remove_item',
+    key: item.slot,
+    container: item.container,
+    file,
+    value: { kind: 'text', value: '' },
+    from: { kind: 'text', value: item.id },
+    label: `${slotName(item.container, item.slot)}: ${itemName(item.id)}${item.count > 1 ? ` x${item.count}` : ''}`,
+    section: `player:${file}`,
+    where: playerNamed(file),
+    writtenTo: file,
+  });
+
+  // The places the world view marks, as they will be with the changes waiting.
+  const spawnNow = data ? spawnOf(data, pending) : null;
+  const marks = useMemo<Marks>(() => {
+    const at = players.flatMap((info): Spawn[] => {
+      const loaded = playerData[info.file]?.data;
+      if (loaded) {
+        const b = playerBlock(loaded, pending);
+        return b ? [b] : [];
+      }
+      const start = viewStartFor(info);
+      return start && info.position ? [{ block: info.position.map(Math.floor) as [number, number, number], dimension: start.dimension }] : [];
+    });
+    return { spawn: spawnNow, players: at };
+    // spawnNow follows data and pending.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [players, playerData, pending, data]);
+  useEffect(() => onMarks?.(marks), [marks, onMarks]);
 
   const save = async () => {
     if (count === 0 || saving) return;
@@ -142,7 +284,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     try {
       const r = await api.world.saveData(
         folder,
-        edits.map((e) => ({ target: e.target, key: e.key, value: e.value })),
+        edits.map((e) => ({ target: e.target, key: e.key, value: e.value, ...(e.file ? { file: e.file } : {}), ...(e.container ? { container: e.container } : {}) })),
       );
       setPending({});
       load();
@@ -155,7 +297,9 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     }
   };
 
-  const leave = () => (count > 0 && !keeps ? setConfirmLeave(true) : onClose());
+  /** Leaves the page by `go`, asking first where changes would be lost. */
+  const leaveBy = (go: () => void, words = 'Discard and go back') => (count > 0 && !keeps ? setConfirmLeave({ go, words }) : go());
+  const leave = () => leaveBy(onClose);
 
   // Ctrl+S saves while the page is shown.
   useEffect(() => {
@@ -207,6 +351,24 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
               ) : null}
             </button>
           ))}
+          <div className="world-data-group">Players</div>
+          {players.length === 0 ? (
+            <span className="world-data-rail-none">No player has played here yet.</span>
+          ) : (
+            players.map((p) => {
+              const s = `player:${p.file}`;
+              const n = changedIn(s);
+              return (
+                <button key={s} className={`world-data-link${section === s ? ' active' : ''}`} aria-current={section === s ? 'page' : undefined} onClick={() => setSection(s)} title={p.uuid ?? undefined}>
+                  <span className="world-data-link-player">
+                    {p.uuid && faces.get(p.uuid) ? <img className="world-data-face small" src={faces.get(p.uuid)} alt="" /> : <span className="world-data-face small world-data-face-none" aria-hidden="true" />}
+                    <span className="world-data-link-name">{playerLabel(p)}</span>
+                  </span>
+                  {n > 0 ? <span className="world-data-changed">{n === 1 ? '1 change' : `${n} changes`}</span> : p.host ? <span className="world-data-count">host</span> : null}
+                </button>
+              );
+            })
+          )}
         </nav>
         <main className="world-data-content">
           {loadError ? (
@@ -217,8 +379,42 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
             <p className="world-data-muted">Reading the world's data...</p>
           ) : section === 'general' ? (
             <General data={data} world={world} folder={folder} pending={pending} onSet={setSetting} onShowSpawn={onShowSpawn} />
-          ) : (
+          ) : section === 'rules' ? (
             <Rules data={data} pending={pending} filter={filter} onFilter={setFilter} changedOnly={changedOnly} onChangedOnly={setChangedOnly} onSet={setRule} />
+          ) : (
+            (() => {
+              const info = players.find((p) => `player:${p.file}` === section);
+              if (!info) return <p className="world-data-muted">This player is no longer in the world.</p>;
+              const state = playerData[info.file];
+              const loaded = state?.data ?? null;
+              const block = loaded ? playerBlock(loaded, pending) : null;
+              const start = block ? { dimension: block.dimension, ...lookoutFor(block.block) } : null;
+              const opening = viewStartFor(info);
+              return (
+                <PlayerSection
+                  key={info.file}
+                  info={info}
+                  data={loaded}
+                  error={state?.error ?? null}
+                  face={info.uuid ? (faces.get(info.uuid) ?? null) : null}
+                  icons={itemSheet?.sheet ?? null}
+                  pending={pending}
+                  spawn={spawnNow}
+                  camera={camera}
+                  onSet={(key, value) => setPlayerValue(info.file, key, value)}
+                  onRemove={(item) => setPending((p) => withEdit(p, removeEdit(info.file, item)))}
+                  onUndoRemove={(item) => setPending((p) => withoutEdit(p, removeEdit(info.file, item)))}
+                  showLabel={onShowPlace ? 'Show in view' : 'Open the view here'}
+                  onShow={
+                    onShowPlace && start
+                      ? () => onShowPlace(start)
+                      : onOpenAt && opening
+                        ? () => leaveBy(() => onOpenAt(opening), 'Discard and open the world')
+                        : undefined
+                  }
+                />
+              );
+            })()
           )}
         </main>
         <aside className="world-data-changes" aria-label="Changes not saved">
@@ -229,17 +425,23 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
           ) : (
             <ul className="world-data-list">
               {edits.map((e) => (
-                <li key={editKey(e.target, e.key)}>
+                <li key={editKey(e.target, e.key, e.file, e.container)}>
                   <div>
                     <span className="world-data-what">{e.label}</span>
                     <span className="world-data-from">
-                      {shown(e.key, e.from)} to <b>{shown(e.key, e.value)}</b>
+                      {e.target === 'remove_item' ? (
+                        <b>Taken out</b>
+                      ) : (
+                        <>
+                          {e.target === 'player' ? playerShown(e.key, e.from) : shown(e.key, e.from)} to <b>{e.target === 'player' ? playerShown(e.key, e.value) : shown(e.key, e.value)}</b>
+                        </>
+                      )}
                     </span>
                     <span className="world-data-file">
-                      {e.section === 'general' ? 'General' : 'Game rules'}, {e.file}
+                      {e.where}, {e.writtenTo}
                     </span>
                   </div>
-                  <button className="link-button" aria-label={`Undo ${e.label}`} onClick={() => setPending((p) => withoutEdit(p, e.target, e.key))}>
+                  <button className="link-button" aria-label={`Undo ${e.label}`} onClick={() => setPending((p) => withoutEdit(p, e))}>
                     Undo
                   </button>
                 </li>
@@ -258,8 +460,8 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
         </aside>
       </div>
       {confirmLeave && (
-        <ConfirmDialog title="Discard the changes?" confirm="Discard and go back" danger onConfirm={onClose} onCancel={() => setConfirmLeave(false)}>
-          {count === 1 ? 'One change to the world data is' : `${count} changes to the world data are`} not saved. Going back drops {count === 1 ? 'it' : 'them'}; the world stays as it is.
+        <ConfirmDialog title="Discard the changes?" confirm={confirmLeave.words} danger onConfirm={confirmLeave.go} onCancel={() => setConfirmLeave(null)}>
+          {count === 1 ? 'One change to the world data is' : `${count} changes to the world data are`} not saved. Leaving drops {count === 1 ? 'it' : 'them'}; the world stays as it is.
         </ConfirmDialog>
       )}
     </div>

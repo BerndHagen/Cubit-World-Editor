@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { BiomeMap, BiomeOperation, DataEdit, DataValue, PlaceInfo, WorldData } from '../src/shared/api';
+import type { BiomeMap, BiomeOperation, DataEdit, DataValue, ItemIcons, PaletteEntry, PlaceInfo, PlayerData, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -16,7 +16,7 @@ import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { WorldPictures } from './worldPictures';
-import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -28,6 +28,26 @@ function requireString(value: unknown, name: string): string {
     throw new Error(`${name} must be a non-empty string`);
   }
   return value;
+}
+
+/** A palette entry from the core: a block's or an item's icon. */
+function paletteEntry(e: NativePaletteEntry): PaletteEntry {
+  const layer = (l: NativePaletteLayer) => ({ texture: l.texture, tint: l.tint ?? null });
+  return {
+    id: e.id,
+    state: e.state,
+    kind: e.kind === 'cube' || e.kind === 'flat' ? e.kind : 'none',
+    top: e.top.map(layer),
+    south: e.south.map(layer),
+    east: e.east.map(layer),
+    flat: e.flat.map(layer),
+    tags: e.tags,
+  };
+}
+
+/** A player's file as the core names it: level.dat (the host before 26.1) or their own, in either layout. The core checks again. */
+function isPlayerFile(file: unknown): file is string {
+  return typeof file === 'string' && (file === 'level.dat' || /^(playerdata|players\/data)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.dat$/.test(file));
 }
 
 export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, structures: StructureLibrary, pictures: WorldPictures, isTrustedUrl: (url: string) => boolean): void {
@@ -146,19 +166,32 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       groups: d.groups,
     };
   });
+  handle('world:player-data', async (_e, value, file): Promise<PlayerData> => {
+    if (!isPlayerFile(file)) throw new Error('That is not a player of the world');
+    const p = await native.readPlayerData(world(value), file);
+    const kind = (k: string): DataValue['kind'] => (k === 'bool' || k === 'int' || k === 'float' ? k : 'text');
+    return {
+      file: p.file,
+      values: p.values.map((v) => ({ key: v.key, value: { kind: kind(v.value.kind), value: v.value.value }, editable: v.editable })),
+      items: p.items.map((i) => ({ container: i.container === 'ender_chest' ? 'ender_chest' : 'inventory', slot: i.slot, id: i.id, count: i.count, extra: i.extra })),
+      equipmentCompound: p.equipmentCompound,
+    };
+  });
   handle('world:save-data', async (_e, value, edits) => {
     const folder = world(value);
     const ok = (e: unknown): e is DataEdit => {
       const d = e as Partial<DataEdit> | null;
+      if (!d || !['setting', 'rule', 'player', 'remove_item'].includes(d.target ?? '')) return false;
+      const player = d.target === 'player' || d.target === 'remove_item';
       return (
-        !!d &&
-        (d.target === 'setting' || d.target === 'rule') &&
         typeof d.key === 'string' &&
         /^[\w:./-]{1,128}$/.test(d.key) &&
         !!d.value &&
         ['bool', 'int', 'float', 'text'].includes(d.value.kind) &&
         typeof d.value.value === 'string' &&
-        d.value.value.length <= 512
+        d.value.value.length <= 512 &&
+        (!player || isPlayerFile(d.file)) &&
+        (d.target !== 'remove_item' || d.container === 'inventory' || d.container === 'ender_chest')
       );
     };
     if (!Array.isArray(edits) || edits.length === 0 || edits.length > 512 || !edits.every(ok)) throw new Error('Changes to world data are settings or rules with a value each');
@@ -306,21 +339,23 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
 
   handle('viewer:palette', async (): Promise<Palette> => {
     if (!viewer) throw new Error('No world is open for viewing');
-    const layer = (l: NativePaletteLayer) => ({ texture: l.texture, tint: l.tint ?? null });
     const palette = await viewer.palette();
-    return {
-      blocks: palette.blocks.map((e) => ({
-        id: e.id,
-        state: e.state,
-        kind: e.kind === 'cube' || e.kind === 'flat' ? e.kind : 'none',
-        top: e.top.map(layer),
-        south: e.south.map(layer),
-        east: e.east.map(layer),
-        flat: e.flat.map(layer),
-        tags: e.tags,
-      })),
-      tabs: palette.tabs,
-    };
+    return { blocks: palette.blocks.map(paletteEntry), tabs: palette.tabs };
+  });
+
+  handle('world:item-icons', async (_e, value, ids): Promise<ItemIcons | null> => {
+    const folder = world(value);
+    if (!Array.isArray(ids) || ids.length > 512 || !ids.every((id) => typeof id === 'string' && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id))) {
+      throw new Error('item icons take up to 512 item ids');
+    }
+    // The game files already on this computer: item icons never download.
+    const jars = await localJarsFor(library.entry(folder)?.world?.version);
+    if (jars.length === 0) return null;
+    const drawn = await native.itemIcons(
+      jars.map((j) => j.jar),
+      ids as string[],
+    );
+    return { size: drawn.size, level0: new Uint8Array(drawn.level0), icons: drawn.icons.map(paletteEntry) };
   });
 
   handle('viewer:pick', async (_e, origin, direction, maxDistance, fluids): Promise<PickHit | null> => {
@@ -484,6 +519,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
         rotation: p.rotation?.length === 2 ? (p.rotation as [number, number]) : null,
         dimension: p.dimension ?? null,
         lastSeen: p.lastSeen ?? null,
+        file: p.file,
       })),
       unreadable: found.unreadable,
     };

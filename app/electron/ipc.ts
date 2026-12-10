@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { BiomeMap, BiomeOperation, PlaceInfo } from '../src/shared/api';
+import type { BiomeMap, BiomeOperation, DataEdit, DataValue, PlaceInfo, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -133,6 +133,37 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (editor && editorFolder && pathKey(editorFolder) === pathKey(folder)) throw new Error('This world is open for editing; go back to the library first');
     await refuseInUse(folder);
     return native.restoreBackup(folder, id);
+  });
+
+  handle('world:data', async (_e, value): Promise<WorldData> => {
+    const d = await native.readWorldData(world(value));
+    const kind = (k: string): DataValue['kind'] => (k === 'bool' || k === 'int' || k === 'float' ? k : 'text');
+    return {
+      dataVersion: d.dataVersion,
+      settings: d.settings.map((s) => ({ key: s.key, value: { kind: kind(s.value.kind), value: s.value.value }, file: s.file, editable: s.editable })),
+      rules: d.rules.map((r) => ({ id: r.id, value: { kind: kind(r.value.kind), value: r.value.value }, stored: r.stored, group: r.group, name: r.name, description: r.description, defaultValue: r.defaultValue ?? null })),
+      rulesFile: d.rulesFile,
+      groups: d.groups,
+    };
+  });
+  handle('world:save-data', async (_e, value, edits) => {
+    const folder = world(value);
+    const ok = (e: unknown): e is DataEdit => {
+      const d = e as Partial<DataEdit> | null;
+      return (
+        !!d &&
+        (d.target === 'setting' || d.target === 'rule') &&
+        typeof d.key === 'string' &&
+        /^[\w:./-]{1,128}$/.test(d.key) &&
+        !!d.value &&
+        ['bool', 'int', 'float', 'text'].includes(d.value.kind) &&
+        typeof d.value.value === 'string' &&
+        d.value.value.length <= 512
+      );
+    };
+    if (!Array.isArray(edits) || edits.length === 0 || edits.length > 512 || !edits.every(ok)) throw new Error('Changes to world data are settings or rules with a value each');
+    await refuseInUse(folder);
+    return native.saveWorldData(folder, edits);
   });
 
   handle('world:verify', async (event, value): Promise<VerifyResult> => {

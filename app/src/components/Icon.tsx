@@ -54,6 +54,7 @@ const paths = {
   through: 'M8 2.5v11M2 8h12M11 5l3 3-3 3',
   play: 'M5 3.5 12 8l-7 4.5z',
   pause: 'M5.5 3.5v9M10.5 3.5v9',
+  worldData: 'M2.5 4h11M2.5 8h11M2.5 12h11M5 2.5v3M10.5 6.5v3M7 10.5v3',
 } as const;
 
 export type IconName = keyof typeof paths;

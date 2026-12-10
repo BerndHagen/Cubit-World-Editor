@@ -22,6 +22,8 @@ interface Props {
   onCheck(): void;
   onCancelCheck(): void;
   onShowInFolder(): void;
+  /** Opens the world's settings and game rules. */
+  onWorldData(): void;
   /** Drops the edits staged in Cubit, after asking. */
   onDiscardStaged(): void;
   /** The world on disk changed, as after a restore: the library reads it again. */
@@ -39,7 +41,7 @@ function Fact({ label, children, mono = false }: { label: string; children: Reac
   );
 }
 
-export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, onShowInFolder, onDiscardStaged, onChanged }: Props) {
+export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, onShowInFolder, onWorldData, onDiscardStaged, onChanged }: Props) {
   if (!entry) {
     return (
       <aside className="details details-empty" aria-label="World details">
@@ -119,6 +121,10 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
           >
             <Icon name="shield" />
             Check world
+          </button>
+          <button className="button" onClick={onWorldData} disabled={!w} title="The world's settings and game rules: game mode, difficulty, spawn, time, weather">
+            <Icon name="worldData" />
+            World data
           </button>
           <button className="button" onClick={onShowInFolder} title="Show in folder" aria-label="Show in folder">
             <Icon name="folder" />

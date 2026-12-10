@@ -1,0 +1,414 @@
+/* World data: sections on the left, the section in the middle, the changes not saved on the right. */
+.world-data {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 52px minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.world-data[hidden] {
+  display: none;
+}
+
+.world-data-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.world-data-name {
+  font-family: var(--font-pixel);
+  font-weight: 700;
+  font-size: 16px;
+  font-variant-ligatures: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 360px;
+}
+
+.world-data-spacer {
+  flex: 1;
+}
+
+.world-data-body {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr) 300px;
+  min-height: 0;
+}
+
+.world-data-rail {
+  border-right: 1px solid var(--line);
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.world-data-group {
+  padding: 10px 8px 4px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.world-data-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.world-data-link:hover {
+  background: var(--surface-hover);
+}
+
+.world-data-link.active {
+  background: var(--accent-tint);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.world-data-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.world-data-count {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.world-data-changed {
+  color: var(--warning);
+  font-size: var(--text-xs);
+}
+
+.world-data-content {
+  container-type: inline-size;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.world-data-head h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.world-data-head p {
+  margin: 2px 0 0;
+}
+
+.world-data-muted {
+  color: var(--text-muted);
+}
+
+.world-data-soft {
+  color: var(--text-soft);
+}
+
+.world-data-error {
+  margin: 0;
+  color: var(--danger);
+}
+
+.world-data-saved {
+  margin: 0;
+  color: var(--accent-strong);
+}
+
+.world-data-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.world-data-stack-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* The last card of each column takes what is left, so both columns end level. */
+.world-data-stack-col > .world-data-card:last-child {
+  flex: 1;
+}
+
+.world-data-card {
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  min-width: 0;
+}
+
+.world-data-card > h2 {
+  margin: 0;
+  padding: 0 14px;
+  height: 38px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.world-data-rows {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  column-gap: 14px;
+  row-gap: 8px;
+  padding: 12px 14px;
+  align-items: center;
+}
+
+.world-data-rows-two {
+  grid-template-columns: 110px minmax(0, 1fr) 110px minmax(0, 1fr);
+}
+
+.world-data-k {
+  color: var(--text-soft);
+}
+
+.world-data-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.world-data-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.world-data-note {
+  margin: 0;
+  padding: 0 14px 12px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.world-data-stack .world-data-note {
+  padding: 0;
+}
+
+.world-data-card .number-field {
+  width: 72px;
+}
+
+.world-data-name-field {
+  width: 240px;
+}
+
+/* A value changed and not saved: the warning line around it, and what it was beside it. */
+.world-data-changed-field .number-field,
+.segmented.world-data-changed-field,
+.field.world-data-changed-field {
+  border-color: var(--warning-line);
+  box-shadow: inset 0 0 0 1px var(--warning-line);
+}
+
+.checkbox.world-data-changed-field {
+  color: var(--warning);
+}
+
+.world-data-was {
+  color: var(--warning);
+  font-size: var(--text-xs);
+}
+
+.world-data-filters {
+  gap: 10px;
+}
+
+.world-data-filter {
+  width: 300px;
+}
+
+.world-data-table-wrap {
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+  flex: none;
+}
+
+.world-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.world-data-table th {
+  text-align: left;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.world-data-table th:nth-child(1) {
+  width: 30%;
+}
+
+.world-data-table th:nth-child(2) {
+  width: 34%;
+}
+
+.world-data-table th:nth-child(4) {
+  width: 90px;
+}
+
+.world-data-table td {
+  height: 32px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.world-data-table tr.changed td {
+  background: var(--warning-tint);
+}
+
+.world-data-grouprow td {
+  height: 26px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.world-data-id {
+  color: var(--text-muted);
+}
+
+.world-data-table .number-field {
+  width: 84px;
+}
+
+.world-data-changes {
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.world-data-changes h2 {
+  margin: 0;
+  padding: 14px 16px 2px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.world-data-changes > p {
+  margin: 0;
+  padding: 0 16px 10px;
+}
+
+.world-data-changes > .world-data-muted {
+  border-bottom: 1px solid var(--line);
+}
+
+.world-data-none {
+  color: var(--text-muted);
+  padding-top: 10px !important;
+}
+
+.world-data-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.world-data-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.world-data-list li > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.world-data-what {
+  font-weight: 500;
+}
+
+.world-data-from {
+  color: var(--text-muted);
+}
+
+.world-data-from b {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+.world-data-file {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.world-data-changes > .world-data-saved,
+.world-data-changes > .world-data-error {
+  padding: 10px 16px;
+}
+
+.world-data-foot {
+  margin-top: auto;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+/*
+ * Two columns need room for the widest row, Game mode's four choices beside
+ * its label: about 440 px a column. Narrower, as at 1280 by 720, the cards
+ * stack in one column and the two-pair rows become one pair a row.
+ */
+@container (max-width: 880px) {
+  .world-data-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .world-data-rows-two {
+    grid-template-columns: 110px minmax(0, 1fr);
+  }
+}

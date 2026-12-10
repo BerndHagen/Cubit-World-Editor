@@ -227,6 +227,50 @@ export interface ChunkInfo {
 /** up: a floor up; down: a floor down; onto: onto a block; through: through the wall ahead. */
 export type MoveKind = 'up' | 'down' | 'onto' | 'through';
 
+/** A value of the world's data as text with its kind: seeds and times exceed JavaScript's safe whole numbers. */
+export interface DataValue {
+  kind: 'bool' | 'int' | 'float' | 'text';
+  value: string;
+}
+
+export interface DataSetting {
+  /** Such as game_mode, difficulty (peaceful, easy, normal or hard), spawn_x, day_time, raining. */
+  key: string;
+  value: DataValue;
+  /** The file it is kept in, relative to the world folder. */
+  file: string;
+  /** False for what is shown only: the seed, the time played, when last played. */
+  editable: boolean;
+}
+
+export interface DataRule {
+  /** As the world stores it: keepInventory before 1.21.11, minecraft:keep_inventory since. */
+  id: string;
+  value: DataValue;
+  /** False for a rule the file does not hold yet: it has its default. */
+  stored: boolean;
+  /** The group of the game's Edit Game Rules screen; empty before 1.16 and for rules of data packs or mods. */
+  group: string;
+  name: string;
+  description: string;
+  /** As the rule writes it; null for a rule the version does not know. */
+  defaultValue: string | null;
+}
+
+export interface WorldData {
+  dataVersion: number;
+  settings: DataSetting[];
+  rules: DataRule[];
+  rulesFile: string;
+  groups: { key: string; name: string }[];
+}
+
+export interface DataEdit {
+  target: 'setting' | 'rule';
+  key: string;
+  value: DataValue;
+}
+
 export interface PlaceInfo {
   /** Null where the game has not generated the chunk. */
   chunk: ChunkInfo | null;
@@ -643,6 +687,10 @@ export interface CubitApi {
     backUp(folder: string): Promise<BackupInfo[]>;
     /** Puts the world back to one of its backups. The world as it is now is backed up first, so the restore can be taken back; edits staged in Cubit are dropped. Fails while the game has the world open. */
     restoreBackup(folder: string, id: string): Promise<RestoreResult>;
+    /** The world's settings and game rules, where each is kept. */
+    data(folder: string): Promise<WorldData>;
+    /** Writes changes to the world's settings and game rules in one commit, backed up first. Fails while the game has the world open. */
+    saveData(folder: string, edits: DataEdit[]): Promise<{ edits: number; files: number }>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;
     /** The world around its spawn as a player sees it, to turn in the library, from game files already on this computer; never downloads. */
     preview(folder: string, texturesKey: string | null): Promise<WorldPreviewResult>;

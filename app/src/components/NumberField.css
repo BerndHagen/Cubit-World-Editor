@@ -1,0 +1,16 @@
+/* A whole-number field: typed, committed on Enter or leaving it, Escape puts it back. */
+.number-field {
+  height: 26px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input);
+  color: var(--text);
+  outline: none;
+  text-align: right;
+}
+
+.number-field:focus {
+  border-color: var(--accent-line);
+}

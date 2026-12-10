@@ -49,6 +49,8 @@ import { PlacesPanel, type PlaceRow } from './PlacesPanel';
 import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_WORDS, NO_PINS, pinsFor, togglePin, type Pins } from '../lib/biomes';
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
+import { WorldDataPage } from './WorldDataPage';
+import { lookoutFor, markerLines, spawnOf } from '../lib/worldData';
 import { Icon, type IconName } from './Icon';
 import './WorldView.css';
 
@@ -81,6 +83,8 @@ const MEASURE_COLOR = [0x6c / 255, 0xb8 / 255, 0xf0 / 255, 1];
 const GRID_COLOR = [0.93, 0.36, 0.3, 0.75];
 const GRID_SECTION_COLOR = [0.38, 0.58, 0.96, 0.6];
 const GRID_REGION_COLOR = [0.98, 0.82, 0.26, 0.95];
+/** A marked place, such as the world spawn shown from World data: apart from every tool's colour. */
+const MARKER_COLOR = [0.96, 0.44, 0.86, 1];
 /** How many chunks around the camera's the grid shows. */
 const GRID_RADIUS = 2;
 /** How wide the map can show the land, in blocks. */
@@ -189,8 +193,22 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** The schematic library dialog. */
   const [libraryOpen, setLibraryOpen] = useState(false);
   const closeLibrary = useCallback(() => setLibraryOpen(false), []);
+  /** World data: the world's settings and game rules, over the view, which stays loaded. */
+  const [dataOpen, setDataOpen] = useState(false);
+  /** Mounted from its first opening, so its changes survive a look at the view. */
+  const [dataMounted, setDataMounted] = useState(false);
+  const [dataPending, setDataPending] = useState(0);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const openData = () => {
+    setDataMounted(true);
+    setDataOpen(true);
+  };
+  /** The world spawn as World data last read it; the library's until then. */
+  const [spawnRead, setSpawnRead] = useState<Vec3 | null>(null);
+  /** A block marked in the view, such as the spawn from World data; until the view is left. */
+  const [mark, setMark] = useState<{ block: Vec3; dimension: Dimension } | null>(null);
   // A structure file dropped on the window is opened to paste, as from the library.
-  const dragging = useFileDrop(editorReady && !libraryOpen && !confirmDiscard, (paths) => void doOpenStructure(paths[0], true));
+  const dragging = useFileDrop(editorReady && !libraryOpen && !dataOpen && !confirmDiscard, (paths) => void doOpenStructure(paths[0], true));
   const [palette, setPalette] = useState<{ entries: PaletteEntry[]; tabs: PaletteTab[]; sheet: IconSheet | null; version: string | null } | null>(null);
   const [activeRow, setActiveRow] = useState(0);
   const [recent, setRecent] = useState<string[]>(loadRecent);
@@ -537,7 +555,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     changeBookmarks(addBookmark(bookmarks, { dimension, position: [c.x, c.y, c.z], yaw: c.yaw, pitch: c.pitch }, crypto.randomUUID()));
     setActivityTab('places');
   };
-  const spawn = spawnPlace(world.spawn as Vec3 | undefined);
+  const spawn = spawnPlace(spawnRead ?? (world.spawn as Vec3 | undefined));
   const placeRows: PlaceRow[] = [
     ...(spawn ? [{ id: 'spawn', kind: 'spawn' as const, name: 'World spawn', dimension: spawn.dimension, position: spawn.position }] : []),
     ...players.flatMap((p, i) => {
@@ -655,11 +673,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     c.setLines('grid', grid?.chunks ?? null, GRID_COLOR);
     c.setLines('gridRegion', grid?.regions ?? null, GRID_REGION_COLOR);
     c.setLines('gridSection', grid?.sections ?? null, GRID_SECTION_COLOR);
+    c.setLines('marker', mark && mark.dimension === dimension ? markerLines(mark.block) : null, MARKER_COLOR);
     c.setCut(cut.on ? cut.y : null);
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut]);
+  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, mark, dimension]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -1108,7 +1127,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   // Shortcuts, as the prototype lists them; never while typing or looking around.
   const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcuts.current = (e: KeyboardEvent) => {
-    if (confirmDiscard || libraryOpen) return;
+    if (confirmDiscard || libraryOpen || dataOpen || confirmLeave) return;
     const target = e.target as HTMLElement | null;
     const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
     const ctrl = e.ctrlKey || e.metaKey;
@@ -1766,7 +1785,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   return (
     <div className="world-view">
       <div className="world-view-toolbar">
-        <button className="button quiet world-view-back" onClick={onClose}>
+        <button className="button quiet world-view-back" onClick={() => (dataPending > 0 ? setConfirmLeave(true) : onClose())}>
           <Icon name="arrowLeft" />
           Library
         </button>
@@ -1802,6 +1821,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             ))}
           </select>
         </label>
+        <button className="button quiet" onClick={openData} title="The world's settings and game rules: game mode, difficulty, spawn, time, weather">
+          <Icon name="worldData" />
+          World data
+          {dataPending > 0 && <span className="badge warning">{dataPending} not saved</span>}
+        </button>
         <div className="world-view-edit-state">
           {runningJob?.kind === 'save' ? (
             <span className="badge" role="status" title={progressText(runningJob) || undefined} data-save-progress>
@@ -2125,6 +2149,27 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         {viewing && <span>Drawn with the {viewing.assets.join(' and ')} game files</span>}
       </footer>
       {dragging && <DropOverlay title="Drop to paste" detail="A .schem, .nbt or .litematic file opens as the copy to paste, from any game version." />}
+      {dataMounted && (
+        <div className="world-view-data" hidden={!dataOpen}>
+          <WorldDataPage
+            folder={folder}
+            world={world}
+            backLabel="World"
+            hidden={!dataOpen}
+            onPendingChange={setDataPending}
+            onClose={() => setDataOpen(false)}
+            onData={(d) => {
+              const s = spawnOf(d);
+              setSpawnRead(s && s.dimension === 'overworld' ? s.block : null);
+            }}
+            onShowSpawn={(s) => {
+              setDataOpen(false);
+              setMark(s);
+              goToPlace({ dimension: s.dimension, ...lookoutFor(s.block) });
+            }}
+          />
+        </div>
+      )}
       {libraryOpen && (
         <StructureLibrary
           draw={(preview) => control.current?.drawStructure(preview) ?? Promise.resolve(null)}
@@ -2138,6 +2183,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           }}
           onClose={closeLibrary}
         />
+      )}
+      {confirmLeave && (
+        <ConfirmDialog title="Discard the world data changes?" confirm="Discard and go back" danger onConfirm={onClose} onCancel={() => setConfirmLeave(false)}>
+          {dataPending === 1 ? 'One change to the world data is' : `${dataPending} changes to the world data are`} not saved. Going back drops {dataPending === 1 ? 'it' : 'them'}; the world stays as it is.
+        </ConfirmDialog>
       )}
       {confirmDiscard && (
         <ConfirmDialog title="Discard the staged changes?" confirm="Discard" danger onConfirm={() => void doDiscard()} onCancel={() => setConfirmDiscard(false)}>

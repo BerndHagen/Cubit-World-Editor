@@ -81,7 +81,6 @@
   color: var(--text-muted);
 }
 
-.edit-number,
 .edit-block,
 .edit-weight {
   height: 26px;
@@ -94,11 +93,6 @@
   outline: none;
 }
 
-.edit-number {
-  text-align: right;
-}
-
-.edit-number:focus,
 .edit-block:focus,
 .edit-weight:focus {
   border-color: var(--accent-line);
@@ -295,7 +289,7 @@
   color: var(--text-soft);
 }
 
-.edit-field-row .edit-number {
+.edit-field-row .number-field {
   width: 64px;
   justify-self: end;
 }

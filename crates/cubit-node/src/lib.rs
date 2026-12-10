@@ -596,3 +596,221 @@ impl Task for InUseTask {
 pub fn world_in_use(folder: String) -> AsyncTask<InUseTask> {
     AsyncTask::new(InUseTask(PathBuf::from(folder)))
 }
+
+// ----- World data: settings and game rules
+
+/// A value of the world's data, as text with its kind, because seeds and
+/// times can be larger than JavaScript's safe whole numbers.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct DataValue {
+    /// `bool`, `int`, `float` or `text`.
+    pub kind: String,
+    /// `true` or `false`, a number, or the text.
+    pub value: String,
+}
+
+impl From<&cubit_world::world_data::Value> for DataValue {
+    fn from(v: &cubit_world::world_data::Value) -> Self {
+        use cubit_world::world_data::Value;
+        let (kind, value) = match v {
+            Value::Bool(b) => ("bool", b.to_string()),
+            Value::Int(n) => ("int", n.to_string()),
+            Value::Float(f) => ("float", f.to_string()),
+            Value::Text(t) => ("text", t.clone()),
+        };
+        Self { kind: kind.to_owned(), value }
+    }
+}
+
+fn data_value(v: &DataValue) -> Result<cubit_world::world_data::Value> {
+    use cubit_world::world_data::Value;
+    let bad = || io_error(format!("{:?} is not a {}", v.value, v.kind));
+    Ok(match v.kind.as_str() {
+        "bool" => Value::Bool(match v.value.as_str() {
+            "true" => true,
+            "false" => false,
+            _ => return Err(bad()),
+        }),
+        "int" => Value::Int(v.value.trim().parse().map_err(|_| bad())?),
+        "float" => Value::Float(v.value.trim().parse().map_err(|_| bad())?),
+        "text" => Value::Text(v.value.clone()),
+        _ => return Err(bad()),
+    })
+}
+
+/// One of the world's settings.
+#[napi(object)]
+#[derive(Debug)]
+pub struct DataSetting {
+    /// Such as `game_mode` or `day_time`.
+    pub key: String,
+    pub value: DataValue,
+    /// The file it is kept in, relative to the world folder.
+    pub file: String,
+    /// False for what is shown only, such as the seed.
+    pub editable: bool,
+}
+
+/// One game rule, with what the world's version says about it.
+#[napi(object)]
+#[derive(Debug)]
+pub struct DataRule {
+    /// As the world stores it, such as `keepInventory` or `minecraft:keep_inventory`.
+    pub id: String,
+    pub value: DataValue,
+    /// False for a rule the world's file does not hold yet: it has its default.
+    pub stored: bool,
+    /// The group of the game's Edit Game Rules screen; empty before 1.16
+    /// and for rules of data packs or mods.
+    pub group: String,
+    /// The game's name and description; empty for rules of data packs or mods.
+    pub name: String,
+    pub description: String,
+    /// As the rule writes it; absent for rules the version does not know.
+    pub default_value: Option<String>,
+}
+
+/// A group of game rules.
+#[napi(object)]
+#[derive(Debug)]
+pub struct DataGroup {
+    pub key: String,
+    pub name: String,
+}
+
+/// What a world's data holds.
+#[napi(object)]
+#[derive(Debug)]
+pub struct WorldDataInfo {
+    pub data_version: i32,
+    pub settings: Vec<DataSetting>,
+    pub rules: Vec<DataRule>,
+    pub rules_file: String,
+    pub groups: Vec<DataGroup>,
+}
+
+#[derive(Debug)]
+pub struct ReadDataTask(PathBuf);
+
+impl Task for ReadDataTask {
+    type Output = WorldDataInfo;
+    type JsValue = WorldDataInfo;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let data = cubit_world::world_data::read_world_data(&self.0).map_err(io_error)?;
+        let editable: std::collections::HashMap<&str, bool> =
+            cubit_world::world_data::setting_keys().collect();
+        let table = cubit_registry::game_rules(data.data_version);
+        Ok(WorldDataInfo {
+            data_version: data.data_version,
+            settings: data
+                .settings
+                .iter()
+                .map(|s| DataSetting {
+                    key: s.key.to_owned(),
+                    value: DataValue::from(&s.value),
+                    file: s.file.clone(),
+                    editable: editable.get(s.key).copied().unwrap_or(false),
+                })
+                .collect(),
+            rules: data
+                .rules
+                .iter()
+                .map(|r| DataRule {
+                    id: r.id.clone(),
+                    value: DataValue::from(&r.value),
+                    stored: r.stored,
+                    group: r.info.map_or("", |i| i.group).to_owned(),
+                    name: r.info.map_or("", |i| i.name).to_owned(),
+                    description: r.info.map_or("", |i| i.description).to_owned(),
+                    default_value: r.info.map(|i| i.default.to_owned()),
+                })
+                .collect(),
+            rules_file: data.rules_file,
+            groups: table
+                .groups
+                .iter()
+                .map(|(k, n)| DataGroup { key: (*k).to_owned(), name: (*n).to_owned() })
+                .collect(),
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Reads the world's settings and game rules.
+#[napi]
+pub fn read_world_data(folder: String) -> AsyncTask<ReadDataTask> {
+    AsyncTask::new(ReadDataTask(PathBuf::from(folder)))
+}
+
+/// A change to the world's data: a setting by its key, or a rule by its id.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct DataEditSpec {
+    /// `setting` or `rule`.
+    pub target: String,
+    pub key: String,
+    pub value: DataValue,
+}
+
+/// What saving the world's data did.
+#[napi(object)]
+#[derive(Debug)]
+pub struct DataSaved {
+    pub edits: u32,
+    pub files: u32,
+}
+
+#[derive(Debug)]
+pub struct SaveDataTask {
+    folder: PathBuf,
+    edits: Vec<cubit_world::world_data::DataEdit>,
+}
+
+impl Task for SaveDataTask {
+    type Output = DataSaved;
+    type JsValue = DataSaved;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let changes =
+            cubit_world::world_data::world_data_changes(&self.folder, &self.edits).map_err(io_error)?;
+        // Refuses while the game has the world open; backs it up before the first change.
+        let mut session =
+            cubit_session::Session::edit_folders(&folders_of(&self.folder)?, store()).map_err(io_error)?;
+        let n = self.edits.len();
+        session
+            .commit(&changes, &format!("Changed {n} world setting{} in Cubit", if n == 1 { "" } else { "s" }))
+            .map_err(io_error)?;
+        Ok(DataSaved { edits: to_u32(n), files: to_u32(changes.len()) })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Writes changes to the world's settings and game rules, as one commit,
+/// backed up first. Fails while the game has the world open.
+#[napi]
+pub fn save_world_data(folder: String, edits: Vec<DataEditSpec>) -> Result<AsyncTask<SaveDataTask>> {
+    use cubit_world::world_data::DataEdit;
+    let edits = edits
+        .iter()
+        .map(|e| {
+            let value = data_value(&e.value)?;
+            Ok(match e.target.as_str() {
+                "setting" => DataEdit::Setting { key: e.key.clone(), value },
+                "rule" => DataEdit::Rule { id: e.key.clone(), value },
+                other => return Err(io_error(format!("{other} is not setting or rule"))),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if edits.is_empty() {
+        return Err(io_error("there is nothing to save"));
+    }
+    Ok(AsyncTask::new(SaveDataTask { folder: PathBuf::from(folder), edits }))
+}

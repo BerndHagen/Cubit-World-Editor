@@ -286,6 +286,14 @@ export interface Native {
   backUp(folder: string): Promise<NativeBackup[]>;
   /** Puts the world back to a backup; the state before is backed up first and staged edits are dropped. */
   restoreBackup(folder: string, id: string): Promise<{ backups: NativeBackup[]; changed: number; droppedStaged: boolean }>;
+  readWorldData(folder: string): Promise<{
+    dataVersion: number;
+    settings: { key: string; value: { kind: string; value: string }; file: string; editable: boolean }[];
+    rules: { id: string; value: { kind: string; value: string }; stored: boolean; group: string; name: string; description: string; defaultValue?: string | null }[];
+    rulesFile: string;
+    groups: { key: string; name: string }[];
+  }>;
+  saveWorldData(folder: string, edits: { target: string; key: string; value: { kind: string; value: string } }[]): Promise<{ edits: number; files: number }>;
   worldInUse(folder: string): Promise<boolean>;
   /** Opens a dimension of a world; the core knows where each version keeps it. */
   openViewer(world: string, dimension: Dimension, jars: string[]): Promise<NativeViewer>;

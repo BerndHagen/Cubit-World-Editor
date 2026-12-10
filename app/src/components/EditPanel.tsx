@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { formatCount } from '../lib/format';
 import {
@@ -43,6 +43,7 @@ import { BlockIcon, BlockPalette } from './BlockPalette';
 import { BiomePicker } from './BiomePicker';
 import { biomeLabel } from '../lib/biomes';
 import { Icon } from './Icon';
+import { NumberField } from './NumberField';
 import { ProgressBar } from './ProgressBar';
 import './EditPanel.css';
 
@@ -242,32 +243,6 @@ function Choice<T extends string>(props: { label: string; value: T; options: rea
 }
 
 /** A whole number field that keeps half-typed text and commits on Enter or leaving it. */
-function NumberField({ value, label, onCommit, min = -30_000_000, max = 30_000_000 }: { value: number; label: string; onCommit(v: number): void; min?: number; max?: number }) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
-  const commit = () => {
-    const v = Number(text.trim());
-    if (/^-?\d+$/.test(text.trim())) {
-      const clamped = Math.max(min, Math.min(max, v));
-      onCommit(clamped);
-      setText(String(clamped));
-    } else setText(String(value));
-  };
-  return (
-    <input
-      className="edit-number mono"
-      aria-label={label}
-      value={text}
-      inputMode="numeric"
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') commit();
-        if (e.key === 'Escape') setText(String(value));
-      }}
-    />
-  );
-}
 
 /** The inspector: what the tool in hand or the operation on the selection does, with its preview. */
 /** What pasting a clipboard made in another game version does: translated, left out, carried over as written. */

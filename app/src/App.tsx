@@ -8,6 +8,7 @@ import { LibraryWelcome } from './components/LibraryWelcome';
 import { SourceTabs, sourceLabel } from './components/SourceTabs';
 import { TitleBar } from './components/TitleBar';
 import { useWorldPictures } from './components/useWorldPictures';
+import { WorldDataPage } from './components/WorldDataPage';
 import { WorldDetails } from './components/WorldDetails';
 import { WorldGrid } from './components/WorldGrid';
 import { clearIconCache } from './components/WorldIcon';
@@ -45,12 +46,14 @@ export function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, CheckState>>({});
   const [viewing, setViewing] = useState<{ folder: string; world: WorldInfo; start?: ViewStart } | null>(null);
+  /** The world whose settings and game rules are open, from the library. */
+  const [dataOf, setDataOf] = useState<{ folder: string; world: WorldInfo } | null>(null);
   /** What the last add did, said over the worlds: worlds added, or why a folder added nothing. */
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   /** The world whose unsaved edits are about to be discarded, while the user is asked. */
   const [discarding, setDiscarding] = useState<LibraryEntry | null>(null);
   const filterInput = useRef<HTMLInputElement>(null);
-  const pictures = useWorldPictures(viewing === null);
+  const pictures = useWorldPictures(viewing === null && dataOf === null);
 
   const applyLibrary = useCallback((next: Library) => {
     setLibrary(next);
@@ -78,7 +81,7 @@ export function App() {
   );
 
   useEffect(() => {
-    if (viewing) return;
+    if (viewing || dataOf) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
@@ -96,7 +99,7 @@ export function App() {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('focus', reload);
     };
-  }, [reload, viewing]);
+  }, [reload, viewing, dataOf]);
 
   const entries = useMemo(() => (library ? visibleEntries(library.entries, source, query, sort) : []), [library, source, query, sort]);
 
@@ -161,7 +164,7 @@ export function App() {
   const removeSource = (path: string) => {
     void api.library.removeSource(path).then(applyLibrary);
   };
-  const dragging = useFileDrop(viewing === null && library !== null, (paths) => {
+  const dragging = useFileDrop(viewing === null && dataOf === null && library !== null, (paths) => {
     void api.library.addPaths(paths).then(added, (e: Error) => setNote({ text: e.message, error: true }));
   });
 
@@ -184,6 +187,14 @@ export function App() {
       <div className="app" data-ready={library !== null}>
         <TitleBar platform={api.platform} section="World" />
         <WorldView folder={viewing.folder} world={viewing.world} start={viewing.start} onClose={() => setViewing(null)} />
+      </div>
+    );
+  }
+  if (dataOf) {
+    return (
+      <div className="app" data-ready={library !== null}>
+        <TitleBar platform={api.platform} section="World data" />
+        <WorldDataPage folder={dataOf.folder} world={dataOf.world} backLabel="Library" onClose={() => setDataOf(null)} onSaved={reload} />
       </div>
     );
   }
@@ -287,6 +298,7 @@ export function App() {
             onCheck={() => selected && runCheck(selected)}
             onCancelCheck={() => void api.world.cancelVerify()}
             onShowInFolder={() => selected && void api.world.showInFolder(selected)}
+            onWorldData={() => entry?.world && setDataOf({ folder: entry.folder, world: entry.world })}
             onDiscardStaged={() => entry && setDiscarding(entry)}
             onChanged={reload}
           />

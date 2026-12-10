@@ -1,4 +1,5 @@
 .world-view {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -388,4 +389,17 @@
 
 .world-map-tip .mono {
   color: var(--text-muted);
+}
+
+/* World data over the view: the view stays loaded under it, and so do the page's changes when it is hidden. */
+.world-view-data {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+}
+
+.world-view-data[hidden] {
+  display: none;
 }

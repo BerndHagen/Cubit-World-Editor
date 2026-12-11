@@ -28,6 +28,9 @@ opt-level = 3
 [profile.dev.package.cubit-anvil]
 opt-level = 3
 
+[profile.dev.package.cubit-leveldb]
+opt-level = 3
+
 [profile.dev.package.cubit-assets]
 opt-level = 3
 

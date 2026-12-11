@@ -40,3 +40,27 @@ EULA for its local servers; `structures.mjs` also the structures from
 `node tools/structures/fetch.mjs`), `cargo build --release -p cubit-cli`, and for
 `tools.mjs` the native module (`npm run native` in `app/`). Servers listen
 on 127.0.0.1 only, offline.
+
+## Bedrock
+
+`bedrock-db.mjs` checks `crates/cubit-leveldb` with the Bedrock Dedicated
+Server in `corpus/bedrock/servers` (downloaded by hand from Mojang's links;
+running it accepts the Minecraft EULA and Privacy Policy). The server makes a
+world with ten ticking areas, so its database has tables and a log; Cubit
+reads every key and checksum, then in one write batch adds a ticking area,
+deletes another and puts a 100 KiB value spread over four log blocks. The
+server lists the added area and not the deleted one; while it runs Cubit
+refuses to write; after it took Cubit's log into its own files Cubit reads
+the large value back byte for byte; and a server started while Cubit holds
+the database opens it without repairing it. `--negative` writes nothing, so
+the three checks of Cubit's changes must fail. Needs
+`cargo build --release -p cubit-leveldb --examples`.
+
+```
+node tools/gate/bedrock-db.mjs
+node tools/gate/bedrock-db.mjs --negative
+```
+
+The Bedrock server cannot bind its game port to localhost: the gate keeps its
+allow list on and empty (so nobody can join, which needs online mode on),
+hides it from the LAN and binds its signaling to 127.0.0.1.

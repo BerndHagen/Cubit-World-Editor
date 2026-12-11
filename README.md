@@ -1,32 +1,104 @@
-# Cubit
+<p align="center">
+  <img src="images/cubit-logo.svg" alt="Cubit Logo" width="128" />
+</p>
 
-Cubit is a free, open-source world editor for Minecraft. It is being built to edit Java and Bedrock worlds on Windows, macOS and Linux without ever damaging them.
+<h1 align="center">Cubit - Minecraft World Editor</h1>
 
-Cubit is in early development. It reads and checks worlds from 1.13 to 26.3, and its write path is complete: edits are staged with undo and redo, locked against the game, journalled, backed up and safe against crashes. The app shows worlds in 3D and edits them: select a box with the mouse or by coordinates, fill it or replace blocks in it with a weighted pattern, preview what changes, undo and redo, and save into the world.
+<p align="center">
+  <b>See your Minecraft worlds in 3D, build and reshape them, and change their settings, players and items.</b><br>
+  <b>Free and open source, and built so that it never damages a world.</b>
+</p>
 
-Cubit is an independent project. It is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License"></a>&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Minecraft-Java%201.13%20to%2026.3-62B47A?style=flat-square" alt="Minecraft versions">&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Platform-Windows-9f9f9f?style=flat-square" alt="Platform">&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Rust-1.89-B7410E?style=flat-square&logo=rust" alt="Rust Version">&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron" alt="Electron Version">&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Status-In%20development-orange?style=flat-square" alt="Status">
+</p>
 
-## What works today
+**Cubit** is a world editor for Minecraft Java Edition. It shows a world in 3D with the game's own textures, lets you select, fill, replace, copy, paste, sculpt and paint it, and edits what the game keeps beside the blocks: the world's settings and game rules, and each player's position, abilities and items. It reads worlds of every version from 1.13 to 26.3, singleplayer saves and server worlds alike.
 
-- `cubit-nbt` reads and writes NBT for Java (big-endian, modified UTF-8) and Bedrock (little-endian, UTF-8). A document written back is byte-for-byte identical to the one read, including compound order, empty-list types, float bit patterns and strings that are not canonically encoded.
-- `cubit-anvil` reads and writes Java region files (`.mca`), including external `.mcc` chunks and chunks stored with gzip, zlib, LZ4 (a server option since 1.20.5) or no compression. Unedited chunks are stored with their original compressed bytes.
-- `cubit-chunk` decodes block chunks from 1.13 on into palettes of block states and biomes, height maps, block entities and entities, in both the `Level` layout (1.13 to 1.17) and the flat layout (1.18 and later), and writes them back in place. Palettes are read in every form the game has written, including the 26.3 form that stores a block's default state by its id alone; new states are written in the form of the chunk's version. Fields it does not model, including those of mods, are kept, and an unchanged chunk writes back byte for byte.
-- `cubit verify <world>` checks a whole world: every chunk, entity file, POI file, `level.dat`, player file and data file must read and write back byte for byte. Block chunks are also decoded with `cubit-chunk` and encoded again from the model alone, which must give the same bytes. It never changes the world.
-- `cubit-world` finds a world's files in both layouts: dimensions in the world folder, `DIM-1` and `DIM1` up to 26.1, and under `dimensions/minecraft/` since then, with player files in `players/data/` and the seed in `data/minecraft/world_gen_settings.dat`.
-- `cubit-registry` knows every block of every version from 1.13 on, with its properties, their values and defaults, taken from the official servers' data reports by `tools/registry/blocks.mjs` (a table for each change of the block registry), and, for every version in the test corpus, which blocks the game gives a block entity when it places them, asked of the official server by `tools/registry/block-entities.mjs`. It also has the creative inventory's tabs and their blocks in the game's order for each corpus version, taken by running the game's own code on the client jar (through Mojang's official mappings before 26.1) with `tools/registry/creative-tabs.mjs`; the block palette uses them as its order and categories. Turning and mirroring block states (`crates/cubit-world/src/transform.rs`) is checked against the game's own code for every state of every block with `tools/registry/transforms.mjs`: Cubit gives the game's result everywhere except where the game's is geometrically wrong (double chests, stairs mirrored across their facing, fire and chorus plants, anvils, and old versions' bugs), as the module documents. The 3D view and `set-block` use it for 26.3 chunks: a block stored by its id alone is drawn in its default state, and an edit stores a default state by its id, as the game does.
-- `cubit info <world>` shows the world's name, version and file counts.
-- `cubit-session` makes writing safe:
-  - It holds the world's `session.lock` the way the game does, so Cubit refuses to write while the game or a server has the world open, and the game refuses to open a world Cubit is editing.
-  - Every change is a journalled commit: new files are staged in full inside the world's `.cubit` folder, a single rename marks the commit, and files are then replaced atomically. If the process is killed at any point, the next session completes or discards the commit, so every file holds either its old or its new contents.
-  - Before a session's first change the whole world is backed up, and after every commit a snapshot records the files that changed. Backups are content-addressed, so each snapshot can restore the complete world while storing only what changed.
-- `cubit-assets` reads the game's own block art from the client jar the player has installed; Cubit never ships it. It resolves block states through their variants or multipart rules, merges models with their parents and bakes them into quads with element and block state rotations, uvlock and cull faces, including the 26.1 additions (texture objects with `force_translucent`, shade direction overrides, light emission, multi-axis element rotation). Textures are decoded by its own zip and PNG readers into one texture array; render layers come from the textures' transparency. Water and lava, and blocks the game draws with entity renderers (chests, signs, beds), are reported as such.
-- `cubit stage <world> ...` edits in a stage, as the app will: `fill` and `replace` (with a mask) a box with a weighted pattern such as `60%stone_bricks,40%cracked_stone_bricks`, `preview` counts what an operation would change, `undo` and `redo` step through the history, and only `save` writes the staged chunks into the world, through a session. The stage keeps each operation's chunks before and after it on disk, so the history survives a restart, and every step is safe against a crash. Saving refuses when the game changed a region file since its chunks were staged. Edits follow the same rules as `set-block`. Servers of 1.13.2, 1.16.5, 1.21.11 and 26.3 open a world saved this way, with fills across a region border, a replace, an undo and a redo, without a warning, and the world checks byte for byte before and after the game saves it. `paste` copies a box and pastes it elsewhere, turned in quarter turns and mirrored, with its block entities' data and its entities (in the chunks before 1.17, in the `entities` files since): each copy is a new entity, turned with the blocks, and hanging entities move with their wall. In the app the paste shows see-through, turned and mirrored, before it is applied. The same servers find every pasted block in its place and facing, and an armor stand, item frame and two-wide painting summoned by the game in their turned and mirrored places, across a region border, without a warning.
-- Structure files: `cubit-world` reads and writes Sponge schematics (`.schem`, versions 1 to 3, as WorldEdit and FastAsyncWorldEdit write them, including WorldEdit's own entity positions in version 2), the game's structure files (`.nbt`, as structure blocks and the game's own structures store them, in every palette form up to 26.3) and Litematica files (`.litematic`, every region joined into one box). It writes `.schem` as version 3 from 1.20.5 on and version 2 before, `.litematic` as version 7 from 1.20.5 on and 5 before, and `.nbt` in the game's own form for the version. MCEdit's `.schematic` (numeric ids from before 1.13) is recognised and refused with that reason. `cubit structure <file>` shows what a file holds; `cubit stage <world> export <box> <file>` saves a box, and `cubit stage <world> import <file> <x y z> [turn] [mirror] [noair]` pastes a file into the stage. A copy made in another game version is translated into the world's: renamed blocks (`grass` to `short_grass`, `grass_path` to `dirt_path` and the others since 1.13), the 1.16 wall sides and jigsaw orientation, the 1.17 water cauldron, and properties fitted to what the version allows, using the block registry of every version from 1.13 on; blocks the version lacks are named and left out. Block entity data and entities keep the form the other version wrote, which the game does not upgrade in a chunk of its own version: the servers show items do not load intact across 1.20.5 in either direction. Checked by reading all 11,375 structures of twelve server jars and the test files of FastAsyncWorldEdit and litemapy, each written back in all three formats and read again unchanged (`examples/structure_check.rs`), and by `tools/gate/structures.mjs`: the igloo and end city ship Cubit imports from each server jar equal the game's own placement of them block for block, block entity data included; the game's structure blocks load Cubit's `.nbt` with every block, a chest's contents and an armor stand; and copies exported from each of 1.13.2, 1.16.5, 1.21.11 and 26.3 are imported into the others with every block in that version's form. The app opens a structure file into the clipboard (Ctrl+O) and saves the clipboard as one (Ctrl+Shift+S); a copy from a world of another version pastes the same way, and the paste inspector says what translating it does.
-- `cubit set-block <world> <x> <y> <z> <block>` sets one block through such a session, anywhere within the build height: in worlds before 1.18, which leave out sections that are all air, it adds the section. It leaves the chunk's height maps out, so the game computes them by its own rules when it loads the chunk, and treats block entities as the game does when it places a block: a different block takes the old one's data with it (a chest's contents), a block the game gives a block entity gets a fresh one, and the same block in another state keeps its data. Servers of 1.13.2 to 26.3 confirm all three. From 1.14 on, the game is also asked to fit the block and its neighbours to each other when it loads the chunks, across chunk and region borders: fences connect, a chest leaves its partner, as when the game places a block itself. `cubit backups` lists a world's snapshots, `cubit restore` puts one back (backing up the current state first), and `cubit recover` finishes an interrupted change.
-- The desktop app's world view is an editor: a tool row (Undo, Redo, Look, Box select, Fill, Replace), an operation inspector with the selection's exact corners, the mask and the weighted pattern, Preview and Apply, and a History panel. Edits are staged and drawn at once; the title row counts unsaved changes, and Save writes them into the world (backed up first, refused while the game has it open) while Discard, after asking, drops them. The Blocks palette lists every block of the world's version with icons drawn from the installed game's textures, full cubes as the game's inventory shows them; search it, pick from it with the mouse or the arrow keys, or middle-click a block in the view; recent blocks stay at hand, and a hotbar of nine slots along the bottom of the view keeps picked blocks where they are, as the game's does: keys 1 to 9 put a slot's block into the pattern, also while flying. Two clicks pick a box's corners; drag a face of the box to resize it, Ctrl+drag to move it, or use the arrow keys and Page Up and Down (Ctrl grows, Alt shrinks). Flying is the game's creative flight: W A S D, Space and Shift to rise and sink, Ctrl to fly faster, scroll for the speed, with the game's speeds and a glide to a stop; the right mouse button looks around. B, L, Shift+F, R, Ctrl+Z, Ctrl+Y, Ctrl+S and Ctrl+Enter are the shortcuts.
-- The desktop app lists the worlds in the Minecraft saves folder and any other folder you add, with their version, game mode, size and chunk count. **Check world** runs the same check as `cubit verify` in the background, with progress, and lists every warning and failure by file and world chunk coordinates. The report can be copied as text. The selected world turns slowly on the library's stage, above the list of worlds, seen from its spawn as a player standing there sees it, as the game's title screen turns: the chunks within 8 of the spawn, drawn by the 3D view's renderer from game files already on the computer (selecting a world never downloads any); drag to look around, and it stands still for people who ask for reduced motion. Below it are the players the world has saved (`playerdata/`, `players/data/` since 26.1, and the singleplayer host in `level.dat` before then), named from Paper's player data or the game's `usercache.json`, with their own skin's face (looked up as the game does, from Mojang's session and texture servers, for real accounts only, kept for a day; the only time Cubit contacts a server other than for game files), or else the face the game shows them without one (picked by the game's own rule, checked against its code), and where they last stood; **Open here** starts the 3D view at their eyes, looking where they looked.
+Every change is staged first, with undo and redo, and is only written when you save. Before the first change Cubit backs the world up, it refuses to write while the game has the world open, and each save is journalled, so a crash or power cut never leaves a world half written.
 
-Not yet supported: chunks compressed by mods with their own algorithm, Bedrock worlds and Bedrock's `.mcstructure` files, MCEdit's `.schematic` files from before 1.13, and upgrading block entity and entity data from one game version to another. `set-block` asks the game to recalculate the edited chunk's light and height maps when it loads it; 1.13 has no way to ask for either light or shapes, so a 1.13 edit keeps the light and the neighbours' shapes it had, and new sections get the sky light falling into them from above.
+Cubit is in early development and has no release yet; build it from source as described below. Bedrock Edition worlds are being worked on. Cubit is an independent project: it is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
+
+## Features
+
+**Worlds**
+
+- **Library** of every world in the Minecraft saves folder and any folder you add, as pictures of the worlds or as a list, with version, game mode, size, players and unsaved edits
+- **Server worlds**: where a server such as Paper keeps the Nether and End in folders beside the main world, the three open as one world
+- **Check world** reads every chunk and file of a world and writes it back in memory, byte for byte, and lists anything that does not match
+- **Backups** before the first change of each session, restorable from the app; the world as it was is kept by name
+
+**The 3D view**
+
+- **Drawn with the game's own models and textures**, taken from the Minecraft you have installed; Cubit ships none of Mojang's art
+- **Flight like the game's** creative flight, with its speeds; go to coordinates, the spawn or a player; bookmarks, a map, the chunk grid and a cut-away to see inside
+- **Moves** up and down a floor, through a wall and onto the block under the cursor
+
+**Editing**
+
+- **Selections** by box (typed corners or drag handles), lasso and magic wand, with expand, contract and shift
+- **Fill and replace** with weighted patterns and masks, from a palette of every block of the world's version in the game's inventory order, with a hotbar
+- **Copy, cut and paste** with turning and mirroring, block entities and entities included, shown see-through before it is placed
+- **Structure files**: open and save `.schem` (Sponge, WorldEdit), `.nbt` (structure blocks) and `.litematic` (Litematica), and paste copies made in other game versions, translated into the world's: blocks, block entity data, entities and the items in them
+- **Shapes and lines**, stacking, smoothing, hollow and naturalize, and a ruler
+- **Terrain brushes**: erode, dilate, morph, raise, lower, gravity, snow, splatter and heightmap
+- **Biomes**: set, replace and paint them, and see them on the map
+- **Delete chunks** for the game to generate them anew
+
+**World data**
+
+- **Settings**: game mode, difficulty, hardcore, commands, the spawn, time, weather and the wandering trader
+- **Game rules** of the world's version, in the game's own groups, with their defaults
+- **Players**: position, facing, respawn point, health, food, experience and abilities, marked in the 3D view
+- **Items** in inventory and ender chest, drawn as the game draws them: put any item in any slot, set its count, name, lore, enchantments, damage and unbreakable
+- **Raw data**: every value of every data file as a tree, editable where Cubit has no page for it
+
+**Safety**
+
+- **Staged edits** with undo and redo that survive a restart; nothing is written until you save
+- **Game lock**: Cubit will not write while the game or a server has the world open, and the game will not open a world Cubit is saving
+- **Journalled saves** that finish or roll back after a crash, so every file holds either its old or its new contents
+- **Checked against the game itself**: official servers of each version open the worlds Cubit saves and find every change in place
+
+The [detailed notes](docs/what-works.md) describe how each part reads, writes and checks worlds, and how it was verified.
+
+**Not yet supported:** Bedrock Edition worlds and `.mcstructure` files, MCEdit's `.schematic` files from before 1.13, worlds from before 1.13, and chunks compressed by mods with their own algorithm.
+
+## Screenshots
+
+The screenshots below show Cubit on a test world. Cubit is in development, so what you see may change.
+
+<table>
+  <tr>
+    <th>Library</th>
+    <th>3D View</th>
+  </tr>
+  <tr>
+    <td><a href="images/cubit-library.png"><img src="images/cubit-library.png" alt="Cubit Library" width="450"></a></td>
+    <td><a href="images/cubit-view.png"><img src="images/cubit-view.png" alt="Cubit 3D View" width="450"></a></td>
+  </tr>
+  <tr>
+    <th>Fill and History</th>
+    <th>World Settings</th>
+  </tr>
+  <tr>
+    <td><a href="images/cubit-fill.png"><img src="images/cubit-fill.png" alt="Cubit Fill and History" width="450"></a></td>
+    <td><a href="images/cubit-world-data.png"><img src="images/cubit-world-data.png" alt="Cubit World Settings" width="450"></a></td>
+  </tr>
+  <tr>
+    <th>Game Rules</th>
+    <th>Player and Items</th>
+  </tr>
+  <tr>
+    <td><a href="images/cubit-game-rules.png"><img src="images/cubit-game-rules.png" alt="Cubit Game Rules" width="450"></a></td>
+    <td><a href="images/cubit-player.png"><img src="images/cubit-player.png" alt="Cubit Player and Items" width="450"></a></td>
+  </tr>
+</table>
 
 ## Building
 
@@ -49,7 +121,7 @@ npm run dev       # hot reload while working on the interface
 npm test          # unit tests of the interface's logic, run by Node
 ```
 
-`npm run ui-check` drives the built app and checks the library, the world check and the 3D view end to end. `node scripts/edit-check.mjs [world]` edits a fresh copy of a world through the app (palette, select, preview, apply, undo, redo, discard, save) and finds the saved block after a restart. `node scripts/view-bench.mjs <world name> [distance]` measures how long the 3D view takes to fill, its frame times standing and flying, and the app's memory by process, with the GPU memory the GPU process holds. Set `CUBIT_SAVES` to a folder holding copies of worlds (the check expects BuildMuseum, BuildMuseum2, New World and the corpus world 26.3); it never touches the real saves folder.
+`npm run ui-check` drives the built app and checks the library, the world check and the 3D view end to end. `node scripts/edit-check.mjs [world]` edits a fresh copy of a world through the app (palette, select, preview, apply, undo, redo, discard, save) and finds the saved block after a restart. `node scripts/view-bench.mjs <world name> [distance]` measures how long the 3D view takes to fill, its frame times standing and flying, and the app's memory by process, with the GPU memory the GPU process holds. Set `CUBIT_SAVES` to a folder holding copies of worlds (the check expects BuildMuseum, BuildMuseum2, New World and the corpus world 26.3); it never touches the real saves folder. `node scripts/readme-shots.mjs` takes this README's screenshots from the built app on copies of worlds, and `node scripts/icon/make-icon.mjs` draws the app icon and `images/cubit-logo.svg` from the mark's geometry.
 
 Run `cubit verify` on a copy of a world while the game is closed.
 
@@ -68,14 +140,20 @@ The corpus is kept in `CUBIT_CORPUS`, by default `%LOCALAPPDATA%\Cubit\corpus` o
 | `crates/cubit-nbt` | NBT codec | MIT or Apache-2.0 |
 | `crates/cubit-anvil` | Java region files | MIT or Apache-2.0 |
 | `crates/cubit-chunk` | Typed chunk model: blocks, biomes, height maps, entities | MIT or Apache-2.0 |
+| `crates/cubit-json` | Strict JSON for the game's models, block states and text | MIT or Apache-2.0 |
 | `crates/cubit-assets` | Block models, block states and textures from the game | MIT or Apache-2.0 |
-| `crates/cubit-registry` | Default block states and block entities of each game version | MIT or Apache-2.0 |
+| `crates/cubit-mesh` | Meshes of chunks for the 3D view | MIT or Apache-2.0 |
+| `crates/cubit-registry` | Blocks, items, enchantments, game rules and more of each game version | MIT or Apache-2.0 |
+| `crates/cubit-datafix` | Block entity data, entities and items brought from one game version to another | MIT or Apache-2.0 |
 | `crates/cubit-session` | Game lock, write journal and backups | MIT or Apache-2.0 |
-| `crates/cubit-world` | World discovery, summaries and the world check | MIT or Apache-2.0 |
+| `crates/cubit-leveldb` | The LevelDB databases of Bedrock worlds | MIT or Apache-2.0 |
+| `crates/cubit-world` | World discovery, the world check, world data, structure files and edits | MIT or Apache-2.0 |
 | `crates/cubit-cli` | The `cubit` command | GPL-3.0-or-later |
 | `crates/cubit-node` | Node-API bindings for the desktop app | GPL-3.0-or-later |
 | `app` | The desktop app (Electron, React, TypeScript) | GPL-3.0-or-later |
 
 ## Licence
 
-The Cubit application, including the command-line tool, is licensed under the [GNU General Public License v3.0 or later](LICENSE). The libraries under `crates/cubit-nbt`, `crates/cubit-anvil`, `crates/cubit-chunk`, `crates/cubit-assets`, `crates/cubit-registry`, `crates/cubit-session` and `crates/cubit-world` are available under either the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, so other tools can use them.
+The Cubit application, including the command-line tool, is licensed under the [GNU General Public License v3.0 or later](LICENSE). You may use Cubit for any purpose, study and change its source, and share it, changed or not; whoever passes it on must do so under the same licence and with its source.
+
+The libraries in `crates/`, except `cubit-cli` and `cubit-node`, are available under either the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, so other tools can use them; the table above names each folder's licence.

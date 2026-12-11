@@ -3,10 +3,11 @@
 // 256 px for platforms that take a PNG. Each size is drawn from the vector
 // by Electron's renderer, not scaled down from a larger picture: the flat
 // mark up to 32 px, the textured one from 40 px, as markStyleFor says.
+// It also writes images/cubit-logo.svg, the textured mark the README shows.
 //
 //   node scripts/icon/make-icon.mjs
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,7 +30,10 @@ try {
   const images = SIZES.map((size) => ({ size, png: readFileSync(path.join(temp, `${size}.png`)) }));
   writeFileSync(path.join(app, 'resources', 'icon.ico'), ico(images));
   writeFileSync(path.join(app, 'resources', 'icon.png'), images.at(-1).png);
-  console.log(`resources/icon.ico (${SIZES.join(', ')} px) and resources/icon.png (256 px)`);
+  const logoDir = path.join(app, '..', 'images');
+  mkdirSync(logoDir, { recursive: true });
+  writeFileSync(path.join(logoDir, 'cubit-logo.svg'), `${svgFor(256)}\n`);
+  console.log(`resources/icon.ico (${SIZES.join(', ')} px), resources/icon.png (256 px) and images/cubit-logo.svg`);
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

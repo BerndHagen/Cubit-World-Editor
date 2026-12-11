@@ -488,8 +488,10 @@ pub struct Db {
     /// Cubit's own log, once written to, and how long it is.
     log: Option<(PathBuf, usize)>,
     /// The manifest's file name, as `CURRENT` gives it.
+    #[cfg(windows)]
     manifest: String,
     /// The logs the game had when the database was read: see [`Db::lock`].
+    #[cfg(windows)]
     game_logs: Vec<String>,
     /// The `LOCK` file, held while Cubit may write: see [`Db::lock`].
     held: Option<std::fs::File>,
@@ -562,7 +564,9 @@ impl Db {
             last_sequence,
             last_file,
             log: None,
+            #[cfg(windows)]
             manifest: manifest_name.to_owned(),
+            #[cfg(windows)]
             game_logs: logs.iter().filter_map(|(_, p)| Some(p.file_name()?.to_str()?.to_owned())).collect(),
             held: None,
             cache: std::sync::Mutex::new(Vec::new()),
@@ -840,25 +844,26 @@ mod tests {
         let mut second = Db::open(&dir).unwrap();
         first.lock().unwrap();
         assert!(matches!(second.write(&[Change::Delete(b"a".to_vec())]), Err(Error::InUse { .. })));
-        if cfg!(windows) {
-            // The manifest held unshared, as the game holds it while the world is open.
-            use std::os::windows::fs::OpenOptionsExt;
-            drop(first);
-            let game = std::fs::OpenOptions::new()
-                .read(true)
-                .share_mode(0)
-                .open(dir.join("MANIFEST-000002"))
-                .unwrap();
-            assert!(matches!(second.write(&[Change::Delete(b"a".to_vec())]), Err(Error::InUse { .. })));
-            drop(game);
-            second.write(&[Change::Delete(b"a".to_vec())]).unwrap();
-            drop(second);
-            std::fs::remove_dir_all(&dir).unwrap();
-            return;
-        }
         drop(first);
         second.write(&[Change::Delete(b"a".to_vec())]).unwrap();
         drop(second);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Bedrock on Windows takes no lock but holds its manifest unshared while the world is open.
+    #[cfg(windows)]
+    #[test]
+    fn a_manifest_the_game_holds_refuses_writing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir("held-manifest");
+        new_db(&dir);
+        let mut db = Db::open(&dir).unwrap();
+        let game =
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("MANIFEST-000002")).unwrap();
+        assert!(matches!(db.write(&[Change::Delete(b"a".to_vec())]), Err(Error::InUse { .. })));
+        drop(game);
+        db.write(&[Change::Delete(b"a".to_vec())]).unwrap();
+        drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

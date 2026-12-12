@@ -107,6 +107,8 @@ try {
   await dialog.waitFor({ timeout: 5000 });
   check('Ctrl+O opens the schematic library', await dialog.isVisible());
   check('Focus starts in its search field', await page.evaluate(() => document.activeElement?.getAttribute('type') === 'search'));
+  // Once the folder is read: until then the bar names none.
+  await dialog.locator('.structures-empty[aria-busy="true"]').waitFor({ state: 'detached', timeout: 30000 });
   const folder = await page.locator('.structures-folder').innerText();
   check('It opens on the game folder\'s schematics folder, where Litematica keeps them', path.resolve(folder) === path.resolve(schematics), folder);
   const cards = await page.locator('.structure-card').count();

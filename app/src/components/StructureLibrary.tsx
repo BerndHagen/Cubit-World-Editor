@@ -250,8 +250,9 @@ export function StructureLibrary({ draw, onImport, onBrowse, onClose }: Props) {
           </button>
         </header>
         <div className="structures-bar">
+          {/* While the folder is read, nothing: which folder it is comes with the listing. */}
           <span className="structures-folder" title={folder ?? undefined}>
-            {folder ?? 'No folder chosen'}
+            {listing ? (folder ?? 'No folder chosen') : ''}
           </span>
           {listing && listing.files.length > 0 && (
             <span className="structures-count">

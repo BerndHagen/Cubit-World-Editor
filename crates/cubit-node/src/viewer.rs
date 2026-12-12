@@ -492,6 +492,8 @@ fn mesher_for(jars: &[PathBuf]) -> Result<Arc<Mesher>> {
 
 /// The most chunks a panorama reaches from where it stands.
 const PANORAMA_RADIUS_MAX: u32 = 12;
+/// The farthest `Viewer.facing_land` looks, in chunks: the view's farthest distance.
+const FACING_RADIUS_MAX: u32 = 32;
 /// How far around its point a panorama looks for higher ground, in blocks.
 const NEARBY: i32 = 5;
 
@@ -544,15 +546,7 @@ impl Task for PanoramaTask {
             .flat_map(|dz| (-NEARBY..=NEARBY).map(move |dx| (dx, dz)))
             .filter_map(|(dx, dz)| ground_at(&self.source, x + dx, y, z + dz))
             .max();
-        let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
-        let r = self.radius;
-        // A round area, as the game loads one, nearest columns first.
-        let mut positions: Vec<(i32, i32)> = (-r..=r)
-            .flat_map(|dz| (-r..=r).map(move |dx| (dx, dz)))
-            .filter(|&(dx, dz)| dx * dx + dz * dz <= r * r + r)
-            .collect();
-        positions.sort_by_key(|&(dx, dz)| dx * dx + dz * dz);
-        let positions: Vec<(i32, i32)> = positions.into_iter().map(|(dx, dz)| (cx + dx, cz + dz)).collect();
+        let positions = disc(x, z, self.radius);
         // Each column's bytes, and whether it has faces: its bytes never are empty, as they start with a header.
         let meshes: Vec<(Vec<u8>, bool)> = parallel_map(&positions, |&(px, pz)| {
             let mesh = self.mesher.mesh_column(&self.source, px, pz);
@@ -589,6 +583,18 @@ impl Task for PanoramaTask {
             toward_land: p.toward_land,
         })
     }
+}
+
+/// The chunks of a round area `r` chunks round the chunk of block `x`, `z`,
+/// as the game loads one, nearest first.
+fn disc(x: i32, z: i32, r: i32) -> Vec<(i32, i32)> {
+    let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
+    let mut offsets: Vec<(i32, i32)> = (-r..=r)
+        .flat_map(|dz| (-r..=r).map(move |dx| (dx, dz)))
+        .filter(|&(dx, dz)| dx * dx + dz * dz <= r * r + r)
+        .collect();
+    offsets.sort_by_key(|&(dx, dz)| dx * dx + dz * dz);
+    offsets.into_iter().map(|(dx, dz)| (cx + dx, cz + dz)).collect()
 }
 
 /// The yaw (0 faces north, -z, and grows towards the west) facing the middle
@@ -1256,6 +1262,24 @@ impl Viewer {
             at: (x, y, z),
             radius: i32::try_from(radius.min(PANORAMA_RADIUS_MAX)).unwrap_or(0),
         })
+    }
+
+    /// Where the chunks the world has within `radius` chunks (at most 32) of
+    /// block `x`, `z` do not lie all around it, as at the edge of what the
+    /// game has generated: the view's yaw facing their middle. None where
+    /// they lie all around. Read from which chunks exist, not their blocks,
+    /// so a view can start facing the land before any of it is drawn.
+    #[napi]
+    pub fn facing_land(&self, x: i32, z: i32, radius: u32) -> Option<f64> {
+        let area = disc(x, z, i32::try_from(radius.min(FACING_RADIUS_MAX)).unwrap_or(0));
+        let present: std::collections::HashSet<(i32, i32)> =
+            self.source.chunk_positions().into_iter().collect();
+        let land: Vec<(i32, i32)> = area
+            .iter()
+            .filter(|p| present.contains(p))
+            .map(|&(px, pz)| (px * 16 + 8 - x, pz * 16 + 8 - z))
+            .collect();
+        toward_land(&land, area.len())
     }
 
     /// Every chunk that exists, as x, z pairs, from the region headers.

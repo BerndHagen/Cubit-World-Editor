@@ -1329,6 +1329,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       if (at) {
         camera.yaw = at.yaw;
         camera.pitch = at.pitch;
+      } else if (info.yaw !== undefined) {
+        camera.yaw = info.yaw;
       }
       setPhase({ kind: 'ready', info });
       // The palette: the world's blocks, drawn from the textures loaded above.

@@ -144,6 +144,11 @@ export interface ViewerInfo {
   textureLayers: number;
   /** Where the camera starts, in block coordinates. */
   start: [number, number, number];
+  /**
+   * Which way it first looks (radians, 0 north, growing towards the west),
+   * when the land lies to one side of the start; else it looks north.
+   */
+  yaw?: number;
   /** How many chunks the dimension has. */
   chunks: number;
   /** The game versions whose files draw the world, the first used first. */

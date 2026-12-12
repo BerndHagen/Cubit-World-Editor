@@ -412,6 +412,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       const [cx, cz] = middleChunk(positions);
       start = [cx * 16 + 8, 100, cz * 16 + 8];
     }
+    // At the edge of the land the game has made it faces the land, as the library's picture does; a place asked for keeps its own way.
+    const yaw = given ? null : opened.facingLand(Math.floor(start[0]), Math.floor(start[2]), PREVIEW_RADIUS);
     textures = opened.textures();
     viewer = opened;
     viewerKey = `${jars.map((j) => j.jar).join('|')}#${info?.dataVersion ?? info?.edition ?? ''}`;
@@ -419,6 +421,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       textureSize: textures.size,
       textureLayers: textures.layers,
       start,
+      ...(typeof yaw === 'number' ? { yaw } : {}),
       chunks: positions.length / 2,
       assets: jars.map((j) => j.version),
     };

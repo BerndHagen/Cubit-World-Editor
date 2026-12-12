@@ -226,6 +226,25 @@ try {
   }
   const gamePixels = await colours(page, await page.locator('.world-view-canvas').screenshot());
   check("The game's world is loaded whole and drawn with the game textures", /[1-9]\d* of 28 columns drawn/.test(gameDrawn) && gamePixels.distinct > 2000, `${gameDrawn}; ${gamePixels.distinct} colours`);
+  // Its spawn lies at the land's east edge: the view opens facing west over the land, as its picture does, not out over the sky.
+  // Below the horizon there is land, not the sky past the world's edge: facing north, 57% of the view's lower half was sky; facing the land, 20% (the gaps at its horizon).
+  const viewSky = await page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const ctx = new OffscreenCanvas(img.width, img.height).getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, img.width, img.height).data;
+    const at = (i) => (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
+    const colour = at(0); // The view's top left corner is sky.
+    let n = 0;
+    const from = Math.floor(img.height / 2) * img.width * 4;
+    for (let i = from; i < d.length; i += 4) if (at(i) === colour) n++;
+    return n / ((d.length - from) / 4);
+  }, (await page.locator('.world-view-canvas').screenshot()).toString('base64'));
+  await page.getByText('Places', { exact: true }).click();
+  const facing = /facing ([a-z-]+)/.exec(await page.locator('.places-facts').innerText())?.[1] ?? '';
+  check("The game's world view opens facing its land, not the sky beyond", viewSky < 0.3 && /west/.test(facing), `facing ${facing}; sky ${(viewSky * 100).toFixed(0)}% of the view's lower half`);
   await page.screenshot({ path: path.join(out, 'bedrock-game-view.png') });
   await page.getByRole('button', { name: 'Library' }).first().click();
 

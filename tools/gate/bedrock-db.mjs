@@ -21,110 +21,25 @@
 //
 // Running the server accepts the Minecraft EULA and Privacy Policy.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 
-import { corpus, repo } from './lib.mjs';
+import { prepare, server as startServer, serverVersion } from './bedrock.mjs';
+import { repo } from './lib.mjs';
 
 const argv = process.argv.slice(2);
 const negative = argv.includes('--negative');
 const opt = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
-const servers = path.join(corpus, 'bedrock', 'servers');
-const version = opt('--server', existsSync(servers) ? readdirSync(servers).sort().at(-1) : undefined);
-if (!version) throw new Error(`No Bedrock server in ${servers}`);
+const version = serverVersion(opt('--server'));
 const out = path.resolve(opt('--out', path.join(os.tmpdir(), 'cubit-gates')));
 const exe = (name) => path.join(repo, 'target', 'release', 'examples', process.platform === 'win32' ? `${name}.exe` : name);
 for (const e of ['keys', 'get', 'put', 'hold']) if (!existsSync(exe(e))) throw new Error(`Build the examples first: cargo build --release -p cubit-leveldb --examples (${e} missing)`);
 
-// ----- The server, in a scratch folder of its own, its settings changed.
-const dir = path.join(out, `bedrock-db-${version}`);
-rmSync(dir, { recursive: true, force: true });
-const link = (from, to) => {
-  mkdirSync(to, { recursive: true });
-  for (const e of readdirSync(from, { withFileTypes: true })) {
-    if (e.name === 'bds.zip' || e.name === 'bds.zip.sha256' || e.name === 'worlds') continue;
-    const a = path.join(from, e.name);
-    const b = path.join(to, e.name);
-    if (e.isDirectory()) link(a, b);
-    // Large files the server only reads are linked; everything else is copied, so a file the server rewrites never changes the corpus.
-    else if (statSync(a).size > 1024 * 1024) linkSync(a, b);
-    else copyFileSync(a, b);
-  }
-};
-link(path.join(servers, version), dir);
-const props = path.join(dir, 'server.properties');
-// Nobody joins: the allow list stays on and empty (the server refuses an allow list without Xbox sign-in, so
-// online mode stays on), the server is not shown on the LAN, and its signaling binds to localhost. Bedrock has no
-// setting to bind its game port to localhost only.
-const set = {
-  'level-name': 'gate',
-  'level-seed': '12345',
-  'server-port': '19232',
-  'server-portv6': '19233',
-  'allow-list': 'true',
-  'online-mode': 'true',
-  'enable-lan-visibility': 'false',
-  'server-ip': '127.0.0.1',
-  'content-log-file-enabled': 'false',
-};
-writeFileSync(
-  props,
-  readFileSync(props, 'utf8')
-    .split(/\r?\n/)
-    .map((l) => {
-      const k = l.replace(/^#\s*/, '').split('=')[0];
-      return k in set && l.includes('=') ? `${k}=${set[k]}` : l;
-    })
-    .join('\n'),
-);
-const db = path.join(dir, 'worlds', 'gate', 'db');
-
-/** Starts the server; `send` types a command, `until` waits for a line, `stop` stops it and waits. */
-function server() {
-  const p = spawn(path.join(dir, process.platform === 'win32' ? 'bedrock_server.exe' : 'bedrock_server'), [], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
-  let log = '';
-  const waiters = [];
-  const feed = (d) => {
-    log += d;
-    for (const w of [...waiters]) if (w.re.test(log.slice(w.from))) (waiters.splice(waiters.indexOf(w), 1), w.resolve());
-  };
-  p.stdout.on('data', feed);
-  p.stderr.on('data', feed);
-  let gone = null;
-  const exited = new Promise((r) =>
-    p.once('exit', (code) => {
-      gone = code;
-      for (const w of waiters.splice(0)) w.reject(new Error(`the server exited (${code}) before it said ${w.re}; it said:\n${log.slice(-2000)}`));
-      r();
-    }),
-  );
-  return {
-    get log() {
-      return log;
-    },
-    send: (c) => p.stdin.write(`${c}\n`),
-    until: (re, ms = 120000, from = 0) =>
-      new Promise((resolve, reject) => {
-        if (re.test(log.slice(from))) return resolve();
-        if (gone !== null) return reject(new Error(`the server exited (${gone}) before it said ${re}`));
-        const timer = setTimeout(() => {
-          waiters.splice(waiters.indexOf(w), 1);
-          reject(new Error(`the server did not say ${re} in ${ms / 1000} s; it said:\n${log.slice(-2000)}`));
-        }, ms);
-        const done = (f) => (v) => (clearTimeout(timer), f(v));
-        const w = { re, from, resolve: done(resolve), reject: done(reject) };
-        waiters.push(w);
-      }),
-    stop: async () => {
-      p.stdin.write('stop\n');
-      const t = setTimeout(() => p.kill(), 60000);
-      await exited;
-      clearTimeout(t);
-    },
-  };
-}
+const { dir, world } = prepare(out, 'bedrock-db', version);
+const db = path.join(world, 'db');
+const server = () => startServer(dir);
 
 const results = [];
 const check = (name, ok, detail = '') => {

@@ -18,6 +18,8 @@ cubit-json = { path = "crates/cubit-json" }
 cubit-datafix = { path = "crates/cubit-datafix" }
 cubit-world = { path = "crates/cubit-world" }
 cubit-session = { path = "crates/cubit-session" }
+cubit-leveldb = { path = "crates/cubit-leveldb" }
+cubit-bedrock = { path = "crates/cubit-bedrock" }
 flate2 = "1"
 
 # Hashing and compression are far too slow unoptimised, even in tests and

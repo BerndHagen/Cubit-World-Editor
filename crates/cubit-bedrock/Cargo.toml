@@ -1,0 +1,16 @@
+[package]
+name = "cubit-bedrock"
+description = "Exact reader and writer for Minecraft Bedrock worlds: chunk keys, sub-chunks, biomes and level.dat"
+license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+cubit-leveldb.workspace = true
+cubit-nbt.workspace = true
+
+[lints]
+workspace = true

@@ -22,7 +22,7 @@
 
 Every change is staged first, with undo and redo, and is only written when you save. Before the first change Cubit backs the world up, it refuses to write while the game has the world open, and each save is journalled, so a crash or power cut never leaves a world half written.
 
-Cubit is in early development and has no release yet; build it from source as described below. Bedrock Edition worlds are being worked on. Cubit is an independent project: it is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
+Cubit is in early development and has no release yet; build it from source as described below. Bedrock Edition support is being built: Cubit reads Bedrock worlds exactly, and editing them comes next. Cubit is an independent project: it is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
 
 ## Features
 
@@ -32,6 +32,7 @@ Cubit is in early development and has no release yet; build it from source as de
 - **Server worlds**: where a server such as Paper keeps the Nether and End in folders beside the main world, the three open as one world
 - **Check world** reads every chunk and file of a world and writes it back in memory, byte for byte, and lists anything that does not match
 - **Backups** before the first change of each session, restorable from the app; the world as it was is kept by name
+- **Bedrock worlds** are read and checked from the command line (`cubit info`, `cubit verify`, `cubit block-at`); the app does not open them yet
 
 **The 3D view**
 
@@ -67,7 +68,7 @@ Cubit is in early development and has no release yet; build it from source as de
 
 The [detailed notes](docs/what-works.md) describe how each part reads, writes and checks worlds, and how it was verified.
 
-**Not yet supported:** Bedrock Edition worlds and `.mcstructure` files, MCEdit's `.schematic` files from before 1.13, worlds from before 1.13, and chunks compressed by mods with their own algorithm.
+**Not yet supported:** editing Bedrock Edition worlds and showing them in the app, `.mcstructure` files, MCEdit's `.schematic` files from before 1.13, worlds from before 1.13, and chunks compressed by mods with their own algorithm.
 
 ## Screenshots
 
@@ -147,6 +148,7 @@ The corpus is kept in `CUBIT_CORPUS`, by default `%LOCALAPPDATA%\Cubit\corpus` o
 | `crates/cubit-datafix` | Block entity data, entities and items brought from one game version to another | MIT or Apache-2.0 |
 | `crates/cubit-session` | Game lock, write journal and backups | MIT or Apache-2.0 |
 | `crates/cubit-leveldb` | The LevelDB databases of Bedrock worlds | MIT or Apache-2.0 |
+| `crates/cubit-bedrock` | Bedrock worlds: chunk keys, sub-chunks, heightmaps, biomes, `level.dat` | MIT or Apache-2.0 |
 | `crates/cubit-world` | World discovery, the world check, world data, structure files and edits | MIT or Apache-2.0 |
 | `crates/cubit-cli` | The `cubit` command | GPL-3.0-or-later |
 | `crates/cubit-node` | Node-API bindings for the desktop app | GPL-3.0-or-later |

@@ -56,10 +56,28 @@ the database opens it without repairing it. `--negative` writes nothing, so
 the three checks of Cubit's changes must fail. Needs
 `cargo build --release -p cubit-leveldb --examples`.
 
+`bedrock-chunks.mjs` checks `crates/cubit-bedrock`. The server makes a world
+and places 400 block states, more than 256 of them in one sub-chunk (16 bits
+per block), 96 in another (8 bits) and 40 in a third (6 bits). Cubit reads
+the world from disk: `cubit verify` writes every record back byte for byte,
+two-layer sub-chunks among them; Cubit reads each placed block with the
+states it was given and those storage widths; and the server, started
+again, finds each placed block and 400 random positions of the terrain as
+Cubit read them, every state (`testforblock`). `--negative` places nothing
+and asks the server about the block above each position, so Cubit's reading
+of the placed blocks, the widths and the server's answers at the random
+positions must fail. Needs `cargo build --release -p cubit-cli`.
+
 ```
 node tools/gate/bedrock-db.mjs
 node tools/gate/bedrock-db.mjs --negative
+node tools/gate/bedrock-chunks.mjs
+node tools/gate/bedrock-chunks.mjs --negative
 ```
+
+Both set up the server with `bedrock.mjs`, which also sends commands one
+at a time and waits for each answer: the server drops the answers of
+commands typed faster than it runs them.
 
 The Bedrock server cannot bind its game port to localhost: the gate keeps its
 allow list on and empty (so nobody can join, which needs online mode on),

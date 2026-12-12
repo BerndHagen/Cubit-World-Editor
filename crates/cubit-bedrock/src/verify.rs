@@ -1,0 +1,138 @@
+//! The world check for Bedrock worlds: every record Cubit reads must write
+//! back byte for byte, as `cubit verify` asks of Java worlds.
+//!
+//! Sub-chunks and `Data3D` records are decoded into their model and encoded
+//! again from it alone. Block entities, legacy entities, scheduled and random
+//! ticks, `level.dat`, and every other value that is little-endian NBT
+//! (entities under `actorprefix` keys, the scoreboard, villages, maps) are
+//! read and written back. Other records are counted as kept unread.
+
+use std::collections::BTreeMap;
+
+use cubit_nbt::Flavor;
+
+use crate::data_3d::Data3d;
+use crate::key::{ChunkKey, tag};
+use crate::sub_chunk::SubChunk;
+use crate::world::World;
+
+/// What the check found.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    /// Records checked by kind, such as "sub-chunk" or "NBT value".
+    pub checked: BTreeMap<&'static str, usize>,
+    /// Records kept as they are, unread, by kind.
+    pub unread: BTreeMap<String, usize>,
+    /// Each failure: the record and why.
+    pub failures: Vec<String>,
+}
+
+impl Report {
+    pub fn ok(&self) -> bool {
+        self.failures.is_empty()
+    }
+}
+
+fn describe(key: &[u8]) -> String {
+    match ChunkKey::parse(key) {
+        Some(k) => match k.sub_chunk {
+            Some(y) => format!("sub-chunk {} {y} {} of the {}", k.x, k.z, k.dimension.name()),
+            None => format!("chunk {} {} of the {}, record {}", k.x, k.z, k.dimension.name(), k.tag),
+        },
+        None if key.iter().all(u8::is_ascii_graphic) => format!("key {}", String::from_utf8_lossy(key)),
+        None => format!("key 0x{}", key.iter().map(|b| format!("{b:02x}")).collect::<String>()),
+    }
+}
+
+/// Little-endian NBT compounds one after another, each written back.
+fn nbt_run(bytes: &[u8]) -> Result<usize, String> {
+    let mut at = 0;
+    let mut n = 0;
+    while at < bytes.len() {
+        let (doc, used) = cubit_nbt::from_slice_prefix(&bytes[at..], Flavor::Bedrock)
+            .map_err(|e| format!("NBT at byte {at}: {e}"))?;
+        let back = cubit_nbt::to_vec(&doc, Flavor::Bedrock).map_err(|e| e.to_string())?;
+        if back != bytes[at..at + used] {
+            return Err(format!("the NBT at byte {at} does not write back the same"));
+        }
+        at += used;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Checks the whole world. It never changes it.
+pub fn verify(world: &World) -> Report {
+    let mut r = Report::default();
+    match world.level.write() {
+        Ok(back) if std::fs::read(world.folder.join("level.dat")).is_ok_and(|b| b == back) => {
+            *r.checked.entry("level.dat").or_default() += 1
+        }
+        _ => r.failures.push("level.dat does not write back the same".to_owned()),
+    }
+    for key in world.db.keys() {
+        let value = match world.db.get(key) {
+            Ok(Some(v)) => v,
+            Ok(None) => continue,
+            Err(e) => {
+                r.failures.push(format!("{}: {e}", describe(key)));
+                continue;
+            }
+        };
+        let fail = |r: &mut Report, why: String| r.failures.push(format!("{}: {why}", describe(key)));
+        match ChunkKey::parse(key) {
+            Some(k) if k.tag == tag::SUB_CHUNK => match SubChunk::read(&value) {
+                Ok(sub) if sub.y.is_some_and(|y| Some(y) != k.sub_chunk) => {
+                    fail(&mut r, format!("holds y index {:?}", sub.y));
+                }
+                Ok(sub) => match sub.write() {
+                    Ok(back) if back == value => {
+                        *r.checked.entry("sub-chunk").or_default() += 1;
+                        if sub.layers.len() > 1 {
+                            *r.checked.entry("of them with a second layer").or_default() += 1;
+                        }
+                    }
+                    _ => fail(&mut r, "does not write back the same".to_owned()),
+                },
+                Err(e) => fail(&mut r, e.to_string()),
+            },
+            Some(k) if k.tag == tag::DATA_3D => match Data3d::read(&value) {
+                Ok(d) if d.write() == value => *r.checked.entry("Data3D").or_default() += 1,
+                Ok(_) => fail(&mut r, "does not write back the same".to_owned()),
+                Err(e) => fail(&mut r, e),
+            },
+            Some(k)
+                if matches!(
+                    k.tag,
+                    tag::BLOCK_ENTITY | tag::ENTITY | tag::PENDING_TICKS | tag::RANDOM_TICKS
+                ) =>
+            {
+                match nbt_run(&value) {
+                    Ok(_) => *r.checked.entry("chunk NBT").or_default() += 1,
+                    Err(e) => fail(&mut r, e),
+                }
+            }
+            Some(k) if k.tag == tag::VERSION || k.tag == tag::LEGACY_VERSION => {
+                if value.len() == 1 {
+                    *r.checked.entry("chunk version").or_default() += 1;
+                } else {
+                    fail(&mut r, format!("a version of {} bytes", value.len()));
+                }
+            }
+            Some(k) => *r.unread.entry(format!("chunk record {}", k.tag)).or_default() += 1,
+            None => match nbt_run(&value) {
+                Ok(n) if n > 0 => *r.checked.entry("NBT value").or_default() += 1,
+                _ => {
+                    let name: String = key
+                        .iter()
+                        .take_while(|b| b.is_ascii_alphabetic() || **b == b'_')
+                        .map(|&b| char::from(b))
+                        .collect();
+                    *r.unread.entry(if name.is_empty() { "other".to_owned() } else { name }).or_default() +=
+                        1;
+                }
+            },
+        }
+    }
+    r
+}

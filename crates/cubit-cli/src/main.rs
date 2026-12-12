@@ -23,6 +23,7 @@ Cubit, a world editor for Minecraft
 
 Usage:
   cubit info <world-folder>     Show the world's name, version and size
+                                (Java or Bedrock)
   cubit data <world-folder> [set <key> <value>]... [rule <id> <value>]...
                                 Show the world's settings and game rules, or
                                 change them in one commit, backed up first
@@ -73,7 +74,18 @@ Usage:
                                 Check that every chunk and data file reads and
                                 writes back byte for byte. Never changes the world.
                                 Lists the first 25 findings of each kind, or all
-                                of them with --all.
+                                of them with --all. Bedrock worlds too: every
+                                sub-chunk, biome record and NBT value.
+  cubit block-at <world-folder> <x> <y> <z> [nether|end]
+                                Show the block at a position of a Bedrock
+                                world, with its second layer (such as the
+                                water of a waterlogged block), and its biome
+  cubit block-at <world-folder> -
+                                The same for every line 'x y z [nether|end]'
+                                of standard input, one line each: the position,
+                                the block as commands write it (or 'none' where
+                                no chunk is, or 'error: ' and why), and the
+                                bits per block stored
   cubit set-block <world-folder> <x> <y> <z> <block> [nether|end]
                                 Set one block, such as stone or
                                 oak_stairs[facing=east], at once. Backs the
@@ -174,7 +186,20 @@ const MAX_LISTED: usize = 25;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["info", world] if cubit_bedrock::is_bedrock_world(Path::new(world)) => {
+            bedrock_info(Path::new(world))
+        }
         ["info", world] => info(Path::new(world)),
+        ["verify", world] if cubit_bedrock::is_bedrock_world(Path::new(world)) => {
+            bedrock_verify(Path::new(world), MAX_LISTED)
+        }
+        ["verify", "--all", world] if cubit_bedrock::is_bedrock_world(Path::new(world)) => {
+            bedrock_verify(Path::new(world), usize::MAX)
+        }
+        ["block-at", world, "-"] => bedrock_blocks_listed(Path::new(world)),
+        ["block-at", world, x, y, z, rest @ ..] if rest.len() <= 1 => {
+            bedrock_block_at(Path::new(world), [x, y, z], rest.first().copied())
+        }
         ["data", world, rest @ ..] => data_command(Path::new(world), rest),
         ["player", world, rest @ ..] => player_command(Path::new(world), rest),
         ["raw", world, rest @ ..] => raw_command(Path::new(world), rest),
@@ -233,6 +258,158 @@ fn info(world: &Path) -> Result<bool> {
         let names: Vec<_> =
             s.dimension_folders.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect();
         println!("Kept beside   {} (the server's Nether and End)", names.join(", "));
+    }
+    Ok(true)
+}
+
+fn bedrock_info(folder: &Path) -> Result<bool> {
+    let world = cubit_bedrock::World::open(folder)?;
+    let s = world.summary();
+    let unknown = || "unknown".to_owned();
+    println!("Name          {}", s.name);
+    println!("Edition       Bedrock (level.dat storage version {})", s.storage_version);
+    println!("Version       {}", s.version.clone().unwrap_or_else(unknown));
+    // Bedrock's game types, as level.dat numbers them.
+    let mode = |m: i64| match m {
+        0 => "Survival".to_owned(),
+        1 => "Creative".to_owned(),
+        2 => "Adventure".to_owned(),
+        5 => "Default".to_owned(),
+        6 => "Spectator".to_owned(),
+        other => format!("game type {other}"),
+    };
+    println!("Game mode     {}", s.game_mode.map_or_else(unknown, mode));
+    println!("Seed          {}", s.seed.map_or_else(unknown, |v| v.to_string()));
+    // y 32767 is the game's mark for a spawn on the ground, wherever that is.
+    let spawn = |[x, y, z]: [i64; 3]| {
+        if y == 32767 { format!("{x} (on the ground) {z}") } else { format!("{x} {y} {z}") }
+    };
+    println!("Spawn         {}", s.spawn.map_or_else(unknown, spawn));
+    println!("Folder        {}", folder.display());
+    println!("Size          {:.1} MB", s.size_bytes as f64 / 1_000_000.0);
+    let dims: Vec<String> = s.chunks.iter().map(|(d, n)| format!("{} {n} chunks", d.name())).collect();
+    println!("Dimensions    {}", if dims.is_empty() { "no chunks".to_owned() } else { dims.join(", ") });
+    println!("Database      {} keys, {} sub-chunks", s.keys, s.sub_chunks);
+    Ok(true)
+}
+
+fn bedrock_verify(folder: &Path, listed: usize) -> Result<bool> {
+    let started = std::time::Instant::now();
+    let world = cubit_bedrock::World::open(folder)?;
+    let report = cubit_bedrock::verify(&world);
+    println!("Verified {} in {:.2} s", folder.display(), started.elapsed().as_secs_f64());
+    println!();
+    for (kind, n) in &report.checked {
+        println!("  {n:>8}  {kind}");
+    }
+    if !report.unread.is_empty() {
+        let kept: Vec<String> = report.unread.iter().map(|(k, n)| format!("{k} {n}")).collect();
+        println!("Kept as they are, unread: {}", kept.join(", "));
+    }
+    println!();
+    if !report.failures.is_empty() {
+        println!("Failures ({}):", report.failures.len());
+        for f in report.failures.iter().take(listed) {
+            println!("  {f}");
+        }
+        if report.failures.len() > listed {
+            println!("  ... and {} more (--all lists them)", report.failures.len() - listed);
+        }
+        println!();
+        println!("Some records cannot be read or written back exactly.");
+    } else {
+        println!("Every record read and wrote back byte for byte.");
+    }
+    Ok(report.ok())
+}
+
+fn bedrock_position(
+    x: &str,
+    y: &str,
+    z: &str,
+    dimension: Option<&str>,
+) -> Result<([i32; 3], cubit_bedrock::Dimension)> {
+    let n = |v: &str| v.parse::<i32>().map_err(|_| format!("{v} is not a whole number"));
+    let at = [n(x)?, n(y)?, n(z)?];
+    let dimension = match dimension {
+        None | Some("overworld") => cubit_bedrock::Dimension::OVERWORLD,
+        Some("nether") => cubit_bedrock::Dimension::NETHER,
+        Some("end") => cubit_bedrock::Dimension::END,
+        Some(other) => return Err(format!("{other} is not overworld, nether or end").into()),
+    };
+    Ok((at, dimension))
+}
+
+fn open_bedrock(folder: &Path) -> Result<cubit_bedrock::World> {
+    if !cubit_bedrock::is_bedrock_world(folder) {
+        return Err(format!("{} is not a Bedrock world", folder.display()).into());
+    }
+    Ok(cubit_bedrock::World::open(folder)?)
+}
+
+fn bedrock_blocks_listed(folder: &Path) -> Result<bool> {
+    let world = open_bedrock(folder)?;
+    let mut all_read = true;
+    for line in std::io::stdin().lines() {
+        let line = line?;
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let (at, dimension) = match words.as_slice() {
+            [] => continue,
+            [x, y, z] => bedrock_position(x, y, z, None)?,
+            [x, y, z, d] => bedrock_position(x, y, z, Some(d))?,
+            _ => return Err(format!("not x y z [nether|end]: {line}").into()),
+        };
+        let [x, y, z] = at;
+        // A record that does not read is reported on its line; the other positions are still answered.
+        let read = world.blocks_at(dimension, at).and_then(|l| Ok((l, world.storage_at(dimension, at)?)));
+        match read {
+            Ok((None, _)) => {
+                all_read = false;
+                println!("{x} {y} {z}\tnone\t");
+            }
+            Ok((Some(layers), storage)) => {
+                let block =
+                    layers.first().map_or_else(|| "minecraft:air".to_owned(), cubit_bedrock::state_command);
+                let bits = storage.first().map_or_else(String::new, |(b, _)| b.to_string());
+                println!("{x} {y} {z}\t{block}\t{bits}");
+            }
+            Err(e) => {
+                all_read = false;
+                println!("{x} {y} {z}\terror: {e}\t");
+            }
+        }
+    }
+    Ok(all_read)
+}
+
+fn bedrock_block_at(folder: &Path, [x, y, z]: [&&str; 3], dimension: Option<&str>) -> Result<bool> {
+    let (at, dimension) = bedrock_position(x, y, z, dimension)?;
+    let world = open_bedrock(folder)?;
+    match world.blocks_at(dimension, at)? {
+        None => {
+            println!("No chunk there: the game has not generated it.");
+            return Ok(false);
+        }
+        Some(layers) if layers.is_empty() => println!("Block         minecraft:air (no sub-chunk stored)"),
+        Some(layers) => {
+            for (i, state) in layers.iter().enumerate() {
+                println!(
+                    "{:<14}{}",
+                    if i == 0 { "Block" } else { "Layer 2" },
+                    cubit_bedrock::state_text(state)
+                );
+            }
+        }
+    }
+    for (i, (bits, palette)) in world.storage_at(dimension, at)?.into_iter().enumerate() {
+        println!(
+            "{:<14}{bits} bits per block, {palette} block states",
+            if i == 0 { "Stored" } else { "Layer 2 stored" }
+        );
+    }
+    match world.biome_at(dimension, at)? {
+        Some(b) => println!("Biome         {b} (the game's number)"),
+        None => println!("Biome         unknown"),
     }
     Ok(true)
 }

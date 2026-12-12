@@ -1,0 +1,21 @@
+//! Minecraft Bedrock worlds, read exactly: the keys of chunk records,
+//! sub-chunks of block states, heightmaps and biomes, and `level.dat`, over
+//! the world's LevelDB database ([`cubit_leveldb`]).
+//!
+//! Every record this crate decodes writes back byte for byte; [`verify`]
+//! checks that for a whole world. The forms are those of worlds since 1.18
+//! (sub-chunks of versions 1, 8 and 9, `Data3D` biomes); the forms before
+//! 1.2.13 and the old world type's 2D biomes are recognised and not read.
+
+pub mod data_3d;
+pub mod key;
+pub mod storage;
+pub mod sub_chunk;
+pub mod verify;
+pub mod world;
+
+pub use data_3d::{Biomes, Data3d};
+pub use key::{ChunkKey, Dimension, tag};
+pub use sub_chunk::{Layer, SubChunk, SubChunkError, state_command, state_text};
+pub use verify::{Report, verify};
+pub use world::{Error, LevelDat, Result, Summary, World, is_bedrock_world, lowest_sub_chunk};

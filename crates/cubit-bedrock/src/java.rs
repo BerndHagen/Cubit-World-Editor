@@ -136,7 +136,7 @@ impl World {
         self.db
             .keys()
             .filter_map(ChunkKey::parse)
-            .filter(|k| k.dimension == dimension && (k.tag == tag::VERSION || k.tag == tag::LEGACY_VERSION))
+            .filter(|k| k.dimension == dimension && k.marks_generated_chunk())
             .map(|k| (k.x, k.z))
             .collect()
     }

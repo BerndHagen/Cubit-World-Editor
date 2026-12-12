@@ -9,8 +9,13 @@
 //
 // The Bedrock world is the corpus's (corpus/bedrock/worlds/1.26.70, made by
 // the Bedrock Dedicated Server; its chunks lie around x 0 to 800, z 0 to 300).
+// Beside it, corpus/bedrock/worlds/game-1.26.70, made by the Bedrock game
+// itself: 28 chunks generated, its spawn at their edge, and records (trial
+// chamber chests and spawners, structures) filed under 60 more it has not
+// generated yet. It is put where the game keeps its worlds, in a copy of
+// that folder's layout (CUBIT_BEDROCK_USERS), as the game named its folder.
 // CUBIT_BEDROCK_OUT keeps the screenshots (else the temp folder).
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -30,6 +35,12 @@ const check = (name, ok, detail = '') => {
 
 const saves = mkdtempSync(path.join(os.tmpdir(), 'cubit-bedrock-'));
 cpSync(path.join(corpus, 'bedrock', 'worlds', '1.26.70'), path.join(saves, 'Bedrock world'), { recursive: true });
+const bedrockUsers = mkdtempSync(path.join(os.tmpdir(), 'cubit-bedrock-users-'));
+const gameWorlds = (account) => path.join(bedrockUsers, account, 'games', 'com.mojang', 'minecraftWorlds');
+cpSync(path.join(corpus, 'bedrock', 'worlds', 'game-1.26.70'), path.join(gameWorlds('6429765600287847837'), 'gHIzdLz-X-4='), { recursive: true });
+// The game also makes a folder for worlds of no one account, and one for each account signed in: here one with a world, one without.
+cpSync(path.join(corpus, 'bedrock', 'worlds', '1.26.70'), path.join(gameWorlds('Shared'), 'AAAAAAAAAAA='), { recursive: true });
+mkdirSync(gameWorlds('2535400000000001'), { recursive: true });
 cpSync(path.join(source, 'BuildMuseum'), path.join(saves, 'BuildMuseum'), { recursive: true });
 rmSync(path.join(saves, 'BuildMuseum', 'session.lock'), { force: true });
 
@@ -51,7 +62,7 @@ const colours = (page, png) =>
     return { distinct: counts.size, dominant: Math.max(...counts.values()) / (img.width * img.height) };
   }, png.toString('base64'));
 
-const harness = await launchApp({ saves, stallSeconds: 240 });
+const harness = await launchApp({ saves, stallSeconds: 240, env: { CUBIT_BEDROCK_USERS: bedrockUsers } });
 try {
   const { page, consoleErrors } = harness;
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
@@ -59,7 +70,7 @@ try {
   await page.waitForSelector('[data-world]', { timeout: 60000 });
 
   // ----- The library.
-  const card = page.locator('.world-card', { hasText: 'Bedrock 1.26.70' });
+  const card = page.locator('.world-card[data-world$="Bedrock world"]', { hasText: 'Bedrock 1.26.70' });
   check('The library lists the Bedrock world and names it Bedrock', (await card.count()) === 1, await card.first().innerText().then((t) => t.replace(/\s+/g, ' ')).catch(() => 'no card'));
   await page.locator('[data-world$="Bedrock world"]').first().click();
   const details = page.locator('.details');
@@ -72,7 +83,7 @@ try {
   const picture = await page
     .waitForFunction(
       () => {
-        const img = [...document.querySelectorAll('.world-card')].find((c) => c.textContent?.includes('Bedrock 1.26.70'))?.querySelector('.world-card-picture > img');
+        const img = document.querySelector('.world-card[data-world$="Bedrock world"] .world-card-picture > img');
         return img && img.complete && img.naturalWidth > 0 ? img.src : null;
       },
       null,
@@ -150,8 +161,75 @@ try {
   check('Shift+M opens the map', (await page.locator('.world-map').count()) === 1);
   await page.keyboard.press('Shift+M');
 
-  // ----- A Java world keeps everything.
+  // ----- A world the Bedrock game made, where the game keeps it.
   await page.getByRole('button', { name: 'Library' }).first().click();
+  const sources = await page.locator('.world-card[data-world]').evaluateAll((c) => c.map((x) => x.getAttribute('data-world') ?? ''));
+  const own = sources.filter((f) => f.startsWith(path.join(bedrockUsers))).sort();
+  check(
+    "The library finds the worlds in the Bedrock game's own folders, the account's and the shared one",
+    own.join('|') === [path.join(gameWorlds('6429765600287847837'), 'gHIzdLz-X-4='), path.join(gameWorlds('Shared'), 'AAAAAAAAAAA=')].sort().join('|'),
+    own.join(', ') || sources.join(', '),
+  );
+  const tabs = (await page.locator('.source-tab .source-label').allInnerTexts()).filter((t) => t.startsWith('Bedrock'));
+  check(
+    "Each Bedrock folder's tab says which it is, and an account's folder without worlds has none",
+    tabs.join('|') === 'Bedrock, …7837|Bedrock, shared',
+    tabs.join(', '),
+  );
+  const game = '.world-card[data-world$="gHIzdLz-X-4="]';
+  await page.locator(game).click();
+  await details.locator('h2', { hasText: 'Meine Welt' }).waitFor();
+  const dims = await details.locator('.details-dims li').evaluateAll((l) => l.map((x) => `${x.className}: ${x.getAttribute('title')}`));
+  check(
+    'A world the game made counts only the chunks it generated, not those it filed structures under',
+    dims.join('|') === 'has: 28 chunks in the Overworld|none: No chunks in the Nether yet|none: No chunks in the End yet',
+    dims.join(', '),
+  );
+  // Its spawn lies at the edge of its land: its picture faces the land, not the sky beyond.
+  const gamePicture = await page
+    .waitForFunction((sel) => {
+      const img = document.querySelector(`${sel} .world-card-picture > img`);
+      return img && img.complete && img.naturalWidth > 0 ? img.src : null;
+    }, game, { timeout: 120000 })
+    .then((h) => h.jsonValue())
+    .catch(() => null);
+  const sky = gamePicture
+    ? await page.evaluate(async (src) => {
+        const img = new Image();
+        img.src = src;
+        await img.decode();
+        const c = new OffscreenCanvas(img.width, img.height);
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const d = ctx.getImageData(0, 0, img.width, img.height).data;
+        const counts = new Map();
+        for (let i = 0; i < d.length; i += 4) {
+          const k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
+          counts.set(k, (counts.get(k) ?? 0) + 1);
+        }
+        return Math.max(...counts.values()) / (img.width * img.height);
+      }, gamePicture)
+    : 1;
+  check("The game's world is pictured facing its land", sky < 0.5, `the commonest colour ${(sky * 100).toFixed(0)}% of the picture`);
+  await page.screenshot({ path: path.join(out, 'bedrock-game-library.png') });
+  await details.getByRole('button', { name: 'Check world' }).click();
+  await details.locator('.check-verdict').waitFor({ timeout: 120000 });
+  const gameVerdict = (await details.locator('.check-verdict').innerText()).replace(/\s+/g, ' ');
+  check("Check world reads every record of the game's world back byte for byte", (await details.locator('.check-verdict').getAttribute('class'))?.includes('passed') && /398 records of the world's database checked\. Every one comes back exactly/.test(gameVerdict), gameVerdict);
+  // Its view: every chunk the game generated is loaded (the status counts those in sight of all loaded).
+  await page.locator('.details-open').click();
+  let gameDrawn = '';
+  for (let i = 0; i < 120; i++) {
+    await page.waitForTimeout(500);
+    gameDrawn = (await page.locator('.world-view-status').innerText().catch(() => '')).replace(/\s+/g, ' ');
+    if (/[1-9]\d* of 28 columns drawn/.test(gameDrawn) || (await page.locator('.world-view-overlay.error').count()) > 0) break;
+  }
+  const gamePixels = await colours(page, await page.locator('.world-view-canvas').screenshot());
+  check("The game's world is loaded whole and drawn with the game textures", /[1-9]\d* of 28 columns drawn/.test(gameDrawn) && gamePixels.distinct > 2000, `${gameDrawn}; ${gamePixels.distinct} colours`);
+  await page.screenshot({ path: path.join(out, 'bedrock-game-view.png') });
+  await page.getByRole('button', { name: 'Library' }).first().click();
+
+  // ----- A Java world keeps everything.
   await page.locator('[data-world$="BuildMuseum"]').first().click();
   const javaDetails = (await page.locator('.details').innerText()).replace(/\s+/g, ' ');
   check('A Java world keeps World data, players and backups', /Java Edition/.test(javaDetails) && (await page.locator('.details').getByRole('button', { name: 'World data' }).count()) === 1 && /Backups/.test(javaDetails));
@@ -165,6 +243,7 @@ try {
 } finally {
   await harness.close();
   rmSync(saves, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  rmSync(bedrockUsers, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 const failed = results.filter((r) => !r.ok).length;
 console.log(`${results.length - failed} of ${results.length} passed`);

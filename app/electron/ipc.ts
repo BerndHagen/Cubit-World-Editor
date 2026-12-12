@@ -572,6 +572,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   const PREVIEW_RADIUS = 8;
   /** A standing player's eyes above the block they stand on. */
   const EYE = 1.62;
+  /** Where a preview looks where land lies all around: north-east, along the sun's path. */
+  const PREVIEW_YAW = -Math.PI / 4;
   // The library's pictures of worlds: kept for each world as it is now, drawn by the page from `world:preview`.
   handle('world:picture', async (_e, value): Promise<WorldPictureResult> => {
     const folder = world(value);
@@ -631,6 +633,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
         textures: t ? t.levels : null,
         mesh: around.mesh,
         eye: [spawn[0] + 0.5, eyeY, spawn[2] + 0.5],
+        // At the edge of the land the game has made, it faces the land, not the void beyond.
+        yaw: around.towardLand ?? PREVIEW_YAW,
         radius: PREVIEW_RADIUS,
       },
     };

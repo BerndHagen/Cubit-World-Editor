@@ -95,6 +95,15 @@ impl ChunkKey {
         Some(Self { x: i32_at(key, 0), z: i32_at(key, 4), dimension, tag, sub_chunk })
     }
 
+    /// Whether this record says its chunk was generated: the chunk's version.
+    ///
+    /// Other records alone do not: the game files block entities (chests and
+    /// spawners of trial chambers) and structure records under chunks it has
+    /// planned but not generated yet, around the generated ones.
+    pub fn marks_generated_chunk(&self) -> bool {
+        self.tag == tag::VERSION || self.tag == tag::LEGACY_VERSION
+    }
+
     /// The record `tag` of a chunk.
     pub fn new(dimension: Dimension, x: i32, z: i32, tag: u8) -> Self {
         Self { x, z, dimension, tag, sub_chunk: None }

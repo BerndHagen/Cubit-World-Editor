@@ -15,8 +15,6 @@ const PITCH = -0.1;
 const TURN_MS = 90_000;
 /** The turning view redraws at most this often. */
 const FRAME_MS = 1000 / 30;
-/** Where a still preview looks: north-east, along the sun's path. */
-const STILL_YAW = -Math.PI / 4;
 const TURNING_KEY = 'cubit.previewTurning';
 
 type State = { kind: 'loading' } | { kind: 'ready' } | { kind: 'unavailable'; reason: string };
@@ -43,7 +41,8 @@ export function WorldPreview({ folder, hasIcon, hasSpawn = true }: { folder: str
   const holder = useRef<HTMLDivElement>(null);
   const gpu = useRef<Gpu | null>(null);
   const scene = useRef<Preview | null>(null);
-  const yaw = useRef(STILL_YAW);
+  /** Which way the camera looks; each world starts the way its preview says. */
+  const yaw = useRef(0);
   const drag = useRef<{ x: number; yaw: number } | null>(null);
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [turning, setTurning] = useState(() => localStorage.getItem(TURNING_KEY) !== 'false');
@@ -117,7 +116,7 @@ export function WorldPreview({ folder, hasIcon, hasSpawn = true }: { folder: str
         for (const column of parseBatch(p.mesh)) g.renderer.upload(column);
         g.renderer.setViewDistance(p.radius);
         scene.current = p;
-        if (!movingRef.current && !drag.current) yaw.current = STILL_YAW;
+        if (!drag.current) yaw.current = p.yaw;
         draw();
         setState({ kind: 'ready' });
       } catch (e) {

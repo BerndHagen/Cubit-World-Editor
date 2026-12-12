@@ -510,6 +510,10 @@ pub struct Panorama {
     pub nearby: Option<i32>,
     /// Columns that have blocks; 0 when the area has no chunks.
     pub columns: u32,
+    /// Where the land does not lie all around the point, as at the edge of
+    /// what the game has generated: the view's yaw facing the middle of the
+    /// land. None where it lies all around.
+    pub toward_land: Option<f64>,
 }
 
 #[derive(Debug, Default)]
@@ -518,6 +522,7 @@ pub struct PanoramaParts {
     ground: Option<i32>,
     nearby: Option<i32>,
     columns: u32,
+    toward_land: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -548,23 +553,57 @@ impl Task for PanoramaTask {
             .collect();
         positions.sort_by_key(|&(dx, dz)| dx * dx + dz * dz);
         let positions: Vec<(i32, i32)> = positions.into_iter().map(|(dx, dz)| (cx + dx, cz + dz)).collect();
-        let meshes: Vec<Vec<u8>> =
-            parallel_map(&positions, |&(px, pz)| self.mesher.mesh_column(&self.source, px, pz).to_bytes());
+        // Each column's bytes, and whether it has faces: its bytes never are empty, as they start with a header.
+        let meshes: Vec<(Vec<u8>, bool)> = parallel_map(&positions, |&(px, pz)| {
+            let mesh = self.mesher.mesh_column(&self.source, px, pz);
+            (mesh.to_bytes(), !mesh.is_empty())
+        });
         let mut bytes = Vec::new();
         let mut columns = 0;
-        for ((px, pz), mesh) in positions.iter().zip(meshes) {
-            columns += u32::from(!mesh.is_empty());
+        let mut land = Vec::new();
+        for ((px, pz), (mesh, has_faces)) in positions.iter().zip(meshes) {
+            if has_faces {
+                columns += 1;
+                land.push((px * 16 + 8 - x, pz * 16 + 8 - z));
+            }
             bytes.extend_from_slice(&px.to_le_bytes());
             bytes.extend_from_slice(&pz.to_le_bytes());
             bytes.extend_from_slice(&u32::try_from(mesh.len()).unwrap_or(0).to_le_bytes());
             bytes.extend_from_slice(&mesh);
         }
-        Ok(PanoramaParts { mesh: bytes, ground, nearby, columns })
+        Ok(PanoramaParts {
+            mesh: bytes,
+            ground,
+            nearby,
+            columns,
+            toward_land: toward_land(&land, positions.len()),
+        })
     }
 
     fn resolve(&mut self, _env: Env, p: Self::Output) -> Result<Self::JsValue> {
-        Ok(Panorama { mesh: p.mesh.into(), ground: p.ground, nearby: p.nearby, columns: p.columns })
+        Ok(Panorama {
+            mesh: p.mesh.into(),
+            ground: p.ground,
+            nearby: p.nearby,
+            columns: p.columns,
+            toward_land: p.toward_land,
+        })
     }
+}
+
+/// The yaw (0 faces north, -z, and grows towards the west) facing the middle
+/// of the land: columns with blocks, at block offsets from a point, out of
+/// `area` columns around it. None where land fills nine tenths of the area,
+/// so a camera sees land whichever way it looks, or where its middle lies
+/// within half a chunk of the point, which gives it no direction.
+fn toward_land(land: &[(i32, i32)], area: usize) -> Option<f64> {
+    if land.is_empty() || land.len() * 10 >= area * 9 {
+        return None;
+    }
+    let n = land.len() as f64;
+    let dx = land.iter().map(|&(x, _)| f64::from(x)).sum::<f64>() / n;
+    let dz = land.iter().map(|&(_, z)| f64::from(z)).sum::<f64>() / n;
+    (dx.hypot(dz) > 8.0).then(|| (-dx).atan2(-dz))
 }
 
 /// The highest block at or below `y` in the column at `x`, `z` that has two
@@ -1223,5 +1262,72 @@ impl Viewer {
     #[napi]
     pub fn chunk_positions(&self) -> Vec<i32> {
         self.source.chunk_positions().into_iter().flat_map(|(x, z)| [x, z]).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::toward_land;
+
+    /// The columns of a disc 8 chunks round, as block offsets from the middle
+    /// of its middle chunk, kept where `keep` says; and how many it has.
+    fn disc(keep: impl Fn(i32, i32) -> bool) -> (Vec<(i32, i32)>, usize) {
+        let all: Vec<(i32, i32)> = (-8..=8)
+            .flat_map(|dz| (-8..=8).map(move |dx| (dx, dz)))
+            .filter(|&(dx, dz)| dx * dx + dz * dz <= 72)
+            .collect();
+        let n = all.len();
+        (all.into_iter().filter(|&(dx, dz)| keep(dx, dz)).map(|(dx, dz)| (dx * 16, dz * 16)).collect(), n)
+    }
+
+    fn yaw(keep: impl Fn(i32, i32) -> bool) -> Option<f64> {
+        let (land, area) = disc(keep);
+        toward_land(&land, area)
+    }
+
+    #[test]
+    fn faces_the_land_only_where_it_does_not_lie_all_around() {
+        assert_eq!(yaw(|_, _| true), None, "land all around");
+        assert_eq!(yaw(|dx, dz| (dx, dz) != (8, 0)), None, "land all around but a chunk");
+        assert_eq!(yaw(|_, _| false), None, "no land");
+        assert_eq!(yaw(|dx, dz| dx.abs() <= 2 && dz.abs() <= 2), None, "a little land, around the point");
+        let close = |yaw: Option<f64>, want: f64| yaw.is_some_and(|y| (y - want).abs() < 0.2);
+        assert!(close(yaw(|_, dz| dz < 0), 0.0), "north is yaw 0");
+        assert!(close(yaw(|dx, _| dx < 0), std::f64::consts::FRAC_PI_2), "west is a quarter turn");
+        assert!(close(yaw(|dx, _| dx > 0), -std::f64::consts::FRAC_PI_2), "east is minus a quarter turn");
+        // The game's own small world: 28 chunks, its spawn chunk at their east edge.
+        let game = [
+            (-4, -1),
+            (-3, -4),
+            (-3, -3),
+            (-3, -2),
+            (-3, -1),
+            (-3, 0),
+            (-3, 2),
+            (-3, 4),
+            (-2, -4),
+            (-2, -1),
+            (-2, 0),
+            (-2, 1),
+            (-2, 3),
+            (-1, -1),
+            (-1, 0),
+            (-1, 1),
+            (-1, 2),
+            (-1, 3),
+            (-1, 4),
+            (0, -2),
+            (0, 0),
+            (0, 1),
+            (0, 2),
+            (0, 3),
+            (1, 1),
+            (1, 2),
+            (1, 3),
+            (2, 1),
+        ];
+        let (_, area) = disc(|_, _| true);
+        let land: Vec<(i32, i32)> = game.iter().map(|&(x, z)| (x * 16, z * 16)).collect();
+        assert!(close(toward_land(&land, area), 2.0), "faces west by south: {:?}", toward_land(&land, area));
     }
 }

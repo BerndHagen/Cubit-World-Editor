@@ -41,6 +41,12 @@ export interface WorldSource {
   isDefault: boolean;
   /** For a default folder, which game's it is: the Bedrock game keeps its worlds apart from Java's. */
   edition?: 'java' | 'bedrock' | undefined;
+  /**
+   * What tells one of the Bedrock game's folders from another where the
+   * library shows several: `shared` for the worlds of no one account, else
+   * the end of the account's number.
+   */
+  qualifier?: string | undefined;
   /** False when the folder no longer exists or cannot be read. */
   available: boolean;
   error?: string | undefined;
@@ -156,6 +162,11 @@ export interface WorldPreview {
   mesh: Uint8Array;
   /** Where the camera stands: a player's eyes at the spawn. */
   eye: [number, number, number];
+  /**
+   * Which way it looks first (radians, 0 north, growing towards the west):
+   * north-east, along the sun's path, unless the land lies to one side.
+   */
+  yaw: number;
   /** How far the loaded chunks reach, in chunks. */
   radius: number;
 }

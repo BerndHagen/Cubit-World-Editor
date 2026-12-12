@@ -2,8 +2,8 @@
  * Pictures of worlds for the library: a still from the spawn, drawn by the
  * page, kept in the user data folder. A picture belongs to the world as it
  * was and to the game files it was drawn with: when the game or Cubit saves
- * the world (level.dat or a region file changes) or other game files would
- * draw it, it is drawn again.
+ * the world (level.dat, a region file or a Bedrock world's database changes)
+ * or other game files would draw it, it is drawn again.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -12,19 +12,23 @@ import path from 'node:path';
 import { pathKey } from './library';
 
 /** Changes when the way pictures are drawn changes, so older ones are drawn again. */
-const PICTURE_VERSION = 1;
+const PICTURE_VERSION = 2;
 const MAX_PICTURE_BYTES = 4 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-/** The newest change to the world's level.dat and overworld region files, with level.dat's size. */
+/** The newest change to the world's level.dat and overworld region files (a Bedrock world's database files), with level.dat's size. */
 async function worldState(folder: string): Promise<string> {
   const level = await fs.stat(path.join(folder, 'level.dat'));
   let newest = 0;
-  // The layout before 26.1 and since.
-  for (const dir of [path.join(folder, 'region'), path.join(folder, 'dimensions', 'minecraft', 'overworld', 'region')]) {
+  // Java's layout before 26.1 and since, and Bedrock's database, whose tables and log the game writes.
+  for (const [dir, kind] of [
+    [path.join(folder, 'region'), /\.mca$/],
+    [path.join(folder, 'dimensions', 'minecraft', 'overworld', 'region'), /\.mca$/],
+    [path.join(folder, 'db'), /\.(ldb|log)$/],
+  ] as const) {
     const names = await fs.readdir(dir).catch(() => [] as string[]);
     for (const name of names) {
-      if (!name.endsWith('.mca')) continue;
+      if (!kind.test(name)) continue;
       const s = await fs.stat(path.join(dir, name)).catch(() => null);
       if (s && s.mtimeMs > newest) newest = s.mtimeMs;
     }

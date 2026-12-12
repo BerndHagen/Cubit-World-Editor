@@ -10,10 +10,9 @@ import { parseBatch, WorldRenderer } from './renderer';
 /** The size of a picture: 16 by 10, sharp on a card at twice the scale. */
 export const WORLD_PICTURE_WIDTH = 640;
 export const WORLD_PICTURE_HEIGHT = 400;
-/** As the library's preview: the game's field of view, a little below the horizon, facing north-east. */
+/** As the library's preview: the game's field of view, a little below the horizon, facing the way it starts. */
 const FOV = (70 * Math.PI) / 180;
 const PITCH = -0.1;
-const YAW = -Math.PI / 4;
 
 export class WorldPainter {
   private renderer: WorldRenderer | null = null;
@@ -44,7 +43,7 @@ export class WorldPainter {
     r.removeAll();
     for (const column of parseBatch(p.mesh)) r.upload(column);
     r.setViewDistance(p.radius);
-    r.render({ x: p.eye[0], y: p.eye[1], z: p.eye[2], yaw: YAW, pitch: PITCH }, FOV);
+    r.render({ x: p.eye[0], y: p.eye[1], z: p.eye[2], yaw: p.yaw, pitch: PITCH }, FOV);
     // Read in the same task as the draw, before the canvas presents and clears.
     const blob = await new Promise<Blob | null>((resolve) => this.canvas.toBlob(resolve, 'image/png'));
     r.removeAll();

@@ -120,7 +120,7 @@ pub struct Summary {
     pub icon: Option<PathBuf>,
     pub seed: Option<i64>,
     pub spawn: Option<[i64; 3]>,
-    /// Chunks by dimension, counted by their records.
+    /// Generated chunks by dimension, counted by their version records.
     pub chunks: BTreeMap<Dimension, usize>,
     pub sub_chunks: usize,
     pub keys: usize,
@@ -162,7 +162,9 @@ impl World {
         let mut chunks: BTreeMap<Dimension, BTreeSet<(i32, i32)>> = BTreeMap::new();
         let mut sub_chunks = 0;
         for k in self.db.keys().filter_map(ChunkKey::parse) {
-            chunks.entry(k.dimension).or_default().insert((k.x, k.z));
+            if k.marks_generated_chunk() {
+                chunks.entry(k.dimension).or_default().insert((k.x, k.z));
+            }
             if k.tag == tag::SUB_CHUNK {
                 sub_chunks += 1;
             }

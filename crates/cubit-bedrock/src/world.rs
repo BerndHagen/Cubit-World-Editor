@@ -82,6 +82,23 @@ impl LevelDat {
     }
 }
 
+/// Whether the game has a Bedrock world open: see [`cubit_leveldb::Db::in_use`].
+pub fn in_use(folder: &Path) -> Result<bool> {
+    Ok(Db::in_use(&folder.join("db"))?)
+}
+
+/// The game mode of `level.dat`'s `GameType`, as Bedrock numbers them.
+pub fn game_mode_label(game_type: i64) -> Option<&'static str> {
+    match game_type {
+        0 => Some("Survival"),
+        1 => Some("Creative"),
+        2 => Some("Adventure"),
+        5 => Some("Default"),
+        6 => Some("Spectator"),
+        _ => None,
+    }
+}
+
 /// The lowest sub-chunk of a dimension, as y index, in worlds since 1.18:
 /// the Overworld from y -64, the Nether and End from 0.
 pub fn lowest_sub_chunk(dimension: Dimension) -> i8 {
@@ -96,6 +113,11 @@ pub struct Summary {
     /// `lastOpenedWithVersion`, such as `1.26.70.3`.
     pub version: Option<String>,
     pub game_mode: Option<i64>,
+    pub hardcore: bool,
+    /// When the world was last played, in seconds since the Unix epoch.
+    pub last_played: Option<i64>,
+    /// `world_icon.jpeg`, the picture the game shows in its world list.
+    pub icon: Option<PathBuf>,
     pub seed: Option<i64>,
     pub spawn: Option<[i64; 3]>,
     /// Chunks by dimension, counted by their records.
@@ -151,6 +173,9 @@ impl World {
             storage_version: self.level.storage_version,
             version,
             game_mode: get("GameType"),
+            hardcore: get("IsHardcore").is_some_and(|v| v != 0),
+            last_played: get("LastPlayed"),
+            icon: Some(self.folder.join("world_icon.jpeg")).filter(|p| p.is_file()),
             seed: get("RandomSeed"),
             spawn: match (get("SpawnX"), get("SpawnY"), get("SpawnZ")) {
                 (Some(x), Some(y), Some(z)) => Some([x, y, z]),
@@ -205,6 +230,27 @@ impl World {
         Data3d::read(&bytes)
             .map(Some)
             .map_err(|reason| Error::Corrupt { what: format!("Data3D of chunk {cx} {cz}"), reason })
+    }
+
+    /// The world spawn as a block, its height found where `level.dat` says
+    /// "on the ground" (y 32767): the height the spawn's chunk stores for the
+    /// column. `None` when the spawn is on the ground of a chunk the game
+    /// has not made yet, or `level.dat` names no spawn.
+    pub fn spawn(&self) -> Option<[i32; 3]> {
+        let [x, y, z] = self.summary_spawn()?;
+        let (x, z) = (i32::try_from(x).ok()?, i32::try_from(z).ok()?);
+        if y != 32767 {
+            return Some([x, i32::try_from(y).ok()?, z]);
+        }
+        let d = self.data_3d(Dimension::OVERWORLD, x.div_euclid(16), z.div_euclid(16)).ok()??;
+        let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
+        let bottom = i32::from(lowest_sub_chunk(Dimension::OVERWORLD)) * 16;
+        Some([x, bottom + i32::from(d.height(local(x), local(z))), z])
+    }
+
+    fn summary_spawn(&self) -> Option<[i64; 3]> {
+        let root = self.level.nbt.tag.as_compound()?;
+        Some([root.get_i64("SpawnX")?, root.get_i64("SpawnY")?, root.get_i64("SpawnZ")?])
     }
 
     /// The biome number at a block.

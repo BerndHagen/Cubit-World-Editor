@@ -33,6 +33,28 @@ export function defaultSavesFolder(): string {
   return override ? path.resolve(override) : path.join(minecraftFolder(), 'saves');
 }
 
+/**
+ * Where the Bedrock game keeps its worlds on Windows: since 1.21.120 under
+ * `%APPDATA%\Minecraft Bedrock\Users\<account>\games\com.mojang\minecraftWorlds`
+ * (and `Shared` for worlds of no one account), before that in the Microsoft
+ * Store package's folder. Those that exist; none when `CUBIT_SAVES` is set,
+ * so automated checks see only their copies.
+ */
+export function defaultBedrockFolders(): string[] {
+  if (process.env['CUBIT_SAVES'] || process.platform !== 'win32') return [];
+  const out: string[] = [];
+  const users = path.join(app.getPath('appData'), 'Minecraft Bedrock', 'Users');
+  try {
+    for (const d of fs.readdirSync(users, { withFileTypes: true })) {
+      if (d.isDirectory()) out.push(path.join(users, d.name, 'games', 'com.mojang', 'minecraftWorlds'));
+    }
+  } catch {
+    // No Bedrock game of 1.21.120 or later.
+  }
+  out.push(path.join(process.env['LOCALAPPDATA'] ?? '', 'Packages', 'Microsoft.MinecraftUWP_8wekyb3d8bbwe', 'LocalState', 'games', 'com.mojang', 'minecraftWorlds'));
+  return out.filter((p) => fs.existsSync(p));
+}
+
 /** True for a world folder, or a folder with a world directly inside it. */
 function holdsWorlds(folder: string): boolean {
   if (fs.existsSync(path.join(folder, 'level.dat'))) return true;
@@ -71,6 +93,8 @@ function toWorldInfo(w: NativeWorldInfo): WorldInfo {
     netherChunks: w.netherChunks,
     endChunks: w.endChunks,
     dimensionFolders: w.dimensionFolders,
+    edition: w.edition === 'bedrock' ? 'bedrock' : 'java',
+    drawnAs: opt(w.drawnAs),
   };
 }
 
@@ -85,17 +109,18 @@ export class WorldLibrary {
     private readonly settings: Settings,
   ) {}
 
-  private sourcePaths(): { path: string; isDefault: boolean }[] {
+  private sourcePaths(): { path: string; isDefault: boolean; edition?: 'java' | 'bedrock' }[] {
     const seen = new Set<string>();
-    const out: { path: string; isDefault: boolean }[] = [];
-    const add = (p: string, isDefault: boolean) => {
+    const out: { path: string; isDefault: boolean; edition?: 'java' | 'bedrock' }[] = [];
+    const add = (p: string, isDefault: boolean, edition?: 'java' | 'bedrock') => {
       const key = pathKey(p);
       if (seen.has(key)) return;
       seen.add(key);
-      out.push({ path: path.resolve(p), isDefault });
+      out.push({ path: path.resolve(p), isDefault, ...(edition ? { edition } : {}) });
     };
     const saves = defaultSavesFolder();
-    if (fs.existsSync(saves)) add(saves, true);
+    if (fs.existsSync(saves)) add(saves, true, 'java');
+    for (const p of defaultBedrockFolders()) add(p, true, 'bedrock');
     for (const p of this.settings.data.sources) add(p, false);
     return out;
   }
@@ -104,10 +129,10 @@ export class WorldLibrary {
     const sources: WorldSource[] = [];
     const entries: LibraryEntry[] = [];
     const known = new Map<string, string>();
-    for (const { path: sourcePath, isDefault } of this.sourcePaths()) {
+    for (const { path: sourcePath, isDefault, edition } of this.sourcePaths()) {
       try {
         const scanned = await this.native.scanWorlds(sourcePath);
-        sources.push({ path: sourcePath, isDefault, available: true });
+        sources.push({ path: sourcePath, isDefault, edition, available: true });
         for (const e of scanned) {
           known.set(pathKey(e.folder), e.folder);
           entries.push({
@@ -120,7 +145,7 @@ export class WorldLibrary {
           });
         }
       } catch (err) {
-        sources.push({ path: sourcePath, isDefault, available: false, error: String((err as Error).message ?? err) });
+        sources.push({ path: sourcePath, isDefault, edition, available: false, error: String((err as Error).message ?? err) });
       }
     }
     this.known = known;

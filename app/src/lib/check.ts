@@ -41,9 +41,10 @@ function findingLine(f: VerifyFinding): string {
 /** The whole result as plain text, for the clipboard or a bug report. */
 export function reportText(folder: string, result: VerifyResult): string {
   const lines = [`Cubit world check: ${folder}`, ''];
-  for (const t of result.tallies) lines.push(`${t.label}: ${t.files} files, ${t.items} items, ${t.bytes} bytes`);
+  const bedrock = result.edition === 'bedrock';
+  for (const t of result.tallies) lines.push(bedrock ? `${t.label}: ${t.items} records` : `${t.label}: ${t.files} files, ${t.items} items, ${t.bytes} bytes`);
   if (result.emptyRegions > 0) lines.push(`Empty region files: ${result.emptyRegions}`);
-  lines.push(`Chunks decoded by the chunk model: ${result.decodedChunks}`);
+  lines.push(bedrock ? `Sub-chunks decoded and encoded again: ${result.decodedChunks}` : `Chunks decoded by the chunk model: ${result.decodedChunks}`);
   lines.push(`Duration: ${Math.round(result.durationMs)} ms${result.cancelled ? ' (stopped before the end)' : ''}`);
   for (const [title, items] of [
     ['Failures', result.failures],

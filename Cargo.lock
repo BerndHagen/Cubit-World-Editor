@@ -71,8 +71,10 @@ dependencies = [
 name = "cubit-bedrock"
 version = "0.1.0"
 dependencies = [
+ "cubit-chunk",
  "cubit-leveldb",
  "cubit-nbt",
+ "cubit-registry",
 ]
 
 [[package]]
@@ -121,6 +123,7 @@ version = "0.1.0"
 dependencies = [
  "cubit-anvil",
  "cubit-assets",
+ "cubit-bedrock",
  "cubit-chunk",
  "cubit-nbt",
  "cubit-registry",
@@ -135,6 +138,7 @@ name = "cubit-node"
 version = "0.1.0"
 dependencies = [
  "cubit-assets",
+ "cubit-bedrock",
  "cubit-chunk",
  "cubit-mesh",
  "cubit-nbt",

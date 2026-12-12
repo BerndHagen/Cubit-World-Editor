@@ -107,6 +107,8 @@ pub type Overlay = Arc<dyn Fn(i32, i32) -> Option<Staged> + Send + Sync>;
 /// [`Overlay`].
 pub struct WorldSource {
     folder: PathBuf,
+    /// A Bedrock world's dimension, read instead of region files.
+    bedrock: Option<(Arc<cubit_bedrock::World>, cubit_bedrock::Dimension)>,
     overlay: Option<Overlay>,
     regions: RegionCache,
     chunks: ChunkCache,
@@ -123,6 +125,7 @@ impl WorldSource {
     pub fn new(region_folder: &Path) -> Self {
         Self {
             folder: region_folder.to_owned(),
+            bedrock: None,
             overlay: None,
             regions: Mutex::new(Bounded::new(REGION_CACHE)),
             chunks: Mutex::new(Bounded::new(CHUNK_CACHE)),
@@ -132,6 +135,17 @@ impl WorldSource {
     /// Reads from a block region folder, with `overlay` asked first for each chunk.
     pub fn with_overlay(region_folder: &Path, overlay: Overlay) -> Self {
         Self { overlay: Some(overlay), ..Self::new(region_folder) }
+    }
+
+    /// Reads a dimension of a Bedrock world, its blocks and biomes read as
+    /// Java's ([`cubit_bedrock::java`]).
+    pub fn bedrock(world: Arc<cubit_bedrock::World>, dimension: cubit_bedrock::Dimension) -> Self {
+        Self { folder: world.folder.clone(), bedrock: Some((world, dimension)), ..Self::new(Path::new("")) }
+    }
+
+    /// Whether this reads a Bedrock world.
+    pub fn is_bedrock(&self) -> bool {
+        self.bedrock.is_some()
     }
 
     /// Drops cached chunks so they are read again, after they changed.
@@ -180,6 +194,32 @@ impl WorldSource {
     /// What the chunk's file says about it; `None` when it does not exist
     /// or cannot be read.
     pub fn facts(&self, cx: i32, cz: i32) -> Option<ChunkFacts> {
+        if let Some((world, dimension)) = &self.bedrock {
+            // Bedrock chunks have no data version, status or region file; their sections are their sub-chunks.
+            let sections = world.java_sections(*dimension, cx, cz).ok()??;
+            let entities = world
+                .db
+                .get(
+                    &cubit_bedrock::ChunkKey::new(*dimension, cx, cz, cubit_bedrock::tag::BLOCK_ENTITY)
+                        .to_bytes(),
+                )
+                .ok()
+                .flatten()
+                .map_or(0, |v| count_nbt(&v));
+            return Some(ChunkFacts {
+                data_version: 0,
+                status: None,
+                inhabited_ticks: None,
+                last_update: None,
+                written: None,
+                stored_bytes: None,
+                compression: None,
+                external: false,
+                staged: false,
+                sections: sections.len(),
+                block_entities: entities,
+            });
+        }
         let of = |chunk: &Chunk| ChunkFacts {
             data_version: chunk.data_version(),
             status: chunk.status().map(str::to_owned),
@@ -218,6 +258,12 @@ impl WorldSource {
     }
 
     fn read(&self, cx: i32, cz: i32) -> Option<Arc<ViewChunk>> {
+        if let Some((world, dimension)) = &self.bedrock {
+            return world
+                .java_sections(*dimension, cx, cz)
+                .ok()?
+                .map(|s| Arc::new(ViewChunk::from_bedrock(s)));
+        }
         match self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
             Some(Staged::Document(nbt)) => {
                 let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
@@ -245,6 +291,9 @@ impl WorldSource {
     /// The chunks that exist in the region files of the folder, as chunk
     /// coordinates. Reads only the region headers.
     pub fn chunk_positions(&self) -> Vec<(i32, i32)> {
+        if let Some((world, dimension)) = &self.bedrock {
+            return world.chunk_positions(*dimension);
+        }
         let mut out = Vec::new();
         let Ok(entries) = std::fs::read_dir(&self.folder) else { return out };
         for entry in entries.flatten() {
@@ -258,6 +307,18 @@ impl WorldSource {
         }
         out
     }
+}
+
+/// How many little-endian NBT compounds follow one another, as Bedrock keeps a chunk's block entities.
+fn count_nbt(bytes: &[u8]) -> usize {
+    let mut at = 0;
+    let mut n = 0;
+    while let Some(rest) = bytes.get(at..).filter(|r| !r.is_empty()) {
+        let Ok((_, used)) = cubit_nbt::from_slice_prefix(rest, cubit_nbt::Flavor::Bedrock) else { break };
+        at += used;
+        n += 1;
+    }
+    n
 }
 
 #[cfg(test)]

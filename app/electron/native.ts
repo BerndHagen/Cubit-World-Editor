@@ -8,6 +8,8 @@ import type { ChunkInfo, Dimension, EditOperation, EditSummary, HistoryEntry } f
 
 export interface NativeWorldInfo {
   folder: string;
+  edition: string;
+  drawnAs?: string | null;
   name: string;
   version?: string | null;
   dataVersion?: number | null;
@@ -53,6 +55,7 @@ export interface NativeVerifyFinding {
 }
 
 export interface NativeVerifyResult {
+  edition: string;
   durationMs: number;
   cancelled: boolean;
   tallies: { label: string; files: number; items: number; bytes: number }[];

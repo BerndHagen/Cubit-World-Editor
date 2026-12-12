@@ -18,6 +18,7 @@ cubit-nbt.workspace = true
 cubit-chunk.workspace = true
 cubit-registry.workspace = true
 cubit-session.workspace = true
+cubit-bedrock.workspace = true
 cubit-assets = { path = "../cubit-assets" }
 cubit-mesh = { path = "../cubit-mesh" }
 napi = { version = "3", default-features = false, features = ["napi9"] }

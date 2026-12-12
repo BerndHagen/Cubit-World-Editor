@@ -81,6 +81,12 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
     move |source| Error::Io { path: path.to_path_buf(), source }
 }
 
+/// `FILE_SHARE_READ`: an open that shares only reading fails while another
+/// handle can write the file, as the game's handles on its manifest and log
+/// can, and succeeds beside handles that only read it, such as Cubit's own.
+#[cfg(windows)]
+const SHARE_READ: u32 = 1;
+
 /// Like [`io`], but a file another program has open without sharing it
 /// (Windows' sharing violation, error 32) is [`Error::InUse`].
 fn in_use(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
@@ -646,10 +652,11 @@ impl Db {
     /// database is dropped, and makes sure the game does not have the
     /// database open. Bedrock honours `LOCK` where its LevelDB locks files;
     /// on Windows it takes no lock (`tools/gate/bedrock-db.mjs` found `LOCK`
-    /// free while the server ran) but keeps its manifest and its log open
-    /// without sharing them, so Cubit tries to open those without sharing
-    /// them and closes them at once: that fails while the game has the world
-    /// open. Cubit must not hold them: a game that cannot open its manifest
+    /// free while the server ran) but keeps its manifest and its log open for
+    /// writing without sharing them, so Cubit opens those sharing only
+    /// reading ([`SHARE_READ`]) and closes them at once: that fails while the
+    /// game can write them, not while another reader, such as Cubit itself,
+    /// reads them. Cubit must not hold them: a game that cannot open its manifest
     /// repairs the database, rebuilding the manifest from the files it finds.
     /// [`Db::write`] checks again before every write.
     pub fn lock(&mut self) -> Result<()> {
@@ -678,7 +685,7 @@ impl Db {
             use std::os::windows::fs::OpenOptionsExt;
             for name in std::iter::once(&self.manifest).chain(&self.game_logs) {
                 let path = self.dir.join(name);
-                match std::fs::OpenOptions::new().read(true).share_mode(0).open(&path) {
+                match std::fs::OpenOptions::new().read(true).share_mode(SHARE_READ).open(&path) {
                     Ok(_) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     Err(e) => return Err(in_use(&path)(e)),
@@ -728,6 +735,44 @@ impl Db {
             }
         }
         Ok(())
+    }
+
+    /// Whether the game (or another program) has the database in `dir`
+    /// open, without reading it: its `LOCK` held, or on Windows its manifest
+    /// or a log open for writing. See [`Db::lock`].
+    pub fn in_use(dir: &Path) -> Result<bool> {
+        let lock = dir.join("LOCK");
+        if lock.is_file() {
+            match std::fs::OpenOptions::new().read(true).write(true).open(&lock) {
+                Ok(file) => match file.try_lock() {
+                    Ok(()) => {}
+                    Err(std::fs::TryLockError::WouldBlock) => return Ok(true),
+                    Err(std::fs::TryLockError::Error(source)) => {
+                        return Err(Error::Io { path: lock, source });
+                    }
+                },
+                Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => return Ok(true),
+                Err(source) => return Err(Error::Io { path: lock, source }),
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            for e in std::fs::read_dir(dir).map_err(io(dir))? {
+                let path = e.map_err(io(dir))?.path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                if !(name.starts_with("MANIFEST-") || name.ends_with(".log")) {
+                    continue;
+                }
+                match std::fs::OpenOptions::new().read(true).share_mode(SHARE_READ).open(&path) {
+                    Ok(_) => {}
+                    Err(e) if e.raw_os_error() == Some(32) => return Ok(true),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(source) => return Err(Error::Io { path, source }),
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// Cubit's own log, once a write has made it.
@@ -850,7 +895,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Bedrock on Windows takes no lock but holds its manifest unshared while the world is open.
+    /// Bedrock on Windows takes no lock but holds its manifest for writing, unshared, while the world is open.
     #[cfg(windows)]
     #[test]
     fn a_manifest_the_game_holds_refuses_writing() {
@@ -858,8 +903,17 @@ mod tests {
         let dir = temp_dir("held-manifest");
         new_db(&dir);
         let mut db = Db::open(&dir).unwrap();
-        let game =
-            std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("MANIFEST-000002")).unwrap();
+        // A reader, such as Cubit's own library, is not the game.
+        let reader = std::fs::File::open(dir.join("MANIFEST-000002")).unwrap();
+        assert!(!Db::in_use(&dir).unwrap());
+        drop(reader);
+        let game = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(dir.join("MANIFEST-000002"))
+            .unwrap();
+        assert!(Db::in_use(&dir).unwrap());
         assert!(matches!(db.write(&[Change::Delete(b"a".to_vec())]), Err(Error::InUse { .. })));
         drop(game);
         db.write(&[Change::Delete(b"a".to_vec())]).unwrap();

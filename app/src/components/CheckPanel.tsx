@@ -134,6 +134,7 @@ export function CheckPanel({ folder, check, onCancel }: Props) {
   }
 
   const r = check.result;
+  const bedrock = r.edition === 'bedrock';
   const exact = r.failures.length === 0;
   const checked = formatCount(itemsChecked(r));
   return (
@@ -145,7 +146,7 @@ export function CheckPanel({ folder, check, onCancel }: Props) {
       <p className={`check-verdict ${exact ? 'passed' : 'failed'}`}>
         <Icon name={exact ? 'check' : 'warning'} />
         <span>
-          {r.cancelled ? `${checked} checked before you stopped the check. ` : `${checked} chunks and files checked. `}
+          {r.cancelled ? `${checked} checked before you stopped the check. ` : bedrock ? `${checked} records of the world's database checked. ` : `${checked} chunks and files checked. `}
           {exact ? 'Every one comes back exactly.' : `${formatCount(r.failures.length)} can't be written back exactly.`}
         </span>
       </p>
@@ -153,24 +154,26 @@ export function CheckPanel({ folder, check, onCancel }: Props) {
         <thead>
           <tr>
             <th scope="col">Kind</th>
-            <th scope="col">Files</th>
-            <th scope="col">Items</th>
-            <th scope="col">Data</th>
+            {!bedrock && <th scope="col">Files</th>}
+            <th scope="col">{bedrock ? 'Records' : 'Items'}</th>
+            {!bedrock && <th scope="col">Data</th>}
           </tr>
         </thead>
         <tbody>
           {r.tallies.map((t) => (
             <tr key={t.label}>
               <th scope="row">{t.label}</th>
-              <td>{formatCount(t.files)}</td>
+              {!bedrock && <td>{formatCount(t.files)}</td>}
               <td>{formatCount(t.items)}</td>
-              <td>{formatBytes(t.bytes)}</td>
+              {!bedrock && <td>{formatBytes(t.bytes)}</td>}
             </tr>
           ))}
         </tbody>
       </table>
       <p className="check-meta">
-        {formatQuantity(r.decodedChunks, 'chunk')} decoded into blocks, biomes and entities.
+        {bedrock
+          ? `${formatQuantity(r.decodedChunks, 'sub-chunk')} decoded into blocks and encoded again from Cubit's model alone.`
+          : `${formatQuantity(r.decodedChunks, 'chunk')} decoded into blocks, biomes and entities.`}
         Took {formatDuration(r.durationMs)}
         {r.emptyRegions > 0 && `. ${formatQuantity(r.emptyRegions, 'empty region file')}, as the game leaves them`}.
       </p>

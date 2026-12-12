@@ -1,7 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 
 import { baseName, formatBytes, formatRelative } from '../lib/format';
-import { entryName } from '../lib/library';
+import { entryName, versionLabel } from '../lib/library';
 import type { LibraryEntry } from '../shared/api';
 import { Icon } from './Icon';
 import type { WorldPicture } from './useWorldPictures';
@@ -126,7 +126,7 @@ export function WorldGrid({ entries, selected, onSelect, onOpen, onAdd, picture,
                 {entryName(e)}
               </div>
               <div className="world-card-line">
-                <span>{w ? [w.version ?? 'Unknown version', w.gameMode].filter(Boolean).join(' · ') : 'Unknown world'}</span>
+                <span>{w ? [versionLabel(w) ?? 'Unknown version', w.gameMode].filter(Boolean).join(' · ') : 'Unknown world'}</span>
                 <span title={w?.lastPlayed ? new Date(w.lastPlayed).toLocaleString() : undefined}>{w?.lastPlayed ? formatRelative(w.lastPlayed) : ''}</span>
               </div>
               <div className="world-card-line">

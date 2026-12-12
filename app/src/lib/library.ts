@@ -1,5 +1,5 @@
 /** Filtering and sorting of library entries. Pure functions, no React. */
-import type { LibraryEntry } from '../shared/api';
+import type { LibraryEntry, WorldInfo } from '../shared/api';
 import { baseName } from './format';
 
 export type SortKey = 'name' | 'version' | 'lastPlayed' | 'size' | 'chunks';
@@ -17,6 +17,12 @@ export const DEFAULT_DIRECTION: Record<SortKey, SortDirection> = {
   size: 'desc',
   chunks: 'desc',
 };
+
+/** A world's game version as the library names it: Bedrock worlds say so. */
+export function versionLabel(w: Pick<WorldInfo, 'edition' | 'version'>): string | undefined {
+  if (w.edition === 'bedrock') return `Bedrock ${w.version ?? ''}`.trim();
+  return w.version;
+}
 
 export function entryName(e: LibraryEntry): string {
   return e.world?.name ?? baseName(e.folder);
@@ -62,7 +68,7 @@ export function visibleEntries(entries: LibraryEntry[], source: string | null, q
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const filtered = entries.filter((e) => {
     if (source !== null && e.source !== source) return false;
-    const haystack = `${entryName(e)} ${e.folder} ${e.world?.version ?? ''}`.toLowerCase();
+    const haystack = `${entryName(e)} ${e.folder} ${e.world ? (versionLabel(e.world) ?? '') : ''}`.toLowerCase();
     return words.every((w) => haystack.includes(w));
   });
   const sign = sort.direction === 'asc' ? 1 : -1;

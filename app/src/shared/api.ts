@@ -5,6 +5,10 @@
 
 export interface WorldInfo {
   folder: string;
+  /** Bedrock worlds are shown, read as Java 26.3's blocks, and not edited yet. */
+  edition: 'java' | 'bedrock';
+  /** For a Bedrock world, the Java version whose blocks and game files it is read and drawn as. */
+  drawnAs?: string | undefined;
   name: string;
   version?: string | undefined;
   dataVersion?: number | undefined;
@@ -35,6 +39,8 @@ export interface WorldSource {
   path: string;
   /** The game's own saves folder, found automatically. */
   isDefault: boolean;
+  /** For a default folder, which game's it is: the Bedrock game keeps its worlds apart from Java's. */
+  edition?: 'java' | 'bedrock' | undefined;
   /** False when the folder no longer exists or cannot be read. */
   available: boolean;
   error?: string | undefined;
@@ -104,6 +110,8 @@ export interface VerifyFinding {
 }
 
 export interface VerifyResult {
+  /** For `bedrock`, the tallies count records of the world's database by kind, without files or bytes, and decodedChunks counts sub-chunks. */
+  edition: 'java' | 'bedrock';
   durationMs: number;
   /** True when the check was stopped before every file was read. */
   cancelled: boolean;

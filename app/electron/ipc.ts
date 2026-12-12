@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
+import type { WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -137,6 +137,32 @@ function isPlayerFile(file: unknown): file is string {
   return typeof file === 'string' && (file === 'level.dat' || /^(playerdata|players\/data)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.dat$/.test(file));
 }
 
+/**
+ * The chunk to start at where a world has no spawn to start at: the one
+ * nearest the middle of its chunks (x, z pairs), which is a chunk the world
+ * has, where the middle itself may lie between its parts.
+ */
+export function middleChunk(positions: ArrayLike<number>): [number, number] {
+  const n = positions.length / 2;
+  let sx = 0;
+  let sz = 0;
+  for (let i = 0; i < positions.length; i += 2) {
+    sx += positions[i]!;
+    sz += positions[i + 1]!;
+  }
+  const [mx, mz] = [sx / n, sz / n];
+  let best: [number, number] = [positions[0]!, positions[1]!];
+  let bestDistance = Infinity;
+  for (let i = 0; i < positions.length; i += 2) {
+    const d = (positions[i]! - mx) ** 2 + (positions[i + 1]! - mz) ** 2;
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = [positions[i]!, positions[i + 1]!];
+    }
+  }
+  return best;
+}
+
 export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, structures: StructureLibrary, pictures: WorldPictures, isTrustedUrl: (url: string) => boolean): void {
   const trusted = (event: IpcMainInvokeEvent) => {
     const frame = event.senderFrame;
@@ -144,6 +170,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       throw new Error('Request from an untrusted frame');
     }
   };
+  /** The game version whose files draw a world: a Bedrock world's blocks are read as a Java version's. */
+  const drawnAs = (info: WorldInfo | undefined | null) => (info?.edition === 'bedrock' ? info.drawnAs : info?.version);
   const handle = (channel: string, fn: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) =>
     ipcMain.handle(channel, (event, ...args) => {
       trusted(event);
@@ -340,7 +368,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const timer = setInterval(sendProgress, PROGRESS_INTERVAL_MS);
     try {
       const result = await job.run();
-      return { ...result, warnings: result.warnings.map(toFinding), failures: result.failures.map(toFinding) };
+      return { ...result, edition: result.edition === 'bedrock' ? 'bedrock' : 'java', warnings: result.warnings.map(toFinding), failures: result.failures.map(toFinding) };
     } finally {
       clearInterval(timer);
       sendProgress();
@@ -366,7 +394,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     viewer = null;
     textures = null;
     viewerKey = '';
-    const jars = await jarsFor(info?.version, (progress) => {
+    const jars = await jarsFor(drawnAs(info), (progress) => {
       if (!event.sender.isDestroyed()) event.sender.send('viewer:progress', progress);
     });
     const opened = await native.openViewer(folder, dimension, jars.map((j) => j.jar));
@@ -381,18 +409,12 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     } else if (dimension === 'overworld' && info?.spawn) {
       start = [info.spawn[0] + 0.5, info.spawn[1] + 24, info.spawn[2] + 0.5];
     } else {
-      let sx = 0;
-      let sz = 0;
-      for (let i = 0; i < positions.length; i += 2) {
-        sx += positions[i]!;
-        sz += positions[i + 1]!;
-      }
-      const n = positions.length / 2;
-      start = [(sx / n) * 16 + 8, 100, (sz / n) * 16 + 8];
+      const [cx, cz] = middleChunk(positions);
+      start = [cx * 16 + 8, 100, cz * 16 + 8];
     }
     textures = opened.textures();
     viewer = opened;
-    viewerKey = `${jars.map((j) => j.jar).join('|')}#${info?.dataVersion ?? ''}`;
+    viewerKey = `${jars.map((j) => j.jar).join('|')}#${info?.dataVersion ?? info?.edition ?? ''}`;
     return {
       textureSize: textures.size,
       textureLayers: textures.layers,
@@ -479,7 +501,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       throw new Error('item icons take up to 2048 item ids');
     }
     // The game files already on this computer: item icons never download.
-    const jars = await localJarsFor(library.entry(folder)?.world?.version);
+    const jars = await localJarsFor(drawnAs(library.entry(folder)?.world));
     if (jars.length === 0) return null;
     const drawn = await native.itemIcons(
       jars.map((j) => j.jar),
@@ -555,14 +577,14 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const folder = world(value);
     const info = library.entry(folder)?.world;
     if (!info) return { unavailable: "This world can't be read." };
-    const jars = await localJarsFor(info.version);
+    const jars = await localJarsFor(drawnAs(info));
     if (jars.length === 0) return { unavailable: `Opening the world downloads the game files for ${info.version ?? 'its version'}; its picture follows.` };
     const picture = await pictures.cached(folder, jars.map((j) => j.jar).join('|'));
     return picture ? { picture } : { draw: true };
   });
   handle('world:store-picture', async (_e, value, png) => {
     const folder = world(value);
-    const jars = await localJarsFor(library.entry(folder)?.world?.version);
+    const jars = await localJarsFor(drawnAs(library.entry(folder)?.world));
     if (jars.length === 0) throw new Error('No game files to draw this world with');
     await pictures.store(folder, jars.map((j) => j.jar).join('|'), png);
   });
@@ -577,7 +599,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const info = library.entry(folder)?.world;
     if (!info) return { unavailable: "This world can't be read." };
     held.preview = null;
-    const jars = await localJarsFor(info.version);
+    const jars = await localJarsFor(drawnAs(info));
     if (jars.length === 0) {
       return { unavailable: `The game files for ${info.version ?? 'this version'} are not on this computer yet. Opening the world downloads them.` };
     }
@@ -588,13 +610,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     } else {
       const positions = opened.chunkPositions();
       if (positions.length === 0) return { unavailable: 'The Overworld has no chunks yet.' };
-      let sx = 0;
-      let sz = 0;
-      for (let i = 0; i < positions.length; i += 2) {
-        sx += positions[i]!;
-        sz += positions[i + 1]!;
-      }
-      spawn = [Math.round((sx / (positions.length / 2)) * 16 + 8), 320, Math.round((sz / (positions.length / 2)) * 16 + 8)];
+      const [cx, cz] = middleChunk(positions);
+      spawn = [cx * 16 + 8, 320, cz * 16 + 8];
     }
     // Stand on the surface at the spawn, as the game puts a player there: the stored
     // height can lie below the surface, which would stand the camera in a cave.
@@ -664,7 +681,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const list = uuids as string[];
     // Their own skins first; the game's default face where an account has none or cannot be reached.
     const own = await Promise.all(list.map((u) => skins.lookup(u)));
-    const jars = await localJarsFor(library.entry(folder)?.world?.version);
+    const jars = await localJarsFor(drawnAs(library.entry(folder)?.world));
     const defaults = jars.length > 0 ? await native.defaultFaces(jars.map((j) => j.jar), list) : list.map(() => Buffer.alloc(0));
     return list.map((_u, i) => {
       const mine = own[i]?.face;

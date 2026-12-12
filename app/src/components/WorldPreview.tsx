@@ -39,7 +39,7 @@ interface Gpu {
  * stops and starts the turning, and with reduced motion it stands still.
  * Without game files or chunks it shows the world's icon and why.
  */
-export function WorldPreview({ folder, hasIcon }: { folder: string; hasIcon: boolean }) {
+export function WorldPreview({ folder, hasIcon, hasSpawn = true }: { folder: string; hasIcon: boolean; /** False where the world names no spawn on land it has: the preview stands over the middle of its land. */ hasSpawn?: boolean }) {
   const holder = useRef<HTMLDivElement>(null);
   const gpu = useRef<Gpu | null>(null);
   const scene = useRef<Preview | null>(null);
@@ -202,7 +202,7 @@ export function WorldPreview({ folder, hasIcon }: { folder: string; hasIcon: boo
       )}
       {state.kind === 'ready' && (
         <>
-          <span className="world-preview-caption">From the spawn. Drag to look around.</span>
+          <span className="world-preview-caption">{hasSpawn ? 'From the spawn.' : 'From the middle of its land.'} Drag to look around.</span>
           {!still && (
             <button
               className="world-preview-toggle"

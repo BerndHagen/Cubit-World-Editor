@@ -159,6 +159,27 @@ impl ViewChunk {
         Self { sections: sections.into_boxed_slice(), legacy: None }
     }
 
+    /// A Bedrock chunk read as Java sections ([`cubit_bedrock::java`]),
+    /// with its biomes.
+    pub fn from_bedrock(sections: Vec<cubit_bedrock::JavaSection>) -> Self {
+        let mut sections: Vec<ViewSection> = sections
+            .into_iter()
+            .map(|s| ViewSection {
+                y: s.y,
+                blocks: Some(ViewBlocks(Container {
+                    indices: Packed::new(&s.indices, s.palette.len()),
+                    palette: s.palette.into_boxed_slice(),
+                })),
+                biomes: s.biomes.map(|(names, cells)| Container {
+                    indices: Packed::new(&cells, names.len()),
+                    palette: names.into_iter().map(String::into_boxed_str).collect(),
+                }),
+            })
+            .collect();
+        sections.sort_by_key(|s| s.y);
+        Self { sections: sections.into_boxed_slice(), legacy: None }
+    }
+
     /// The sections, lowest first.
     pub fn sections(&self) -> &[ViewSection] {
         &self.sections

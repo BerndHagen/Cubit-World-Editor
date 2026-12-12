@@ -13,6 +13,7 @@ cubit-chunk.workspace = true
 cubit-registry.workspace = true
 cubit-anvil.workspace = true
 cubit-nbt.workspace = true
+cubit-bedrock.workspace = true
 cubit-assets = { path = "../cubit-assets" }
 
 [lints]

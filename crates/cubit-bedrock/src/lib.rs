@@ -8,6 +8,7 @@
 //! 1.2.13 and the old world type's 2D biomes are recognised and not read.
 
 pub mod data_3d;
+pub mod java;
 pub mod key;
 pub mod storage;
 pub mod sub_chunk;
@@ -15,7 +16,10 @@ pub mod verify;
 pub mod world;
 
 pub use data_3d::{Biomes, Data3d};
+pub use java::{JavaSection, java_state, state_parts};
 pub use key::{ChunkKey, Dimension, tag};
 pub use sub_chunk::{Layer, SubChunk, SubChunkError, state_command, state_text};
 pub use verify::{Report, verify};
-pub use world::{Error, LevelDat, Result, Summary, World, is_bedrock_world, lowest_sub_chunk};
+pub use world::{
+    Error, LevelDat, Result, Summary, World, game_mode_label, in_use, is_bedrock_world, lowest_sub_chunk,
+};

@@ -269,20 +269,15 @@ fn bedrock_info(folder: &Path) -> Result<bool> {
     println!("Name          {}", s.name);
     println!("Edition       Bedrock (level.dat storage version {})", s.storage_version);
     println!("Version       {}", s.version.clone().unwrap_or_else(unknown));
-    // Bedrock's game types, as level.dat numbers them.
-    let mode = |m: i64| match m {
-        0 => "Survival".to_owned(),
-        1 => "Creative".to_owned(),
-        2 => "Adventure".to_owned(),
-        5 => "Default".to_owned(),
-        6 => "Spectator".to_owned(),
-        other => format!("game type {other}"),
-    };
+    let mode =
+        |m: i64| cubit_bedrock::game_mode_label(m).map_or_else(|| format!("game type {m}"), str::to_owned);
     println!("Game mode     {}", s.game_mode.map_or_else(unknown, mode));
     println!("Seed          {}", s.seed.map_or_else(unknown, |v| v.to_string()));
-    // y 32767 is the game's mark for a spawn on the ground, wherever that is.
-    let spawn = |[x, y, z]: [i64; 3]| {
-        if y == 32767 { format!("{x} (on the ground) {z}") } else { format!("{x} {y} {z}") }
+    // y 32767 is the game's mark for a spawn on the ground: the ground its chunk stores, if the chunk exists.
+    let spawn = |[x, y, z]: [i64; 3]| match world.spawn() {
+        Some([_, ground, _]) if y == 32767 => format!("{x} {ground} {z} (on the ground)"),
+        _ if y == 32767 => format!("{x} (on the ground of a chunk not made yet) {z}"),
+        _ => format!("{x} {y} {z}"),
     };
     println!("Spawn         {}", s.spawn.map_or_else(unknown, spawn));
     println!("Folder        {}", folder.display());
@@ -301,6 +296,9 @@ fn bedrock_verify(folder: &Path, listed: usize) -> Result<bool> {
     println!();
     for (kind, n) in &report.checked {
         println!("  {n:>8}  {kind}");
+        if *kind == cubit_bedrock::verify::SUB_CHUNKS {
+            println!("  {:>8}    of them with a second layer", report.two_layer_sub_chunks);
+        }
     }
     if !report.unread.is_empty() {
         let kept: Vec<String> = report.unread.iter().map(|(k, n)| format!("{k} {n}")).collect();

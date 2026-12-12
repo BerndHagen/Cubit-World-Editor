@@ -16,11 +16,23 @@ use crate::key::{ChunkKey, tag};
 use crate::sub_chunk::SubChunk;
 use crate::world::World;
 
+pub const LEVEL_DAT: &str = "level.dat";
+pub const SUB_CHUNKS: &str = "Sub-chunks";
+pub const HEIGHTS_AND_BIOMES: &str = "Heights and biomes";
+/// Block entities, entities of the old form, scheduled and random ticks.
+pub const BLOCK_DATA: &str = "Block data and ticks";
+pub const CHUNK_VERSIONS: &str = "Chunk versions";
+/// Every other value that is NBT: entities, players, the scoreboard, villages, maps.
+pub const OTHER_VALUES: &str = "Other values";
+
 /// What the check found.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
-    /// Records checked by kind, such as "sub-chunk" or "NBT value".
+    /// Records checked by kind: [`LEVEL_DAT`], [`SUB_CHUNKS`], [`HEIGHTS_AND_BIOMES`],
+    /// [`BLOCK_DATA`], [`CHUNK_VERSIONS`], [`OTHER_VALUES`].
     pub checked: BTreeMap<&'static str, usize>,
+    /// Of the sub-chunks, those with a second layer (the water of waterlogged blocks).
+    pub two_layer_sub_chunks: usize,
     /// Records kept as they are, unread, by kind.
     pub unread: BTreeMap<String, usize>,
     /// Each failure: the record and why.
@@ -66,7 +78,7 @@ pub fn verify(world: &World) -> Report {
     let mut r = Report::default();
     match world.level.write() {
         Ok(back) if std::fs::read(world.folder.join("level.dat")).is_ok_and(|b| b == back) => {
-            *r.checked.entry("level.dat").or_default() += 1
+            *r.checked.entry(LEVEL_DAT).or_default() += 1
         }
         _ => r.failures.push("level.dat does not write back the same".to_owned()),
     }
@@ -87,9 +99,9 @@ pub fn verify(world: &World) -> Report {
                 }
                 Ok(sub) => match sub.write() {
                     Ok(back) if back == value => {
-                        *r.checked.entry("sub-chunk").or_default() += 1;
+                        *r.checked.entry(SUB_CHUNKS).or_default() += 1;
                         if sub.layers.len() > 1 {
-                            *r.checked.entry("of them with a second layer").or_default() += 1;
+                            r.two_layer_sub_chunks += 1;
                         }
                     }
                     _ => fail(&mut r, "does not write back the same".to_owned()),
@@ -97,7 +109,7 @@ pub fn verify(world: &World) -> Report {
                 Err(e) => fail(&mut r, e.to_string()),
             },
             Some(k) if k.tag == tag::DATA_3D => match Data3d::read(&value) {
-                Ok(d) if d.write() == value => *r.checked.entry("Data3D").or_default() += 1,
+                Ok(d) if d.write() == value => *r.checked.entry(HEIGHTS_AND_BIOMES).or_default() += 1,
                 Ok(_) => fail(&mut r, "does not write back the same".to_owned()),
                 Err(e) => fail(&mut r, e),
             },
@@ -108,20 +120,20 @@ pub fn verify(world: &World) -> Report {
                 ) =>
             {
                 match nbt_run(&value) {
-                    Ok(_) => *r.checked.entry("chunk NBT").or_default() += 1,
+                    Ok(_) => *r.checked.entry(BLOCK_DATA).or_default() += 1,
                     Err(e) => fail(&mut r, e),
                 }
             }
             Some(k) if k.tag == tag::VERSION || k.tag == tag::LEGACY_VERSION => {
                 if value.len() == 1 {
-                    *r.checked.entry("chunk version").or_default() += 1;
+                    *r.checked.entry(CHUNK_VERSIONS).or_default() += 1;
                 } else {
                     fail(&mut r, format!("a version of {} bytes", value.len()));
                 }
             }
             Some(k) => *r.unread.entry(format!("chunk record {}", k.tag)).or_default() += 1,
             None => match nbt_run(&value) {
-                Ok(n) if n > 0 => *r.checked.entry("NBT value").or_default() += 1,
+                Ok(n) if n > 0 => *r.checked.entry(OTHER_VALUES).or_default() += 1,
                 _ => {
                     let name: String = key
                         .iter()

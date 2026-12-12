@@ -12,8 +12,9 @@ interface Props {
 }
 
 /** How the library names a folder of worlds. */
-export function sourceLabel(s: Pick<WorldSource, 'path' | 'isDefault'>): string {
-  return s.isDefault ? 'Minecraft saves' : baseName(s.path);
+export function sourceLabel(s: Pick<WorldSource, 'path' | 'isDefault' | 'edition'>): string {
+  if (!s.isDefault) return baseName(s.path);
+  return s.edition === 'bedrock' ? 'Bedrock worlds' : 'Minecraft saves';
 }
 
 /**

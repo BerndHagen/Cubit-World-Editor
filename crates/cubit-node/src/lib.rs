@@ -19,6 +19,11 @@ use napi_derive::napi;
 #[derive(Debug)]
 pub struct WorldInfo {
     pub folder: String,
+    /// `java` or `bedrock`.
+    pub edition: String,
+    /// The Java version whose blocks and game files a Bedrock world is read
+    /// and drawn as; none for a Java world.
+    pub drawn_as: Option<String>,
     pub name: String,
     pub version: Option<String>,
     pub data_version: Option<i32>,
@@ -49,6 +54,8 @@ impl From<cubit_world::WorldSummary> for WorldInfo {
     fn from(s: cubit_world::WorldSummary) -> Self {
         Self {
             folder: s.folder.display().to_string(),
+            edition: "java".to_owned(),
+            drawn_as: None,
             name: s.name,
             version: s.version,
             data_version: s.data_version,
@@ -68,6 +75,48 @@ impl From<cubit_world::WorldSummary> for WorldInfo {
             end_chunks: s.regions.end_chunks,
             dimension_folders: s.dimension_folders.iter().map(|p| p.display().to_string()).collect(),
         }
+    }
+}
+
+/// A Bedrock world's summary. Its blocks are read as Java [`cubit_registry::bedrock::JAVA_VERSION`]'s.
+fn bedrock_info(folder: &std::path::Path) -> std::result::Result<WorldInfo, String> {
+    let world = cubit_bedrock::World::open(folder).map_err(|e| e.to_string())?;
+    let s = world.summary();
+    let chunks = |d| u32::try_from(s.chunks.get(&d).copied().unwrap_or(0)).unwrap_or(u32::MAX);
+    #[allow(clippy::cast_precision_loss)] // Sizes and times stay far below 2^53.
+    Ok(WorldInfo {
+        folder: folder.display().to_string(),
+        edition: "bedrock".to_owned(),
+        drawn_as: Some(cubit_registry::bedrock::JAVA_VERSION.to_owned()),
+        name: s.name,
+        // Such as 1.26.70: the release, without the build numbers after it.
+        version: s.version.map(|v| v.split('.').take(3).collect::<Vec<_>>().join(".")),
+        data_version: None,
+        game_mode: s.game_mode.and_then(cubit_bedrock::game_mode_label).map(str::to_owned),
+        hardcore: s.hardcore,
+        last_played: s.last_played.map(|t| t as f64 * 1000.0),
+        seed: s.seed.map(|v| v.to_string()),
+        // Bedrock's y 32767 means "on the ground there": the ground the spawn's chunk stores, if it exists.
+        spawn: world.spawn().map(|p| p.to_vec()),
+        icon: s.icon.map(|p| p.display().to_string()),
+        size_bytes: s.size_bytes as f64,
+        block_files: 0,
+        entity_files: 0,
+        poi_files: 0,
+        chunks: s.chunks.values().map(|&n| u32::try_from(n).unwrap_or(u32::MAX)).sum(),
+        overworld_chunks: chunks(cubit_bedrock::Dimension::OVERWORLD),
+        nether_chunks: chunks(cubit_bedrock::Dimension::NETHER),
+        end_chunks: chunks(cubit_bedrock::Dimension::END),
+        dimension_folders: Vec::new(),
+    })
+}
+
+/// Whether the game has a world open, Java or Bedrock.
+fn in_use(folder: &std::path::Path) -> std::result::Result<bool, String> {
+    if cubit_bedrock::is_bedrock_world(folder) {
+        cubit_bedrock::in_use(folder).map_err(|e| e.to_string())
+    } else {
+        cubit_session::WorldLock::is_held(folder).map_err(|e| e.to_string())
     }
 }
 
@@ -122,7 +171,15 @@ impl Task for ScanTask {
             .into_iter()
             .map(|(path, result)| {
                 let folder = path.display().to_string();
-                let in_use = cubit_session::WorldLock::is_held(&path).unwrap_or(false);
+                let in_use = in_use(&path).unwrap_or(false);
+                if cubit_bedrock::is_bedrock_world(&path) {
+                    return match bedrock_info(&path) {
+                        Ok(info) => {
+                            ScanEntry { folder, world: Some(info), error: None, in_use, staged: None }
+                        }
+                        Err(e) => ScanEntry { folder, world: None, error: Some(e), in_use, staged: None },
+                    };
+                }
                 let staged = staged_info(&path);
                 match result {
                     Ok(summary) => {
@@ -153,6 +210,9 @@ impl Task for SummaryTask {
     type JsValue = WorldInfo;
 
     fn compute(&mut self) -> Result<Self::Output> {
+        if cubit_bedrock::is_bedrock_world(&self.0) {
+            return bedrock_info(&self.0).map_err(io_error);
+        }
         cubit_world::read_summary(&self.0).map(Into::into).map_err(io_error)
     }
 
@@ -240,6 +300,10 @@ impl Task for PlayersTask {
 
     #[allow(clippy::cast_precision_loss)] // Times stay far below 2^53.
     fn compute(&mut self) -> Result<Self::Output> {
+        // Bedrock keeps its players in the database (`~local_player`, `player_...`), which Cubit does not read yet.
+        if cubit_bedrock::is_bedrock_world(&self.0) {
+            return Ok(PlayerList { players: Vec::new(), unreadable: Vec::new() });
+        }
         let found = cubit_world::players::read_players(&self.0).map_err(io_error)?;
         Ok(PlayerList {
             players: found
@@ -308,6 +372,10 @@ impl From<cubit_world::Finding> for VerifyFinding {
 #[napi(object)]
 #[derive(Debug)]
 pub struct VerifyResult {
+    /// `java`, or `bedrock`: then the tallies count records of the world's
+    /// database by kind, with no files or bytes, and `decoded_chunks` counts
+    /// sub-chunks.
+    pub edition: String,
     pub duration_ms: f64,
     /// True when the check was stopped before every file was read.
     pub cancelled: bool,
@@ -317,6 +385,34 @@ pub struct VerifyResult {
     pub decoded_chunks: u32,
     pub warnings: Vec<VerifyFinding>,
     pub failures: Vec<VerifyFinding>,
+}
+
+/// The Bedrock world check ([`cubit_bedrock::verify`]): its records by kind as tallies.
+fn verify_bedrock(folder: &std::path::Path) -> Result<VerifyResult> {
+    let started = std::time::Instant::now();
+    let world = cubit_bedrock::World::open(folder).map_err(io_error)?;
+    let report = cubit_bedrock::verify(&world);
+    let finding =
+        |message: String| VerifyFinding { file: "db".to_owned(), chunk_x: None, chunk_z: None, message };
+    Ok(VerifyResult {
+        edition: "bedrock".to_owned(),
+        duration_ms: started.elapsed().as_secs_f64() * 1000.0,
+        cancelled: false,
+        tallies: report
+            .checked
+            .iter()
+            .map(|(label, n)| VerifyTally {
+                label: (*label).to_owned(),
+                files: 0,
+                items: to_u32(*n),
+                bytes: 0.0,
+            })
+            .collect(),
+        empty_regions: 0,
+        decoded_chunks: to_u32(report.checked.get(cubit_bedrock::verify::SUB_CHUNKS).copied().unwrap_or(0)),
+        warnings: Vec::new(),
+        failures: report.failures.into_iter().map(finding).collect(),
+    })
 }
 
 /// How far a check has come, in files.
@@ -350,6 +446,9 @@ impl Task for VerifyTask {
 
     #[allow(clippy::cast_precision_loss)]
     fn compute(&mut self) -> Result<Self::Output> {
+        if cubit_bedrock::is_bedrock_world(&self.folder) {
+            return verify_bedrock(&self.folder);
+        }
         let shared = Arc::clone(&self.shared);
         let report = cubit_world::verify_world(&self.folder, |p| {
             shared.total.store(p.total, Ordering::Relaxed);
@@ -358,6 +457,7 @@ impl Task for VerifyTask {
         })
         .map_err(io_error)?;
         Ok(VerifyResult {
+            edition: "java".to_owned(),
             duration_ms: report.duration.as_secs_f64() * 1000.0,
             cancelled: report.stopped,
             tallies: report
@@ -462,6 +562,11 @@ fn store() -> cubit_session::BackupStore {
 
 /// The world's folders: a server world's Nether and End folders too.
 fn folders_of(world: &std::path::Path) -> Result<cubit_session::WorldFolders> {
+    if cubit_bedrock::is_bedrock_world(world) {
+        return Err(io_error(
+            "Cubit does not back up or restore Bedrock worlds yet; it does not change them either",
+        ));
+    }
     Ok(cubit_world::Layout::of(world).map_err(io_error)?.folders().clone())
 }
 
@@ -587,7 +692,7 @@ impl Task for InUseTask {
     type JsValue = bool;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        cubit_session::WorldLock::is_held(&self.0).map_err(io_error)
+        in_use(&self.0).map_err(io_error)
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

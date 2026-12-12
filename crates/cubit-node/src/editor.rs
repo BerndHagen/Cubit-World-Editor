@@ -846,6 +846,9 @@ impl Task for OpenEditorTask {
     type JsValue = Editor;
 
     fn compute(&mut self) -> Result<Self::Output> {
+        if cubit_bedrock::is_bedrock_world(&self.0) {
+            return Err(error("Cubit shows Bedrock worlds but cannot edit them yet"));
+        }
         let dir = Stage::location_for(&self.0).map_err(error)?;
         let stage = Stage::open(&dir, &self.0).map_err(error)?;
         Ok(Editor {

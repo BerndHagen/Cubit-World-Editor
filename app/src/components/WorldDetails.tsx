@@ -53,7 +53,7 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
   const running = check?.status === 'running';
   const staged = entry.staged?.names ?? [];
   const facts = w
-    ? [`Java Edition ${w.version ?? '(version unknown)'}`, w.gameMode, w.lastPlayed ? `played ${formatRelative(w.lastPlayed)}` : null].filter(Boolean).join(', ')
+    ? [`${w.edition === 'bedrock' ? 'Bedrock' : 'Java'} Edition ${w.version ?? '(version unknown)'}`, w.gameMode, w.lastPlayed ? `played ${formatRelative(w.lastPlayed)}` : null].filter(Boolean).join(', ')
     : '';
 
   return (
@@ -62,7 +62,7 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
         <div className="details-hero">
           {/* The world turning around its spawn, with the dimensions it has chunks in. */}
           <div className="details-preview">
-            <WorldPreview folder={entry.folder} hasIcon={Boolean(w.icon)} />
+            <WorldPreview folder={entry.folder} hasIcon={Boolean(w.icon)} hasSpawn={Boolean(w.spawn)} />
             <ul className="details-dims" aria-label="Dimensions">
               {DIMENSIONS.map((d) => {
                 const chunks = d.chunks(w);
@@ -104,7 +104,7 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
       )}
 
       <div className="details-commands">
-        <button className="button primary details-open" onClick={onOpen} disabled={!w} title="Open the world in 3D to look around and edit it">
+        <button className="button primary details-open" onClick={onOpen} disabled={!w} title={w?.edition === 'bedrock' ? 'Open the world in 3D to look around; Cubit does not edit Bedrock worlds yet' : 'Open the world in 3D to look around and edit it'}>
           <Icon name="cube" />
           <span>{w ? `Open ${w.name}` : 'Open'}</span>
         </button>
@@ -122,10 +122,12 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
             <Icon name="shield" />
             Check world
           </button>
-          <button className="button" onClick={onWorldData} disabled={!w} title="The world's settings and game rules: game mode, difficulty, spawn, time, weather">
-            <Icon name="worldData" />
-            World data
-          </button>
+          {w?.edition !== 'bedrock' && (
+            <button className="button" onClick={onWorldData} disabled={!w} title="The world's settings and game rules: game mode, difficulty, spawn, time, weather">
+              <Icon name="worldData" />
+              World data
+            </button>
+          )}
           <button className="button" onClick={onShowInFolder} title="Show in folder" aria-label="Show in folder">
             <Icon name="folder" />
           </button>
@@ -173,10 +175,14 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
             <Fact label="Seed" mono>
               {w.seed ?? 'Unknown'}
             </Fact>
-            <Fact label="Data version">{w.dataVersion ?? 'Unknown'}</Fact>
+            {w.edition === 'bedrock' ? (
+              <Fact label="Blocks drawn as">{w.drawnAs ? `Java ${w.drawnAs}` : 'Unknown'}</Fact>
+            ) : (
+              <Fact label="Data version">{w.dataVersion ?? 'Unknown'}</Fact>
+            )}
             <Fact label="Size">{formatBytes(w.sizeBytes)}</Fact>
             <Fact label="Chunks">
-              {formatCount(w.chunks)} in {formatQuantity(w.blockFiles, 'region file')}
+              {w.edition === 'bedrock' ? `${formatCount(w.chunks)} in the world's database` : <>{formatCount(w.chunks)} in {formatQuantity(w.blockFiles, 'region file')}</>}
             </Fact>
             <Fact label="Folder" mono>
               <span className="details-path" title={entry.folder}>
@@ -194,11 +200,13 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
         </section>
       )}
 
-      {w && <PlayersPanel folder={entry.folder} canOpen onOpenAt={onOpenAt} />}
+      {/* Bedrock keeps its players in the world's database, which Cubit does not read for players yet. */}
+      {w && w.edition !== 'bedrock' && <PlayersPanel folder={entry.folder} canOpen onOpenAt={onOpenAt} />}
 
       <CheckPanel folder={entry.folder} check={check} onCancel={onCancelCheck} />
 
-      {w && <BackupsPanel folder={entry.folder} inUse={entry.inUse} staged={staged.length} onRestored={onChanged} />}
+      {/* Cubit does not change Bedrock worlds yet, so it does not back them up either. */}
+      {w && w.edition !== 'bedrock' && <BackupsPanel folder={entry.folder} inUse={entry.inUse} staged={staged.length} onRestored={onChanged} />}
     </aside>
   );
 }

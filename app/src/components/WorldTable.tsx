@@ -2,7 +2,7 @@ import { useEffect, useRef, type KeyboardEvent } from 'react';
 
 import type { LibraryEntry } from '../shared/api';
 import { baseName, formatBytes, formatCount, formatRelative } from '../lib/format';
-import { entryName, type Sort, type SortKey } from '../lib/library';
+import { entryName, versionLabel, type Sort, type SortKey } from '../lib/library';
 import { Icon } from './Icon';
 import type { WorldPicture } from './useWorldPictures';
 import { WorldIcon } from './WorldIcon';
@@ -150,7 +150,7 @@ export function WorldTable({ entries, selected, onSelect, sort, onSort, onOpen, 
                 )}
                 {w && w.name !== baseName(e.folder) && <span className="world-folder">{baseName(e.folder)}</span>}
               </span>
-              <span className="col-version" role="gridcell">{w?.version ?? ''}</span>
+              <span className="col-version" role="gridcell">{w ? (versionLabel(w) ?? '') : ''}</span>
               <span className="col-mode" role="gridcell">{w?.gameMode ?? ''}</span>
               <span className="col-played" role="gridcell" title={w?.lastPlayed ? new Date(w.lastPlayed).toLocaleString() : undefined}>
                 {w?.lastPlayed ? formatRelative(w.lastPlayed) : ''}

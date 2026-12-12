@@ -86,8 +86,8 @@ const verify = spawnSync(cubitExe, ['verify', world], { encoding: 'utf8' });
 const counts = Object.fromEntries([...verify.stdout.matchAll(/^\s+(\d+)\s+(.+)$/gm)].map((m) => [m[2].trim(), Number(m[1])]));
 check(
   'cubit verify: every record of the world writes back byte for byte, sub-chunks with a second layer among them',
-  verify.status === 0 && counts['sub-chunk'] > 4000 && counts['of them with a second layer'] > 0,
-  `${counts['sub-chunk']} sub-chunks (${counts['of them with a second layer'] ?? 0} with a second layer), ${counts['Data3D']} Data3D, ${counts['chunk NBT']} chunk NBT`,
+  verify.status === 0 && counts['Sub-chunks'] > 4000 && counts['of them with a second layer'] > 0,
+  `${counts['Sub-chunks']} sub-chunks (${counts['of them with a second layer'] ?? 0} with a second layer), ${counts['Heights and biomes']} heights and biomes, ${counts['Block data and ticks']} block data and ticks`,
 );
 if (verify.status !== 0) console.log(`${verify.stdout.split(/\r?\n/).filter((l) => /Failures|^  \S/.test(l)).slice(0, 12).join('\n')}\n${verify.stderr}`);
 

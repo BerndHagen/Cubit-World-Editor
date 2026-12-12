@@ -36,6 +36,8 @@ interface Props {
   /** The first coordinate field, which Ctrl+G focuses. */
   goToRef: RefObject<HTMLInputElement | null>;
   disabled: boolean;
+  /** A Bedrock world: its chunks are in its database, not in region files. */
+  bedrock?: boolean;
 }
 
 /** The Places tab: going to coordinates, the camera's place, and the spawn, players and bookmarks. */
@@ -83,10 +85,24 @@ export function PlacesPanel(props: Props) {
             </dd>
             <dt>Chunk</dt>
             <dd title={`Block ${((block[0]! % 16) + 16) % 16} ${((block[2]! % 16) + 16) % 16} of the chunk`}>
-              <span className="mono">{chunkOf(block[0]!, block[2]!).join(' ')}</span> in <span className="mono">{regionFile(block[0]!, block[2]!)}</span>
+              <span className="mono">{chunkOf(block[0]!, block[2]!).join(' ')}</span>
+              {!props.bedrock && (
+                <>
+                  {' '}
+                  in <span className="mono">{regionFile(block[0]!, block[2]!)}</span>
+                </>
+              )}
               {chunk?.staged && <span className="places-note">, edited</span>}
             </dd>
-            {chunk ? (
+            {chunk && props.bedrock ? (
+              <>
+                <dt>Stored</dt>
+                <dd>
+                  {`In the world's database, ${formatCount(chunk.sections)} ${chunk.sections === 1 ? 'sub-chunk' : 'sub-chunks'}, ${formatCount(chunk.blockEntities)} with data`}
+                  {info?.biome && <>, {info.biome.replace(/^minecraft:/, '').replace(/_/g, ' ')}</>}
+                </dd>
+              </>
+            ) : chunk ? (
               <>
                 <dt>Stored</dt>
                 <dd>

@@ -22,7 +22,7 @@
 
 Every change is staged first, with undo and redo, and is only written when you save. Before the first change Cubit backs the world up, it refuses to write while the game has the world open, and each save is journalled, so a crash or power cut never leaves a world half written.
 
-Cubit is in early development and has no release yet; build it from source as described below. Bedrock Edition support is being built: Cubit reads Bedrock worlds exactly, and editing them comes next. Cubit is an independent project: it is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
+Cubit is in early development and has no release yet; build it from source as described below. Bedrock Edition worlds can be opened and explored; editing them comes next. Cubit is an independent project: it is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
 
 ## Features
 
@@ -32,7 +32,7 @@ Cubit is in early development and has no release yet; build it from source as de
 - **Server worlds**: where a server such as Paper keeps the Nether and End in folders beside the main world, the three open as one world
 - **Check world** reads every chunk and file of a world and writes it back in memory, byte for byte, and lists anything that does not match
 - **Backups** before the first change of each session, restorable from the app; the world as it was is kept by name
-- **Bedrock worlds** are read and checked from the command line (`cubit info`, `cubit verify`, `cubit block-at`); the app does not open them yet
+- **Bedrock worlds** in the library and the 3D view, read exactly and drawn with the Java game's models and textures (their blocks and biomes read as Java 26.3's); Check world and the command line (`cubit info`, `cubit verify`, `cubit block-at`) read them byte for byte. They are shown, not edited yet
 
 **The 3D view**
 
@@ -68,7 +68,7 @@ Cubit is in early development and has no release yet; build it from source as de
 
 The [detailed notes](docs/what-works.md) describe how each part reads, writes and checks worlds, and how it was verified.
 
-**Not yet supported:** editing Bedrock Edition worlds and showing them in the app, `.mcstructure` files, MCEdit's `.schematic` files from before 1.13, worlds from before 1.13, and chunks compressed by mods with their own algorithm.
+**Not yet supported:** editing Bedrock Edition worlds, their players, entities and World data, `.mcstructure` files, MCEdit's `.schematic` files from before 1.13, worlds from before 1.13, and chunks compressed by mods with their own algorithm.
 
 ## Screenshots
 
@@ -159,3 +159,5 @@ The corpus is kept in `CUBIT_CORPUS`, by default `%LOCALAPPDATA%\Cubit\corpus` o
 The Cubit application, including the command-line tool, is licensed under the [GNU General Public License v3.0 or later](LICENSE). You may use Cubit for any purpose, study and change its source, and share it, changed or not; whoever passes it on must do so under the same licence and with its source.
 
 The libraries in `crates/`, except `cubit-cli` and `cubit-node`, are available under either the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) licence, so other tools can use them; the table above names each folder's licence.
+
+The tables that read Bedrock blocks and biomes as Java's are derived from [GeyserMC's mappings](https://github.com/GeyserMC/mappings), under the MIT licence kept in [`crates/cubit-registry/data/bedrock-mappings-LICENSE.txt`](crates/cubit-registry/data/bedrock-mappings-LICENSE.txt).

@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 use cubit_chunk::BlockState;
 pub use cubit_chunk::ID_PALETTE;
 
+pub mod bedrock;
 mod collision;
 mod enchantments;
 mod game_rules;

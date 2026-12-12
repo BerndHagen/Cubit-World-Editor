@@ -640,6 +640,22 @@ impl Task for OpenTask {
     type JsValue = Viewer;
 
     fn compute(&mut self) -> Result<Self::Output> {
+        if cubit_bedrock::is_bedrock_world(&self.world) {
+            // Bedrock blocks are read as Java's, so the view, collisions and palette are Java's tables'.
+            let world = cubit_bedrock::World::open(&self.world).map_err(error)?;
+            let dimension = match self.dimension {
+                Dimension::Overworld => cubit_bedrock::Dimension::OVERWORLD,
+                Dimension::Nether => cubit_bedrock::Dimension::NETHER,
+                Dimension::End => cubit_bedrock::Dimension::END,
+            };
+            let mesher = mesher_for(&self.jars)?;
+            let source = WorldSource::bedrock(Arc::new(world), dimension);
+            return Ok(Viewer {
+                mesher,
+                source: Arc::new(source),
+                data_version: cubit_registry::bedrock::JAVA_DATA_VERSION,
+            });
+        }
         // The world's own data version decides where its dimensions are.
         let data_version = cubit_world::data_version(&self.world)
             .map_err(error)?

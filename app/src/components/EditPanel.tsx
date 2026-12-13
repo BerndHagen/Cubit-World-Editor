@@ -48,8 +48,6 @@ import { ProgressBar } from './ProgressBar';
 import './EditPanel.css';
 
 interface Props {
-  /** A Bedrock world: strokes Cubit does not save to it yet (biomes) are not offered. */
-  bedrock?: boolean;
   tool: Tool;
   mode: Mode;
   onMode(mode: Mode): void;
@@ -984,7 +982,7 @@ export function EditPanel(props: Props) {
           >
             {BRUSH_ACTIONS.map(([group, actions]) => (
               <optgroup key={group} label={group}>
-                {actions.filter(([key]) => !(props.bedrock && key === 'biome')).map(([key, name]) => (
+                {actions.map(([key, name]) => (
                   <option key={key} value={key}>
                     {name}
                   </option>

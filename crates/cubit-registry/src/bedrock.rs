@@ -234,6 +234,24 @@ pub fn java_biome(id: u32) -> Option<&'static str> {
         .copied()
 }
 
+/// The Bedrock biome number a Java biome is written as: the one read back
+/// as that same biome. `None` for a Java biome Bedrock does not have (the
+/// void, and the End's biomes but `minecraft:the_end`, as Bedrock's End has
+/// one biome) and for biomes of data packs.
+pub fn bedrock_biome(java: &str) -> Option<u32> {
+    static TABLE: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            BIOMES
+                .lines()
+                .filter_map(|l| l.split_once(' '))
+                .filter_map(|(n, name)| Some((name, n.parse().ok()?)))
+                .collect()
+        })
+        .get(java)
+        .copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +283,31 @@ mod tests {
         assert_eq!(java_state("minecraft:no_such_block", &[]), None);
         assert_eq!(java_biome(1), Some("minecraft:plains"));
         assert_eq!(java_biome(9), Some("minecraft:the_end"));
+    }
+
+    #[test]
+    fn each_java_biome_bedrock_has_is_written_as_the_number_read_back_as_it() {
+        let java = crate::biomes(JAVA_DATA_VERSION).names();
+        let mut missing = Vec::new();
+        for name in java {
+            match bedrock_biome(name) {
+                Some(id) => assert_eq!(java_biome(id), Some(*name)),
+                None => missing.push(*name),
+            }
+        }
+        missing.sort_unstable();
+        assert_eq!(
+            missing,
+            [
+                "minecraft:end_barrens",
+                "minecraft:end_highlands",
+                "minecraft:end_midlands",
+                "minecraft:small_end_islands",
+                "minecraft:the_void"
+            ]
+        );
+        assert_eq!(bedrock_biome("minecraft:desert"), Some(2));
+        assert_eq!(bedrock_biome("example:custom"), None);
     }
 
     /// Every state of every Java block, from the Java version's block table.

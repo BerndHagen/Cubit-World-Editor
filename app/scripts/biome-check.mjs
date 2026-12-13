@@ -113,7 +113,7 @@ try {
 
   // The biome brush.
   await press('u');
-  await page.getByRole('radio', { name: 'Biome', exact: true }).click();
+  await page.getByRole('combobox', { name: 'A stroke' }).selectOption('biome');
   check('The brush paints biomes, its palette hidden', (await page.locator('.biome-list').count()) === 1 && (await page.locator('.palette-grid').count()) === 0);
   await page.getByLabel('Search biomes').fill('cherry');
   await page.getByLabel('Search biomes').press('Enter');
@@ -127,7 +127,7 @@ try {
   check('A stroke is one operation that changes biome cells', /^1 Brush, sphere 3: biome /.test(stroke) && / biome /.test(stroke.replace(/^1 Brush, sphere 3: biome /, ' ')), stroke);
   await press('Control+z');
   await waitChanges(page, 0);
-  await page.getByRole('radio', { name: 'Paints', exact: true }).click();
+  await page.getByRole('combobox', { name: 'A stroke' }).selectOption('paint');
 
   // The map's biome layer.
   await press('Shift+M');

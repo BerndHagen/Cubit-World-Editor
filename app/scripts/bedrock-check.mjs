@@ -1,10 +1,11 @@
 // Bedrock worlds in the built app: the library names them Bedrock and leaves
 // out what Cubit does not do for them (World data, players, backups); Check
 // world reads them byte for byte; the 3D view draws them with the Java game
-// files their blocks are read as, offers the editing tools but those whose
-// results Cubit does not save to Bedrock worlds yet (biomes, deleting
-// chunks), and a fill made through the inspector is staged and saved into
-// the world's database, where Cubit reads it from disk. A Java world beside
+// files their blocks are read as, offers the editing tools but Delete chunks,
+// which Cubit does not save to Bedrock worlds yet; a fill and a biome made
+// through the inspector are staged and saved into the world's database,
+// where Cubit reads them from disk, and the biome list holds only the
+// biomes Bedrock has. A Java world beside
 // them keeps everything.
 //
 //   CUBIT_UI_SAVES=<folder with "BuildMuseum"> node scripts/bedrock-check.mjs
@@ -135,8 +136,8 @@ try {
   );
   const tools = await page.locator('.world-view-tools button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') ?? x.textContent?.trim()));
   check(
-    'The editing tools are offered, but Biome and Delete chunks, which Cubit does not save to Bedrock worlds yet',
-    ['Fill', 'Replace', 'Smooth', 'Move', 'Paste', 'Brush', 'Shape', 'Look', 'Ruler', 'Map'].every((t) => tools.includes(t)) && !tools.includes('Biome') && !tools.includes('Delete chunks'),
+    'The editing tools are offered, Biome too, but Delete chunks, which Cubit does not save to Bedrock worlds yet',
+    ['Fill', 'Replace', 'Smooth', 'Move', 'Paste', 'Brush', 'Shape', 'Biome', 'Look', 'Ruler', 'Map'].every((t) => tools.includes(t)) && !tools.includes('Delete chunks'),
     tools.join(', '),
   );
 
@@ -162,16 +163,25 @@ try {
   check('The status line names no region file', !/\.mca/.test(status));
   await page.screenshot({ path: path.join(out, 'bedrock-view.png') });
 
-  // The keys of what is not offered do nothing.
+  // Y chooses Biome, with only the biomes Bedrock has; the key of Delete chunks, not offered, does nothing.
   await page.locator('.world-view-canvas').focus();
-  await page.keyboard.press('Shift+F');
   await page.keyboard.press('y');
   await page.keyboard.press('Shift+Delete');
   const pressed = await page.locator('.world-view-tools [aria-pressed="true"]').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label')));
-  check('Y and Shift+Del choose nothing; Shift+F chooses Fill', pressed.includes('Fill') && !pressed.includes('Biome') && !pressed.includes('Delete chunks'), pressed.join(', '));
+  const biomeRows = await page.locator('.biome-row').count();
+  await page.getByLabel('Search biomes').fill('void');
+  const voidRows = await page.locator('.biome-row').count();
+  await page.getByLabel('Search biomes').fill('end');
+  const endRows = (await page.locator('.biome-row').allInnerTexts()).map((t) => t.trim());
+  await page.getByLabel('Search biomes').fill('');
+  check(
+    'Y chooses Biome, listing the biomes Bedrock has: not the void or the End\'s islands and highlands; Shift+Del chooses nothing',
+    pressed.includes('Biome') && !pressed.includes('Delete chunks') && biomeRows === 62 && voidRows === 0 && endRows.length === 1 && /The End/i.test(endRows[0] ?? ''),
+    `${pressed.join(', ')}; ${biomeRows} biomes; ${voidRows} void; end: ${endRows.join(' | ')}`,
+  );
   await page.getByRole('button', { name: 'Brush' }).click();
   const strokes = await page.getByRole('combobox', { name: 'A stroke' }).locator('option').allInnerTexts();
-  check('The brush offers no biome stroke', strokes.length > 5 && !strokes.some((t) => /biome/i.test(t)), strokes.join(', '));
+  check('The brush offers its biome stroke', strokes.some((t) => /biome/i.test(t)), strokes.join(', '));
 
   // A box of gold, filled through the inspector and saved into the world's database.
   await page.locator('.world-view-canvas').focus();
@@ -191,6 +201,8 @@ try {
   }
   const boxMeta = (await page.locator('.edit-meta').first().innerText()).replace(/\s+/g, ' ');
   check('The corners typed give a box of 3 x 1 x 3', /^3 x 1 x 3 = 9 blocks/.test(boxMeta), boxMeta);
+  // From the view: in a field, the key is typed.
+  await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('Shift+F');
   await page.getByRole('textbox', { name: 'Block 1', exact: true }).fill('gold_block');
   await page.locator('.world-view-canvas').focus();
@@ -223,6 +235,32 @@ try {
     again && savedAgain && /Saved 1 operation/.test(againNotice) && diamond.trim().split(/\r?\n/).every((l) => l.split('\t')[1] === 'minecraft:diamond_block'),
     `${againNotice}; ${diamond.trim().replace(/\s+/g, ' ')}`,
   );
+
+  // The box's biome set to desert from the list, saved: every block of the cells it reaches is desert (Bedrock 2), and a block beyond keeps its biome.
+  const beyond = '310 150 110';
+  const biomeOf = (input) => spawnSync(cubitExe, ['block-at', path.join(saves, 'Bedrock world'), '-'], { input, encoding: 'utf8' }).stdout.trim().split(/\r?\n/).map((l) => l.split('\t')[5]);
+  const [beyondBefore] = biomeOf(beyond);
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('y');
+  await page.getByLabel('Search biomes').fill('desert');
+  await page.getByLabel('Search biomes').press('Enter');
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+Enter');
+  const biomeStaged = await page.waitForFunction(() => /1 unsaved change/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true).catch(() => false);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const biomeSaved = await page.waitForFunction(() => /No unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true).catch(() => false);
+  const biomeNotice = await page.locator('.history-notice').innerText().catch(() => '');
+  // The box 300..302 x 150 x 100..102 reaches the cells 300..303 x 148..151 x 100..103.
+  const inCells = [];
+  for (let x = 300; x <= 303; x++) for (let y = 148; y <= 151; y++) for (let z = 100; z <= 103; z++) inCells.push(`${x} ${y} ${z}`);
+  const desert = biomeOf(inCells.join('\n'));
+  const [beyondAfter] = biomeOf(beyond);
+  check(
+    'A biome set from the list saves into the world: the cells the box reaches are desert, block by block, and a block beyond keeps its biome',
+    biomeStaged && biomeSaved && /Saved 1 operation/.test(biomeNotice) && desert.length === 64 && desert.every((b) => b === '2') && beyondAfter === beyondBefore && beyondBefore !== '2',
+    `${biomeNotice}; ${desert.filter((b) => b === '2').length} of ${desert.length} desert; beyond ${beyondBefore} -> ${beyondAfter}`,
+  );
+  check('cubit verify: every record writes back byte for byte after the biome', spawnSync(cubitExe, ['verify', path.join(saves, 'Bedrock world')], { encoding: 'utf8' }).status === 0);
 
   await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('i');

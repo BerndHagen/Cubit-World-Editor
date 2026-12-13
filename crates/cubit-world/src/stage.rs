@@ -1330,13 +1330,13 @@ impl Stage {
 
     /// What saving writes to a Bedrock world, as `world` is now: each
     /// staged chunk's blocks that differ from the world's, as the Java
-    /// states staged, and the Bedrock block entities a copy or a move
-    /// carried to new places ([`cubit_bedrock::World::edit`]). Refused where
-    /// the world's records of a staged region changed since they were
-    /// staged (the game wrote them), and for what Cubit does not write to
-    /// Bedrock worlds yet: biomes, entities, a Java block entity's data
-    /// (a block placed with none is written without, for the game to make
-    /// its own), deleted chunks.
+    /// states staged, the Bedrock block entities a copy or a move carried
+    /// to new places, and each 4 x 4 x 4 cell whose biome differs, set
+    /// whole ([`cubit_bedrock::World::edit`]). Refused where the world's
+    /// records of a staged region changed since they were staged (the game
+    /// wrote them), and for what Cubit does not write to Bedrock worlds
+    /// yet: entities, a Java block entity's data (a block placed with none
+    /// is written without, for the game to make its own), deleted chunks.
     pub fn bedrock_edit(
         &self,
         world: &Arc<cubit_bedrock::World>,
@@ -1359,8 +1359,7 @@ impl Stage {
         let total = staged.len();
         report(0, total);
         let mut digests: BTreeMap<String, Digest> = BTreeMap::new();
-        let mut blocks = Vec::new();
-        let mut entities = Vec::new();
+        let mut edits = cubit_bedrock::Edits::default();
         for (done, (area, cx, cz, path)) in staged.into_iter().enumerate() {
             let region =
                 format!("{}/r.{}.{}.mca", self.area_folder(area), cx.div_euclid(32), cz.div_euclid(32));
@@ -1403,12 +1402,10 @@ impl Stage {
                 Some(doc) => decode(&doc, cx, cz)?,
                 None => return Err(stage_error(format!("chunk {cx} {cz} is gone from the world"))),
             };
-            let (b, e) = bedrock_differences(area.dimension, &before, &after)?;
-            blocks.extend(b);
-            entities.extend(e);
+            bedrock_differences(area.dimension, &before, &after, &mut edits)?;
             report(done + 1, total);
         }
-        world.edit(&blocks, &entities).map_err(|e| stage_error(e.to_string()))
+        world.edit(&edits).map_err(|e| stage_error(e.to_string()))
     }
 
     /// Saves a Bedrock world's staged edits into its database, as one write
@@ -2814,7 +2811,12 @@ impl BedrockStore {
 /// Why an operation cannot be done to a Bedrock world yet, before it is done.
 fn bedrock_refusal(op: &Operation) -> Result<()> {
     match &op.edit {
-        Edit::Biome { .. } => Err(stage_error("Cubit cannot write biomes to Bedrock worlds yet")),
+        Edit::Biome { biome, .. } => match cubit_registry::bedrock::bedrock_biome(biome) {
+            Some(_) => Ok(()),
+            None => Err(stage_error(format!(
+                "Bedrock has no biome {biome}: its End has one biome, minecraft:the_end, and it has no void or biomes of data packs"
+            ))),
+        },
         Edit::DeleteChunks => Err(stage_error("Cubit cannot delete chunks of Bedrock worlds yet")),
         Edit::Paste(paste) | Edit::Move { paste, .. } => {
             let clipboard = &paste.clipboard;
@@ -2847,19 +2849,22 @@ fn java_block_entity_data(entity: &Compound) -> bool {
             .any(|(k, _)| !matches!(k.to_string_lossy().as_ref(), "id" | "x" | "y" | "z" | "keepPacked"))
 }
 
-/// What a staged chunk of a Bedrock world changes from the world's: each
-/// block that differs, as the staged Java state, and each Bedrock block
-/// entity that is not where the world has it. Refused for changed biomes
-/// and Java block entity data.
+/// What a staged chunk of a Bedrock world changes from the world's, added
+/// to `edits`: each block that differs, as the staged Java state; each
+/// Bedrock block entity that is not where the world has it; each biome
+/// cell that differs, as the box of its 4 x 4 x 4 blocks (the world's
+/// cells are read from their lowest corner, so a cell left as it was keeps
+/// whatever biomes Bedrock has within it). Refused for Java block entity
+/// data.
 fn bedrock_differences(
     dimension: Dimension,
     before: &Chunk,
     after: &Chunk,
-) -> Result<(Vec<cubit_bedrock::SetBlock>, Vec<cubit_bedrock::PutBlockEntity>)> {
+    edits: &mut cubit_bedrock::Edits,
+) -> Result<()> {
     let (cx, cz) = after.position();
     let version = cubit_bedrock::JAVA_DOCUMENT_VERSION;
     let bd = bedrock_dimension(dimension);
-    let mut blocks = Vec::new();
     for section in after.sections() {
         let y0 = section.y * 16;
         for i in 0..4096usize {
@@ -2873,19 +2878,29 @@ fn bedrock_differences(
                     y0 + y,
                     cz * 16 + i32::try_from(z).unwrap_or(0),
                 ];
-                blocks.push(cubit_bedrock::SetBlock { dimension: bd, at, state: now.into_owned() });
+                edits.blocks.push(cubit_bedrock::SetBlock { dimension: bd, at, state: now.into_owned() });
             }
         }
         for cell in 0..64usize {
             let (x, z, y) = ((cell % 4) * 4, ((cell / 4) % 4) * 4, i32::try_from(cell / 16).unwrap_or(0) * 4);
-            if after.biome(x, y0 + y, z) != before.biome(x, y0 + y, z) {
-                return Err(stage_error(format!(
-                    "biomes changed in chunk {cx} {cz}: Cubit cannot write biomes to Bedrock worlds yet"
-                )));
+            let now = after.biome(x, y0 + y, z);
+            if let Some(now) = now
+                && now != before.biome(x, y0 + y, z).unwrap_or_default()
+            {
+                let from = [
+                    cx * 16 + i32::try_from(x).unwrap_or(0),
+                    y0 + y,
+                    cz * 16 + i32::try_from(z).unwrap_or(0),
+                ];
+                edits.biomes.push(cubit_bedrock::SetBiome {
+                    dimension: bd,
+                    from,
+                    to: from.map(|v| v + 3),
+                    biome: now.to_owned(),
+                });
             }
         }
     }
-    let mut entities = Vec::new();
     for entity in after.block_entities() {
         let data = entity.nbt();
         if java_block_entity_data(data) {
@@ -2898,10 +2913,14 @@ fn bedrock_differences(
         let same =
             before.block_entity_at(at).is_some_and(|b| b.nbt().get_compound("bedrock") == Some(bedrock));
         if !same {
-            entities.push(cubit_bedrock::PutBlockEntity { dimension: bd, at, data: bedrock.clone() });
+            edits.block_entities.push(cubit_bedrock::PutBlockEntity {
+                dimension: bd,
+                at,
+                data: bedrock.clone(),
+            });
         }
     }
-    Ok((blocks, entities))
+    Ok(())
 }
 
 /// Runs `work` on every item on all but one of the machine's cores and returns the

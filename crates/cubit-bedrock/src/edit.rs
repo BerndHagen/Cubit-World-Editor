@@ -29,9 +29,17 @@
 //! - A block entity at a position whose block changed is removed: it
 //!   belonged to the block that was there.
 //!
-//! Only chunks the game has generated are written. Light, entities, pending
-//! ticks and biomes are left for the game, as it works them out or checks
-//! them when it loads the chunk.
+//! [`World::edit`] also sets biomes, each box of blocks to a Java biome
+//! written as the Bedrock biome number read back as it
+//! ([`cubit_registry::bedrock::bedrock_biome`]; refused for a biome Bedrock
+//! does not have). Bedrock keeps a biome for every block, so a box sets
+//! exactly its blocks. Each changed sub-chunk's biomes are stored as the
+//! game stores them ([`crate::Biomes::of_values`]), and one above it stored
+//! as 'the same as below' is stored as its own, so it keeps its biomes.
+//!
+//! Only chunks the game has generated are written. Light, entities and
+//! pending ticks are left for the game, as it works them out or checks them
+//! when it loads the chunk.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -41,6 +49,7 @@ use cubit_leveldb::Change;
 use cubit_nbt::{Compound, Flavor, NamedTag, Tag};
 use cubit_registry::bedrock::{self as table, Value};
 
+use crate::data_3d::Data3d;
 use crate::java::{is_water, java_at, state_parts};
 use crate::key::{ChunkKey, Dimension, tag};
 use crate::storage;
@@ -68,8 +77,70 @@ pub struct SetBlock {
     pub state: BlockState,
 }
 
+/// Blocks from `from` to `to` (both included) set to a Java biome, such as
+/// `minecraft:desert`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetBiome {
+    pub dimension: Dimension,
+    pub from: [i32; 3],
+    pub to: [i32; 3],
+    pub biome: String,
+}
+
+/// What one save writes: blocks, Bedrock block entities put at their
+/// blocks after the blocks are set (such as a chest's, carried to where a
+/// move put the chest), and biomes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Edits {
+    pub blocks: Vec<SetBlock>,
+    pub block_entities: Vec<PutBlockEntity>,
+    pub biomes: Vec<SetBiome>,
+}
+
+/// One chunk's part of [`Edits`]: biome boxes clipped to the chunk, with
+/// the Bedrock biome number.
+#[derive(Default)]
+struct ChunkEdits<'a> {
+    blocks: Vec<&'a SetBlock>,
+    block_entities: Vec<&'a PutBlockEntity>,
+    biomes: Vec<([i32; 3], [i32; 3], u32)>,
+}
+
 fn refused(reason: impl Into<String>) -> Error {
     Error::Refused { reason: reason.into() }
+}
+
+/// Sets each box of `biomes` (within one chunk) to its biome number in
+/// `data`; whether anything changed.
+fn set_biomes(data: &mut Data3d, dimension: Dimension, biomes: &[([i32; 3], [i32; 3], u32)]) -> Result<bool> {
+    let low = i32::from(lowest_sub_chunk(dimension));
+    let mut subs: BTreeMap<usize, Vec<u32>> = BTreeMap::new();
+    let local = |v: i32| v.rem_euclid(16).unsigned_abs() as usize;
+    for &(from, to, id) in biomes {
+        for sy in from[1].div_euclid(16)..=to[1].div_euclid(16) {
+            let sub = usize::try_from(sy - low)
+                .map_err(|_| refused(format!("sub-chunk {sy} is below the world")))?;
+            let values = match subs.entry(sub) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => e.insert(
+                    data.biome_values(sub)
+                        .ok_or_else(|| refused(format!("no biomes stored for sub-chunk {sy}")))?,
+                ),
+            };
+            for y in from[1].max(sy * 16)..=to[1].min(sy * 16 + 15) {
+                for x in from[0]..=to[0] {
+                    for z in from[2]..=to[2] {
+                        values[storage::index(local(x), local(y), local(z))] = id;
+                    }
+                }
+            }
+        }
+    }
+    let mut changed = false;
+    for (sub, values) in subs {
+        changed |= data.set_biome_values(sub, &values).map_err(refused)?;
+    }
+    Ok(changed)
 }
 
 /// A Bedrock block state as the game stores it: `name`, `states` with its
@@ -197,15 +268,15 @@ impl World {
     /// changed, where a block lies outside its dimension's heights or in a
     /// chunk the game has not generated, or where a state has no Bedrock form.
     pub fn set_blocks(&self, blocks: &[SetBlock]) -> Result<Vec<Change>> {
-        self.edit(blocks, &[])
+        self.edit(&Edits { blocks: blocks.to_vec(), ..Edits::default() })
     }
 
-    /// [`World::set_blocks`], and Bedrock block entities put at their
-    /// blocks after the blocks are set: such as a chest's, carried to where
-    /// a move put the chest. A changed block whose position gets none loses
-    /// the one it had.
-    pub fn edit(&self, blocks: &[SetBlock], entities: &[PutBlockEntity]) -> Result<Vec<Change>> {
-        type ChunkEdits<'a> = (Vec<&'a SetBlock>, Vec<&'a PutBlockEntity>);
+    /// [`World::set_blocks`] for `edits.blocks`, then each of
+    /// `edits.block_entities` put at its block (a changed block whose
+    /// position gets none loses the one it had), and `edits.biomes` set.
+    /// Refused, with nothing changed, as [`World::set_blocks`] is, and for a
+    /// biome Bedrock does not have or a chunk with no `Data3D` record.
+    pub fn edit(&self, edits: &Edits) -> Result<Vec<Change>> {
         let mut by_chunk: BTreeMap<(i32, i32, i32), ChunkEdits<'_>> = BTreeMap::new();
         let check = |dimension: Dimension, y: i32| -> Result<()> {
             let (low, high) = (
@@ -218,19 +289,42 @@ impl World {
                 Err(refused(format!("y {y} is outside the {} (y {low} to {high})", dimension.name())))
             }
         };
-        for b in blocks {
+        for b in &edits.blocks {
             let [x, y, z] = b.at;
             check(b.dimension, y)?;
-            by_chunk.entry((b.dimension.0, x.div_euclid(16), z.div_euclid(16))).or_default().0.push(b);
+            by_chunk.entry((b.dimension.0, x.div_euclid(16), z.div_euclid(16))).or_default().blocks.push(b);
         }
-        for e in entities {
+        for e in &edits.block_entities {
             let [x, y, z] = e.at;
             check(e.dimension, y)?;
-            by_chunk.entry((e.dimension.0, x.div_euclid(16), z.div_euclid(16))).or_default().1.push(e);
+            by_chunk
+                .entry((e.dimension.0, x.div_euclid(16), z.div_euclid(16)))
+                .or_default()
+                .block_entities
+                .push(e);
+        }
+        for b in &edits.biomes {
+            let id = table::bedrock_biome(&b.biome).ok_or_else(|| {
+                refused(format!(
+                    "Bedrock has no biome {}: its End has one biome, minecraft:the_end, and it has no void",
+                    b.biome
+                ))
+            })?;
+            let (from, to) =
+                ([0, 1, 2].map(|i| b.from[i].min(b.to[i])), [0, 1, 2].map(|i| b.from[i].max(b.to[i])));
+            check(b.dimension, from[1])?;
+            check(b.dimension, to[1])?;
+            for cx in from[0].div_euclid(16)..=to[0].div_euclid(16) {
+                for cz in from[2].div_euclid(16)..=to[2].div_euclid(16) {
+                    let low = [from[0].max(cx * 16), from[1], from[2].max(cz * 16)];
+                    let high = [to[0].min(cx * 16 + 15), to[1], to[2].min(cz * 16 + 15)];
+                    by_chunk.entry((b.dimension.0, cx, cz)).or_default().biomes.push((low, high, id));
+                }
+            }
         }
         let mut changes = Vec::new();
-        for ((dim, cx, cz), (list, puts)) in by_chunk {
-            changes.extend(self.set_in_chunk(Dimension(dim), cx, cz, &list, &puts)?);
+        for ((dim, cx, cz), chunk) in by_chunk {
+            changes.extend(self.set_in_chunk(Dimension(dim), cx, cz, &chunk)?);
         }
         Ok(changes)
     }
@@ -240,9 +334,9 @@ impl World {
         dimension: Dimension,
         cx: i32,
         cz: i32,
-        list: &[&SetBlock],
-        puts: &[&PutBlockEntity],
+        edits: &ChunkEdits<'_>,
     ) -> Result<Vec<Change>> {
+        let (list, puts) = (&edits.blocks, &edits.block_entities);
         let has = |t| self.db.contains(&ChunkKey::new(dimension, cx, cz, t).to_bytes());
         if !has(tag::VERSION) && !has(tag::LEGACY_VERSION) {
             return Err(refused(format!(
@@ -253,7 +347,7 @@ impl World {
         let mut subs: BTreeMap<i8, (Blocks, bool)> = BTreeMap::new();
         let mut columns: Vec<(usize, usize)> = Vec::new();
         let mut changed_at: Vec<[i32; 3]> = Vec::new();
-        for b in list {
+        for b in list.iter() {
             let [x, y, z] = b.at;
             let sy = i8::try_from(y.div_euclid(16)).map_err(|_| refused(format!("y {y} is out of range")))?;
             let (blocks, dirty) = match subs.entry(sy) {
@@ -292,24 +386,39 @@ impl World {
                 changes.push(Change::Put(ChunkKey::sub_chunk(dimension, cx, cz, *sy).to_bytes(), bytes));
             }
         }
-        if !changes.is_empty() {
-            changes.extend(self.heights_after(dimension, cx, cz, &subs, &columns)?);
+        // Heights and biomes share the chunk's one Data3D record.
+        let mut data = self.data_3d(dimension, cx, cz)?;
+        let mut data_changed = false;
+        if !changes.is_empty()
+            && let Some(data) = data.as_mut()
+        {
+            data_changed |= self.heights_into(data, dimension, cx, cz, &subs, &columns)?;
+        }
+        if !edits.biomes.is_empty() {
+            let data = data.as_mut().ok_or_else(|| {
+                refused(format!("chunk {cx} {cz} keeps no biomes Cubit can write (no Data3D record)"))
+            })?;
+            data_changed |= set_biomes(data, dimension, &edits.biomes)?;
+        }
+        if data_changed && let Some(data) = data {
+            changes
+                .push(Change::Put(ChunkKey::new(dimension, cx, cz, tag::DATA_3D).to_bytes(), data.write()));
         }
         changes.extend(self.block_entities_after(dimension, cx, cz, &changed_at, puts)?);
         Ok(changes)
     }
 
-    /// The chunk's `Data3D` with the heights of `columns` worked out from
-    /// their blocks as edited; none where they come out as stored.
-    fn heights_after(
+    /// Works out again the heights of `columns` in `data` from their blocks
+    /// as edited; whether any came out other than stored.
+    fn heights_into(
         &self,
+        data: &mut Data3d,
         dimension: Dimension,
         cx: i32,
         cz: i32,
         edited: &BTreeMap<i8, (Blocks, bool)>,
         columns: &[(usize, usize)],
-    ) -> Result<Option<Change>> {
-        let Some(mut data) = self.data_3d(dimension, cx, cz)? else { return Ok(None) };
+    ) -> Result<bool> {
         let (low, high) = (lowest_sub_chunk(dimension), highest_sub_chunk(dimension));
         // The first layer of each sub-chunk, top down: as edited, else as stored.
         let mut stored: BTreeMap<i8, SubChunk> = BTreeMap::new();
@@ -347,10 +456,7 @@ impl World {
             data.heights[z * 16 + x] =
                 top.map_or(0, |(sy, y)| i16::from(sy - low) * 16 + i16::try_from(y).unwrap_or(0) + 1);
         }
-        if before == data.heights {
-            return Ok(None);
-        }
-        Ok(Some(Change::Put(ChunkKey::new(dimension, cx, cz, tag::DATA_3D).to_bytes(), data.write())))
+        Ok(before != data.heights)
     }
 
     /// The chunk's block entity record without those at `positions`, as a

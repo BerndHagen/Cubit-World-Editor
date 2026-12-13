@@ -34,9 +34,9 @@ say('spike', await fill('Spike', [72, 203, 72], [72, 212, 72], 'stone'));
 const smoothed = await ed.smooth({ name: 'Smooth', dimension: dim, region: box([64, 200, 64], [80, 215, 80]), iterations: 2, mask: undefined });
 say('smooth', smoothed);
 if (!smoothed.summary || smoothed.summary.blocks === 0) throw new Error('the smoothing changed nothing');
-// Not written to Bedrock worlds yet: refused before it is done.
+// A biome Bedrock does not have: refused before it is done.
 try {
-  await ed.setBiome({ name: 'Biome', dimension: dim, region: box([0, 200, 0], [3, 203, 3]), biome: 'minecraft:desert' });
+  await ed.setBiome({ name: 'Biome', dimension: dim, region: box([0, 200, 0], [3, 203, 3]), biome: 'minecraft:the_void' });
   console.log('  biome: ACCEPTED');
 } catch (e) {
   console.log(`  biome: refused: ${e.message}`);

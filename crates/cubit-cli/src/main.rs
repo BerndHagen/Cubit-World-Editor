@@ -89,7 +89,8 @@ Usage:
                                 and why), the bits per block stored, the second
                                 layer's block, and the height the chunk stores
                                 for the column (the y above the highest block
-                                the game counts there)
+                                the game counts there), and the biome there
+                                (the game's number)
   cubit set-block <world-folder> <x> <y> <z> <block> [nether|end]
                                 Set one block, such as stone or
                                 oak_stairs[facing=east], at once. Backs the
@@ -421,25 +422,31 @@ fn bedrock_blocks_listed(folder: &Path) -> Result<bool> {
         };
         let [x, y, z] = at;
         // A record that does not read is reported on its line; the other positions are still answered.
-        let read = world
-            .blocks_at(dimension, at)
-            .and_then(|l| Ok((l, world.storage_at(dimension, at)?, world.height_at(dimension, x, z)?)));
+        let read = world.blocks_at(dimension, at).and_then(|l| {
+            Ok((
+                l,
+                world.storage_at(dimension, at)?,
+                world.height_at(dimension, x, z)?,
+                world.biome_at(dimension, at)?,
+            ))
+        });
         match read {
-            Ok((None, _, _)) => {
+            Ok((None, ..)) => {
                 all_read = false;
-                println!("{x} {y} {z}\tnone\t\t\t");
+                println!("{x} {y} {z}\tnone\t\t\t\t");
             }
-            Ok((Some(layers), storage, height)) => {
+            Ok((Some(layers), storage, height, biome)) => {
                 let block =
                     layers.first().map_or_else(|| "minecraft:air".to_owned(), cubit_bedrock::state_command);
                 let bits = storage.first().map_or_else(String::new, |(b, _)| b.to_string());
                 let second = layers.get(1).map_or_else(String::new, cubit_bedrock::state_command);
                 let height = height.map_or_else(String::new, |h| h.to_string());
-                println!("{x} {y} {z}\t{block}\t{bits}\t{second}\t{height}");
+                let biome = biome.map_or_else(String::new, |b| b.to_string());
+                println!("{x} {y} {z}\t{block}\t{bits}\t{second}\t{height}\t{biome}");
             }
             Err(e) => {
                 all_read = false;
-                println!("{x} {y} {z}\terror: {e}\t\t\t");
+                println!("{x} {y} {z}\terror: {e}\t\t\t\t");
             }
         }
     }

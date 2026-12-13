@@ -17,7 +17,7 @@ pub mod verify;
 pub mod world;
 
 pub use data_3d::{Biomes, Data3d};
-pub use edit::{BLOCK_STATE_VERSION, PutBlockEntity, SetBlock};
+pub use edit::{BLOCK_STATE_VERSION, Edits, PutBlockEntity, SetBiome, SetBlock};
 pub use java::{BEDROCK_BLOCK_ENTITY, JAVA_DOCUMENT_VERSION, JavaSection, java_state, state_parts};
 pub use key::{ChunkKey, Dimension, tag};
 pub use sub_chunk::{Layer, SubChunk, SubChunkError, state_command, state_text};

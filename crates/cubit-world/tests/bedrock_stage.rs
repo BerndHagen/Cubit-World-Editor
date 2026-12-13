@@ -93,12 +93,23 @@ fn a_bedrock_world_is_edited_in_a_stage_and_saved_into_its_database() {
     )
     .unwrap();
     stage.apply(&moving).unwrap();
-    // What Cubit cannot write yet is refused before it is done.
+    // Desert in the gold's cells; the void, which Bedrock does not have, refused before it is done.
     let biome =
         Operation::set_biome("Biome", Dimension::Overworld, Region::Box(gold), "desert", None).unwrap();
-    let refused = stage.apply(&biome).unwrap_err().to_string();
-    assert!(refused.contains("biomes"), "{refused}");
-    assert_eq!(stage.applied(), 2);
+    assert!(stage.apply(&biome).unwrap().biomes > 0);
+    let void =
+        Operation::set_biome("Void", Dimension::Overworld, Region::Box(gold), "the_void", None).unwrap();
+    let refused = stage.apply(&void).unwrap_err().to_string();
+    assert!(refused.contains("Bedrock has no biome minecraft:the_void"), "{refused}");
+    assert_eq!(stage.applied(), 3);
+    // The world's biome numbers around the gold, up through the sub-chunks above, before the save.
+    let around_gold: Vec<[i32; 3]> = (x - 12..x + 12)
+        .flat_map(|bx| (y - 8..y + 40).flat_map(move |by| (z - 12..z + 12).map(move |bz| [bx, by, bz])))
+        .collect();
+    let numbers = |world: &cubit_bedrock::World| -> Vec<Option<u32>> {
+        around_gold.iter().map(|&p| world.biome_at(cubit_bedrock::Dimension::OVERWORLD, p).unwrap()).collect()
+    };
+    let before = numbers(&cubit_bedrock::World::open(&world_dir).unwrap());
 
     // Saved: the world's database, as the editor saves it.
     let mut world = cubit_bedrock::World::open(&world_dir).unwrap();
@@ -143,6 +154,23 @@ fn a_bedrock_world_is_edited_in_a_stage_and_saved_into_its_database() {
         world.block_entity_at(cubit_bedrock::Dimension::OVERWORLD, chest).unwrap().is_none(),
         "none left behind"
     );
+    // Each cell the gold reaches is desert, every block of it; every other block keeps its biome.
+    let desert = cubit_registry::bedrock::bedrock_biome("minecraft:desert");
+    let cell = |p: [i32; 3]| p.map(|v| v.div_euclid(4));
+    let reached =
+        |p: [i32; 3]| (0..3).all(|i| cell(gold.min)[i] <= cell(p)[i] && cell(p)[i] <= cell(gold.max)[i]);
+    let after = numbers(&world);
+    let mut desert_blocks = 0;
+    for ((p, was), now) in around_gold.iter().zip(&before).zip(&after) {
+        if reached(*p) {
+            assert_eq!(*now, desert, "at {p:?}, in a cell the gold reaches");
+            desert_blocks += 1;
+        } else {
+            assert_eq!(now, was, "at {p:?}, outside the cells the gold reaches");
+        }
+    }
+    assert!(desert_blocks >= 75, "{desert_blocks}");
+    assert_ne!(before, after);
     // Every record still reads and writes back byte for byte.
     let report = cubit_bedrock::verify(&world);
     assert!(report.failures.is_empty(), "{:?}", report.failures.first());

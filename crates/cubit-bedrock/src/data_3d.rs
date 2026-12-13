@@ -30,6 +30,30 @@ pub enum Biomes {
     },
 }
 
+impl Biomes {
+    /// A storage of every position's biome number, in [`storage::index`]
+    /// order, as the game writes one: the numbers in the order they first
+    /// come, in the fewest bits that hold them ([`storage::bits_for`]), 0
+    /// bits for one number. (The corpus's game-made worlds are written so:
+    /// `tests/data_3d_corpus.rs`.)
+    pub fn of_values(values: &[u32]) -> Self {
+        let mut palette: Vec<u32> = Vec::new();
+        let indices = values
+            .iter()
+            .map(|v| {
+                let at = palette.iter().position(|p| p == v).unwrap_or_else(|| {
+                    palette.push(*v);
+                    palette.len() - 1
+                });
+                u16::try_from(at).unwrap_or(u16::MAX)
+            })
+            .collect::<Vec<_>>();
+        let bits = storage::bits_for(palette.len());
+        let indices = if bits == 0 { vec![0; storage::VOLUME] } else { indices };
+        Self::Palette { bits, indices, palette }
+    }
+}
+
 /// A `Data3D` record, read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Data3d {
@@ -124,10 +148,67 @@ impl Data3d {
         out
     }
 
+    /// What the game would not load in the record: a biome storage of its
+    /// own above one stored as 'the same as below', on which Bedrock 1.26.70
+    /// crashes. The game never writes one.
+    pub fn problem(&self) -> Option<String> {
+        let first = self.biomes.iter().position(|b| *b == Biomes::SameAsBelow)?;
+        let own = self.biomes[first..].iter().position(|b| *b != Biomes::SameAsBelow)?;
+        Some(format!(
+            "the biomes of sub-chunk {} are stored as their own above sub-chunk {first}'s 'the same as below', which the game cannot load",
+            first + own
+        ))
+    }
+
     /// The stored height of a column, x and z from 0 to 15: the y above its
     /// highest counted block, from the bottom of the world.
     pub fn height(&self, x: usize, z: usize) -> i16 {
         self.heights[z * 16 + x]
+    }
+
+    /// Every position's biome number of a sub-chunk (`sub` from the
+    /// dimension's lowest), in [`storage::index`] order, following 'the same
+    /// as below'; `None` beyond the stored sub-chunks.
+    pub fn biome_values(&self, sub: usize) -> Option<Vec<u32>> {
+        let mut i = sub;
+        loop {
+            match self.biomes.get(i)? {
+                Biomes::SameAsBelow => i = i.checked_sub(1)?,
+                Biomes::Palette { indices, palette, .. } => {
+                    return indices.iter().map(|&p| palette.get(usize::from(p)).copied()).collect();
+                }
+            }
+        }
+    }
+
+    /// Sets every position's biome number of a stored sub-chunk, in
+    /// [`storage::index`] order. Every other sub-chunk keeps its biomes, and
+    /// 'the same as below' stays only at the end of the record, as the game
+    /// writes it: Bedrock 1.26.70 crashes loading a storage of its own above
+    /// one (found by `tools/gate/bedrock-biomes.mjs`). So each sub-chunk
+    /// below stored so is stored as its own, as is the one just above where
+    /// it was stored so. Returns whether anything changed; refuses a
+    /// sub-chunk beyond the stored ones.
+    pub fn set_biome_values(&mut self, sub: usize, values: &[u32]) -> Result<bool, String> {
+        let before = self.biome_values(sub).ok_or_else(|| format!("no biome storage for sub-chunk {sub}"))?;
+        if before == values {
+            return Ok(false);
+        }
+        if values.len() != storage::VOLUME {
+            return Err(format!("{} biome numbers for a sub-chunk of {}", values.len(), storage::VOLUME));
+        }
+        for below in 0..sub {
+            if self.biomes[below] == Biomes::SameAsBelow {
+                let had =
+                    self.biome_values(below).ok_or("the lowest biome storage is 'the same as below'")?;
+                self.biomes[below] = Biomes::of_values(&had);
+            }
+        }
+        if self.biomes.get(sub + 1) == Some(&Biomes::SameAsBelow) {
+            self.biomes[sub + 1] = Biomes::of_values(&before);
+        }
+        self.biomes[sub] = Biomes::of_values(values);
+        Ok(true)
     }
 
     /// The biome number at a position: `sub` counts sub-chunks from the
@@ -142,5 +223,44 @@ impl Data3d {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(biome: u32) -> Biomes {
+        Biomes::of_values(&[biome; storage::VOLUME])
+    }
+
+    #[test]
+    fn a_storage_set_above_the_same_as_below_keeps_that_only_at_the_end() {
+        // As the game writes a chunk: its own storages, then 'the same as below' to the top.
+        let mut data = Data3d {
+            heights: [0; 256],
+            biomes: vec![
+                one(1),
+                one(0),
+                Biomes::SameAsBelow,
+                Biomes::SameAsBelow,
+                Biomes::SameAsBelow,
+                Biomes::SameAsBelow,
+            ],
+        };
+        let mut values = vec![0; storage::VOLUME];
+        values[storage::index(1, 2, 3)] = 2;
+        assert!(data.set_biome_values(4, &values).unwrap());
+        assert_eq!(data.biomes, vec![one(1), one(0), one(0), one(0), Biomes::of_values(&values), one(0)]);
+        // Each sub-chunk reads as before but the one set.
+        for sub in [0, 1, 2, 3, 5] {
+            assert_eq!(data.biome_values(sub).unwrap(), vec![if sub == 0 { 1 } else { 0 }; storage::VOLUME]);
+        }
+        assert_eq!(data.biome(4, 1, 2, 3), Some(2));
+        // The same values again change nothing.
+        assert!(!data.set_biome_values(4, &values).unwrap());
+        assert_eq!(data.problem(), None);
+        data.biomes[2] = Biomes::SameAsBelow;
+        assert!(data.problem().unwrap().contains("sub-chunk 3"));
     }
 }

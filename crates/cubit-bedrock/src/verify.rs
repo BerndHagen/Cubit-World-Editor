@@ -109,6 +109,7 @@ pub fn verify(world: &World) -> Report {
                 Err(e) => fail(&mut r, e.to_string()),
             },
             Some(k) if k.tag == tag::DATA_3D => match Data3d::read(&value) {
+                Ok(d) if let Some(problem) = d.problem() => fail(&mut r, problem),
                 Ok(d) if d.write() == value => *r.checked.entry(HEIGHTS_AND_BIOMES).or_default() += 1,
                 Ok(_) => fail(&mut r, "does not write back the same".to_owned()),
                 Err(e) => fail(&mut r, e),

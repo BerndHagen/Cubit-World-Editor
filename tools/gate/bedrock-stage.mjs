@@ -7,7 +7,7 @@
 // native module (bedrock-stage-edit.mjs): a floor, a replace in half of it,
 // a brush stroke, a lasso across a chunk border, a fill undone, redone and
 // undone again, the chest moved 4 east with what is around it, a chest and
-// stairs stacked twice, a platform with a spike smoothed, a biome refused,
+// stairs stacked twice, a platform with a spike smoothed, the void refused,
 // and Save. `cubit verify` reads every record back byte for byte; Cubit reads
 // the blocks the edits leave. The server opens the world without repairing
 // its database and finds those blocks, and 600 positions of the edited area
@@ -66,7 +66,7 @@ check('The server made the world and put diamonds into a chest', placed === 'Blo
 const edit = spawnSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'bedrock-stage-edit.mjs'), nativeModule, world, ...(negative ? ['--negative'] : [])], { encoding: 'utf8', env });
 console.log(edit.stdout.trimEnd());
 check('Every edit is staged and saved as the app does', edit.status === 0 && /saved: \{"operations":\d+/.test(edit.stdout), edit.status === 0 ? '' : edit.stderr.split(/\r?\n/).slice(-4).join(' | '));
-check('A biome is refused before it is done, as Cubit does not write biomes to Bedrock worlds yet', /biome: refused: .*biomes/.test(edit.stdout));
+check('The void, which Bedrock does not have, is refused before it is done', /biome: refused: Bedrock has no biome minecraft:the_void/.test(edit.stdout));
 const verify = spawnSync(cubitExe, ['verify', world], { encoding: 'utf8' });
 check('cubit verify: every record writes back byte for byte after the save', verify.status === 0);
 

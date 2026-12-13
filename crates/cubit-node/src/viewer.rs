@@ -1083,10 +1083,17 @@ impl Task for BiomeMapTask {
 
 #[napi]
 impl Viewer {
-    /// The biomes of the world's game version, by name.
+    /// The biomes of the world's game version, by name; for a Bedrock
+    /// world, those of the Java version it is read as that Bedrock has, as
+    /// only those can be written to it.
     #[napi]
     pub fn biomes(&self) -> Vec<String> {
-        cubit_registry::biomes(self.data_version).names().iter().map(|n| (*n).to_owned()).collect()
+        cubit_registry::biomes(self.data_version)
+            .names()
+            .iter()
+            .filter(|n| !self.source.is_bedrock() || cubit_registry::bedrock::bedrock_biome(n).is_some())
+            .map(|n| (*n).to_owned())
+            .collect()
     }
 
     /// The biomes of `width` x `height` cells of `step` blocks, the first

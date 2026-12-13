@@ -7,6 +7,7 @@
 //! (sub-chunks of versions 1, 8 and 9, `Data3D` biomes); the forms before
 //! 1.2.13 and the old world type's 2D biomes are recognised and not read.
 
+pub mod block_data;
 pub mod data_3d;
 pub mod edit;
 pub mod java;

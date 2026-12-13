@@ -41,7 +41,14 @@ fn every_chunk_reads_as_a_java_document_with_the_same_blocks() {
                     let (x, z, y) = (i % 16, (i / 16) % 16, i / 256);
                     let want = &section.palette[usize::from(section.indices[(y * 16 + z) * 16 + x])];
                     let got = chunk.block(x, section.y * 16 + i32::try_from(y).unwrap(), z).unwrap();
-                    assert_eq!(got, want, "chunk {cx} {cz} section {} at {x} {y} {z}", section.y);
+                    // Stored as the game stores it: a default state by its id alone.
+                    let v = cubit_bedrock::JAVA_DOCUMENT_VERSION;
+                    assert_eq!(
+                        cubit_registry::complete(got, v),
+                        cubit_registry::complete(want, v),
+                        "chunk {cx} {cz} section {} at {x} {y} {z}",
+                        section.y
+                    );
                 }
             }
             for entity in chunk.block_entities() {

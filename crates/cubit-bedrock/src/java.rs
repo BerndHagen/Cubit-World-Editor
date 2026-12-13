@@ -7,7 +7,9 @@
 //! in the second layer makes the block waterlogged, where the Java block can
 //! be. Biomes are sampled into Java's 4 x 4 x 4 cells at each cell's lowest
 //! corner, numbers read as Java biomes. A block Java does not have keeps its
-//! Bedrock name, as an unknown block.
+//! Bedrock name, as an unknown block. Where Bedrock keeps part of a block's
+//! Java state in its block entity (a bed's colour, a chest's half), the
+//! block is read as its block entity says ([`crate::block_data`]).
 
 use cubit_chunk::BlockState;
 use cubit_nbt::{Compound, List, NamedTag, Tag};
@@ -87,6 +89,7 @@ impl World {
         }
         let data: Option<Data3d> = self.data_3d(dimension, cx, cz)?;
         let lowest = i32::from(lowest_sub_chunk(dimension));
+        let entities = self.state_entities(dimension, cx, cz)?;
         let mut out = Vec::new();
         for sy in -64i8..=63 {
             let Some(sub) = self.sub_chunk(dimension, cx, cz, sy)? else { continue };
@@ -115,10 +118,60 @@ impl World {
                     }
                 }
             }
+            // Blocks whose block entity keeps part of their Java state.
+            for (at, entity) in &entities {
+                if at[1].div_euclid(16) != i32::from(sy) {
+                    continue;
+                }
+                let local = |v: i32| v.rem_euclid(16).unsigned_abs() as usize;
+                let i = (local(at[1]) * 16 + local(at[2])) * 16 + local(at[0]);
+                let read = palette[usize::from(indices[i])].clone();
+                let refined = crate::block_data::java_with_entity(read.clone(), entity, *at);
+                if refined != read {
+                    let p = palette.iter().position(|s| *s == refined).unwrap_or_else(|| {
+                        palette.push(refined);
+                        palette.len() - 1
+                    });
+                    indices[i] = u16::try_from(p).unwrap_or(u16::MAX);
+                }
+            }
             let biomes = java_biomes(data.as_ref(), i32::from(sy) - lowest);
             out.push(JavaSection { y: i32::from(sy), palette, indices, biomes });
         }
         Ok(Some(out))
+    }
+
+    /// The chunk's block entities by position, for the blocks whose Java
+    /// state they keep part of.
+    pub(crate) fn state_entities(
+        &self,
+        dimension: Dimension,
+        cx: i32,
+        cz: i32,
+    ) -> Result<Vec<([i32; 3], Compound)>> {
+        let Some(BlockEntities { entities, .. }) = self.block_entities(dimension, cx, cz)? else {
+            return Ok(Vec::new());
+        };
+        Ok(entities
+            .into_iter()
+            .filter_map(|(e, _)| {
+                let at = position_of(&e)?.map(|v| i32::try_from(v).unwrap_or(i32::MIN));
+                Some((at, e.tag.as_compound()?.clone()))
+            })
+            .collect())
+    }
+
+    /// The Java state a block of the world reads as, its block entity
+    /// included; `None` where its chunk does not exist.
+    pub fn java_block_at(&self, dimension: Dimension, at: [i32; 3]) -> Result<Option<BlockState>> {
+        let Some(layers) = self.blocks_at(dimension, at)? else { return Ok(None) };
+        let read =
+            layers.first().map_or_else(|| BlockState::new("minecraft:air"), |f| java_at(f, layers.get(1)));
+        let entities = self.state_entities(dimension, at[0].div_euclid(16), at[2].div_euclid(16))?;
+        Ok(Some(match entities.iter().find(|(p, _)| *p == at) {
+            Some((_, e)) => crate::block_data::java_with_entity(read, e, at),
+            None => read,
+        }))
     }
 
     /// A chunk as a Java chunk's NBT document ([`JAVA_DOCUMENT_VERSION`]),
@@ -221,7 +274,10 @@ fn java_biomes(data: Option<&Data3d>, sub: i32) -> Option<(Vec<String>, Vec<u16>
 
 /// A section as the game writes it since 1.18: `Y`, `block_states` and
 /// `biomes`, each a palette with its indices packed into longs (blocks at
-/// least 4 bits, none for a palette of one), plains where no biome is known.
+/// least 4 bits, none for a palette of one), plains where no biome is known;
+/// each block state as the game stores it at [`JAVA_DOCUMENT_VERSION`]
+/// ([`cubit_registry::for_storage`]: since 26.3 a default state by its id
+/// alone), so a block placed in it compares as the game's own would.
 fn section_nbt(section: &JavaSection) -> Result<Compound> {
     use cubit_chunk::packed::{Packing, bits_for, pack};
     let bad = |e: cubit_chunk::ChunkError| Error::Corrupt {
@@ -240,6 +296,8 @@ fn section_nbt(section: &JavaSection) -> Result<Compound> {
         .palette
         .iter()
         .map(|b| {
+            // As the game stores it at the document's version: a default state by its id alone.
+            let b = &cubit_registry::for_storage(b, JAVA_DOCUMENT_VERSION);
             let mut c = Compound::new();
             c.insert("Name", Tag::String(b.name.as_str().into()));
             if !b.properties.is_empty() {

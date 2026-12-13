@@ -1336,7 +1336,8 @@ impl Stage {
     /// records of a staged region changed since they were staged (the game
     /// wrote them), and for what Cubit does not write to Bedrock worlds
     /// yet: entities, a Java block entity's data (a block placed with none
-    /// is written without, for the game to make its own), deleted chunks.
+    /// gets the record the game makes for it, with what its Java state
+    /// decides of it, [`cubit_bedrock::block_data`]), deleted chunks.
     pub fn bedrock_edit(
         &self,
         world: &Arc<cubit_bedrock::World>,

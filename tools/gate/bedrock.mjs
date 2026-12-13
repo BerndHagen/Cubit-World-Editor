@@ -196,15 +196,18 @@ export async function touch(s, chunks) {
 
 /**
  * Puts a behavior pack into the world `world` of the server in `dir` whose
- * script tells the game's own biomes, through the Script API's
- * `Dimension.getBiome` (@minecraft/server 2.0.0): `scriptevent cubit:cell
- * x1 y1 z1 x2 y2 z2` is answered with each biome of the Overworld's blocks
- * in that box and how many blocks have it, and `scriptevent cubit:names`
- * with every biome the game has. The server logs what scripts say only
- * with its content log on the console, which this turns on. Call before
- * the server first opens the world.
+ * script tells what the game itself has, through its Script API
+ * (@minecraft/server 2.0.0): `scriptevent cubit:cell x1 y1 z1 x2 y2 z2` is
+ * answered with each biome of the Overworld's blocks in that box
+ * (`Dimension.getBiome`) and how many blocks have it, `scriptevent
+ * cubit:names` with every biome the game has, and `scriptevent cubit:block
+ * x y z` with a block: its type, its item and the item's name (where the
+ * game names a bed's or a banner's colour, or a pot's plant), its slots and
+ * what they hold, and a piston's state. The server logs what scripts say
+ * only with its content log on the console, which this turns on. Call
+ * before the server first opens the world.
  */
-export function biomeProbe(dir, world) {
+export function scriptProbe(dir, world) {
   const uuid = (n) => `c0b17000-0000-4000-8000-00000000000${n}`;
   const pack = path.join(world, 'behavior_packs', 'cubit_probe');
   mkdirSync(path.join(pack, 'scripts'), { recursive: true });
@@ -223,6 +226,22 @@ export function biomeProbe(dir, world) {
 system.afterEvents.scriptEventReceive.subscribe((e) => {
   if (e.id === 'cubit:names') {
     console.warn('CUBIT names ' + BiomeTypes.getAll().map((b) => b.id).sort().join(' '));
+    return;
+  }
+  if (e.id === 'cubit:block') {
+    const [x, y, z] = e.message.split(' ').map(Number);
+    const key = 'CUBIT block ' + e.message.replaceAll(' ', ',') + ' ';
+    try {
+      const b = world.getDimension('overworld').getBlock({ x, y, z });
+      const item = b.getItemStack(1, true);
+      const inv = b.getComponent('minecraft:inventory');
+      const held = [];
+      if (inv) for (let i = 0; i < inv.container.size; i++) { const s = inv.container.getItem(i); if (s) held.push(s.typeId + '*' + s.amount); }
+      const answer = { type: b.typeId, item: item?.typeId ?? null, name: item?.localizationKey ?? null, slots: inv ? inv.container.size : null, holds: held, piston: b.getComponent('minecraft:piston')?.state ?? null };
+      console.warn(key + JSON.stringify(answer));
+    } catch (err) {
+      console.warn(key + JSON.stringify({ error: String(err) }));
+    }
     return;
   }
   if (e.id !== 'cubit:cell') return;
@@ -246,7 +265,14 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
   writeFileSync(props, readFileSync(props, 'utf8').replace(/content-log-console-output-enabled=\w+/, 'content-log-console-output-enabled=true'));
 }
 
-/** The game's biomes of the blocks from `from` to `to` (both included), through {@link biomeProbe}: a Map of biome id to count. */
+/** What the game says of the block at `at`, through {@link scriptProbe}: `{ type, item, name, slots, holds, piston }`. */
+export async function blockInfo(s, at) {
+  const key = `CUBIT block ${at.join(',')} `;
+  const line = await s.command(`scriptevent cubit:block ${at.join(' ')}`, 30000, new RegExp(key));
+  return JSON.parse(line.slice(line.indexOf(key) + key.length));
+}
+
+/** The game's biomes of the blocks from `from` to `to` (both included), through {@link scriptProbe}: a Map of biome id to count. */
 export async function biomesIn(s, from, to) {
   const key = [...from, ...to].join(',');
   const line = await s.command(`scriptevent cubit:cell ${[...from, ...to].join(' ')}`, 30000, new RegExp(`CUBIT cell ${key} `));
@@ -255,7 +281,7 @@ export async function biomesIn(s, from, to) {
   return new Map(rest.split(' ').map((p) => [p.split('=')[0], Number(p.split('=')[1])]));
 }
 
-/** Every biome the game has, as ids such as minecraft:plains, through {@link biomeProbe}. */
+/** Every biome the game has, as ids such as minecraft:plains, through {@link scriptProbe}. */
 export async function gameBiomes(s) {
   const line = await s.command('scriptevent cubit:names', 30000, /CUBIT names /);
   return line.slice(line.indexOf('CUBIT names ') + 'CUBIT names '.length).trim().split(' ');

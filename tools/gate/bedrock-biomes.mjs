@@ -2,7 +2,7 @@
 // saved, and judged by the game: the gate for writing Bedrock biomes.
 //
 // The Bedrock Dedicated Server makes a world with a behavior pack whose
-// script tells the game's own biome of any block (biomeProbe in
+// script tells the game's own biome of any block (scriptProbe in
 // bedrock.mjs, the Script API's Dimension.getBiome), loads and changes each
 // chunk of a ticking area, and tells the biomes of every box the gate looks
 // at. Then, through the app's native module (bedrock-biomes-edit.mjs): each
@@ -34,7 +34,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { at3, biomeProbe, biomesIn, gameBiomes, loaded, prepare, server, serverVersion, touch } from './bedrock.mjs';
+import { at3, scriptProbe, biomesIn, gameBiomes, loaded, prepare, server, serverVersion, touch } from './bedrock.mjs';
 import { nativeModule, repo } from './lib.mjs';
 
 const argv = process.argv.slice(2);
@@ -83,7 +83,7 @@ writeFileSync(
 const area = [0, 0, 111, 111];
 
 // ----- 1. The server makes the world, and tells the biomes the gate looks at.
-biomeProbe(dir, world);
+scriptProbe(dir, world);
 let s = server(dir);
 await s.until(/Server started/);
 for (const rule of ['randomtickspeed 0', 'dofiretick false', 'domobspawning false', 'dodaylightcycle false', 'doweathercycle false']) await s.command(`gamerule ${rule}`);

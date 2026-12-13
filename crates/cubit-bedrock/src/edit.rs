@@ -27,7 +27,15 @@
 //!   ([`cubit_registry::bedrock::counts_for_height`]); water in the second
 //!   layer counts, as the game counts it.
 //! - A block entity at a position whose block changed is removed: it
-//!   belonged to the block that was there.
+//!   belonged to the block that was there. Where Bedrock keeps part of the
+//!   new block's Java state in a block entity (a bed's colour, a chest's
+//!   half: [`crate::block_data`]), the block gets the one the game makes for
+//!   it, that part set; one carried along by a copy or a move keeps what
+//!   else it holds and gets that part. A chest is written as half of a
+//!   double chest only where its other half is there after the edit, and a
+//!   piston as extended only where its head is in front of it, as the game
+//!   keeps neither without the other part (it does away with a piston
+//!   extended without its head).
 //!
 //! [`World::edit`] also sets biomes, each box of blocks to a Java biome
 //! written as the Bedrock biome number read back as it
@@ -49,6 +57,7 @@ use cubit_leveldb::Change;
 use cubit_nbt::{Compound, Flavor, NamedTag, Tag};
 use cubit_registry::bedrock::{self as table, Value};
 
+use crate::block_data;
 use crate::data_3d::Data3d;
 use crate::java::{is_water, java_at, state_parts};
 use crate::key::{ChunkKey, Dimension, tag};
@@ -322,9 +331,30 @@ impl World {
                 }
             }
         }
+        // Each block as it will be, for a chest to find its other half.
+        let finally: HashMap<(i32, [i32; 3]), BlockState> = edits
+            .blocks
+            .iter()
+            .map(|b| {
+                (
+                    (b.dimension.0, b.at),
+                    cubit_registry::complete(&b.state, table::JAVA_DATA_VERSION).into_owned(),
+                )
+            })
+            .collect();
+        let paired = |dimension: Dimension, at: [i32; 3], java: &BlockState| -> bool {
+            block_data::other_part(java, at).is_some_and(|p| match finally.get(&(dimension.0, p)) {
+                Some(other) => block_data::completes(java, other),
+                None => self
+                    .java_block_at(dimension, p)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|other| block_data::completes(java, &other)),
+            })
+        };
         let mut changes = Vec::new();
         for ((dim, cx, cz), chunk) in by_chunk {
-            changes.extend(self.set_in_chunk(Dimension(dim), cx, cz, &chunk)?);
+            changes.extend(self.set_in_chunk(Dimension(dim), cx, cz, &chunk, &paired)?);
         }
         Ok(changes)
     }
@@ -335,8 +365,12 @@ impl World {
         cx: i32,
         cz: i32,
         edits: &ChunkEdits<'_>,
+        paired: &dyn Fn(Dimension, [i32; 3], &BlockState) -> bool,
     ) -> Result<Vec<Change>> {
-        let (list, puts) = (&edits.blocks, &edits.block_entities);
+        let list = &edits.blocks;
+        // What the world's block entities say of their blocks' Java states.
+        let entities = self.state_entities(dimension, cx, cz)?;
+        let entity_at = |at: [i32; 3]| entities.iter().find(|(p, _)| *p == at).map(|(_, e)| e);
         let has = |t| self.db.contains(&ChunkKey::new(dimension, cx, cz, t).to_bytes());
         if !has(tag::VERSION) && !has(tag::LEGACY_VERSION) {
             return Err(refused(format!(
@@ -347,6 +381,7 @@ impl World {
         let mut subs: BTreeMap<i8, (Blocks, bool)> = BTreeMap::new();
         let mut columns: Vec<(usize, usize)> = Vec::new();
         let mut changed_at: Vec<[i32; 3]> = Vec::new();
+        let mut changed_to: HashMap<[i32; 3], BlockState> = HashMap::new();
         for b in list.iter() {
             let [x, y, z] = b.at;
             let sy = i8::try_from(y.div_euclid(16)).map_err(|_| refused(format!("y {y} is out of range")))?;
@@ -359,7 +394,12 @@ impl World {
             let local = |v: i32| v.rem_euclid(16).unsigned_abs() as usize;
             let i = storage::index(local(x), local(y), local(z));
             let wanted = cubit_registry::complete(&b.state, table::JAVA_DATA_VERSION).into_owned();
-            if java_at(&blocks.layers[0][i], Some(&blocks.layers[1][i])) == wanted {
+            let read = java_at(&blocks.layers[0][i], Some(&blocks.layers[1][i]));
+            let read = match entity_at(b.at) {
+                Some(e) => block_data::java_with_entity(read, e, b.at),
+                None => read,
+            };
+            if read == wanted {
                 continue;
             }
             let bedrock = table::bedrock_state(&wanted)
@@ -377,6 +417,7 @@ impl World {
             *dirty = true;
             columns.push((local(x), local(z)));
             changed_at.push(b.at);
+            changed_to.insert(b.at, wanted);
         }
         let mut changes = Vec::new();
         for (sy, (blocks, dirty)) in &subs {
@@ -404,7 +445,30 @@ impl World {
             changes
                 .push(Change::Put(ChunkKey::new(dimension, cx, cz, tag::DATA_3D).to_bytes(), data.write()));
         }
-        changes.extend(self.block_entities_after(dimension, cx, cz, &changed_at, puts)?);
+        // The block entities to put: those carried along, and those the new blocks' states decide part of.
+        let mut puts: Vec<PutBlockEntity> = edits.block_entities.iter().map(|p| (*p).clone()).collect();
+        for put in &mut puts {
+            let state = match changed_to.get(&put.at) {
+                Some(s) => Some(s.clone()),
+                None => self.java_block_at(dimension, put.at)?,
+            };
+            if let Some(data) = state.and_then(|s| {
+                block_data::block_entity(&s, put.at, Some(&put.data), paired(dimension, put.at, &s))
+            }) {
+                put.data = data;
+            }
+        }
+        for (at, state) in &changed_to {
+            if puts.iter().any(|p| p.at == *at) {
+                continue;
+            }
+            if let Some(data) = block_data::block_entity(state, *at, None, paired(dimension, *at, state)) {
+                puts.push(PutBlockEntity { dimension, at: *at, data });
+            }
+        }
+        // In position order, so the record does not depend on the order of the edits.
+        puts.sort_by_key(|p| (p.at[1], p.at[2], p.at[0]));
+        changes.extend(self.block_entities_after(dimension, cx, cz, &changed_at, &puts)?);
         Ok(changes)
     }
 
@@ -469,7 +533,7 @@ impl World {
         cx: i32,
         cz: i32,
         positions: &[[i32; 3]],
-        puts: &[&PutBlockEntity],
+        puts: &[PutBlockEntity],
     ) -> Result<Option<Change>> {
         let (bytes, entities) = match self.block_entities(dimension, cx, cz)? {
             Some(BlockEntities { bytes, entities }) => (bytes, entities),

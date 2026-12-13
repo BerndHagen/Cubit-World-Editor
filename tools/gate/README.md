@@ -68,14 +68,45 @@ and asks the server about the block above each position, so Cubit's reading
 of the placed blocks, the widths and the server's answers at the random
 positions must fail. Needs `cargo build --release -p cubit-cli`.
 
+`bedrock-write.mjs` checks what `crates/cubit-bedrock` writes (`cubit
+set-block` on a Bedrock world). The server makes a world, loads the chunks of
+its ticking areas and changes each, as it saves a chunk it generated only once
+something in it changed. Cubit then writes, in two writes, every Java 26.3
+state: those not in water on a stone floor; each waterlogged block, kelp,
+seagrass and bubble columns, water and lava floating, apart; 400 blocks over
+the terrain; stone over a chest the server filled; and 500 states on a floor
+at y 300. `cubit verify` reads every record back byte for byte, and Cubit
+reads each written block as the Bedrock state the game has for its Java
+state, with water in the second layer where it belongs. The server opens the
+world without repairing its database and finds each written block, every
+state (`testforblock`); a state it does not find counts against Cubit unless
+the server, placing the same state in the same place itself over what was
+there before, saving and
+loading again, does not keep it either (it fits it to its neighbours or its
+block entity: redstone wire, repeaters, shelves, chiseled bookshelves). It
+places the 500 states itself beside Cubit's: every column's height must be
+the one Cubit wrote. The chest's block entity must be gone, and a state
+whose Bedrock block the game does not have (`tools/registry/bedrock-known.mjs`)
+must be refused with nothing written; an answer that is a syntax error always
+counts against Cubit. `--negative` asks
+about the block above each written one and has the server place its 500 one
+higher, so the three checks of what was written must fail. `--every <n>`
+takes every nth state for a quick run; a full run takes about 40 minutes.
+
+`tools/registry/bedrock-heights.mjs` asks the same server which blocks the
+height map passes over (it places every Bedrock state on a floor and reads
+each column's height), for the table Cubit's writer uses.
+
 ```
 node tools/gate/bedrock-db.mjs
 node tools/gate/bedrock-db.mjs --negative
 node tools/gate/bedrock-chunks.mjs
 node tools/gate/bedrock-chunks.mjs --negative
+node tools/gate/bedrock-write.mjs
+node tools/gate/bedrock-write.mjs --negative --every 20
 ```
 
-Both set up the server with `bedrock.mjs`, which also sends commands one
+They set up the server with `bedrock.mjs`, which also sends commands one
 at a time and waits for each answer: the server drops the answers of
 commands typed faster than it runs them.
 

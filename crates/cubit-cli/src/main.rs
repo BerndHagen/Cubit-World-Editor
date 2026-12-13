@@ -82,16 +82,25 @@ Usage:
                                 water of a waterlogged block), and its biome
   cubit block-at <world-folder> -
                                 The same for every line 'x y z [nether|end]'
-                                of standard input, one line each: the position,
-                                the block as commands write it (or 'none' where
-                                no chunk is, or 'error: ' and why), and the
-                                bits per block stored
+                                of standard input, one line each, separated by
+                                tabs: the position, the block as commands write
+                                it (or 'none' where no chunk is, or 'error: '
+                                and why), the bits per block stored, the second
+                                layer's block, and the height the chunk stores
+                                for the column (the y above the highest block
+                                the game counts there)
   cubit set-block <world-folder> <x> <y> <z> <block> [nether|end]
                                 Set one block, such as stone or
                                 oak_stairs[facing=east], at once. Backs the
                                 world up first and refuses while the game has it
                                 open. The game recalculates light and height
                                 maps and fits the neighbours when it loads.
+                                In a Bedrock world the block is given as in
+                                Java and written as the Bedrock block the game
+                                has for it; Cubit works out the height map.
+  cubit set-block <world-folder> -
+                                In a Bedrock world, every line 'x y z block
+                                [nether|end]' of standard input, in one write
   cubit stage <world-folder> <command>
                                 Edit in a stage: changes are kept apart from the
                                 world, can be undone and redone, and are written
@@ -209,6 +218,14 @@ fn main() -> ExitCode {
         ["structure", file] => structure_info(Path::new(file)),
         ["verify", world] => verify(Path::new(world), MAX_LISTED),
         ["verify", "--all", world] => verify(Path::new(world), usize::MAX),
+        ["set-block", world, "-"] if cubit_bedrock::is_bedrock_world(Path::new(world)) => {
+            bedrock_set_blocks(Path::new(world), None)
+        }
+        ["set-block", world, x, y, z, block, rest @ ..]
+            if rest.len() <= 1 && cubit_bedrock::is_bedrock_world(Path::new(world)) =>
+        {
+            bedrock_set_blocks(Path::new(world), Some(([x, y, z], block, rest.first().copied())))
+        }
         ["set-block", world, x, y, z, block, rest @ ..] if rest.len() <= 1 => {
             set_block_command(Path::new(world), [x, y, z], block, rest.first().copied())
         }
@@ -345,6 +362,50 @@ fn open_bedrock(folder: &Path) -> Result<cubit_bedrock::World> {
     Ok(cubit_bedrock::World::open(folder)?)
 }
 
+/// Sets one block of a Bedrock world, or with none given every line
+/// 'x y z block [nether|end]' of standard input, in one write: the world is
+/// backed up first, and nothing is written while the game has it open.
+fn bedrock_set_blocks(folder: &Path, one: Option<([&&str; 3], &str, Option<&str>)>) -> Result<bool> {
+    let mut blocks = Vec::new();
+    let mut add = |[x, y, z]: [&str; 3], block: &str, dimension: Option<&str>| -> Result<()> {
+        let (at, dimension) = bedrock_position(x, y, z, dimension)?;
+        blocks.push(cubit_bedrock::SetBlock { dimension, at, state: block.parse()? });
+        Ok(())
+    };
+    match one {
+        Some(([x, y, z], block, dimension)) => add([x, y, z], block, dimension)?,
+        None => {
+            for line in std::io::stdin().lines() {
+                let line = line?;
+                match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+                    [] => {}
+                    [x, y, z, block] => add([x, y, z], block, None)?,
+                    [x, y, z, block, d] => add([x, y, z], block, Some(d))?,
+                    _ => return Err(format!("not x y z block [nether|end]: {line}").into()),
+                }
+            }
+        }
+    }
+    let mut world = open_bedrock(folder)?;
+    if cubit_bedrock::in_use(folder)? {
+        return Err("The game has this world open; close it in the game first.".into());
+    }
+    let changes = world.set_blocks(&blocks)?;
+    if changes.is_empty() {
+        println!("Every block is as asked already; nothing to write.");
+        return Ok(true);
+    }
+    let label = match one {
+        Some(([x, y, z], block, _)) => format!("Set {x} {y} {z} to {block}"),
+        None => format!("Set {} blocks", blocks.len()),
+    };
+    BackupStore::new(BackupStore::default_location())
+        .snapshot(&cubit_session::WorldFolders::single(folder), &label)?;
+    world.db.write(&changes)?;
+    println!("{label}: {} records written.", changes.len());
+    Ok(true)
+}
+
 fn bedrock_blocks_listed(folder: &Path) -> Result<bool> {
     let world = open_bedrock(folder)?;
     let mut all_read = true;
@@ -359,21 +420,25 @@ fn bedrock_blocks_listed(folder: &Path) -> Result<bool> {
         };
         let [x, y, z] = at;
         // A record that does not read is reported on its line; the other positions are still answered.
-        let read = world.blocks_at(dimension, at).and_then(|l| Ok((l, world.storage_at(dimension, at)?)));
+        let read = world
+            .blocks_at(dimension, at)
+            .and_then(|l| Ok((l, world.storage_at(dimension, at)?, world.height_at(dimension, x, z)?)));
         match read {
-            Ok((None, _)) => {
+            Ok((None, _, _)) => {
                 all_read = false;
-                println!("{x} {y} {z}\tnone\t");
+                println!("{x} {y} {z}\tnone\t\t\t");
             }
-            Ok((Some(layers), storage)) => {
+            Ok((Some(layers), storage, height)) => {
                 let block =
                     layers.first().map_or_else(|| "minecraft:air".to_owned(), cubit_bedrock::state_command);
                 let bits = storage.first().map_or_else(String::new, |(b, _)| b.to_string());
-                println!("{x} {y} {z}\t{block}\t{bits}");
+                let second = layers.get(1).map_or_else(String::new, cubit_bedrock::state_command);
+                let height = height.map_or_else(String::new, |h| h.to_string());
+                println!("{x} {y} {z}\t{block}\t{bits}\t{second}\t{height}");
             }
             Err(e) => {
                 all_read = false;
-                println!("{x} {y} {z}\terror: {e}\t");
+                println!("{x} {y} {z}\terror: {e}\t\t\t");
             }
         }
     }
@@ -404,6 +469,10 @@ fn bedrock_block_at(folder: &Path, [x, y, z]: [&&str; 3], dimension: Option<&str
             "{:<14}{bits} bits per block, {palette} block states",
             if i == 0 { "Stored" } else { "Layer 2 stored" }
         );
+    }
+    if let Some(entity) = world.block_entity_at(dimension, at)? {
+        let id = entity.tag.as_compound().and_then(|c| c.get_str("id")).unwrap_or("(no id)");
+        println!("Block entity  {id}");
     }
     match world.biome_at(dimension, at)? {
         Some(b) => println!("Biome         {b} (the game's number)"),

@@ -56,8 +56,25 @@ pub fn java_state(state: &NamedTag) -> BlockState {
     cubit_registry::bedrock::java_state(&name, &props).unwrap_or_else(|| BlockState::new(name))
 }
 
-fn is_water(state: &NamedTag) -> bool {
+pub(crate) fn is_water(state: &NamedTag) -> bool {
     matches!(state_parts(state).0.as_str(), "minecraft:water" | "minecraft:flowing_water")
+}
+
+/// A Java state with water at its position: waterlogged, where the block can be.
+pub(crate) fn waterlogged(mut state: BlockState) -> BlockState {
+    for (k, v) in &mut state.properties {
+        if k == "waterlogged" {
+            "true".clone_into(v);
+        }
+    }
+    state
+}
+
+/// The Java state a position reads as: its first layer's block,
+/// waterlogged where the second layer holds water.
+pub(crate) fn java_at(first: &NamedTag, second: Option<&NamedTag>) -> BlockState {
+    let state = java_state(first);
+    if second.is_some_and(is_water) { waterlogged(state) } else { state }
 }
 
 impl World {
@@ -90,15 +107,8 @@ impl World {
                             .is_some_and(|w| wet.get(usize::from(w.indices[b])).copied().unwrap_or(false))
                             && translated[usize::from(i)].property("waterlogged").is_some();
                         let p = *seen.entry((i, logged)).or_insert_with(|| {
-                            let mut state = translated[usize::from(i)].clone();
-                            if logged {
-                                for (k, v) in &mut state.properties {
-                                    if k == "waterlogged" {
-                                        "true".clone_into(v);
-                                    }
-                                }
-                            }
-                            palette.push(state);
+                            let state = translated[usize::from(i)].clone();
+                            palette.push(if logged { waterlogged(state) } else { state });
                             u16::try_from(palette.len() - 1).unwrap_or(u16::MAX)
                         });
                         indices[(y * 16 + z) * 16 + x] = p;

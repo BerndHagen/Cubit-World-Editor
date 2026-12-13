@@ -1,0 +1,474 @@
+//! Blocks written into a Bedrock world, given as the Java states Cubit's
+//! tools work on.
+//!
+//! [`World::set_blocks`] turns blocks to set into the database changes that
+//! set them, as the game itself would store them:
+//!
+//! - A position that already reads as the Java state asked for is left as
+//!   it is, so a Bedrock state Java has no exact form for is never touched
+//!   by an edit that does not change it.
+//! - Any other is written as the Bedrock state the game has for the Java
+//!   state ([`cubit_registry::bedrock::bedrock_state`]; refused for the few
+//!   the game does not have, [`cubit_registry::bedrock::in_game`]), its properties
+//!   sorted, with the block state version the game writes
+//!   ([`BLOCK_STATE_VERSION`]). A waterlogged Java state, and a block Java
+//!   keeps in water without saying so (kelp, seagrass, a bubble column),
+//!   puts water in the second layer, where Bedrock keeps it. So does a
+//!   block that replaces water, where the game keeps the water it is placed
+//!   in ([`cubit_registry::bedrock::holds_water`]: a skull does, stone does
+//!   not) and its Java state has no `waterlogged` to say otherwise; it reads
+//!   back as the same Java state. Any other write clears the second layer.
+//! - Sub-chunks are written as version 9, each layer with the fewest bits
+//!   its palette needs and no palette entry it does not use; a second layer
+//!   left with nothing but air is dropped. A sub-chunk not stored yet (all
+//!   air) is made where a block is set in it.
+//! - The height of each column changed is worked out again from its
+//!   blocks, passing over those the game passes over
+//!   ([`cubit_registry::bedrock::counts_for_height`]); water in the second
+//!   layer counts, as the game counts it.
+//! - A block entity at a position whose block changed is removed: it
+//!   belonged to the block that was there.
+//!
+//! Only chunks the game has generated are written. Light, entities, pending
+//! ticks and biomes are left for the game, as it works them out or checks
+//! them when it loads the chunk.
+
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashMap};
+
+use cubit_chunk::BlockState;
+use cubit_leveldb::Change;
+use cubit_nbt::{Compound, Flavor, NamedTag, Tag};
+use cubit_registry::bedrock::{self as table, Value};
+
+use crate::java::{is_water, java_at, state_parts};
+use crate::key::{ChunkKey, Dimension, tag};
+use crate::storage;
+use crate::sub_chunk::{Layer, SubChunk};
+use crate::world::{BlockEntities, Error, Result, World, highest_sub_chunk, lowest_sub_chunk, position_of};
+
+/// The block state version Bedrock 1.26.70 writes with every block state.
+pub const BLOCK_STATE_VERSION: i32 = 18_168_865;
+
+/// A block to set: where, and the Java state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetBlock {
+    pub dimension: Dimension,
+    pub at: [i32; 3],
+    pub state: BlockState,
+}
+
+fn refused(reason: impl Into<String>) -> Error {
+    Error::Refused { reason: reason.into() }
+}
+
+/// A Bedrock block state as the game stores it: `name`, `states` with its
+/// properties sorted, `version`.
+fn bedrock_tag(name: &str, properties: &[(&str, Value)]) -> NamedTag {
+    let mut states = Compound::new();
+    let mut sorted: Vec<&(&str, Value)> = properties.iter().collect();
+    sorted.sort_by_key(|(k, _)| *k);
+    for (k, v) in sorted {
+        let value = match v {
+            Value::Byte(b) => Tag::Byte(*b),
+            Value::Int(i) => Tag::Int(*i),
+            Value::String(s) => Tag::String((*s).into()),
+        };
+        states.insert(*k, value);
+    }
+    let mut root = Compound::new();
+    root.insert("name", Tag::String(name.into()));
+    root.insert("states", Tag::Compound(states));
+    root.insert("version", Tag::Int(BLOCK_STATE_VERSION));
+    NamedTag::new(Tag::Compound(root))
+}
+
+fn air() -> NamedTag {
+    bedrock_tag("minecraft:air", &[])
+}
+
+/// Still water, as the game keeps it in the second layer.
+fn water() -> NamedTag {
+    bedrock_tag("minecraft:water", &[("liquid_depth", Value::Int(0))])
+}
+
+/// Whether a Java state stands in water: waterlogged, or a block Java keeps
+/// in water without saying so (kelp, seagrass, a bubble column), which
+/// Bedrock keeps with water in the second layer.
+fn in_water(state: &BlockState) -> bool {
+    state.property("waterlogged") == Some("true")
+        || matches!(
+            state.name.as_str(),
+            "minecraft:kelp"
+                | "minecraft:kelp_plant"
+                | "minecraft:seagrass"
+                | "minecraft:tall_seagrass"
+                | "minecraft:bubble_column"
+        )
+}
+
+/// The second layer of a position written with `wanted` (Bedrock block
+/// `name`) where `first` and `second` were: water for a state in water, and
+/// where a block that holds water replaces water and its Java state cannot
+/// say it is dry; air otherwise.
+fn second_layer(wanted: &BlockState, name: &str, first: &NamedTag, second: &NamedTag) -> NamedTag {
+    let was_wet = is_water(first) || is_water(second);
+    let keeps_water = was_wet && wanted.property("waterlogged").is_none() && table::holds_water(name);
+    if in_water(wanted) || keeps_water { water() } else { air() }
+}
+
+fn is_air(state: &NamedTag) -> bool {
+    state_parts(state).0 == "minecraft:air"
+}
+
+/// A sub-chunk being edited: each layer as a state per position.
+struct Blocks {
+    layers: [Vec<NamedTag>; 2],
+}
+
+impl Blocks {
+    fn of(sub: Option<&SubChunk>) -> Self {
+        let expand = |layer: Option<&Layer>| -> Vec<NamedTag> {
+            match layer {
+                Some(l) => l.indices.iter().map(|&i| l.palette[usize::from(i)].clone()).collect(),
+                None => vec![air(); storage::VOLUME],
+            }
+        };
+        Self {
+            layers: [expand(sub.and_then(|s| s.layers.first())), expand(sub.and_then(|s| s.layers.get(1)))],
+        }
+    }
+
+    /// The sub-chunk, version 9: each layer with only the states it uses, in
+    /// the order first used, and the fewest bits; an all-air second layer left out.
+    fn to_sub_chunk(&self, y: i8) -> SubChunk {
+        let layer = |states: &[NamedTag]| {
+            let mut palette: Vec<NamedTag> = Vec::new();
+            let mut seen: HashMap<Vec<u8>, u16> = HashMap::new();
+            let indices = states
+                .iter()
+                .map(|s| {
+                    let key = cubit_nbt::to_vec(s, Flavor::Bedrock).unwrap_or_default();
+                    *seen.entry(key).or_insert_with(|| {
+                        palette.push(s.clone());
+                        u16::try_from(palette.len() - 1).unwrap_or(u16::MAX)
+                    })
+                })
+                .collect();
+            Layer { bits: storage::bits_for(palette.len()), runtime: false, indices, palette }
+        };
+        let mut layers = vec![layer(&self.layers[0])];
+        if !self.layers[1].iter().all(is_air) {
+            layers.push(layer(&self.layers[1]));
+        }
+        SubChunk { version: 9, y: Some(y), layers }
+    }
+}
+
+/// A sub-chunk's layers, as edited or as stored.
+enum Layers<'a> {
+    Edited(&'a Blocks),
+    Stored(&'a SubChunk),
+}
+
+impl Layers<'_> {
+    /// The state of layer `layer` at index `i`; `None` where the layer is not stored.
+    fn at(&self, layer: usize, i: usize) -> Option<&NamedTag> {
+        match self {
+            Self::Edited(blocks) => Some(&blocks.layers[layer][i]),
+            Self::Stored(sub) => sub.layers.get(layer).map(|l| &l.palette[usize::from(l.indices[i])]),
+        }
+    }
+}
+
+impl World {
+    /// The database changes that set `blocks`, in one write batch's worth;
+    /// none where every block is already as asked. Refused, with nothing
+    /// changed, where a block lies outside its dimension's heights or in a
+    /// chunk the game has not generated, or where a state has no Bedrock form.
+    pub fn set_blocks(&self, blocks: &[SetBlock]) -> Result<Vec<Change>> {
+        let mut by_chunk: BTreeMap<(i32, i32, i32), Vec<&SetBlock>> = BTreeMap::new();
+        for b in blocks {
+            let [x, y, z] = b.at;
+            let (low, high) = (
+                i32::from(lowest_sub_chunk(b.dimension)) * 16,
+                i32::from(highest_sub_chunk(b.dimension)) * 16 + 15,
+            );
+            if !(low..=high).contains(&y) {
+                return Err(refused(format!(
+                    "y {y} is outside the {} (y {low} to {high})",
+                    b.dimension.name()
+                )));
+            }
+            by_chunk.entry((b.dimension.0, x.div_euclid(16), z.div_euclid(16))).or_default().push(b);
+        }
+        let mut changes = Vec::new();
+        for ((dim, cx, cz), list) in by_chunk {
+            changes.extend(self.set_in_chunk(Dimension(dim), cx, cz, &list)?);
+        }
+        Ok(changes)
+    }
+
+    fn set_in_chunk(
+        &self,
+        dimension: Dimension,
+        cx: i32,
+        cz: i32,
+        list: &[&SetBlock],
+    ) -> Result<Vec<Change>> {
+        let has = |t| self.db.contains(&ChunkKey::new(dimension, cx, cz, t).to_bytes());
+        if !has(tag::VERSION) && !has(tag::LEGACY_VERSION) {
+            return Err(refused(format!(
+                "chunk {cx} {cz} of the {} has not been generated by the game",
+                dimension.name()
+            )));
+        }
+        let mut subs: BTreeMap<i8, (Blocks, bool)> = BTreeMap::new();
+        let mut columns: Vec<(usize, usize)> = Vec::new();
+        let mut changed_at: Vec<[i32; 3]> = Vec::new();
+        for b in list {
+            let [x, y, z] = b.at;
+            let sy = i8::try_from(y.div_euclid(16)).map_err(|_| refused(format!("y {y} is out of range")))?;
+            let (blocks, dirty) = match subs.entry(sy) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => {
+                    e.insert((Blocks::of(self.sub_chunk(dimension, cx, cz, sy)?.as_ref()), false))
+                }
+            };
+            let local = |v: i32| v.rem_euclid(16).unsigned_abs() as usize;
+            let i = storage::index(local(x), local(y), local(z));
+            let wanted = cubit_registry::complete(&b.state, table::JAVA_DATA_VERSION).into_owned();
+            if java_at(&blocks.layers[0][i], Some(&blocks.layers[1][i])) == wanted {
+                continue;
+            }
+            let bedrock = table::bedrock_state(&wanted)
+                .ok_or_else(|| refused(format!("{wanted} has no Bedrock form Cubit knows")))?;
+            if !table::in_game(bedrock.name) {
+                return Err(refused(format!(
+                    "{wanted} would be {}, which Bedrock {} does not have",
+                    bedrock.name,
+                    table::BEDROCK_VERSION
+                )));
+            }
+            blocks.layers[1][i] =
+                second_layer(&wanted, bedrock.name, &blocks.layers[0][i], &blocks.layers[1][i]);
+            blocks.layers[0][i] = bedrock_tag(bedrock.name, &bedrock.properties);
+            *dirty = true;
+            columns.push((local(x), local(z)));
+            changed_at.push(b.at);
+        }
+        let mut changes = Vec::new();
+        for (sy, (blocks, dirty)) in &subs {
+            if *dirty {
+                let bytes =
+                    blocks.to_sub_chunk(*sy).write().map_err(|e| refused(format!("a block state: {e}")))?;
+                changes.push(Change::Put(ChunkKey::sub_chunk(dimension, cx, cz, *sy).to_bytes(), bytes));
+            }
+        }
+        if changes.is_empty() {
+            return Ok(changes);
+        }
+        changes.extend(self.heights_after(dimension, cx, cz, &subs, &columns)?);
+        changes.extend(self.block_entities_after(dimension, cx, cz, &changed_at)?);
+        Ok(changes)
+    }
+
+    /// The chunk's `Data3D` with the heights of `columns` worked out from
+    /// their blocks as edited; none where they come out as stored.
+    fn heights_after(
+        &self,
+        dimension: Dimension,
+        cx: i32,
+        cz: i32,
+        edited: &BTreeMap<i8, (Blocks, bool)>,
+        columns: &[(usize, usize)],
+    ) -> Result<Option<Change>> {
+        let Some(mut data) = self.data_3d(dimension, cx, cz)? else { return Ok(None) };
+        let (low, high) = (lowest_sub_chunk(dimension), highest_sub_chunk(dimension));
+        // The first layer of each sub-chunk, top down: as edited, else as stored.
+        let mut stored: BTreeMap<i8, SubChunk> = BTreeMap::new();
+        for sy in low..=high {
+            if !edited.contains_key(&sy)
+                && let Some(sub) = self.sub_chunk(dimension, cx, cz, sy)?
+            {
+                stored.insert(sy, sub);
+            }
+        }
+        let subs: Vec<(i8, Layers<'_>)> = (low..=high)
+            .rev()
+            .filter_map(|sy| match edited.get(&sy) {
+                Some((blocks, _)) => Some((sy, Layers::Edited(blocks))),
+                None => stored.get(&sy).map(|s| (sy, Layers::Stored(s))),
+            })
+            .collect();
+        let mut verdicts: HashMap<Vec<u8>, bool> = HashMap::new();
+        let mut counts = |state: &NamedTag| -> bool {
+            let key = cubit_nbt::to_vec(state, Flavor::Bedrock).unwrap_or_default();
+            *verdicts.entry(key).or_insert_with(|| table::counts_for_height(&state_parts(state).0))
+        };
+        let before = data.heights;
+        for &(x, z) in columns {
+            // A position counts by its block, or by water in its second layer, as the game counts it.
+            let top = subs.iter().find_map(|(sy, layers)| {
+                (0..16usize)
+                    .rev()
+                    .find(|&y| {
+                        let i = storage::index(x, y, z);
+                        layers.at(0, i).is_some_and(&mut counts) || layers.at(1, i).is_some_and(is_water)
+                    })
+                    .map(|y| (*sy, y))
+            });
+            data.heights[z * 16 + x] =
+                top.map_or(0, |(sy, y)| i16::from(sy - low) * 16 + i16::try_from(y).unwrap_or(0) + 1);
+        }
+        if before == data.heights {
+            return Ok(None);
+        }
+        Ok(Some(Change::Put(ChunkKey::new(dimension, cx, cz, tag::DATA_3D).to_bytes(), data.write())))
+    }
+
+    /// The chunk's block entity record without those at `positions`: a
+    /// changed block's block entity belonged to the block that was there.
+    /// None where none was there; a deletion where none is left.
+    fn block_entities_after(
+        &self,
+        dimension: Dimension,
+        cx: i32,
+        cz: i32,
+        positions: &[[i32; 3]],
+    ) -> Result<Option<Change>> {
+        let Some(BlockEntities { bytes, entities }) = self.block_entities(dimension, cx, cz)? else {
+            return Ok(None);
+        };
+        let gone =
+            |e: &NamedTag| position_of(e).is_some_and(|p| positions.iter().any(|q| q.map(i64::from) == p));
+        let removed = entities.iter().filter(|(e, _)| gone(e)).count();
+        if removed == 0 {
+            return Ok(None);
+        }
+        let key = ChunkKey::new(dimension, cx, cz, tag::BLOCK_ENTITY).to_bytes();
+        let kept: Vec<u8> = entities
+            .iter()
+            .filter(|(e, _)| !gone(e))
+            .flat_map(|(_, span)| bytes[span.clone()].iter().copied())
+            .collect();
+        Ok(Some(if kept.is_empty() { Change::Delete(key) } else { Change::Put(key, kept) }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A state the game wrote (Bedrock 1.26.70, in a world of the corpus): Cubit's form of it is the same bytes.
+    #[test]
+    fn a_state_is_written_as_the_game_writes_it() {
+        let ours = bedrock_tag("minecraft:oak_log", &[("pillar_axis", Value::String("y"))]);
+        let mut states = Compound::new();
+        states.insert("pillar_axis", Tag::String("y".into()));
+        let mut root = Compound::new();
+        root.insert("name", Tag::String("minecraft:oak_log".into()));
+        root.insert("states", Tag::Compound(states));
+        root.insert("version", Tag::Int(18_168_865));
+        let game = NamedTag::new(Tag::Compound(root));
+        assert_eq!(
+            cubit_nbt::to_vec(&ours, Flavor::Bedrock).unwrap(),
+            cubit_nbt::to_vec(&game, Flavor::Bedrock).unwrap()
+        );
+        // Properties are sorted, whatever order they come in.
+        let button = bedrock_tag(
+            "minecraft:acacia_button",
+            &[("facing_direction", Value::Int(1)), ("button_pressed_bit", Value::Byte(0))],
+        );
+        let keys: Vec<String> = button
+            .tag
+            .as_compound()
+            .unwrap()
+            .get_compound("states")
+            .unwrap()
+            .iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(keys, ["button_pressed_bit", "facing_direction"]);
+    }
+
+    #[test]
+    fn layers_keep_only_what_they_use_with_the_fewest_bits() {
+        let stone = bedrock_tag("minecraft:stone", &[]);
+        // A sub-chunk of air and stone with water in its second layer at one position.
+        let mut blocks = Blocks::of(None);
+        blocks.layers[0][storage::index(1, 2, 3)] = stone.clone();
+        blocks.layers[1][storage::index(1, 2, 3)] = water();
+        let sub = blocks.to_sub_chunk(-2);
+        assert_eq!((sub.version, sub.y, sub.layers.len()), (9, Some(-2), 2));
+        assert_eq!((sub.layers[0].bits, sub.layers[0].palette.len()), (1, 2));
+        assert_eq!(sub.layers[0].state(1, 2, 3), Some(&stone));
+        assert_eq!(sub.layers[1].state(1, 2, 3), Some(&water()));
+        // It reads back as written.
+        assert_eq!(SubChunk::read(&sub.write().unwrap()).unwrap(), sub);
+        // The water gone, the second layer is left out; all stone takes no bits.
+        blocks.layers[1][storage::index(1, 2, 3)] = air();
+        blocks.layers[0] = vec![stone.clone(); storage::VOLUME];
+        let sub = blocks.to_sub_chunk(0);
+        assert_eq!(sub.layers.len(), 1);
+        assert_eq!((sub.layers[0].bits, sub.layers[0].palette.len()), (0, 1));
+        assert_eq!(SubChunk::read(&sub.write().unwrap()).unwrap(), sub);
+    }
+
+    #[test]
+    fn water_stays_where_the_game_would_keep_it() {
+        let state = |t: &str| -> BlockState { t.parse().unwrap() };
+        let stone = bedrock_tag("minecraft:stone", &[]);
+        // Into water: a skull keeps it, stone does not.
+        assert_eq!(
+            second_layer(
+                &state("minecraft:skeleton_skull[powered=false,rotation=0]"),
+                "minecraft:skeleton_skull",
+                &water(),
+                &air()
+            ),
+            water()
+        );
+        assert_eq!(second_layer(&state("minecraft:stone"), "minecraft:stone", &water(), &air()), air());
+        // A Java state that says it is dry is dry, even in water.
+        let fence = "minecraft:oak_fence[east=false,north=false,south=false,waterlogged=false,west=false]";
+        assert_eq!(second_layer(&state(fence), "minecraft:oak_fence", &water(), &air()), air());
+        // Waterlogged, and kelp, have water wherever they go.
+        assert_eq!(
+            second_layer(
+                &state(&fence.replace("waterlogged=false", "waterlogged=true")),
+                "minecraft:oak_fence",
+                &stone,
+                &air()
+            ),
+            water()
+        );
+        assert_eq!(second_layer(&state("minecraft:kelp[age=0]"), "minecraft:kelp", &stone, &air()), water());
+        // Out of the dry: a skull stays dry.
+        assert_eq!(
+            second_layer(
+                &state("minecraft:skeleton_skull[powered=false,rotation=0]"),
+                "minecraft:skeleton_skull",
+                &stone,
+                &air()
+            ),
+            air()
+        );
+    }
+
+    #[test]
+    fn water_in_the_second_layer_reads_as_waterlogged() {
+        let fence = bedrock_tag(
+            "minecraft:oak_fence",
+            &[
+                ("minecraft:connection_east", Value::Byte(0)),
+                ("minecraft:connection_north", Value::Byte(0)),
+                ("minecraft:connection_south", Value::Byte(0)),
+                ("minecraft:connection_west", Value::Byte(0)),
+            ],
+        );
+        assert_eq!(java_at(&fence, Some(&water())).property("waterlogged"), Some("true"));
+        assert_eq!(java_at(&fence, Some(&air())).property("waterlogged"), Some("false"));
+        assert_eq!(java_at(&fence, None).property("waterlogged"), Some("false"));
+    }
+}

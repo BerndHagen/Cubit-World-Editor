@@ -9,6 +9,22 @@
 //! property more or less) takes the table's state of the same block that
 //! shares the most property values; a block the table lacks takes the Java
 //! block of the same name, if Java has one, in its default state.
+//!
+//! Writing goes the other way ([`bedrock_state`]): a Java state the block
+//! map names is written as the Bedrock state it is named for, so it reads
+//! back as itself; any other (`data/bedrock-<version>.java-map.txt`) as the
+//! Bedrock state the game has for it, which reads back as the Java state
+//! that stands for it. What Bedrock keeps outside the state is not in it:
+//! water, the second layer's block, for `waterlogged`; a banner's colour, a
+//! note block's note, a chest's pairing and a head's rotation, in block
+//! entities; what the game works out as it runs (`powered`, a leaf's
+//! `distance`).
+//!
+//! Three more tables are the game's own answers, asked of the Bedrock
+//! server: which blocks its height map passes over ([`counts_for_height`]),
+//! which keep the water they are placed in ([`holds_water`]), and which
+//! blocks of the mappings it does not have ([`in_game`]). Each property's values are
+//! stored as the kind `data/bedrock-<version>.state-types.txt` names.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -24,6 +40,11 @@ pub const JAVA_DATA_VERSION: i32 = 5023;
 
 const BLOCKS: &str = include_str!("../data/bedrock-1.26.70.block-map.txt");
 const BIOMES: &str = include_str!("../data/bedrock-1.26.70.biome-map.txt");
+const JAVA_MAP: &str = include_str!("../data/bedrock-1.26.70.java-map.txt");
+const STATE_TYPES: &str = include_str!("../data/bedrock-1.26.70.state-types.txt");
+const HEIGHT_SKIP: &str = include_str!("../data/bedrock-1.26.70.height-skip.txt");
+const NOT_IN_GAME: &str = include_str!("../data/bedrock-1.26.70.not-in-game.txt");
+const HOLDS_WATER: &str = include_str!("../data/bedrock-1.26.70.holds-water.txt");
 
 struct Table {
     exact: HashMap<&'static str, &'static str>,
@@ -89,6 +110,115 @@ pub fn java_state(name: &str, properties: &[(String, String)]) -> Option<BlockSt
     java.parse().ok()
 }
 
+/// A Bedrock property's value, as the game stores it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value {
+    Byte(i8),
+    Int(i32),
+    String(&'static str),
+}
+
+/// A Bedrock block state to write: its name, and its properties sorted by name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BedrockState {
+    pub name: &'static str,
+    pub properties: Vec<(&'static str, Value)>,
+}
+
+/// The Java state each Bedrock state is written for, the other way round
+/// from the block map, plus the Java states it does not name.
+fn writing() -> &'static HashMap<String, &'static str> {
+    static TABLE: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut out = HashMap::new();
+        // The block map is Bedrock, then Java; the Java map Java, then Bedrock.
+        for (bedrock, java) in BLOCKS.lines().filter_map(|l| l.split_once('\t')) {
+            out.insert(java_key(java), bedrock);
+        }
+        for (java, bedrock) in JAVA_MAP.lines().filter_map(|l| l.split_once('\t')) {
+            out.insert(java_key(java), bedrock);
+        }
+        out
+    })
+}
+
+/// A Java state's text with its properties sorted, as the tables are keyed.
+fn java_key(text: &str) -> String {
+    match text.split_once('[') {
+        Some((name, props)) => {
+            let mut pairs: Vec<&str> = props.trim_end_matches(']').split(',').collect();
+            pairs.sort_unstable();
+            format!("{name}[{}]", pairs.join(","))
+        }
+        None => text.to_owned(),
+    }
+}
+
+fn state_types() -> &'static HashMap<&'static str, &'static str> {
+    static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    TABLE.get_or_init(|| STATE_TYPES.lines().filter_map(|l| l.split_once(' ')).collect())
+}
+
+/// The Bedrock state a Java state (of [`JAVA_VERSION`], every property
+/// given) is written as; `None` for a state the tables do not have.
+pub fn bedrock_state(java: &BlockState) -> Option<BedrockState> {
+    let mut pairs: Vec<String> = java.properties.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    pairs.sort_unstable();
+    let key =
+        if pairs.is_empty() { java.name.clone() } else { format!("{}[{}]", java.name, pairs.join(",")) };
+    let text = *writing().get(&key)?;
+    let (name, props) = match text.split_once('[') {
+        Some((n, p)) => (n, p.trim_end_matches(']').split(',').collect::<Vec<_>>()),
+        None => (text, Vec::new()),
+    };
+    let types = state_types();
+    let properties = props
+        .into_iter()
+        .map(|p| {
+            let (k, v) = p.split_once('=')?;
+            let value = match *types.get(k)? {
+                "byte" => Value::Byte(v.parse().ok()?),
+                "int" => Value::Int(v.parse().ok()?),
+                _ => Value::String(v),
+            };
+            Some((k, value))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(BedrockState { name, properties })
+}
+
+/// Whether the game has a Bedrock block the tables name: a few it does not
+/// (`data/bedrock-<version>.not-in-game.txt`, asked of the game by
+/// `tools/registry/bedrock-known.mjs`), such as the double wool and concrete
+/// slabs, which the mappings name for Java blocks Bedrock has only behind an
+/// experiment. Cubit does not write those.
+pub fn in_game(name: &str) -> bool {
+    static TABLE: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
+    !TABLE.get_or_init(|| NOT_IN_GAME.lines().filter(|l| !l.is_empty()).collect()).contains(name)
+}
+
+/// Whether a Bedrock block keeps the water it is placed in, in its
+/// position's second layer, as the game places it
+/// (`data/bedrock-<version>.holds-water.txt`, asked of the game by
+/// `tools/registry/bedrock-known.mjs`): a skull or a chest does, stone and a
+/// torch do not.
+pub fn holds_water(name: &str) -> bool {
+    static TABLE: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
+    TABLE.get_or_init(|| HOLDS_WATER.lines().filter(|l| !l.is_empty()).collect()).contains(name)
+}
+
+/// Whether a chunk's height map counts a Bedrock block: the game passes
+/// over blocks light goes through, such as grass, flowers and snow layers
+/// (`data/bedrock-<version>.height-skip.txt`, asked of the game by
+/// `tools/registry/bedrock-heights.mjs`), whatever their state. Air never
+/// counts; a block the table does not know does. Water in a position's
+/// second layer counts too: that is the caller's to look at.
+pub fn counts_for_height(name: &str) -> bool {
+    static TABLE: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
+    let skip = TABLE.get_or_init(|| HEIGHT_SKIP.lines().filter(|l| !l.is_empty()).collect());
+    name != "minecraft:air" && !skip.contains(name)
+}
+
 /// The Java biome a Bedrock biome number is read as.
 pub fn java_biome(id: u32) -> Option<&'static str> {
     static TABLE: OnceLock<HashMap<u32, &'static str>> = OnceLock::new();
@@ -135,5 +265,162 @@ mod tests {
         assert_eq!(java_state("minecraft:no_such_block", &[]), None);
         assert_eq!(java_biome(1), Some("minecraft:plains"));
         assert_eq!(java_biome(9), Some("minecraft:the_end"));
+    }
+
+    /// Every state of every Java block, from the Java version's block table.
+    fn every_java_state() -> Vec<BlockState> {
+        let mut out = Vec::new();
+        for (name, info) in crate::blocks(JAVA_DATA_VERSION) {
+            let mut states = vec![Vec::<(String, String)>::new()];
+            for (k, values) in &info.properties {
+                states = states
+                    .into_iter()
+                    .flat_map(|s| {
+                        values.iter().map(move |v| {
+                            let mut s = s.clone();
+                            s.push(((*k).to_owned(), (*v).to_owned()));
+                            s
+                        })
+                    })
+                    .collect();
+            }
+            out.extend(
+                states.into_iter().map(|properties| BlockState { name: (*name).to_owned(), properties }),
+            );
+        }
+        out
+    }
+
+    fn reads_as(b: &BedrockState) -> Option<BlockState> {
+        let props: Vec<(String, String)> = b
+            .properties
+            .iter()
+            .map(|(k, v)| {
+                let v = match v {
+                    Value::Byte(n) => n.to_string(),
+                    Value::Int(n) => n.to_string(),
+                    Value::String(s) => (*s).to_owned(),
+                };
+                ((*k).to_owned(), v)
+            })
+            .collect();
+        java_state(b.name, &props)
+    }
+
+    #[test]
+    fn every_java_state_is_written_as_a_bedrock_state_that_reads_back() {
+        let all = every_java_state();
+        assert_eq!(all.len(), 35_723, "the Java block table and the mappings are of the same version");
+        let mut same = 0;
+        for java in &all {
+            let b = bedrock_state(java).unwrap_or_else(|| panic!("{java} has no Bedrock state"));
+            let back =
+                reads_as(&b).unwrap_or_else(|| panic!("{java} is written as {b:?}, which does not read"));
+            // A Bedrock state that stands for several Java states reads back as the one the block map names, of the same block.
+            if back == *java {
+                same += 1;
+            } else {
+                assert_eq!(
+                    bedrock_state(&back).as_ref(),
+                    Some(&b),
+                    "{java} and {back} are not written alike"
+                );
+            }
+        }
+        assert_eq!(same, 17_832, "each Bedrock state reads back as exactly one Java state");
+        // Those the game does not have are few: the double wool and concrete slabs, the end gateway, a moving
+        // piston, and "unknown", which the mappings give for Java's test blocks.
+        let missing: std::collections::BTreeSet<&str> =
+            all.iter().filter_map(bedrock_state).map(|b| b.name).filter(|n| !in_game(n)).collect();
+        assert_eq!(missing.len(), 35, "{missing:?}");
+        assert!(
+            missing.contains("minecraft:magenta_wool_double_slab") && in_game("minecraft:magenta_wool_slab")
+        );
+    }
+
+    /// As the game judged them (tools/registry/bedrock-heights.mjs), and as its own worlds store them.
+    #[test]
+    fn the_height_map_passes_over_what_light_goes_through() {
+        for name in [
+            "minecraft:air",
+            "minecraft:short_grass",
+            "minecraft:snow_layer",
+            "minecraft:leaf_litter",
+            "minecraft:glass",
+            "minecraft:oak_stairs",
+            "minecraft:wall_banner",
+        ] {
+            assert!(!counts_for_height(name), "{name} is passed over");
+        }
+        for name in [
+            "minecraft:stone",
+            "minecraft:grass_block",
+            "minecraft:oak_leaves",
+            "minecraft:water",
+            "minecraft:no_such_block",
+        ] {
+            assert!(counts_for_height(name), "{name} counts");
+        }
+    }
+
+    /// As the game placed them into water (tools/registry/bedrock-known.mjs).
+    #[test]
+    fn some_blocks_keep_the_water_they_are_placed_in() {
+        for name in [
+            "minecraft:skeleton_skull",
+            "minecraft:chest",
+            "minecraft:oak_leaves",
+            "minecraft:oak_fence",
+            "minecraft:kelp",
+        ] {
+            assert!(holds_water(name), "{name} holds water");
+        }
+        for name in ["minecraft:stone", "minecraft:dirt", "minecraft:torch", "minecraft:air"] {
+            assert!(!holds_water(name), "{name} does not");
+        }
+    }
+
+    #[test]
+    fn bedrock_values_have_the_kinds_the_game_stores() {
+        let log = bedrock_state(&"minecraft:oak_log[axis=x]".parse().unwrap()).unwrap();
+        assert_eq!(
+            log,
+            BedrockState { name: "minecraft:oak_log", properties: vec![("pillar_axis", Value::String("x"))] }
+        );
+        let button =
+            bedrock_state(&"minecraft:acacia_button[face=floor,facing=north,powered=true]".parse().unwrap())
+                .unwrap();
+        assert_eq!(
+            button.properties,
+            vec![("button_pressed_bit", Value::Byte(1)), ("facing_direction", Value::Int(1))]
+        );
+        // Bedrock 1.26 stores a fence's connections too, under names of their own.
+        let fence = bedrock_state(
+            &"minecraft:oak_fence[east=true,north=false,south=true,waterlogged=false,west=false]"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            fence.properties,
+            [
+                ("minecraft:connection_east", Value::Byte(1)),
+                ("minecraft:connection_north", Value::Byte(0)),
+                ("minecraft:connection_south", Value::Byte(1)),
+                ("minecraft:connection_west", Value::Byte(0))
+            ]
+        );
+        // Water is not part of a Bedrock state (it is the second layer's block): wet and dry are written alike.
+        let dry = bedrock_state(
+            &"minecraft:oak_fence[east=true,north=false,south=true,waterlogged=false,west=false]"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fence, dry);
+        // A banner's colour is in its block entity: every colour is written as the white banner.
+        let black = bedrock_state(&"minecraft:black_banner[rotation=4]".parse().unwrap()).unwrap();
+        assert_eq!(black, bedrock_state(&"minecraft:white_banner[rotation=4]".parse().unwrap()).unwrap());
+        assert_eq!(bedrock_state(&"minecraft:no_such_block".parse().unwrap()), None);
     }
 }

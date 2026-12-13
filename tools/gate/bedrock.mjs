@@ -66,53 +66,82 @@ export function prepare(out, name, version) {
   return { dir, world: path.join(dir, 'worlds', 'gate') };
 }
 
-/** Starts the server in `dir`; `send` types a command, `until` waits for a line, `stop` stops it and waits. */
+/** Lines the server logs on its own, never an answer to a command. */
+const OWN = /AutoCompaction|Level saved|Saving|autosave|ALLOW LIST|Allow list|allowlist|=====|^\s*$/i;
+
+/**
+ * Starts the server in `dir`; `send` types a command, `until` waits for a
+ * line, `stop` stops it and waits. Its output is kept as it came, in pieces;
+ * each wait looks only at what came since it began, so a run of tens of
+ * thousands of commands stays as fast and as small as a short one.
+ */
 export function server(dir) {
   const p = spawn(path.join(dir, process.platform === 'win32' ? 'bedrock_server.exe' : 'bedrock_server'), [], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
-  let log = '';
+  const pieces = [];
+  let length = 0;
   const waiters = [];
   const feed = (d) => {
-    log += d;
-    for (const w of [...waiters]) if (w.re.test(log.slice(w.from))) (waiters.splice(waiters.indexOf(w), 1), w.resolve());
+    const text = d.toString();
+    pieces.push(text);
+    length += text.length;
+    for (const w of [...waiters]) {
+      w.seen += text;
+      if (w.re.test(w.seen)) (waiters.splice(waiters.indexOf(w), 1), w.resolve(w.seen));
+    }
   };
   p.stdout.on('data', feed);
   p.stderr.on('data', feed);
+  const log = () => pieces.join('');
   let gone = null;
   const exited = new Promise((r) =>
     p.once('exit', (code) => {
       gone = code;
-      for (const w of waiters.splice(0)) w.reject(new Error(`the server exited (${code}) before it said ${w.re}; it said:\n${log.slice(-2000)}`));
+      for (const w of waiters.splice(0)) w.reject(new Error(`the server exited (${code}) before it said ${w.re}; it said:\n${log().slice(-2000)}`));
       r();
     }),
   );
+  /** Waits for `re` in what the server says from character `from` of its output on (by default, all of it). */
+  const until = (re, ms = 120000, from = 0) =>
+    new Promise((resolve, reject) => {
+      const seen = from >= length ? '' : log().slice(from);
+      if (re.test(seen)) return resolve(seen);
+      if (gone !== null) return reject(new Error(`the server exited (${gone}) before it said ${re}`));
+      const timer = setTimeout(() => {
+        waiters.splice(waiters.indexOf(w), 1);
+        reject(new Error(`the server did not say ${re} in ${ms / 1000} s; it said:\n${log().slice(-2000)}`));
+      }, ms);
+      const done = (f) => (v) => (clearTimeout(timer), f(v));
+      const w = { re, seen, resolve: done(resolve), reject: done(reject) };
+      waiters.push(w);
+    });
   return {
     get log() {
-      return log;
+      return log();
     },
     send: (c) => p.stdin.write(`${c}\n`),
     /**
      * Types a command and waits for the server's answer to it: the first
-     * line it logs after it. Sent one at a time, as the server drops the
-     * answers of commands typed faster than it runs them.
+     * line it logs after it that `answer` matches (any line by default), as
+     * a string of its own. Lines the server logs on its own, such as its
+     * database compacting, are never taken for an answer; over a long run
+     * they come between a command and its answer, so a command whose answer
+     * names something, as `testforblock` names its position, should say so.
+     * Sent one at a time, as the server drops the answers of commands typed
+     * faster than it runs them.
      */
-    async command(c, ms = 15000) {
-      const from = log.length;
+    async command(c, ms = 15000, answer = /./) {
+      const from = length;
       p.stdin.write(`${c}\n`);
-      await this.until(/\] .*\S.*\r?\n/, ms, from);
-      return /\] (.*\S)/.exec(log.slice(from))[1];
+      const line = (text) =>
+        text
+          .split(/\r?\n/)
+          .slice(0, -1)
+          .map((l) => /\] (.*\S)/.exec(l)?.[1])
+          .find((l) => l !== undefined && !OWN.test(l) && answer.test(l));
+      const seen = await until({ test: (text) => line(text) !== undefined, toString: () => `the answer to ${c}` }, ms, from);
+      return Buffer.from(line(seen)).toString();
     },
-    until: (re, ms = 120000, from = 0) =>
-      new Promise((resolve, reject) => {
-        if (re.test(log.slice(from))) return resolve();
-        if (gone !== null) return reject(new Error(`the server exited (${gone}) before it said ${re}`));
-        const timer = setTimeout(() => {
-          waiters.splice(waiters.indexOf(w), 1);
-          reject(new Error(`the server did not say ${re} in ${ms / 1000} s; it said:\n${log.slice(-2000)}`));
-        }, ms);
-        const done = (f) => (v) => (clearTimeout(timer), f(v));
-        const w = { re, from, resolve: done(resolve), reject: done(reject) };
-        waiters.push(w);
-      }),
+    until,
     stop: async () => {
       p.stdin.write('stop\n');
       const t = setTimeout(() => p.kill(), 60000);
@@ -121,4 +150,3 @@ export function server(dir) {
     },
   };
 }
-

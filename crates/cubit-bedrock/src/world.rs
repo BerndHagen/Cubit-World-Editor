@@ -23,6 +23,10 @@ pub enum Error {
         what: String,
         reason: String,
     },
+    /// An edit Cubit will not write, and why; nothing was changed.
+    Refused {
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -31,6 +35,7 @@ impl std::fmt::Display for Error {
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
             Self::Db(e) => write!(f, "{e}"),
             Self::Corrupt { what, reason } => write!(f, "{what}: {reason}"),
+            Self::Refused { reason } => write!(f, "{reason}"),
         }
     }
 }
@@ -103,6 +108,30 @@ pub fn game_mode_label(game_type: i64) -> Option<&'static str> {
 /// the Overworld from y -64, the Nether and End from 0.
 pub fn lowest_sub_chunk(dimension: Dimension) -> i8 {
     if dimension == Dimension::OVERWORLD { -4 } else { 0 }
+}
+
+/// A chunk's block entity record: its bytes, and each block entity in it
+/// with the span of its bytes.
+#[derive(Clone, Debug)]
+pub struct BlockEntities {
+    pub bytes: Vec<u8>,
+    pub entities: Vec<(NamedTag, std::ops::Range<usize>)>,
+}
+
+/// The block a block entity names, by its `x`, `y` and `z`.
+pub fn position_of(entity: &NamedTag) -> Option<[i64; 3]> {
+    let c = entity.tag.as_compound()?;
+    Some([c.get_i64("x")?, c.get_i64("y")?, c.get_i64("z")?])
+}
+
+/// The highest sub-chunk of a dimension, as y index: the Overworld up to
+/// y 319, the Nether to 127, the End to 255.
+pub fn highest_sub_chunk(dimension: Dimension) -> i8 {
+    match dimension {
+        Dimension::OVERWORLD => 19,
+        Dimension::NETHER => 7,
+        _ => 15,
+    }
 }
 
 /// What a Bedrock world is, for the library and `cubit info`.
@@ -244,15 +273,50 @@ impl World {
         if y != 32767 {
             return Some([x, i32::try_from(y).ok()?, z]);
         }
-        let d = self.data_3d(Dimension::OVERWORLD, x.div_euclid(16), z.div_euclid(16)).ok()??;
-        let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
-        let bottom = i32::from(lowest_sub_chunk(Dimension::OVERWORLD)) * 16;
-        Some([x, bottom + i32::from(d.height(local(x), local(z))), z])
+        Some([x, self.height_at(Dimension::OVERWORLD, x, z).ok()??, z])
     }
 
     fn summary_spawn(&self) -> Option<[i64; 3]> {
         let root = self.level.nbt.tag.as_compound()?;
         Some([root.get_i64("SpawnX")?, root.get_i64("SpawnY")?, root.get_i64("SpawnZ")?])
+    }
+
+    /// A chunk's block entity record; `None` where the chunk has none.
+    pub fn block_entities(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<BlockEntities>> {
+        let key = ChunkKey::new(dimension, cx, cz, tag::BLOCK_ENTITY);
+        let Some(bytes) = self.db.get(&key.to_bytes())? else { return Ok(None) };
+        let mut entities = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            let (entity, used) =
+                cubit_nbt::from_slice_prefix(&bytes[at..], Flavor::Bedrock).map_err(|e| Error::Corrupt {
+                    what: format!("block entities of chunk {cx} {cz}"),
+                    reason: e.to_string(),
+                })?;
+            entities.push((entity, at..at + used));
+            at += used;
+        }
+        Ok(Some(BlockEntities { bytes, entities }))
+    }
+
+    /// The block entity at a block, by the position it names.
+    pub fn block_entity_at(&self, dimension: Dimension, [x, y, z]: [i32; 3]) -> Result<Option<NamedTag>> {
+        let Some(BlockEntities { entities, .. }) =
+            self.block_entities(dimension, x.div_euclid(16), z.div_euclid(16))?
+        else {
+            return Ok(None);
+        };
+        Ok(entities.into_iter().map(|(e, _)| e).find(|e| position_of(e) == Some([x, y, z].map(i64::from))))
+    }
+
+    /// The height the chunk stores for the column at block `x`, `z`: the y
+    /// just above the highest block the game counts there (it leaves out
+    /// blocks light passes through, such as grass and snow layers), or the
+    /// dimension's lowest y where none counts. `None` without a `Data3D`.
+    pub fn height_at(&self, dimension: Dimension, x: i32, z: i32) -> Result<Option<i32>> {
+        let Some(d) = self.data_3d(dimension, x.div_euclid(16), z.div_euclid(16))? else { return Ok(None) };
+        let local = |v: i32| v.rem_euclid(16).unsigned_abs() as usize;
+        Ok(Some(i32::from(lowest_sub_chunk(dimension)) * 16 + i32::from(d.height(local(x), local(z)))))
     }
 
     /// The biome number at a block.

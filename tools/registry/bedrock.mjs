@@ -5,6 +5,17 @@
 //     A Bedrock block state, then the Java state it is drawn and handled as:
 //     `minecraft:oak_log[pillar_axis=y]<TAB>minecraft:oak_log[axis=y]`.
 //     Properties sorted by name, values as text (Bedrock's bytes as 0 and 1).
+//   crates/cubit-registry/data/bedrock-<bedrock version>.java-map.txt
+//     The other way, for writing: the Bedrock state the game has for each
+//     Java state that the block map does not name, such as a waterlogged
+//     fence (Bedrock keeps the water apart, as a second layer):
+//     `minecraft:oak_fence[...,waterlogged=true,...]<TAB>minecraft:oak_fence[...]`.
+//     A Java state the block map names is written as the Bedrock state it
+//     is named for, so what Cubit writes reads back as the same Java state.
+//   crates/cubit-registry/data/bedrock-<bedrock version>.state-types.txt
+//     Each Bedrock property and the NBT kind its values are stored as
+//     (byte, int or string): `pillar_axis string`. One kind per property
+//     name, as the game writes them; the script stops if two blocks differ.
 //   crates/cubit-registry/data/bedrock-<bedrock version>.biome-map.txt
 //     A Bedrock biome number, then the Java biome: `1 minecraft:plains`.
 //
@@ -55,7 +66,10 @@ async function fetchChecked(name) {
   return bytes;
 }
 
-/** Big-endian NBT, as Java writes it: values kept with their kind, bytes and ints as numbers. */
+/** The NBT kind of each value of a compound read by `readNbt`, by key: 1 byte, 3 int, 8 string and so on. */
+const kinds = new WeakMap();
+
+/** Big-endian NBT, as Java writes it: bytes and ints as numbers, each compound's kinds in `kinds`. */
 function readNbt(buf) {
   let at = 0;
   const u8 = () => buf[at++];
@@ -93,10 +107,13 @@ function readNbt(buf) {
       }
       case 10: {
         const out = {};
+        const of = {};
         for (let kind = u8(); kind !== 0; kind = u8()) {
           const key = str();
           out[key] = payload(kind);
+          of[key] = kind;
         }
+        kinds.set(out, of);
         return out;
       }
       case 11:
@@ -140,6 +157,34 @@ mappings.forEach((m, id) => {
   const better = !kept || rank[0] > kept.rank[0] || (rank[0] === kept.rank[0] && (rank[1] > kept.rank[1] || (rank[1] === kept.rank[1] && rank[2] > kept.rank[2])));
   if (better) byBedrock.set(key, { rank, java: text(j.name, j.props) });
 });
+// ----- Java state -> Bedrock state, and the kind of each Bedrock property.
+const KIND_NAMES = { 1: 'byte', 3: 'int', 8: 'string' };
+const types = new Map();
+// Java states the block map names: each is written as the Bedrock state it is named for.
+const namedJava = new Set([...byBedrock.values()].map((v) => v.java));
+const javaLines = [];
+mappings.forEach((m, id) => {
+  const j = java[id];
+  const state = m.state ?? {};
+  const of = kinds.get(state) ?? {};
+  for (const k of Object.keys(state)) {
+    const kind = KIND_NAMES[of[k]];
+    if (!kind) throw new Error(`${m.bedrock_identifier}: property ${k} is of NBT kind ${of[k]}`);
+    if (types.has(k) && types.get(k) !== kind) throw new Error(`Bedrock property ${k} is a ${types.get(k)} in one block and a ${kind} in another`);
+    types.set(k, kind);
+  }
+  const javaText = text(j.name, j.props);
+  if (namedJava.has(javaText)) return;
+  const props = Object.fromEntries(Object.entries(state).map(([k, v]) => [k, String(v)]));
+  javaLines.push(`${javaText}\t${text(named(m.bedrock_identifier ?? j.name), props)}`);
+});
+javaLines.sort();
+const javaOut = path.join(repo, 'crates', 'cubit-registry', 'data', `bedrock-${BEDROCK}.java-map.txt`);
+writeFileSync(javaOut, `${javaLines.join('\n')}\n`);
+const typeLines = [...types.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => `${k} ${v}`);
+const typesOut = path.join(repo, 'crates', 'cubit-registry', 'data', `bedrock-${BEDROCK}.state-types.txt`);
+writeFileSync(typesOut, `${typeLines.join('\n')}\n`);
+
 const blockLines = [...byBedrock.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => `${k}\t${v.java}`);
 const blocksOut = path.join(repo, 'crates', 'cubit-registry', 'data', `bedrock-${BEDROCK}.block-map.txt`);
 writeFileSync(blocksOut, `${blockLines.join('\n')}\n`);
@@ -159,3 +204,4 @@ const biomesOut = path.join(repo, 'crates', 'cubit-registry', 'data', `bedrock-$
 writeFileSync(biomesOut, `${biomeLines.join('\n')}\n`);
 console.log(`${path.relative(repo, blocksOut)}: ${blockLines.length} Bedrock states for ${java.length} Java states`);
 console.log(`${path.relative(repo, biomesOut)}: ${biomeLines.length} biomes`);
+console.log(`${path.relative(repo, javaOut)}: ${javaLines.length} Java states the block map does not name; ${path.relative(repo, typesOut)}: ${typeLines.length} Bedrock properties`);

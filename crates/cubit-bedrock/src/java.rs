@@ -10,12 +10,12 @@
 //! Bedrock name, as an unknown block.
 
 use cubit_chunk::BlockState;
-use cubit_nbt::{NamedTag, Tag};
+use cubit_nbt::{Compound, List, NamedTag, Tag};
 
 use crate::data_3d::Data3d;
 use crate::key::{ChunkKey, Dimension, tag};
 use crate::storage;
-use crate::world::{Result, World, lowest_sub_chunk};
+use crate::world::{BlockEntities, Error, Result, World, highest_sub_chunk, lowest_sub_chunk, position_of};
 
 /// One Java section of a translated chunk.
 #[derive(Clone, Debug)]
@@ -115,30 +115,61 @@ impl World {
                     }
                 }
             }
-            let biomes = data.as_ref().and_then(|d| {
-                let sub = usize::try_from(i32::from(sy) - lowest).ok()?;
-                let mut names: Vec<String> = Vec::new();
-                let mut cells = vec![0u16; 64];
-                for cy in 0..4 {
-                    for cz2 in 0..4 {
-                        for cx2 in 0..4 {
-                            let id = d.biome(sub, cx2 * 4, cy * 4, cz2 * 4)?;
-                            let name = cubit_registry::bedrock::java_biome(id)
-                                .unwrap_or("minecraft:plains")
-                                .to_owned();
-                            let at = names.iter().position(|n| *n == name).unwrap_or_else(|| {
-                                names.push(name);
-                                names.len() - 1
-                            });
-                            cells[(cy * 4 + cz2) * 4 + cx2] = u16::try_from(at).unwrap_or(0);
-                        }
-                    }
-                }
-                Some((names, cells))
-            });
+            let biomes = java_biomes(data.as_ref(), i32::from(sy) - lowest);
             out.push(JavaSection { y: i32::from(sy), palette, indices, biomes });
         }
         Ok(Some(out))
+    }
+
+    /// A chunk as a Java chunk's NBT document ([`JAVA_DOCUMENT_VERSION`]),
+    /// so Java tools and the stage can work on it; `None` where the chunk
+    /// does not exist. Every section of the dimension is there, a sub-chunk
+    /// the world does not store as air. Each Bedrock block entity rides
+    /// along unchanged, wrapped as a Java block entity of its position
+    /// ([`BEDROCK_BLOCK_ENTITY`], the Bedrock data under `bedrock`), so a
+    /// copy or a move takes it with its block.
+    pub fn java_chunk_document(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<NamedTag>> {
+        let Some(stored) = self.java_sections(dimension, cx, cz)? else { return Ok(None) };
+        let data: Option<Data3d> = self.data_3d(dimension, cx, cz)?;
+        let (low, high) = (i32::from(lowest_sub_chunk(dimension)), i32::from(highest_sub_chunk(dimension)));
+        let mut sections = Vec::new();
+        for sy in low..=high {
+            let section = match stored.iter().find(|s| s.y == sy) {
+                Some(s) => s.clone(),
+                None => JavaSection {
+                    y: sy,
+                    palette: vec![BlockState::new("minecraft:air")],
+                    indices: vec![0; storage::VOLUME],
+                    biomes: java_biomes(data.as_ref(), sy - low),
+                },
+            };
+            sections.push(Tag::Compound(section_nbt(&section)?));
+        }
+        let mut entities = Vec::new();
+        if let Some(BlockEntities { entities: list, .. }) = self.block_entities(dimension, cx, cz)? {
+            for (entity, _) in list {
+                let (Some(c), Some([x, y, z])) = (entity.tag.as_compound(), position_of(&entity)) else {
+                    continue;
+                };
+                let mut wrapped = Compound::new();
+                wrapped.insert("id", Tag::String(BEDROCK_BLOCK_ENTITY.into()));
+                for (k, v) in [("x", x), ("y", y), ("z", z)] {
+                    wrapped.insert(k, Tag::Int(i32::try_from(v).unwrap_or(0)));
+                }
+                wrapped.insert("bedrock", Tag::Compound(c.clone()));
+                entities.push(Tag::Compound(wrapped));
+            }
+        }
+        let mut root = Compound::new();
+        root.insert("DataVersion", Tag::Int(JAVA_DOCUMENT_VERSION));
+        root.insert("xPos", Tag::Int(cx));
+        root.insert("zPos", Tag::Int(cz));
+        root.insert("yPos", Tag::Int(low));
+        root.insert("Status", Tag::String("minecraft:full".into()));
+        root.insert("sections", Tag::List(list_of(sections)?));
+        root.insert("block_entities", Tag::List(list_of(entities)?));
+        root.insert("Heightmaps", Tag::Compound(Compound::new()));
+        Ok(Some(NamedTag::new(Tag::Compound(root))))
     }
 
     /// Every chunk of a dimension, as chunk coordinates.
@@ -150,4 +181,92 @@ impl World {
             .map(|k| (k.x, k.z))
             .collect()
     }
+}
+
+/// The data version of the Java chunk documents Bedrock chunks are read as.
+pub const JAVA_DOCUMENT_VERSION: i32 = cubit_registry::bedrock::JAVA_DATA_VERSION;
+
+/// The id of a Bedrock block entity carried in a Java chunk document; its
+/// Bedrock data is under `bedrock`.
+pub const BEDROCK_BLOCK_ENTITY: &str = "cubit:bedrock_block_entity";
+
+fn list_of(items: Vec<Tag>) -> Result<List> {
+    List::from_items(items)
+        .map_err(|e| Error::Corrupt { what: "a Java chunk document".to_owned(), reason: e.to_string() })
+}
+
+/// A sub-chunk's biomes as Java's 4 x 4 x 4 cells, sampled at each cell's
+/// lowest corner: names, and the 64 cells' indices; `sub` counts from the
+/// dimension's lowest sub-chunk. `None` without a `Data3D` record.
+fn java_biomes(data: Option<&Data3d>, sub: i32) -> Option<(Vec<String>, Vec<u16>)> {
+    let d = data?;
+    let sub = usize::try_from(sub).ok()?;
+    let mut names: Vec<String> = Vec::new();
+    let mut cells = vec![0u16; 64];
+    for cy in 0..4 {
+        for cz in 0..4 {
+            for cx in 0..4 {
+                let id = d.biome(sub, cx * 4, cy * 4, cz * 4)?;
+                let name = cubit_registry::bedrock::java_biome(id).unwrap_or("minecraft:plains").to_owned();
+                let at = names.iter().position(|n| *n == name).unwrap_or_else(|| {
+                    names.push(name);
+                    names.len() - 1
+                });
+                cells[(cy * 4 + cz) * 4 + cx] = u16::try_from(at).unwrap_or(0);
+            }
+        }
+    }
+    Some((names, cells))
+}
+
+/// A section as the game writes it since 1.18: `Y`, `block_states` and
+/// `biomes`, each a palette with its indices packed into longs (blocks at
+/// least 4 bits, none for a palette of one), plains where no biome is known.
+fn section_nbt(section: &JavaSection) -> Result<Compound> {
+    use cubit_chunk::packed::{Packing, bits_for, pack};
+    let bad = |e: cubit_chunk::ChunkError| Error::Corrupt {
+        what: format!("section {}", section.y),
+        reason: e.to_string(),
+    };
+    let container = |palette: Vec<Tag>, indices: &[u16], bits: u32| -> Result<Compound> {
+        let mut c = Compound::new();
+        c.insert("palette", Tag::List(list_of(palette)?));
+        if bits > 0 {
+            c.insert("data", Tag::LongArray(pack(indices, bits, Packing::Aligned).map_err(bad)?));
+        }
+        Ok(c)
+    };
+    let states = section
+        .palette
+        .iter()
+        .map(|b| {
+            let mut c = Compound::new();
+            c.insert("Name", Tag::String(b.name.as_str().into()));
+            if !b.properties.is_empty() {
+                let mut props = Compound::new();
+                for (k, v) in &b.properties {
+                    props.insert(k.as_str(), Tag::String(v.as_str().into()));
+                }
+                c.insert("Properties", Tag::Compound(props));
+            }
+            Tag::Compound(c)
+        })
+        .collect();
+    let n = section.palette.len();
+    let block_bits = if n == 1 { 0 } else { bits_for(n).max(4) };
+    let (names, cells) =
+        section.biomes.clone().unwrap_or_else(|| (vec!["minecraft:plains".to_owned()], vec![0; 64]));
+    let biome_bits = bits_for(names.len());
+    let mut out = Compound::new();
+    out.insert("Y", Tag::Byte(i8::try_from(section.y).unwrap_or(0)));
+    out.insert("block_states", Tag::Compound(container(states, &section.indices, block_bits)?));
+    out.insert(
+        "biomes",
+        Tag::Compound(container(
+            names.into_iter().map(|n| Tag::String(n.as_str().into())).collect(),
+            &cells,
+            biome_bits,
+        )?),
+    );
+    Ok(out)
 }

@@ -79,7 +79,8 @@ Usage:
   cubit block-at <world-folder> <x> <y> <z> [nether|end]
                                 Show the block at a position of a Bedrock
                                 world, with its second layer (such as the
-                                water of a waterlogged block), and its biome
+                                water of a waterlogged block), its block
+                                entity and that one's data, and its biome
   cubit block-at <world-folder> -
                                 The same for every line 'x y z [nether|end]'
                                 of standard input, one line each, separated by
@@ -473,6 +474,7 @@ fn bedrock_block_at(folder: &Path, [x, y, z]: [&&str; 3], dimension: Option<&str
     if let Some(entity) = world.block_entity_at(dimension, at)? {
         let id = entity.tag.as_compound().and_then(|c| c.get_str("id")).unwrap_or("(no id)");
         println!("Block entity  {id}");
+        println!("Its data      {}", cubit_nbt::snbt::to_snbt(&entity.tag));
     }
     match world.biome_at(dimension, at)? {
         Some(b) => println!("Biome         {b} (the game's number)"),
@@ -1095,6 +1097,14 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             if !stage.has_changes() {
                 println!("Nothing staged to save.");
                 stage.close()?;
+                return Ok(true);
+            }
+            if stage.is_bedrock() {
+                let applied = stage.applied();
+                let written = stage
+                    .save_bedrock(&BackupStore::new(BackupStore::default_location()), &mut |_, _, _| {})?;
+                stage.close()?;
+                println!("Saved {applied} operation(s): {written} records of the world's database written.");
                 return Ok(true);
             }
             let changes = stage.changes()?;

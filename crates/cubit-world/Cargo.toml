@@ -16,6 +16,8 @@ cubit-chunk.workspace = true
 cubit-registry.workspace = true
 cubit-datafix.workspace = true
 cubit-session.workspace = true
+cubit-bedrock.workspace = true
+cubit-leveldb.workspace = true
 flate2.workspace = true
 
 [lints]

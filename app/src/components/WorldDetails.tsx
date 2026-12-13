@@ -104,7 +104,7 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
       )}
 
       <div className="details-commands">
-        <button className="button primary details-open" onClick={onOpen} disabled={!w} title={w?.edition === 'bedrock' ? 'Open the world in 3D to look around; Cubit does not edit Bedrock worlds yet' : 'Open the world in 3D to look around and edit it'}>
+        <button className="button primary details-open" onClick={onOpen} disabled={!w} title="Open the world in 3D to look around and edit it">
           <Icon name="cube" />
           <span>{w ? `Open ${w.name}` : 'Open'}</span>
         </button>

@@ -315,8 +315,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   dimensionRef.current = dimension;
   const mapCut = cut.on ? cut.y : dimension === 'nether' ? NETHER_MAP_CUT : null;
   mapState.current = { open: mapOpen, span: mapSpan, cut: mapCut, biomes: mapOpen && mapLayer === 'biomes' };
-  /** Bedrock worlds are shown, read as Java's blocks, and not edited: no stage, no edit tools. */
-  const readOnly = world.edition === 'bedrock';
+  /**
+   * A Bedrock world is edited as its blocks read as Java's, and saved into its
+   * database; what Cubit does not write there yet (biomes, deleted chunks,
+   * World data) is not offered.
+   */
+  const bedrock = world.edition === 'bedrock';
   const cellKind = biomeCell(world.dataVersion, dimension ?? 'overworld');
   const biomeTrouble = biomeProblem(biome, biomes, world.dataVersion, biomeOnly);
 
@@ -326,7 +330,6 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
 
   // The world's stage: what an earlier session staged shows at once.
   useEffect(() => {
-    if (readOnly) return;
     let closed = false;
     api.editor
       .open(folder)
@@ -343,7 +346,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       closed = true;
       void api.editor.close();
     };
-  }, [folder, readOnly]);
+  }, [folder]);
 
   /** Puts a block, or a full state picked from the view, into the active pattern row. */
   const pickBlock = useCallback((block: string) => {
@@ -939,7 +942,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** The painting and placing tools and the ruler have their own inspector; the modes work on the selection. */
   const inspectsTool = PAINTING(tool) || PLACING(tool) || tool === 'ruler';
   /** The tool or operation places blocks from the pattern, so the hotbar shows. */
-  const usesBlocks = !readOnly && (tool === 'pencil' || PLACING(tool) || (tool === 'brush' && (brush.action === 'paint' || brush.action === 'splatter')) || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay')));
+  const usesBlocks = (tool === 'pencil' || PLACING(tool) || (tool === 'brush' && (brush.action === 'paint' || brush.action === 'splatter')) || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay')));
   /** A mode for the selection, leaving a tool whose inspector would hide it. */
   const chooseMode = (m: Mode) => {
     setMode(m);
@@ -1212,18 +1215,15 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return;
     }
     if (document.pointerLockElement) return;
-    if (ctrl && e.key === 'Enter' && !readOnly) {
+    if (ctrl && e.key === 'Enter') {
       e.preventDefault();
       doApply();
       return;
     }
     if (typing) return;
     const key = e.key.toLowerCase();
-    // A world shown only: the keys of looking, measuring and finding the way, none of editing.
-    if (readOnly) {
-      const viewing = ctrl ? key === 'g' || key === 'd' : !e.altKey && (key === 'l' || key === 'i' || key === 'c' || key === 'x' || (key === 'm' && e.shiftKey) || (e.key === 'Escape' && tool === 'ruler'));
-      if (!viewing) return;
-    }
+    // Not offered for a Bedrock world: deleting chunks and biomes.
+    if (bedrock && ((e.key === 'Delete' && e.shiftKey) || (key === 'y' && !ctrl))) return;
     if (ctrl && key === 'z' && !e.shiftKey) doUndo();
     else if (ctrl && (key === 'y' || (key === 'z' && e.shiftKey))) doRedo();
     else if (ctrl && key === 's' && e.shiftKey) void doSaveStructure();
@@ -1893,19 +1893,17 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             ))}
           </select>
         </label>
-        {readOnly ? (
-          <div className="world-view-edit-state">
-            <span className="badge" title={`Cubit reads Bedrock worlds exactly and draws their blocks with the Java ${viewing?.assets[0] ?? ''} game files; editing them comes in a later version.`}>
-              Bedrock {world.version ?? ''}, view only
-            </span>
-          </div>
+        {bedrock ? (
+          <span className="badge" title={`Cubit reads and writes Bedrock worlds exactly and draws their blocks with the Java ${viewing?.assets[0] ?? ''} game files. Not saved to them yet: biomes, entities, deleted chunks and the data of blocks from Java worlds.`}>
+            Bedrock {world.version ?? ''}
+          </span>
         ) : (
-        <>
         <button className="button quiet" onClick={openData} title="The world's settings and game rules: game mode, difficulty, spawn, time, weather">
           <Icon name="worldData" />
           World data
           {dataPending > 0 && <span className="badge warning">{dataPending} not saved</span>}
         </button>
+        )}
         <div className="world-view-edit-state">
           {runningJob?.kind === 'save' ? (
             <span className="badge" role="status" title={progressText(runningJob) || undefined} data-save-progress>
@@ -1923,19 +1921,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             Save
           </button>
         </div>
-        </>
-        )}
       </div>
-      {readOnly ? (
-      <div className="world-view-tools" role="toolbar" aria-label="View tools">
-        <ToolButton icon="look" label="Look" keys="L" detail={LOOK_DETAIL} pressed={tool === 'look'} onClick={() => setTool('look')} />
-        <ToolButton icon="ruler" label="Ruler" keys="I" pressed={tool === 'ruler'} onClick={() => setTool('ruler')} />
-        <span className="world-view-tools-sep" />
-        <ToolButton icon="grid" label="Chunk grid" keys="C" detail="Chunk corners in red, sections of the camera's chunk in blue." pressed={chunkGrid} onClick={() => setChunkGrid((g) => !g)} />
-        <ToolButton icon="map" label="Map" keys="Shift+M" detail="The loaded land from above; click it to go there." pressed={mapOpen} onClick={() => setMapOpen((o) => !o)} />
-        <ToolButton icon="cutaway" label="Cut away" keys="X" detail="Leaves out the blocks above the camera's height, to see inside. The height is in the Places tab." pressed={cut.on} onClick={toggleCut} />
-      </div>
-      ) : (
       <div className="world-view-tools" role="toolbar" aria-label="Editing tools">
         <ToolButton icon="undo" label="Undo" keys="Ctrl+Z" disabled={!ready || staged === 0} onClick={doUndo} />
         <ToolButton icon="redo" label="Redo" keys="Ctrl+Y" disabled={!ready || history.length === staged} onClick={doRedo} />
@@ -1951,8 +1937,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="overlay" label="Overlay" keys="T" detail="Lays blocks on top of the ground in the selection." pressed={!inspectsTool && mode === 'overlay'} onClick={() => chooseMode('overlay')} />
         <ToolButton icon="hollow" label="Hollow" keys="Shift+H" detail="Empties what the solid blocks in the selection enclose, keeping a shell." pressed={!inspectsTool && mode === 'hollow'} onClick={() => chooseMode('hollow')} />
         <ToolButton icon="naturalize" label="Naturalize" keys="Shift+N" detail="Makes the grass, dirt and stone of the selection as the ground is: grass, three of dirt, stone." pressed={!inspectsTool && mode === 'naturalize'} onClick={() => chooseMode('naturalize')} />
-        <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />
-        <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
+        {!bedrock && <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />}
+        {!bedrock && <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />}
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
         <ToolButton icon="move" label="Move" keys="V" detail="Moves the selection's blocks, block data and entities." pressed={!inspectsTool && mode === 'move'} onClick={() => chooseMode('move')} />
         <span className="world-view-tools-sep" />
@@ -1972,7 +1958,6 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="cutaway" label="Cut away" keys="X" detail="Leaves out the blocks above the camera's height, to see inside. The height is in the Places tab." pressed={cut.on} onClick={toggleCut} />
         <ToolButton icon="ruler" label="Ruler" keys="I" pressed={tool === 'ruler'} onClick={() => setTool('ruler')} />
       </div>
-      )}
       <div className="world-view-work">
       <div className="world-view-main">
       <div className={`world-view-stage${viewing && usesBlocks ? ' has-hotbar' : ''}`}>
@@ -2106,13 +2091,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             onMove={(kind) => void doMove(kind)}
             goToRef={goToRef}
             disabled={phase.kind !== 'ready'}
-            bedrock={readOnly}
+            bedrock={bedrock}
           />
         }
       />
       </div>
-      {(!readOnly || tool === 'ruler') && (
+      {(
       <EditPanel
+        bedrock={bedrock}
         tool={tool}
         mode={mode}
         onMode={chooseMode}
@@ -2226,7 +2212,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             </span>
             <span>
               chunk {Math.floor(stats.camera.x / 16)} {Math.floor(stats.camera.z / 16)}
-              {!readOnly && <> in {regionFile(stats.camera.x, stats.camera.z)}</>}
+              {!bedrock && <> in {regionFile(stats.camera.x, stats.camera.z)}</>}
             </span>
             {hover && (
               <span className="world-view-hover" title={hover.state}>

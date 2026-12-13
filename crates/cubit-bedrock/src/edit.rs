@@ -50,6 +50,16 @@ use crate::world::{BlockEntities, Error, Result, World, highest_sub_chunk, lowes
 /// The block state version Bedrock 1.26.70 writes with every block state.
 pub const BLOCK_STATE_VERSION: i32 = 18_168_865;
 
+/// A Bedrock block entity to put at a block, replacing the one there: its
+/// Bedrock data, as a world stores it; its `x`, `y` and `z` are set to the
+/// block's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PutBlockEntity {
+    pub dimension: Dimension,
+    pub at: [i32; 3],
+    pub data: Compound,
+}
+
 /// A block to set: where, and the Java state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SetBlock {
@@ -187,24 +197,40 @@ impl World {
     /// changed, where a block lies outside its dimension's heights or in a
     /// chunk the game has not generated, or where a state has no Bedrock form.
     pub fn set_blocks(&self, blocks: &[SetBlock]) -> Result<Vec<Change>> {
-        let mut by_chunk: BTreeMap<(i32, i32, i32), Vec<&SetBlock>> = BTreeMap::new();
+        self.edit(blocks, &[])
+    }
+
+    /// [`World::set_blocks`], and Bedrock block entities put at their
+    /// blocks after the blocks are set: such as a chest's, carried to where
+    /// a move put the chest. A changed block whose position gets none loses
+    /// the one it had.
+    pub fn edit(&self, blocks: &[SetBlock], entities: &[PutBlockEntity]) -> Result<Vec<Change>> {
+        type ChunkEdits<'a> = (Vec<&'a SetBlock>, Vec<&'a PutBlockEntity>);
+        let mut by_chunk: BTreeMap<(i32, i32, i32), ChunkEdits<'_>> = BTreeMap::new();
+        let check = |dimension: Dimension, y: i32| -> Result<()> {
+            let (low, high) = (
+                i32::from(lowest_sub_chunk(dimension)) * 16,
+                i32::from(highest_sub_chunk(dimension)) * 16 + 15,
+            );
+            if (low..=high).contains(&y) {
+                Ok(())
+            } else {
+                Err(refused(format!("y {y} is outside the {} (y {low} to {high})", dimension.name())))
+            }
+        };
         for b in blocks {
             let [x, y, z] = b.at;
-            let (low, high) = (
-                i32::from(lowest_sub_chunk(b.dimension)) * 16,
-                i32::from(highest_sub_chunk(b.dimension)) * 16 + 15,
-            );
-            if !(low..=high).contains(&y) {
-                return Err(refused(format!(
-                    "y {y} is outside the {} (y {low} to {high})",
-                    b.dimension.name()
-                )));
-            }
-            by_chunk.entry((b.dimension.0, x.div_euclid(16), z.div_euclid(16))).or_default().push(b);
+            check(b.dimension, y)?;
+            by_chunk.entry((b.dimension.0, x.div_euclid(16), z.div_euclid(16))).or_default().0.push(b);
+        }
+        for e in entities {
+            let [x, y, z] = e.at;
+            check(e.dimension, y)?;
+            by_chunk.entry((e.dimension.0, x.div_euclid(16), z.div_euclid(16))).or_default().1.push(e);
         }
         let mut changes = Vec::new();
-        for ((dim, cx, cz), list) in by_chunk {
-            changes.extend(self.set_in_chunk(Dimension(dim), cx, cz, &list)?);
+        for ((dim, cx, cz), (list, puts)) in by_chunk {
+            changes.extend(self.set_in_chunk(Dimension(dim), cx, cz, &list, &puts)?);
         }
         Ok(changes)
     }
@@ -215,6 +241,7 @@ impl World {
         cx: i32,
         cz: i32,
         list: &[&SetBlock],
+        puts: &[&PutBlockEntity],
     ) -> Result<Vec<Change>> {
         let has = |t| self.db.contains(&ChunkKey::new(dimension, cx, cz, t).to_bytes());
         if !has(tag::VERSION) && !has(tag::LEGACY_VERSION) {
@@ -265,11 +292,10 @@ impl World {
                 changes.push(Change::Put(ChunkKey::sub_chunk(dimension, cx, cz, *sy).to_bytes(), bytes));
             }
         }
-        if changes.is_empty() {
-            return Ok(changes);
+        if !changes.is_empty() {
+            changes.extend(self.heights_after(dimension, cx, cz, &subs, &columns)?);
         }
-        changes.extend(self.heights_after(dimension, cx, cz, &subs, &columns)?);
-        changes.extend(self.block_entities_after(dimension, cx, cz, &changed_at)?);
+        changes.extend(self.block_entities_after(dimension, cx, cz, &changed_at, puts)?);
         Ok(changes)
     }
 
@@ -327,31 +353,48 @@ impl World {
         Ok(Some(Change::Put(ChunkKey::new(dimension, cx, cz, tag::DATA_3D).to_bytes(), data.write())))
     }
 
-    /// The chunk's block entity record without those at `positions`: a
-    /// changed block's block entity belonged to the block that was there.
-    /// None where none was there; a deletion where none is left.
+    /// The chunk's block entity record without those at `positions`, as a
+    /// changed block's block entity belonged to the block that was there,
+    /// and with `puts` in place of any at theirs. None where it comes out
+    /// unchanged; a deletion where none is left.
     fn block_entities_after(
         &self,
         dimension: Dimension,
         cx: i32,
         cz: i32,
         positions: &[[i32; 3]],
+        puts: &[&PutBlockEntity],
     ) -> Result<Option<Change>> {
-        let Some(BlockEntities { bytes, entities }) = self.block_entities(dimension, cx, cz)? else {
-            return Ok(None);
+        let (bytes, entities) = match self.block_entities(dimension, cx, cz)? {
+            Some(BlockEntities { bytes, entities }) => (bytes, entities),
+            None => (Vec::new(), Vec::new()),
         };
-        let gone =
-            |e: &NamedTag| position_of(e).is_some_and(|p| positions.iter().any(|q| q.map(i64::from) == p));
+        let gone = |e: &NamedTag| {
+            position_of(e).is_some_and(|p| {
+                positions.iter().chain(puts.iter().map(|put| &put.at)).any(|q| q.map(i64::from) == p)
+            })
+        };
         let removed = entities.iter().filter(|(e, _)| gone(e)).count();
-        if removed == 0 {
+        if removed == 0 && puts.is_empty() {
             return Ok(None);
         }
         let key = ChunkKey::new(dimension, cx, cz, tag::BLOCK_ENTITY).to_bytes();
-        let kept: Vec<u8> = entities
+        let mut kept: Vec<u8> = entities
             .iter()
             .filter(|(e, _)| !gone(e))
             .flat_map(|(_, span)| bytes[span.clone()].iter().copied())
             .collect();
+        for put in puts {
+            let mut data = put.data.clone();
+            for (k, v) in ["x", "y", "z"].into_iter().zip(put.at) {
+                data.insert(k, Tag::Int(v));
+            }
+            cubit_nbt::write_into(&mut kept, &NamedTag::new(Tag::Compound(data)), Flavor::Bedrock)
+                .map_err(|e| refused(format!("a block entity: {e}")))?;
+        }
+        if kept == bytes {
+            return Ok(None);
+        }
         Ok(Some(if kept.is_empty() { Change::Delete(key) } else { Change::Put(key, kept) }))
     }
 }

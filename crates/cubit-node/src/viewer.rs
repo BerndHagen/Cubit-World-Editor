@@ -694,7 +694,18 @@ impl Task for OpenTask {
                 Dimension::End => cubit_bedrock::Dimension::END,
             };
             let mesher = mesher_for(&self.jars)?;
-            let source = WorldSource::bedrock(Arc::new(world), dimension);
+            // Staged edits show as for a Java world: the stage keeps a Bedrock world's chunks as Java documents.
+            let stage = cubit_world::stage::Stage::location_for(&self.world).map_err(error)?;
+            let staged_dimension = self.dimension;
+            let overlay: cubit_mesh::Overlay = Arc::new(move |cx, cz| {
+                cubit_world::stage::staged_in(&stage, staged_dimension, cx, cz).ok().flatten().map(
+                    |s| match s {
+                        cubit_world::stage::Staged::Document(nbt) => cubit_mesh::Staged::Document(nbt),
+                        cubit_world::stage::Staged::Gone => cubit_mesh::Staged::Gone,
+                    },
+                )
+            });
+            let source = WorldSource::bedrock_with_overlay(Arc::new(world), dimension, overlay);
             return Ok(Viewer {
                 mesher,
                 source: Arc::new(source),

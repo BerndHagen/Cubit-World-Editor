@@ -108,7 +108,8 @@ pub type Overlay = Arc<dyn Fn(i32, i32) -> Option<Staged> + Send + Sync>;
 pub struct WorldSource {
     folder: PathBuf,
     /// A Bedrock world's dimension, read instead of region files.
-    bedrock: Option<(Arc<cubit_bedrock::World>, cubit_bedrock::Dimension)>,
+    /// Reopened when the world's files changed, as its database keeps an index of them.
+    bedrock: Option<(Mutex<Arc<cubit_bedrock::World>>, cubit_bedrock::Dimension)>,
     overlay: Option<Overlay>,
     regions: RegionCache,
     chunks: ChunkCache,
@@ -140,7 +141,28 @@ impl WorldSource {
     /// Reads a dimension of a Bedrock world, its blocks and biomes read as
     /// Java's ([`cubit_bedrock::java`]).
     pub fn bedrock(world: Arc<cubit_bedrock::World>, dimension: cubit_bedrock::Dimension) -> Self {
-        Self { folder: world.folder.clone(), bedrock: Some((world, dimension)), ..Self::new(Path::new("")) }
+        Self {
+            folder: world.folder.clone(),
+            bedrock: Some((Mutex::new(world), dimension)),
+            ..Self::new(Path::new(""))
+        }
+    }
+
+    /// [`WorldSource::bedrock`], with `overlay` asked first for each chunk:
+    /// staged chunks, as Java chunk documents.
+    pub fn bedrock_with_overlay(
+        world: Arc<cubit_bedrock::World>,
+        dimension: cubit_bedrock::Dimension,
+        overlay: Overlay,
+    ) -> Self {
+        Self { overlay: Some(overlay), ..Self::bedrock(world, dimension) }
+    }
+
+    /// The Bedrock world read, as now opened.
+    fn bedrock_world(&self) -> Option<(Arc<cubit_bedrock::World>, cubit_bedrock::Dimension)> {
+        self.bedrock
+            .as_ref()
+            .map(|(w, d)| (w.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(), *d))
     }
 
     /// Whether this reads a Bedrock world.
@@ -156,8 +178,19 @@ impl WorldSource {
         }
     }
 
-    /// Drops every cached chunk and region file, after the world's files changed.
+    /// Drops every cached chunk and region file, after the world's files
+    /// changed; a Bedrock world is opened again where its database changed.
     pub fn forget_all(&self) {
+        if let Some((world, _)) = &self.bedrock {
+            let mut world = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Unchanged, its index still says where every record is (a discard changes only the stage).
+            // Where it cannot be read again now, it is tried again at the next call, as it stays changed.
+            if world.db.changed()
+                && let Ok(again) = cubit_bedrock::World::open(&self.folder)
+            {
+                *world = Arc::new(again);
+            }
+        }
         self.chunks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         self.regions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
@@ -194,13 +227,40 @@ impl WorldSource {
     /// What the chunk's file says about it; `None` when it does not exist
     /// or cannot be read.
     pub fn facts(&self, cx: i32, cz: i32) -> Option<ChunkFacts> {
-        if let Some((world, dimension)) = &self.bedrock {
+        let of = |chunk: &Chunk| ChunkFacts {
+            data_version: chunk.data_version(),
+            status: chunk.status().map(str::to_owned),
+            inhabited_ticks: chunk.inhabited_ticks(),
+            last_update: chunk.last_update(),
+            written: None,
+            stored_bytes: None,
+            compression: None,
+            external: false,
+            staged: false,
+            sections: chunk.sections().iter().filter(|s| s.blocks.is_some()).count(),
+            block_entities: chunk.block_entities().count(),
+        };
+        match self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
+            Some(Staged::Document(nbt)) => {
+                let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
+                // A staged Bedrock chunk is a Java document of Cubit's making: its version is not the world's.
+                return Chunk::from_nbt(doc).ok().map(|chunk| ChunkFacts {
+                    staged: true,
+                    data_version: if self.bedrock.is_some() { 0 } else { chunk.data_version() },
+                    status: if self.bedrock.is_some() { None } else { chunk.status().map(str::to_owned) },
+                    ..of(&chunk)
+                });
+            }
+            Some(Staged::Gone) => return None,
+            None => {}
+        }
+        if let Some((world, dimension)) = self.bedrock_world() {
             // Bedrock chunks have no data version, status or region file; their sections are their sub-chunks.
-            let sections = world.java_sections(*dimension, cx, cz).ok()??;
+            let sections = world.java_sections(dimension, cx, cz).ok()??;
             let entities = world
                 .db
                 .get(
-                    &cubit_bedrock::ChunkKey::new(*dimension, cx, cz, cubit_bedrock::tag::BLOCK_ENTITY)
+                    &cubit_bedrock::ChunkKey::new(dimension, cx, cz, cubit_bedrock::tag::BLOCK_ENTITY)
                         .to_bytes(),
                 )
                 .ok()
@@ -220,27 +280,6 @@ impl WorldSource {
                 block_entities: entities,
             });
         }
-        let of = |chunk: &Chunk| ChunkFacts {
-            data_version: chunk.data_version(),
-            status: chunk.status().map(str::to_owned),
-            inhabited_ticks: chunk.inhabited_ticks(),
-            last_update: chunk.last_update(),
-            written: None,
-            stored_bytes: None,
-            compression: None,
-            external: false,
-            staged: false,
-            sections: chunk.sections().iter().filter(|s| s.blocks.is_some()).count(),
-            block_entities: chunk.block_entities().count(),
-        };
-        match self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
-            Some(Staged::Document(nbt)) => {
-                let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
-                return Chunk::from_nbt(doc).ok().map(|chunk| ChunkFacts { staged: true, ..of(&chunk) });
-            }
-            Some(Staged::Gone) => return None,
-            None => {}
-        }
         let region = self.region(cx.div_euclid(32), cz.div_euclid(32))?;
         let local = |v: i32| usize::try_from(v.rem_euclid(32)).unwrap_or(0);
         let index = ChunkIndex::new(local(cx), local(cz))?;
@@ -258,12 +297,6 @@ impl WorldSource {
     }
 
     fn read(&self, cx: i32, cz: i32) -> Option<Arc<ViewChunk>> {
-        if let Some((world, dimension)) = &self.bedrock {
-            return world
-                .java_sections(*dimension, cx, cz)
-                .ok()?
-                .map(|s| Arc::new(ViewChunk::from_bedrock(s)));
-        }
         match self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
             Some(Staged::Document(nbt)) => {
                 let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
@@ -271,6 +304,12 @@ impl WorldSource {
             }
             Some(Staged::Gone) => return None,
             None => {}
+        }
+        if let Some((world, dimension)) = self.bedrock_world() {
+            return world
+                .java_sections(dimension, cx, cz)
+                .ok()?
+                .map(|s| Arc::new(ViewChunk::from_bedrock(s)));
         }
         let region = self.region(cx.div_euclid(32), cz.div_euclid(32))?;
         let local = |v: i32| usize::try_from(v.rem_euclid(32)).unwrap_or(0);
@@ -291,8 +330,8 @@ impl WorldSource {
     /// The chunks that exist in the region files of the folder, as chunk
     /// coordinates. Reads only the region headers.
     pub fn chunk_positions(&self) -> Vec<(i32, i32)> {
-        if let Some((world, dimension)) = &self.bedrock {
-            return world.chunk_positions(*dimension);
+        if let Some((world, dimension)) = self.bedrock_world() {
+            return world.chunk_positions(dimension);
         }
         let mut out = Vec::new();
         let Ok(entries) = std::fs::read_dir(&self.folder) else { return out };

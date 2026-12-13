@@ -150,3 +150,46 @@ export function server(dir) {
     },
   };
 }
+
+/** The answer to a command about a block: one naming its position. */
+export const at3 = (x, y, z) => new RegExp(`\\b${x},${y},${z}\\b`);
+
+/**
+ * Waits until the server has loaded every chunk of `areas` (each
+ * [x1, z1, x2, z2], as ticking areas are given): it answers for the air at
+ * the top of each (a chunk it has not generated yet is "outside of the
+ * world"). At most ten minutes. Returns the chunks, as "x z".
+ */
+export async function loaded(s, areas) {
+  const chunks = new Set();
+  for (const [x1, z1, x2, z2] of areas) {
+    for (let cx = Math.floor(x1 / 16); cx <= Math.floor(x2 / 16); cx++) for (let cz = Math.floor(z1 / 16); cz <= Math.floor(z2 / 16); cz++) chunks.add(`${cx} ${cz}`);
+  }
+  const until = Date.now() + 600000;
+  let waiting = [...chunks];
+  while (waiting.length) {
+    const still = [];
+    for (const c of waiting) {
+      const [cx, cz] = c.split(' ').map(Number);
+      // Answered by the position, or, where the chunk is not loaded, by its being outside the world.
+      const answer = await s.command(`testforblock ${cx * 16 + 8} 319 ${cz * 16 + 8} air`, 15000, new RegExp(`${at3(cx * 16 + 8, 319, cz * 16 + 8).source}|outside`, 'i'));
+      if (!/^Successfully found/.test(answer)) still.push(c);
+    }
+    waiting = still;
+    if (waiting.length && Date.now() > until) throw new Error(`${waiting.length} of ${chunks.size} chunks of the ticking areas never loaded, first ${waiting[0]}`);
+    if (waiting.length) await new Promise((r) => setTimeout(r, 5000));
+  }
+  console.log(`      ${chunks.size} chunks loaded`);
+  return chunks;
+}
+
+/** The server saves a chunk it generated only once something in it changed: a block set and taken away again at its top. */
+export async function touch(s, chunks) {
+  for (const c of chunks) {
+    const [cx, cz] = c.split(' ').map(Number);
+    const at = `${cx * 16 + 8} 319 ${cz * 16 + 8}`;
+    if ((await s.command(`setblock ${at} stone`)) !== 'Block placed' || (await s.command(`setblock ${at} air`)) !== 'Block placed') {
+      throw new Error(`The server did not change chunk ${c}`);
+    }
+  }
+}

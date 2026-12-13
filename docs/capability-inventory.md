@@ -12,7 +12,7 @@ Sources, read in full on 2026-12-08:
 | Capability | Reference | Cubit |
 |---|---|---|
 | Java worlds 1.13 to 26.3, both chunk layouts, every palette form | Amulet: Java 1.12+ | **Have** (1.12 missing) |
-| Bedrock worlds | Amulet: Bedrock 1.7+ | **Partial** (2026-12-12): worlds of 1.18 on (sub-chunk versions 1, 8, 9) read byte for byte and checked by the Bedrock Dedicated Server; shown in the library and the 3D view, read as Java 26.3 blocks; not edited; entities, players and world data not read; forms before 1.2.13 missing |
+| Bedrock worlds | Amulet: Bedrock 1.7+ | **Partial** (2026-12-12): worlds of 1.18 on (sub-chunk versions 1, 8, 9) read byte for byte and checked by the Bedrock Dedicated Server; shown in the library and the 3D view, read as Java 26.3 blocks; blocks edited in the app and saved into the database (2026-12-13, `tools/gate/bedrock-stage.mjs`: the server finds every edit and takes a moved chest's items), Bedrock block entities carried by copies and moves; biomes, deleting chunks and Java block entity data not written; entities, players and world data not read; forms before 1.2.13 missing |
 | Convert a world to another version or edition | Amulet: converter | **Missing** |
 | Check a world reads and writes back exactly | (neither) | **Have**, Cubit's own |
 | Back up before changing; back up by hand | WorldEdit: snapshots | **Have** |

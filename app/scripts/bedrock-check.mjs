@@ -1,8 +1,10 @@
-// Bedrock worlds in the built app, shown and not edited: the library names
-// them Bedrock and leaves out what Cubit does not do for them (World data,
-// players, backups); Check world reads them byte for byte; the 3D view draws
-// them with the Java game files their blocks are read as, with only the tools
-// that look and measure, and the editing keys do nothing. A Java world beside
+// Bedrock worlds in the built app: the library names them Bedrock and leaves
+// out what Cubit does not do for them (World data, players, backups); Check
+// world reads them byte for byte; the 3D view draws them with the Java game
+// files their blocks are read as, offers the editing tools but those whose
+// results Cubit does not save to Bedrock worlds yet (biomes, deleting
+// chunks), and a fill made through the inspector is staged and saved into
+// the world's database, where Cubit reads it from disk. A Java world beside
 // them keeps everything.
 //
 //   CUBIT_UI_SAVES=<folder with "BuildMuseum"> node scripts/bedrock-check.mjs
@@ -15,11 +17,12 @@
 // generated yet. It is put where the game keeps its worlds, in a copy of
 // that folder's layout (CUBIT_BEDROCK_USERS), as the game named its folder.
 // CUBIT_BEDROCK_OUT keeps the screenshots (else the temp folder).
+import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { launchApp, resize, stepDone } from './harness.mjs';
+import { launchApp, repoDir, resize, stepDone } from './harness.mjs';
 
 const source = process.env.CUBIT_UI_SAVES;
 if (!source) throw new Error('Set CUBIT_UI_SAVES to a folder with the world BuildMuseum');
@@ -120,14 +123,22 @@ try {
     `${verdictText}; ${kinds.join(', ')}`,
   );
 
-  // ----- The view.
+  // ----- The view, editing.
   await page.locator('.details-open').click();
   await page.waitForFunction(() => /faces/.test(document.querySelector('.world-view-status')?.textContent ?? '') || !!document.querySelector('.world-view-overlay.error'), null, { timeout: 180000 });
-  const header = (await page.locator('.world-view-edit-state').innerText()).trim();
-  check('The header says Bedrock and view only, without Save or Discard', /Bedrock 1\.26\.70, view only/.test(header) && (await page.getByRole('button', { name: 'Save', exact: true }).count()) === 0 && (await page.getByRole('button', { name: 'Discard', exact: true }).count()) === 0, header);
+  const header = (await page.locator('.world-view-toolbar').innerText()).replace(/\s+/g, ' ');
+  await page.waitForFunction(() => /No unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).catch(() => {});
+  check(
+    'The header says Bedrock, with Save and Discard, and no World data',
+    /Bedrock 1\.26\.70/.test(header) && (await page.getByRole('button', { name: 'Save', exact: true }).count()) === 1 && (await page.getByRole('button', { name: 'Discard', exact: true }).count()) === 1 && (await page.getByRole('button', { name: 'World data' }).count()) === 0,
+    header.slice(0, 160),
+  );
   const tools = await page.locator('.world-view-tools button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') ?? x.textContent?.trim()));
-  check('Only the tools that look and measure are offered', tools.join('|') === 'Look|Ruler|Chunk grid|Map|Cut away', tools.join(', '));
-  check('No block inspector or hotbar', (await page.locator('.edit-panel, .hotbar').count()) === 0);
+  check(
+    'The editing tools are offered, but Biome and Delete chunks, which Cubit does not save to Bedrock worlds yet',
+    ['Fill', 'Replace', 'Smooth', 'Move', 'Paste', 'Brush', 'Shape', 'Look', 'Ruler', 'Map'].every((t) => tools.includes(t)) && !tools.includes('Biome') && !tools.includes('Delete chunks'),
+    tools.join(', '),
+  );
 
   // Into the land the server made, then wait for it to be drawn.
   await page.getByText('Places', { exact: true }).click();
@@ -151,10 +162,69 @@ try {
   check('The status line names no region file', !/\.mca/.test(status));
   await page.screenshot({ path: path.join(out, 'bedrock-view.png') });
 
-  // Editing keys do nothing; the ruler and the map work.
+  // The keys of what is not offered do nothing.
   await page.locator('.world-view-canvas').focus();
-  for (const key of ['b', 'Shift+F', 'p', 'Control+z', 'Control+Enter']) await page.keyboard.press(key);
-  check('Editing keys do nothing', (await page.locator('.world-view-tools [aria-pressed="true"]').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label')))).join() === 'Look');
+  await page.keyboard.press('Shift+F');
+  await page.keyboard.press('y');
+  await page.keyboard.press('Shift+Delete');
+  const pressed = await page.locator('.world-view-tools [aria-pressed="true"]').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label')));
+  check('Y and Shift+Del choose nothing; Shift+F chooses Fill', pressed.includes('Fill') && !pressed.includes('Biome') && !pressed.includes('Delete chunks'), pressed.join(', '));
+  await page.getByRole('button', { name: 'Brush' }).click();
+  const strokes = await page.getByRole('combobox', { name: 'A stroke' }).locator('option').allInnerTexts();
+  check('The brush offers no biome stroke', strokes.length > 5 && !strokes.some((t) => /biome/i.test(t)), strokes.join(', '));
+
+  // A box of gold, filled through the inspector and saved into the world's database.
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('b');
+  const canvas = await page.locator('.world-view-canvas').boundingBox();
+  await page.mouse.click(canvas.x + canvas.width * 0.5, canvas.y + canvas.height * 0.5);
+  await page.mouse.move(canvas.x + canvas.width * 0.55, canvas.y + canvas.height * 0.55);
+  await page.mouse.click(canvas.x + canvas.width * 0.55, canvas.y + canvas.height * 0.55);
+  await page.getByRole('textbox', { name: 'From X', exact: true }).waitFor({ timeout: 10000 });
+  // Twice: the box keeps From as its lower corner, so a From typed above the To of the clicked box swaps them.
+  for (let pass = 0; pass < 2; pass++) {
+    for (const [name, v] of [['From X', 300], ['From Y', 150], ['From Z', 100], ['To X', 302], ['To Y', 150], ['To Z', 102]]) {
+      const field = page.getByRole('textbox', { name, exact: true });
+      await field.fill(String(v));
+      await field.press('Enter');
+    }
+  }
+  const boxMeta = (await page.locator('.edit-meta').first().innerText()).replace(/\s+/g, ' ');
+  check('The corners typed give a box of 3 x 1 x 3', /^3 x 1 x 3 = 9 blocks/.test(boxMeta), boxMeta);
+  await page.keyboard.press('Shift+F');
+  await page.getByRole('textbox', { name: 'Block 1', exact: true }).fill('gold_block');
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+Enter');
+  const staged = await page.waitForFunction(() => /1 unsaved change/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true).catch(() => false);
+  await page.getByText('History', { exact: true }).click();
+  const historyRow = (await page.locator('.history-body .history-row').first().innerText().catch(() => '')).replace(/\s+/g, ' ');
+  check('A fill is staged: one unsaved change, in the history with its 9 blocks', staged && /Fill/.test(historyRow) && / 9 /.test(historyRow), historyRow);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const savedOk = await page.waitForFunction(() => /No unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true).catch(() => false);
+  const notice = await page.locator('.history-notice').innerText().catch(() => '');
+  check('Save writes it into the world and says a backup was taken', savedOk && /Saved 1 operation/.test(notice) && /backup/.test(notice), notice);
+  const cubitExe = path.join(repoDir, 'target', 'release', process.platform === 'win32' ? 'cubit.exe' : 'cubit');
+  const golden = spawnSync(cubitExe, ['block-at', path.join(saves, 'Bedrock world'), '-'], { input: '300 150 100\n302 150 102\n301 150 101', encoding: 'utf8' }).stdout;
+  check('The world now holds the gold, as Cubit reads it from disk', golden.trim().split(/\r?\n/).length === 3 && golden.trim().split(/\r?\n/).every((l) => l.split('\t')[1] === 'minecraft:gold_block'), golden.trim().replace(/\s+/g, ' '));
+  const verified = spawnSync(cubitExe, ['verify', path.join(saves, 'Bedrock world')], { encoding: 'utf8' });
+  check('cubit verify: every record of the saved world writes back byte for byte', verified.status === 0);
+
+  // A second edit in the same session starts from the world as saved: the gold is there to fill over, and it saves.
+  await page.getByRole('textbox', { name: 'Block 1', exact: true }).fill('diamond_block');
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+Enter');
+  const again = await page.waitForFunction(() => /1 unsaved change/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true).catch(() => false);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const savedAgain = await page.waitForFunction(() => /No unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true).catch(() => false);
+  const againNotice = await page.locator('.history-notice').innerText().catch(() => '');
+  const diamond = spawnSync(cubitExe, ['block-at', path.join(saves, 'Bedrock world'), '-'], { input: '300 150 100\n302 150 102\n301 150 101', encoding: 'utf8' }).stdout;
+  check(
+    'A second fill in the same session saves too, and the world holds it',
+    again && savedAgain && /Saved 1 operation/.test(againNotice) && diamond.trim().split(/\r?\n/).every((l) => l.split('\t')[1] === 'minecraft:diamond_block'),
+    `${againNotice}; ${diamond.trim().replace(/\s+/g, ' ')}`,
+  );
+
+  await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('i');
   check('I chooses the ruler, and its inspector shows', (await page.locator('.world-view-tools [aria-pressed="true"]').getAttribute('aria-label')) === 'Ruler' && (await page.locator('.edit-panel').count()) === 1);
   await page.keyboard.press('Shift+M');

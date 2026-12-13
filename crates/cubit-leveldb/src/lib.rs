@@ -501,13 +501,37 @@ pub struct Db {
     game_logs: Vec<String>,
     /// The `LOCK` file, held while Cubit may write: see [`Db::lock`].
     held: Option<std::fs::File>,
+    /// The database's files as they were before it was read: see [`Db::changed`].
+    read_from: Stamp,
     cache: std::sync::Mutex<Vec<((u64, usize), Entries)>>,
+}
+
+/// The files of a database folder: each one's name, length and time of
+/// its last write, in name order; `LOCK` left out, as taking it changes
+/// nothing the database holds.
+type Stamp = Vec<(std::ffi::OsString, u64, Option<std::time::SystemTime>)>;
+
+fn stamp(dir: &Path) -> Result<Stamp> {
+    let mut files = Vec::new();
+    for e in std::fs::read_dir(dir).map_err(io(dir))? {
+        let e = e.map_err(io(dir))?;
+        let name = e.file_name();
+        if name == "LOCK" {
+            continue;
+        }
+        let meta = e.metadata().map_err(io(&e.path()))?;
+        files.push((name, meta.len(), meta.modified().ok()));
+    }
+    files.sort();
+    Ok(files)
 }
 
 impl Db {
     /// Reads the database in `dir` (a world's `db` folder). It does not
     /// lock it: reading while the game runs may meet files it is replacing.
     pub fn open(dir: &Path) -> Result<Self> {
+        // Taken first: a file the game changes while it is read makes the stamp differ, never match.
+        let read_from = stamp(dir)?;
         let current = dir.join("CURRENT");
         let name = std::fs::read_to_string(&current).map_err(io(&current))?;
         let manifest_name = name.trim();
@@ -575,6 +599,7 @@ impl Db {
             #[cfg(windows)]
             game_logs: logs.iter().filter_map(|(_, p)| Some(p.file_name()?.to_str()?.to_owned())).collect(),
             held: None,
+            read_from,
             cache: std::sync::Mutex::new(Vec::new()),
         })
     }
@@ -646,6 +671,15 @@ impl Db {
     /// The folder the database is in.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Whether the database's files changed since it was read, by the game
+    /// or by another [`Db`]'s write, so that what this one knows may be
+    /// out of date: a file added, removed, or of another length or time.
+    /// Its own writes count too, though it knows what they wrote: read it
+    /// again to be sure. A folder that cannot be listed counts as changed.
+    pub fn changed(&self) -> bool {
+        stamp(&self.dir).map_or(true, |now| now != self.read_from)
     }
 
     /// Takes the database's `LOCK` file as LevelDB does, held until the
@@ -878,6 +912,30 @@ mod tests {
         assert_eq!(db.keys().collect::<Vec<_>>(), vec![&b"a"[..], &b"c"[..]]);
         assert_eq!(db.get(b"a").unwrap().as_deref(), Some(&b"5"[..]));
         assert_eq!(db.last_sequence, 7);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_database_knows_when_its_files_changed_since_it_was_read() {
+        let dir = temp_dir("changed");
+        new_db(&dir);
+        let reader = Db::open(&dir).unwrap();
+        assert!(!reader.changed());
+        let mut writer = Db::open(&dir).unwrap();
+        writer.lock().unwrap();
+        assert!(!reader.changed(), "taking the lock changes nothing the database holds");
+        writer.write(&[Change::Put(b"z".to_vec(), b"9".to_vec())]).unwrap();
+        drop(writer);
+        assert!(reader.changed(), "another's write: a new log");
+        assert!(!reader.contains(b"z"));
+        let again = Db::open(&dir).unwrap();
+        assert!(!again.changed() && again.contains(b"z"));
+        // The game appending to its log: same files, one longer.
+        let log = dir.join("000003.log");
+        assert!(log.is_file(), "new_db leaves the game's log as 000003.log");
+        std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(&[0]).unwrap();
+        assert!(again.changed());
+        drop((reader, again));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

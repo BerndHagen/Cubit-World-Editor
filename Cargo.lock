@@ -170,9 +170,11 @@ name = "cubit-world"
 version = "0.1.0"
 dependencies = [
  "cubit-anvil",
+ "cubit-bedrock",
  "cubit-chunk",
  "cubit-datafix",
  "cubit-json",
+ "cubit-leveldb",
  "cubit-nbt",
  "cubit-registry",
  "cubit-session",

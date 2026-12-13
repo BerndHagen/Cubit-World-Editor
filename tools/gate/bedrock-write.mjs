@@ -46,7 +46,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 
-import { prepare, server, serverVersion } from './bedrock.mjs';
+import { at3, loaded, prepare, server, serverVersion, touch } from './bedrock.mjs';
 import { repo } from './lib.mjs';
 
 const argv = process.argv.slice(2);
@@ -149,47 +149,6 @@ const areas = [
 ];
 if (dryExtent > 320) throw new Error(`The dry states need ${dryExtent} blocks a side; the ticking areas cover 320`);
 
-/** The answer to a command about a block: one naming its position. */
-const at3 = (x, y, z) => new RegExp(`\\b${x},${y},${z}\\b`);
-
-/**
- * Waits until the server has loaded every chunk of the ticking areas: it
- * answers for the air at the top of each (a chunk it has not generated yet
- * is "outside of the world"). At most ten minutes.
- */
-async function loaded(s) {
-  const chunks = new Set();
-  for (const [x1, z1, x2, z2] of areas) {
-    for (let cx = Math.floor(x1 / 16); cx <= Math.floor(x2 / 16); cx++) for (let cz = Math.floor(z1 / 16); cz <= Math.floor(z2 / 16); cz++) chunks.add(`${cx} ${cz}`);
-  }
-  const until = Date.now() + 600000;
-  let waiting = [...chunks];
-  while (waiting.length) {
-    const still = [];
-    for (const c of waiting) {
-      const [cx, cz] = c.split(' ').map(Number);
-      // Answered by the position, or, where the chunk is not loaded, by its being outside the world.
-      const answer = await s.command(`testforblock ${cx * 16 + 8} 319 ${cz * 16 + 8} air`, 15000, new RegExp(`${at3(cx * 16 + 8, 319, cz * 16 + 8).source}|outside`, 'i'));
-      if (!/^Successfully found/.test(answer)) still.push(c);
-    }
-    waiting = still;
-    if (waiting.length && Date.now() > until) throw new Error(`${waiting.length} of ${chunks.size} chunks of the ticking areas never loaded, first ${waiting[0]}`);
-    if (waiting.length) await sleep(5000);
-  }
-  console.log(`      ${chunks.size} chunks loaded`);
-  return chunks;
-}
-
-/** The server saves a chunk it generated only once something in it changed: a block set and taken away again at its top. */
-async function touch(s, chunks) {
-  for (const c of chunks) {
-    const [cx, cz] = c.split(' ').map(Number);
-    const at = `${cx * 16 + 8} 319 ${cz * 16 + 8}`;
-    if ((await s.command(`setblock ${at} stone`)) !== 'Block placed' || (await s.command(`setblock ${at} air`)) !== 'Block placed') {
-      throw new Error(`The server did not change chunk ${c}`);
-    }
-  }
-}
 
 // ----- 1. The server makes the world, and a chest with something in it.
 let s = server(dir);
@@ -198,7 +157,7 @@ await s.until(/Server started/);
 for (const rule of ['randomtickspeed 0', 'dofiretick false', 'domobspawning false', 'dodaylightcycle false', 'doweathercycle false']) await s.command(`gamerule ${rule}`);
 areas.forEach(([x1, z1, x2, z2], i) => s.send(`tickingarea add ${x1} 0 ${z1} ${x2} 0 ${z2} w${i} true`));
 await s.until(new RegExp(`${areas.length}/10 ticking areas in use`));
-await touch(s, await loaded(s));
+await touch(s, await loaded(s, areas));
 const chestPlaced = await s.command(`setblock ${chest.join(' ')} chest`);
 const chestFilled = await s.command(`replaceitem block ${chest.join(' ')} slot.container 0 diamond 5`);
 await s.stop();
@@ -270,7 +229,7 @@ check('Each waterlogged block, and each block always in water, has water in its 
 // ----- 4. The server opens the world, finds every block, and places its own 500.
 s = server(dir);
 await s.until(/Server started/);
-await loaded(s);
+await loaded(s, areas);
 const repaired = /repair|corrupt/i.test(s.log) || existsSync(path.join(world, 'db', 'lost'));
 const answers = [];
 for (let i = 0; i < written.length; i++) {
@@ -309,7 +268,7 @@ const controls = new Map();
 if (controlled.length) {
   s = server(dir);
   await s.until(/Server started/);
-  await loaded(s);
+  await loaded(s, areas);
   for (const i of controlled) {
     const [x, y, z] = controlAt(i);
     controls.set(i, (await s.command(`testforblock ${x} ${y} ${z} ${expect(written[i])}`, 15000, at3(x, y, z))) === `Successfully found the block at ${x},${y},${z}.`);

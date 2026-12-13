@@ -846,9 +846,6 @@ impl Task for OpenEditorTask {
     type JsValue = Editor;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        if cubit_bedrock::is_bedrock_world(&self.0) {
-            return Err(error("Cubit shows Bedrock worlds but cannot edit them yet"));
-        }
         let dir = Stage::location_for(&self.0).map_err(error)?;
         let stage = Stage::open(&dir, &self.0).map_err(error)?;
         Ok(Editor {
@@ -1171,7 +1168,16 @@ impl Task for SaveTask {
         let mut stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let operations = u32::try_from(stage.applied()).unwrap_or(u32::MAX);
         let mut files = 0;
-        if self.save && stage.has_changes() {
+        if self.save && stage.has_changes() && stage.is_bedrock() {
+            let (_guard, progress) = RunningGuard::start(&self.running);
+            let store = BackupStore::new(BackupStore::default_location());
+            let written = stage
+                .save_bedrock(&store, &mut |phase, done, total| {
+                    progress.report(phase, wide(done), wide(total))
+                })
+                .map_err(error)?;
+            files = u32::try_from(written).unwrap_or(u32::MAX);
+        } else if self.save && stage.has_changes() {
             let (_guard, progress) = RunningGuard::start(&self.running);
             let changes = stage
                 .changes_with(&mut |done, total| progress.report(1, wide(done), wide(total)))

@@ -19,6 +19,7 @@ cubit-nbt.workspace = true
 cubit-chunk.workspace = true
 cubit-session.workspace = true
 cubit-bedrock.workspace = true
+cubit-registry.workspace = true
 
 [lints]
 workspace = true

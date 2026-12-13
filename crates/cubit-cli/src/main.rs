@@ -223,6 +223,11 @@ fn main() -> ExitCode {
             bedrock_entities(Path::new(world), rest.first().copied())
         }
         ["data", world, rest @ ..] => data_command(Path::new(world), rest),
+        ["player", world, rest @ ..]
+            if rest.len() <= 1 && cubit_bedrock::is_bedrock_world(Path::new(world)) =>
+        {
+            bedrock_players(Path::new(world), rest.first().copied())
+        }
         ["player", world, rest @ ..] => player_command(Path::new(world), rest),
         ["raw", world, rest @ ..] => raw_command(Path::new(world), rest),
         ["biome-at", world, rest @ ..] if rest.len() == 3 || rest.len() == 4 => {
@@ -317,6 +322,79 @@ fn bedrock_info(folder: &Path) -> Result<bool> {
     println!("Database      {} keys, {} sub-chunks", s.keys, s.sub_chunks);
     let all = world.actors()?;
     println!("Entities      {}", all.actors.len());
+    Ok(true)
+}
+
+/// `cubit player` on a Bedrock world: its players, or one player's values
+/// and items, one a line separated by tabs.
+fn bedrock_players(folder: &Path, key: Option<&str>) -> Result<bool> {
+    let world = open_bedrock(folder)?;
+    let players = world.players()?;
+    let xyz = |p: Option<[f64; 3]>| p.map_or_else(|| "? ? ?".to_owned(), |[x, y, z]| format!("{x} {y} {z}"));
+    let Some(key) = key else {
+        for p in &players {
+            println!(
+                "{}\t{}\t{}\tdimension {}\t{}",
+                p.key,
+                if p.host { "host" } else { "server player" },
+                xyz(p.feet()),
+                p.dimension().map_or_else(|| "?".to_owned(), |d| d.to_string()),
+                p.accounts.join(" ")
+            );
+        }
+        eprintln!("{} players", players.len());
+        return Ok(true);
+    };
+    let Some(p) = players.iter().find(|p| p.key == key) else {
+        return Err(format!("no player {key}: `cubit player <world>` lists them").into());
+    };
+    let n = |v: Option<f64>| v.map_or_else(|| "-".to_owned(), |v| v.to_string());
+    println!("feet\t{}", xyz(p.feet()));
+    println!("stored\t{}", xyz(p.position()));
+    println!("rotation\t{}", p.rotation().map_or_else(|| "-".to_owned(), |[a, b]| format!("{a} {b}")));
+    println!("dimension\t{}", p.dimension().map_or_else(|| "-".to_owned(), |d| d.to_string()));
+    println!("game_mode\t{}", p.game_mode().map_or_else(|| "-".to_owned(), |d| d.to_string()));
+    for (label, name) in [
+        ("health", "minecraft:health"),
+        ("hunger", "minecraft:player.hunger"),
+        ("saturation", "minecraft:player.saturation"),
+        ("exhaustion", "minecraft:player.exhaustion"),
+        ("level", "minecraft:player.level"),
+        ("level_progress", "minecraft:player.experience"),
+    ] {
+        println!("{label}\t{}", n(p.attribute(name)));
+    }
+    let c = p.compound();
+    println!(
+        "selected_slot\t{}",
+        c.and_then(|c| c.get_i64("SelectedInventorySlot")).map_or_else(|| "-".to_owned(), |v| v.to_string())
+    );
+    println!(
+        "spawn\t{}",
+        p.spawn()
+            .map_or_else(|| "world spawn".to_owned(), |([x, y, z], d)| format!("{x} {y} {z} dimension {d}"))
+    );
+    for i in p.items() {
+        let enchantments: Vec<String> = i
+            .enchantments
+            .iter()
+            .map(|(id, lvl)| {
+                cubit_registry::bedrock::enchantment(*id)
+                    .map_or_else(|| format!("#{id}:{lvl}"), |e| format!("{}:{lvl}", e.name))
+            })
+            .collect();
+        println!(
+            "item\t{}\t{}\t{}\t{}\twear {}\t{}\t{}\t{}",
+            i.container.name(),
+            i.slot,
+            i.id,
+            i.count,
+            i.wear.map_or_else(|| "-".to_owned(), |w| w.to_string()),
+            enchantments.join(","),
+            i.custom_name.as_deref().unwrap_or(""),
+            i.lore.join("|")
+        );
+    }
     Ok(true)
 }
 

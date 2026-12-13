@@ -46,6 +46,7 @@ const HEIGHT_SKIP: &str = include_str!("../data/bedrock-1.26.70.height-skip.txt"
 const NOT_IN_GAME: &str = include_str!("../data/bedrock-1.26.70.not-in-game.txt");
 const HOLDS_WATER: &str = include_str!("../data/bedrock-1.26.70.holds-water.txt");
 const ENTITY_OFFSETS: &str = include_str!("../data/bedrock-1.26.70.entity-offsets.txt");
+const ENCHANTMENTS: &str = include_str!("../data/bedrock-1.26.70.enchantment-numbers.txt");
 
 struct Table {
     exact: HashMap<&'static str, &'static str>,
@@ -240,6 +241,53 @@ pub fn entity_height_offset(identifier: &str) -> f32 {
         .get(identifier)
         .copied()
         .unwrap_or(0.0)
+}
+
+/// A Bedrock enchantment: the number items store it as, its name as the
+/// game names it (such as `sharpness`; `binding` and `vanishing` for Java's
+/// curses), and its highest level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Enchantment {
+    pub number: i16,
+    pub name: &'static str,
+    pub max_level: u8,
+}
+
+/// Every Bedrock enchantment, by number (`data/bedrock-<version>.enchantment-numbers.txt`,
+/// from what the game stored for each, by `tools/registry/bedrock-enchantments.mjs`).
+pub fn enchantments() -> &'static [Enchantment] {
+    static TABLE: OnceLock<Vec<Enchantment>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        ENCHANTMENTS
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut parts = l.split(' ');
+                Some(Enchantment {
+                    number: parts.next()?.parse().ok()?,
+                    name: parts.next()?,
+                    max_level: parts.next()?.parse().ok()?,
+                })
+            })
+            .collect()
+    })
+}
+
+/// The enchantment items store as `number`.
+pub fn enchantment(number: i16) -> Option<Enchantment> {
+    enchantments().iter().find(|e| e.number == number).copied()
+}
+
+/// The Java Edition's name of a Bedrock enchantment, such as
+/// `minecraft:sharpness`; the curses are `binding_curse` and
+/// `vanishing_curse` there.
+pub fn java_enchantment(e: &Enchantment) -> String {
+    let name = match e.name {
+        "binding" => "binding_curse",
+        "vanishing" => "vanishing_curse",
+        n => n,
+    };
+    format!("minecraft:{name}")
 }
 
 /// The Java biome a Bedrock biome number is read as.

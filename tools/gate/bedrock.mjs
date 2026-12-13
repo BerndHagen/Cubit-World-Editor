@@ -224,8 +224,102 @@ export function scriptProbe(dir, world) {
   );
   writeFileSync(
     path.join(pack, 'scripts', 'main.js'),
-    `import { BiomeTypes, EntityTypes, system, world } from '@minecraft/server';
+    `import { BiomeTypes, EnchantmentTypes, EntityTypes, ItemStack, system, world } from '@minecraft/server';
+function playerReport(p) {
+  const r = {};
+  const tryIt = (k, f) => { try { r[k] = f(); } catch (err) { r[k] = 'error: ' + String(err); } };
+  tryIt('name', () => p.name);
+  tryIt('id', () => p.id);
+  tryIt('at', () => [p.location.x, p.location.y, p.location.z]);
+  tryIt('rotation', () => { const q = p.getRotation(); return [q.y, q.x]; });
+  tryIt('dimension', () => p.dimension.id);
+  tryIt('gameMode', () => p.getGameMode());
+  tryIt('health', () => p.getComponent('minecraft:health').currentValue);
+  for (const a of ['player.hunger', 'player.saturation', 'player.exhaustion']) tryIt(a, () => p.getComponent('minecraft:' + a)?.currentValue ?? null);
+  tryIt('level', () => p.level);
+  tryIt('xpAtLevel', () => p.xpEarnedAtCurrentLevel);
+  tryIt('totalXp', () => p.getTotalXp());
+  tryIt('selectedSlot', () => p.selectedSlotIndex);
+  tryIt('flying', () => p.isFlying);
+  tryIt('spawn', () => { const s = p.getSpawnPoint(); return s ? [s.x, s.y, s.z, s.dimension.id] : null; });
+  const stack = (s) => {
+    if (!s) return null;
+    const out = { type: s.typeId, amount: s.amount };
+    try { if (s.nameTag) out.name = s.nameTag; } catch {}
+    try { const l = s.getLore(); if (l.length) out.lore = l; } catch {}
+    try { const e = s.getComponent('minecraft:enchantable')?.getEnchantments(); if (e?.length) out.enchantments = e.map((x) => x.type.id + ':' + x.level); } catch {}
+    try { const d = s.getComponent('minecraft:durability'); if (d && d.damage) out.damage = d.damage; } catch {}
+    return out;
+  };
+  tryIt('inventory', () => { const c = p.getComponent('minecraft:inventory').container; const o = {}; for (let i = 0; i < c.size; i++) { const s = stack(c.getItem(i)); if (s) o[i] = s; } return o; });
+  tryIt('equipment', () => { const q = p.getComponent('minecraft:equippable'); const o = {}; for (const slot of ['Head', 'Chest', 'Legs', 'Feet', 'Offhand']) { const s = stack(q.getEquipment(slot)); if (s) o[slot] = s; } return o; });
+  return r;
+}
+world.beforeEvents.playerLeave.subscribe((e) => {
+  console.warn('CUBIT player-leaving ' + JSON.stringify(playerReport(e.player)));
+});
+world.afterEvents.playerSpawn.subscribe((e) => {
+  console.warn('CUBIT player-spawned ' + JSON.stringify({ initial: e.initialSpawn, ...playerReport(e.player) }));
+});
 system.afterEvents.scriptEventReceive.subscribe((e) => {
+  if (e.id === 'cubit:enchant-chests') {
+    // Each enchantment at its highest level on the first of these items that takes it, in chests from x z on, 27 to a chest.
+    const [x0, y, z] = e.message.split(' ').map(Number);
+    const items = ['minecraft:diamond_sword', 'minecraft:bow', 'minecraft:crossbow', 'minecraft:trident', 'minecraft:mace', 'minecraft:fishing_rod', 'minecraft:diamond_pickaxe', 'minecraft:diamond_helmet', 'minecraft:diamond_chestplate', 'minecraft:diamond_leggings', 'minecraft:diamond_boots', 'minecraft:elytra', 'minecraft:shears', 'minecraft:flint_and_steel', 'minecraft:shield', 'minecraft:carrot_on_a_stick', 'minecraft:brush', 'minecraft:diamond_spear', 'minecraft:book'];
+    const d = world.getDimension('overworld');
+    const all = (EnchantmentTypes.getAll ? EnchantmentTypes.getAll() : []).map((t) => t.id).sort();
+    let n = 0;
+    for (const id of all) {
+      const type = EnchantmentTypes.get(id);
+      let placed = null;
+      for (const item of items) {
+        try {
+          const s = new ItemStack(item, 1);
+          const en = s.getComponent('minecraft:enchantable');
+          if (!en) continue;
+          const want = { type, level: type.maxLevel };
+          if (!en.canAddEnchantment(want)) continue;
+          en.addEnchantment(want);
+          const chest = d.getBlock({ x: x0 + Math.floor(n / 27) * 2, y, z }).getComponent('minecraft:inventory').container;
+          chest.setItem(n % 27, s);
+          placed = item;
+          break;
+        } catch {}
+      }
+      console.warn('CUBIT enchant ' + JSON.stringify({ n: placed ? n : null, id, maxLevel: type.maxLevel, item: placed }));
+      if (placed) n++;
+    }
+    console.warn('CUBIT enchants ' + all.length);
+    return;
+  }
+  if (e.id === 'cubit:dress') {
+    // Gives the named player items of every kind Cubit reads: named, with lore, enchanted, worn, armour, the off hand.
+    const p = world.getPlayers().find((x) => x.name === e.message);
+    const done = [];
+    const make = (id, amount, how) => { const s = new ItemStack(id, amount); how?.(s); return s; };
+    const enchant = (s, list) => { const en = s.getComponent('minecraft:enchantable'); for (const [id, level] of list) en.addEnchantment({ type: EnchantmentTypes.get(id), level }); };
+    const wear = (s, n) => { s.getComponent('minecraft:durability').damage = n; };
+    const steps = {
+      sword: () => p.getComponent('minecraft:inventory').container.setItem(0, make('minecraft:diamond_sword', 1, (s) => { s.nameTag = 'Cubit Blade'; s.setLore(['First line', 'Zweite Zeile ✓']); enchant(s, [['sharpness', 4], ['unbreaking', 2]]); wear(s, 100); })),
+      logs: () => p.getComponent('minecraft:inventory').container.setItem(5, make('minecraft:oak_log', 40)),
+      bread: () => p.getComponent('minecraft:inventory').container.setItem(9, make('minecraft:bread', 7)),
+      bow: () => p.getComponent('minecraft:inventory').container.setItem(20, make('minecraft:bow', 1, (s) => enchant(s, [['power', 3], ['infinity', 1]]))),
+      book: () => p.getComponent('minecraft:inventory').container.setItem(35, make('minecraft:writable_book', 1, (s) => { s.nameTag = 'Notes'; })),
+      helmet: () => p.getComponent('minecraft:equippable').setEquipment('Head', make('minecraft:diamond_helmet', 1, (s) => { enchant(s, [['protection', 2]]); wear(s, 30); })),
+      boots: () => p.getComponent('minecraft:equippable').setEquipment('Feet', make('minecraft:iron_boots', 1)),
+      offhand: () => p.getComponent('minecraft:equippable').setEquipment('Offhand', make('minecraft:shield', 1)),
+      slot: () => { p.selectedSlotIndex = 5; },
+    };
+    for (const [k, f] of Object.entries(steps)) { try { f(); done.push(k); } catch (err) { done.push(k + ' failed: ' + String(err)); } }
+    console.warn('CUBIT dressed ' + JSON.stringify(done));
+    return;
+  }
+  if (e.id === 'cubit:players') {
+    const all = world.getPlayers();
+    for (const p of all) console.warn('CUBIT player ' + e.message + ' ' + JSON.stringify(playerReport(p)));
+    console.warn('CUBIT players ' + e.message + ' ' + all.length);
+    return;
+  }
   if (e.id === 'cubit:entities') {
     let n = 0;
     for (const dimension of ['overworld', 'nether', 'the_end']) {
@@ -331,6 +425,29 @@ export async function gameEntities(s) {
     .map((l) => JSON.parse(l.slice(l.indexOf(key) + key.length)));
   if (entities.length !== count) throw new Error(`the game told ${entities.length} entities of ${count}`);
   return entities;
+}
+
+/**
+ * Every player on the server, through {@link scriptProbe}: what the Script
+ * API tells of each (name, id, place, dimension, game mode, health, hunger,
+ * saturation, exhaustion, level, experience, selected slot, flying, spawn
+ * point, inventory and equipment with each stack's name, lore,
+ * enchantments and damage). The probe also says `CUBIT player-spawned`
+ * with the same when a player spawns, and `CUBIT player-leaving` as they
+ * leave: what the server saves of them.
+ */
+let playerAsks = 0;
+export async function gamePlayers(s) {
+  const tag = `p${++playerAsks}`;
+  const from = s.log.length;
+  const done = new RegExp(`CUBIT players ${tag} (\\d+)`);
+  s.send(`scriptevent cubit:players ${tag}`);
+  const seen = await s.until(done, 60000, from);
+  const count = Number(done.exec(seen)[1]);
+  const key = `CUBIT player ${tag} `;
+  const players = s.log.slice(from).split(/\r?\n/).filter((l) => l.includes(key)).map((l) => JSON.parse(l.slice(l.indexOf(key) + key.length)));
+  if (players.length !== count) throw new Error(`the game told ${players.length} players of ${count}`);
+  return players;
 }
 
 /** Every entity type the game has, as ids such as minecraft:cow, through {@link scriptProbe}. */

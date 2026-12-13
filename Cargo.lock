@@ -93,6 +93,7 @@ dependencies = [
  "cubit-bedrock",
  "cubit-chunk",
  "cubit-nbt",
+ "cubit-registry",
  "cubit-session",
  "cubit-world",
 ]

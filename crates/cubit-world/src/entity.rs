@@ -221,6 +221,7 @@ impl Placer {
             }
         }
         self.leash(&mut c);
+        self.references(&mut c);
         if let Some(u) = uuid_of(&c)
             && let Some(&new) = self.uuids.get(&u)
         {
@@ -300,6 +301,41 @@ impl Placer {
         if matches!(c.get("block_pos"), Some(Tag::IntArray(_))) {
             c.insert("block_pos", Tag::IntArray(new_tile.to_vec()));
         }
+    }
+
+    /// The entities a carried Bedrock entity names by UUID
+    /// ([`cubit_bedrock::ENTITY_REFS`]: its riders, leash holder and owner):
+    /// each copied with it becomes its copy; the others stay as named.
+    fn references(&self, c: &mut Compound) {
+        let Some(Tag::Compound(mut refs)) = c.get(cubit_bedrock::ENTITY_REFS).cloned() else { return };
+        let follow = |t: &Tag| match t {
+            Tag::IntArray(v) if v.len() == 4 => {
+                let u = v.iter().fold(0u128, |acc, &w| (acc << 32) | u128::from(w.cast_unsigned()));
+                match self.uuids.get(&u) {
+                    Some(&new) => {
+                        let mut holder = Compound::new();
+                        holder.insert("UUID", Tag::IntArray(vec![0; 4]));
+                        set_uuid(&mut holder, new);
+                        holder.get("UUID").cloned().unwrap_or_else(|| t.clone())
+                    }
+                    None => t.clone(),
+                }
+            }
+            other => other.clone(),
+        };
+        let keys: Vec<_> = refs.iter().map(|(k, _)| k.clone()).collect();
+        for k in keys {
+            let now = match refs.get(&k.to_string_lossy()) {
+                Some(Tag::List(list)) => {
+                    let items: Vec<Tag> = list.iter().map(follow).collect();
+                    Tag::List(List::from_items(items).unwrap_or_else(|_| list.clone()))
+                }
+                Some(t) => follow(t),
+                None => continue,
+            };
+            refs.insert(k, now);
+        }
+        c.insert(cubit_bedrock::ENTITY_REFS, Tag::Compound(refs));
     }
 
     /// A leash to a copied entity follows it to its copy; one to a knot

@@ -115,7 +115,7 @@ fn a_bedrock_world_is_edited_in_a_stage_and_saved_into_its_database() {
     let mut world = cubit_bedrock::World::open(&world_dir).unwrap();
     let changes = {
         let shared = Arc::new(cubit_bedrock::World::open(&world_dir).unwrap());
-        stage.bedrock_edit(&shared, &mut |_, _| {}).unwrap()
+        stage.bedrock_edit(&shared, &mut |_, _| {}).unwrap().changes
     };
     assert!(!changes.is_empty());
     world.db.write(&changes).unwrap();
@@ -192,7 +192,7 @@ fn a_bedrock_world_is_edited_in_a_stage_and_saved_into_its_database() {
     drop(world);
     let changes = {
         let shared = Arc::new(cubit_bedrock::World::open(&world_dir).unwrap());
-        stage.bedrock_edit(&shared, &mut |_, _| {}).expect("a second save in the same stage")
+        stage.bedrock_edit(&shared, &mut |_, _| {}).expect("a second save in the same stage").changes
     };
     let mut world = cubit_bedrock::World::open(&world_dir).unwrap();
     world.db.write(&changes).unwrap();

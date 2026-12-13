@@ -1332,17 +1332,18 @@ impl Stage {
     /// staged chunk's blocks that differ from the world's, as the Java
     /// states staged, the Bedrock block entities a copy or a move carried
     /// to new places, and each 4 x 4 x 4 cell whose biome differs, set
-    /// whole ([`cubit_bedrock::World::edit`]). Refused where the world's
+    /// whole ([`cubit_bedrock::World::edit`]), and its entities, kept,
+    /// removed and copied ([`cubit_bedrock::World::entity_edit`]). Refused where the world's
     /// records of a staged region changed since they were staged (the game
     /// wrote them), and for what Cubit does not write to Bedrock worlds
-    /// yet: entities, a Java block entity's data (a block placed with none
+    /// yet: a Java entity's or block entity's data (a block placed with none
     /// gets the record the game makes for it, with what its Java state
     /// decides of it, [`cubit_bedrock::block_data`]), deleted chunks.
     pub fn bedrock_edit(
         &self,
         world: &Arc<cubit_bedrock::World>,
         report: &mut dyn FnMut(usize, usize),
-    ) -> Result<Vec<cubit_leveldb::Change>> {
+    ) -> Result<BedrockSave> {
         let store = BedrockStore::new(world.clone(), &self.layout);
         let recorded = self.regions();
         let mut staged: Vec<(Area, i32, i32, PathBuf)> = Vec::new();
@@ -1361,6 +1362,7 @@ impl Stage {
         report(0, total);
         let mut digests: BTreeMap<String, Digest> = BTreeMap::new();
         let mut edits = cubit_bedrock::Edits::default();
+        let mut entity_chunks: Vec<cubit_bedrock::EntityChunkEdit> = Vec::new();
         for (done, (area, cx, cz, path)) in staged.into_iter().enumerate() {
             let region =
                 format!("{}/r.{}.{}.mca", self.area_folder(area), cx.div_euclid(32), cz.div_euclid(32));
@@ -1391,11 +1393,13 @@ impl Stage {
                     .map_err(|e| stage_error(e.to_string()))?
                     .0;
                 let chunk = EntityChunk::from_nbt(doc).map_err(|e| stage_error(e.to_string()))?;
-                if chunk.entities().next().is_some() {
-                    return Err(stage_error(format!(
-                        "entities staged in chunk {cx} {cz}: Cubit cannot write entities to Bedrock worlds yet"
-                    )));
-                }
+                entity_chunks.push(cubit_bedrock::EntityChunkEdit {
+                    dimension: bedrock_dimension(area.dimension),
+                    cx,
+                    cz,
+                    entities: chunk.entities().map(|e| e.nbt().clone()).collect(),
+                });
+                report(done + 1, total);
                 continue;
             }
             let after = decode(&nbt, cx, cz)?;
@@ -1406,7 +1410,10 @@ impl Stage {
             bedrock_differences(area.dimension, &before, &after, &mut edits)?;
             report(done + 1, total);
         }
-        world.edit(&edits).map_err(|e| stage_error(e.to_string()))
+        let mut changes = world.edit(&edits).map_err(|e| stage_error(e.to_string()))?;
+        let entities = world.entity_edit(&entity_chunks).map_err(|e| stage_error(e.to_string()))?;
+        changes.extend(entities.changes);
+        Ok(BedrockSave { changes, world_start_count: entities.world_start_count })
     }
 
     /// Saves a Bedrock world's staged edits into its database, as one write
@@ -1428,7 +1435,8 @@ impl Stage {
         }
         let mut opened =
             Arc::new(cubit_bedrock::World::open(&self.world).map_err(|e| stage_error(e.to_string()))?);
-        let changes = self.bedrock_edit(&opened, &mut |done, total| report(1, done, total))?;
+        let BedrockSave { changes, world_start_count } =
+            self.bedrock_edit(&opened, &mut |done, total| report(1, done, total))?;
         backups
             .snapshot_with(
                 &cubit_session::WorldFolders::single(&self.world),
@@ -1438,6 +1446,17 @@ impl Stage {
             .map_err(|e| stage_error(e.to_string()))?;
         report(3, 0, 1);
         let world = Arc::get_mut(&mut opened).ok_or_else(|| stage_error("the world is still being read"))?;
+        // New entity ids were taken as the game's next load would take them: level.dat first stores
+        // one less for that load, so a save cut short after it leaves no id the game could make again.
+        if let Some(count) = world_start_count {
+            let level = cubit_bedrock::with_world_start_count(&world.level, count)
+                .and_then(|l| l.write().map_err(|e| cubit_bedrock::Error::Refused { reason: e.to_string() }))
+                .map_err(|e| stage_error(e.to_string()))?;
+            let path = self.world.join("level.dat");
+            let partial = self.world.join(".level.dat.cubit-part");
+            std::fs::write(&partial, level).map_err(|e| Error::io(&partial, e))?;
+            std::fs::rename(&partial, &path).map_err(|e| Error::io(&path, e))?;
+        }
         world.db.write(&changes).map_err(|e| stage_error(e.to_string()))?;
         report(3, 1, 1);
         Ok(changes.len())
@@ -1468,6 +1487,8 @@ impl Stage {
         let mut summary = Summary { name: op.name.clone(), ..Summary::default() };
         if self.bedrock.is_some() {
             bedrock_refusal(op)?;
+        } else {
+            java_refusal(op)?;
         }
         let regions = self.cache()?;
         let staged_regions = self.regions();
@@ -2721,10 +2742,20 @@ impl RegionCache {
     }
 }
 
+/// What saving a Bedrock world's staged edits writes: the database's
+/// changes, and the `worldStartCount` to store in `level.dat` first where
+/// copies took new entity ids.
+#[derive(Debug)]
+pub struct BedrockSave {
+    pub changes: Vec<cubit_leveldb::Change>,
+    pub world_start_count: Option<i64>,
+}
+
 /// A Bedrock world a stage edits: its chunks read as Java chunk documents
 /// ([`cubit_bedrock::World::java_chunk_document`]) by the folders a Java
 /// world of their version keeps them in, so the stage's operations work on
-/// them as on a Java world's. It has no entity chunks.
+/// them as on a Java world's; its entities as entity chunks
+/// ([`cubit_bedrock::World::java_entity_document`]).
 #[derive(Clone, Debug)]
 struct BedrockStore {
     world: Arc<cubit_bedrock::World>,
@@ -2766,36 +2797,66 @@ impl BedrockStore {
         doc.map(|d| cubit_nbt::to_vec(&d, Flavor::Java).map_err(|e| stage_error(e.to_string()))).transpose()
     }
 
+    /// The chunk's entities as a Java entity chunk document; `None` where it has none.
+    fn entity_document(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Vec<u8>>> {
+        let doc = self
+            .world
+            .java_entity_document(bedrock_dimension(dimension), cx, cz, cubit_bedrock::JAVA_DOCUMENT_VERSION)
+            .map_err(|e| stage_error(format!("entities of chunk {cx} {cz}: {e}")))?;
+        doc.map(|d| cubit_nbt::to_vec(&d, Flavor::Java).map_err(|e| stage_error(e.to_string()))).transpose()
+    }
+
     fn chunk(&self, folder: &str, cx: i32, cz: i32) -> Result<Option<Vec<u8>>> {
         match self.place(folder)? {
-            (_, true) => Ok(None),
+            (dimension, true) => self.entity_document(dimension, cx, cz),
             (dimension, false) => self.document(dimension, cx, cz),
         }
     }
 
     /// The digest of a region's worth of the world, 32 x 32 chunks as a
     /// region file holds them: every record of those chunks, key and value,
-    /// in key order. A region of entities is always absent.
+    /// in key order. A region of entities: the lists of entities of those
+    /// chunks and every entity they name, absent where no chunk has a list.
     fn digest(&self, path: &str) -> Result<Digest> {
         let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
         let (rx, rz) = cubit_anvil::parse_region_name(Path::new(file))
             .ok_or_else(|| stage_error(format!("{path} is not a region file's name")))?;
         let (dimension, entities) = self.place(folder)?;
-        if entities {
-            return Ok(absent_digest());
-        }
         let dimension = bedrock_dimension(dimension);
-        let mut keys: Vec<Vec<u8>> = self
-            .world
-            .db
-            .keys()
-            .filter(|k| {
-                cubit_bedrock::ChunkKey::parse(k).is_some_and(|c| {
-                    c.dimension == dimension && c.x.div_euclid(32) == rx && c.z.div_euclid(32) == rz
+        let in_region = |d: cubit_bedrock::Dimension, x: i32, z: i32| {
+            d == dimension && x.div_euclid(32) == rx && z.div_euclid(32) == rz
+        };
+        let mut keys: Vec<Vec<u8>> = if entities {
+            let lists: Vec<Vec<u8>> = self
+                .world
+                .db
+                .keys()
+                .filter(|k| {
+                    cubit_bedrock::actors::parse_digp_key(k).is_some_and(|(d, x, z)| in_region(d, x, z))
                 })
-            })
-            .map(<[u8]>::to_vec)
-            .collect();
+                .map(<[u8]>::to_vec)
+                .collect();
+            if lists.is_empty() {
+                return Ok(absent_digest());
+            }
+            let mut all = Vec::new();
+            for list in lists {
+                let value =
+                    self.world.db.get(&list).map_err(|e| stage_error(e.to_string()))?.unwrap_or_default();
+                all.extend(value.as_chunks::<8>().0.iter().map(|k| cubit_bedrock::actors::actor_key(*k)));
+                all.push(list);
+            }
+            all
+        } else {
+            self.world
+                .db
+                .keys()
+                .filter(|k| {
+                    cubit_bedrock::ChunkKey::parse(k).is_some_and(|c| in_region(c.dimension, c.x, c.z))
+                })
+                .map(<[u8]>::to_vec)
+                .collect()
+        };
         keys.sort();
         let mut all = Vec::new();
         for key in keys {
@@ -2807,6 +2868,37 @@ impl BedrockStore {
         }
         Ok(digest(&all))
     }
+}
+
+/// Why an operation cannot be done to a Java world: a copy from a Bedrock
+/// world holds Bedrock data (block entities and entities carried as they
+/// are), which Cubit does not convert to Java yet.
+fn java_refusal(op: &Operation) -> Result<()> {
+    if let Edit::Paste(paste) | Edit::Move { paste, .. } = &op.edit {
+        let (blocks, entities) = bedrock_data_in(&paste.clipboard);
+        if blocks + entities > 0 {
+            return Err(stage_error(format!(
+                "the copy is from a Bedrock world and holds the data of {blocks} block entities and {entities} entities, which Cubit cannot convert to a Java world yet"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// How many of a clipboard's block entities and entities are Bedrock data
+/// carried as it is.
+pub fn bedrock_data_in(clipboard: &Clipboard) -> (usize, usize) {
+    let blocks = clipboard
+        .block_entity_list()
+        .iter()
+        .filter(|(_, c)| c.get_str("id") == Some(cubit_bedrock::BEDROCK_BLOCK_ENTITY))
+        .count();
+    let entities = clipboard
+        .entities()
+        .iter()
+        .filter(|e| e.get_str("id") == Some(cubit_bedrock::BEDROCK_ENTITY))
+        .count();
+    (blocks, entities)
 }
 
 /// Why an operation cannot be done to a Bedrock world yet, before it is done.
@@ -2821,10 +2913,14 @@ fn bedrock_refusal(op: &Operation) -> Result<()> {
         Edit::DeleteChunks => Err(stage_error("Cubit cannot delete chunks of Bedrock worlds yet")),
         Edit::Paste(paste) | Edit::Move { paste, .. } => {
             let clipboard = &paste.clipboard;
-            if clipboard.entity_count() > 0 {
+            let java_entities = clipboard
+                .entities()
+                .iter()
+                .filter(|e| e.get_str("id") != Some(cubit_bedrock::BEDROCK_ENTITY))
+                .count();
+            if java_entities > 0 {
                 return Err(stage_error(format!(
-                    "the copy holds {} entities, which Cubit cannot write to Bedrock worlds yet",
-                    clipboard.entity_count()
+                    "the copy holds {java_entities} entities from a Java world, which Cubit cannot write to Bedrock worlds yet"
                 )));
             }
             let java =

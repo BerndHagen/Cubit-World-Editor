@@ -231,7 +231,14 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
     for (const dimension of ['overworld', 'nether', 'the_end']) {
       for (const a of world.getDimension(dimension).getEntities()) {
         const r = a.getRotation();
-        console.warn('CUBIT entity ' + e.message + ' ' + JSON.stringify({ dimension, type: a.typeId, id: a.id, at: [a.location.x, a.location.y, a.location.z], rotation: [r.y, r.x], name: a.nameTag }));
+        let rides = null;
+        const items = [];
+        try { rides = a.getComponent('minecraft:riding')?.entityRidingOn?.id ?? null; } catch {}
+        try {
+          const c = a.getComponent('minecraft:inventory')?.container;
+          if (c) for (let i = 0; i < c.size; i++) { const s = c.getItem(i); if (s) items.push(s.typeId + '*' + s.amount); }
+        } catch {}
+        console.warn('CUBIT entity ' + e.message + ' ' + JSON.stringify({ dimension, type: a.typeId, id: a.id, at: [a.location.x, a.location.y, a.location.z], rotation: [r.y, r.x], name: a.nameTag, rides, items }));
         n++;
       }
     }
@@ -301,10 +308,12 @@ export async function biomesIn(s, from, to) {
 
 /**
  * Every entity the game has loaded, in all three dimensions, through
- * {@link scriptProbe}: `{ dimension, type, id, at, rotation, name }` each,
- * `id` the entity's unique id as a decimal string, `at` its position, as
- * the Script API gives them (`Entity.id`, `location`, `getRotation()` as
- * yaw and pitch, `nameTag`).
+ * {@link scriptProbe}: `{ dimension, type, id, at, rotation, name, rides,
+ * items }` each, `id` the entity's unique id as a decimal string, `at` its
+ * position, as the Script API gives them (`Entity.id`, `location`,
+ * `getRotation()` as yaw and pitch, `nameTag`), `rides` the id of the
+ * entity it rides or null, `items` what its inventory holds, as
+ * `type*amount`.
  */
 let entityAsks = 0;
 export async function gameEntities(s) {

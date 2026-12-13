@@ -1894,7 +1894,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           </select>
         </label>
         {bedrock ? (
-          <span className="badge" title={`Cubit reads and writes Bedrock worlds exactly and draws their blocks with the Java ${viewing?.assets[0] ?? ''} game files. Not saved to them yet: entities, deleted chunks and the data of blocks from Java worlds.`}>
+          <span className="badge" title={`Cubit reads and writes Bedrock worlds exactly and draws their blocks with the Java ${viewing?.assets[0] ?? ''} game files. Not saved to them yet: deleted chunks, and the data of blocks and entities from Java worlds.`}>
             Bedrock {world.version ?? ''}
           </span>
         ) : (

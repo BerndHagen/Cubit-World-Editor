@@ -42,6 +42,16 @@ impl NbtString {
         }
     }
 
+    /// The string's bytes: the text as UTF-8, or the raw bytes as read. For a
+    /// Bedrock string these are the bytes it is stored as, which some
+    /// strings use as binary data (an entity's storage key).
+    pub fn bytes(&self) -> &[u8] {
+        match &self.0 {
+            Repr::Text(text) => text.as_bytes(),
+            Repr::Raw(bytes) => bytes,
+        }
+    }
+
     /// True when the string holds bytes that have no exact text form.
     pub fn is_raw(&self) -> bool {
         matches!(self.0, Repr::Raw(_))

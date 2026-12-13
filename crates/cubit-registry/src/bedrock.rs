@@ -45,6 +45,7 @@ const STATE_TYPES: &str = include_str!("../data/bedrock-1.26.70.state-types.txt"
 const HEIGHT_SKIP: &str = include_str!("../data/bedrock-1.26.70.height-skip.txt");
 const NOT_IN_GAME: &str = include_str!("../data/bedrock-1.26.70.not-in-game.txt");
 const HOLDS_WATER: &str = include_str!("../data/bedrock-1.26.70.holds-water.txt");
+const ENTITY_OFFSETS: &str = include_str!("../data/bedrock-1.26.70.entity-offsets.txt");
 
 struct Table {
     exact: HashMap<&'static str, &'static str>,
@@ -217,6 +218,28 @@ pub fn counts_for_height(name: &str) -> bool {
     static TABLE: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
     let skip = TABLE.get_or_init(|| HEIGHT_SKIP.lines().filter(|l| !l.is_empty()).collect());
     name != "minecraft:air" && !skip.contains(name)
+}
+
+/// How far above its feet the game stores an entity of a type in its
+/// `Pos`: boats 0.375, minecarts 0.35, items 0.125, most others nothing
+/// (`data/bedrock-<version>.entity-offsets.txt`, measured in the game by
+/// `tools/registry/bedrock-entity-offsets.mjs`; types it could not measure,
+/// such as those that fly, are taken as stored at their feet, as every
+/// measured type that walks is).
+pub fn entity_height_offset(identifier: &str) -> f32 {
+    static TABLE: OnceLock<HashMap<&'static str, f32>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            ENTITY_OFFSETS
+                .lines()
+                .filter(|l| !l.starts_with('#'))
+                .filter_map(|l| l.split_once(' '))
+                .filter_map(|(t, v)| Some((t, v.parse().ok()?)))
+                .collect()
+        })
+        .get(identifier)
+        .copied()
+        .unwrap_or(0.0)
 }
 
 /// The Java biome a Bedrock biome number is read as.

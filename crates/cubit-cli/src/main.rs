@@ -81,6 +81,14 @@ Usage:
                                 world, with its second layer (such as the
                                 water of a waterlogged block), its block
                                 entity and that one's data, and its biome
+  cubit entities <world-folder> [nether|end|all]
+                                List the entities of a Bedrock world, one a
+                                line separated by tabs: the dimension, the
+                                kind, x y z where it stands, the unique id,
+                                the storage key, x y z as stored (higher for
+                                boats, minecarts and items),
+                                the chunk whose list holds it ('old form' for
+                                its record 50), and its name tag
   cubit block-at <world-folder> -
                                 The same for every line 'x y z [nether|end]'
                                 of standard input, one line each, separated by
@@ -211,6 +219,9 @@ fn main() -> ExitCode {
         ["block-at", world, x, y, z, rest @ ..] if rest.len() <= 1 => {
             bedrock_block_at(Path::new(world), [x, y, z], rest.first().copied())
         }
+        ["entities", world, rest @ ..] if rest.len() <= 1 => {
+            bedrock_entities(Path::new(world), rest.first().copied())
+        }
         ["data", world, rest @ ..] => data_command(Path::new(world), rest),
         ["player", world, rest @ ..] => player_command(Path::new(world), rest),
         ["raw", world, rest @ ..] => raw_command(Path::new(world), rest),
@@ -304,7 +315,52 @@ fn bedrock_info(folder: &Path) -> Result<bool> {
     let dims: Vec<String> = s.chunks.iter().map(|(d, n)| format!("{} {n} chunks", d.name())).collect();
     println!("Dimensions    {}", if dims.is_empty() { "no chunks".to_owned() } else { dims.join(", ") });
     println!("Database      {} keys, {} sub-chunks", s.keys, s.sub_chunks);
+    let all = world.actors()?;
+    println!("Entities      {}", all.actors.len());
     Ok(true)
+}
+
+/// `cubit entities`: each entity of a Bedrock world, one a line.
+fn bedrock_entities(folder: &Path, dimension: Option<&str>) -> Result<bool> {
+    use cubit_bedrock::{Dimension, Stored};
+    let only = match dimension {
+        None | Some("overworld") => Some(Dimension::OVERWORLD),
+        Some("nether") => Some(Dimension::NETHER),
+        Some("end") => Some(Dimension::END),
+        Some("all") => None,
+        Some(other) => return Err(format!("unknown dimension {other}: overworld, nether, end or all").into()),
+    };
+    let world = open_bedrock(folder)?;
+    let all = world.actors()?;
+    let mut shown = 0;
+    for a in all.actors.iter().filter(|a| only.is_none_or(|d| a.dimension == d)) {
+        let xyz =
+            |p: Option<[f64; 3]>| p.map_or_else(|| "? ? ?".to_owned(), |[x, y, z]| format!("{x} {y} {z}"));
+        let (feet, pos) = (xyz(a.feet()), xyz(a.position()));
+        let (key, chunk) = match a.stored {
+            Stored::Own(k) => (
+                k.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+                format!("{} {}", a.chunk.0, a.chunk.1),
+            ),
+            Stored::InChunk(_) => ("-".to_owned(), format!("{} {} old form", a.chunk.0, a.chunk.1)),
+        };
+        println!(
+            "{}\t{}\t{feet}\t{}\t{key}\t{pos}\t{chunk}\t{}",
+            a.dimension.name(),
+            a.identifier().unwrap_or("(no identifier)"),
+            a.unique_id().map_or_else(|| "-".to_owned(), |id| id.to_string()),
+            a.name().unwrap_or("")
+        );
+        shown += 1;
+    }
+    eprintln!("{shown} entities");
+    for missing in &all.missing {
+        eprintln!(
+            "A chunk's list names entity {}, which has no record",
+            missing.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        );
+    }
+    Ok(all.missing.is_empty())
 }
 
 fn bedrock_verify(folder: &Path, listed: usize) -> Result<bool> {

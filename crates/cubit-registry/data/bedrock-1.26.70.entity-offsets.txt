@@ -1,0 +1,50 @@
+# Bedrock 1.26.70.3: entity types the game stores above their feet, and by how much (stored Pos y minus Entity.location y).
+# Written by tools/registry/bedrock-entity-offsets.mjs; a type not listed is stored at its feet.
+minecraft:boat 0.375
+minecraft:chest_boat 0.375
+minecraft:chest_minecart 0.35
+minecraft:command_block_minecart 0.35
+minecraft:hopper_minecart 0.35
+minecraft:item 0.125
+minecraft:minecart 0.35
+minecraft:tnt_minecart 0.35
+# not measured: minecraft:agent: not summoned: Syntax error: Unexpected "minecraft:agent": at "/summon >>minecraft:agent<< 7.5 151 2"
+# not measured: minecraft:allay: moved between the answers
+# not measured: minecraft:area_effect_cloud: not summoned: Syntax error: Unexpected "minecraft:area_effect_cloud": at "/summon >>minecraft:area_effect_cloud<< 17.5 151 "
+# not measured: minecraft:breeze_wind_charge_projectile: not summoned: Syntax error: Unexpected "minecraft:breeze_wind_charge_projectile": at "/summon >>minecraft:breeze_wind_charge_projectile<< 52.5 151 "
+# not measured: minecraft:dragon_fireball: not summoned: Syntax error: Unexpected "minecraft:dragon_fireball": at "/summon >>minecraft:dragon_fireball<< 17.5 151 "
+# not measured: minecraft:egg: not found in the world when asked
+# not measured: minecraft:elder_guardian: moved between the answers
+# not measured: minecraft:ender_dragon: moved between the answers
+# not measured: minecraft:ender_pearl: not summoned: Syntax error: Unexpected "minecraft:ender_pearl": at "/summon >>minecraft:ender_pearl<< 2.5 151 2"
+# not measured: minecraft:eye_of_ender_signal: not summoned: Syntax error: Unexpected "minecraft:eye_of_ender_signal": at "/summon >>minecraft:eye_of_ender_signal<< 32.5 151 "
+# not measured: minecraft:fireball: not summoned: Syntax error: Unexpected "minecraft:fireball": at "/summon >>minecraft:fireball<< 32.5 151 "
+# not measured: minecraft:fireworks_rocket: not found in the world when asked
+# not measured: minecraft:fishing_hook: not summoned: Syntax error: Unexpected "minecraft:fishing_hook": at "/summon >>minecraft:fishing_hook<< 42.5 151 "
+# not measured: minecraft:glow_squid: moved between the answers
+# not measured: minecraft:guardian: moved between the answers
+# not measured: minecraft:hoglin: not found in the world when asked
+# not measured: minecraft:ice_ball: not found in the world when asked
+# not measured: minecraft:lightning_bolt: not found in the world when asked
+# not measured: minecraft:lingering_potion: not summoned: Syntax error: Unexpected "minecraft:lingering_potion": at "/summon >>minecraft:lingering_potion<< 62.5 151 "
+# not measured: minecraft:llama_spit: not summoned: Syntax error: Unexpected "minecraft:llama_spit": at "/summon >>minecraft:llama_spit<< 7.5 151 4"
+# not measured: minecraft:ominous_item_spawner: not summoned: Syntax error: Unexpected "minecraft:ominous_item_spawner": at "/summon >>minecraft:ominous_item_spawner<< 12.5 151 "
+# not measured: minecraft:phantom: moved between the answers
+# not measured: minecraft:piglin: not found in the world when asked
+# not measured: minecraft:piglin_brute: not found in the world when asked
+# not measured: minecraft:shulker_bullet: not summoned: Syntax error: Unexpected "minecraft:shulker_bullet": at "/summon >>minecraft:shulker_bullet<< 32.5 151 "
+# not measured: minecraft:slime: moved between the answers
+# not measured: minecraft:small_fireball: not summoned: Syntax error: Unexpected "minecraft:small_fireball": at "/summon >>minecraft:small_fireball<< 7.5 151 6"
+# not measured: minecraft:snowball: not found in the world when asked
+# not measured: minecraft:splash_potion: not found in the world when asked
+# not measured: minecraft:squid: moved between the answers
+# not measured: minecraft:tadpole: moved between the answers
+# not measured: minecraft:thrown_trident: not summoned: Syntax error: Unexpected "minecraft:thrown_trident": at "/summon >>minecraft:thrown_trident<< 42.5 151 "
+# not measured: minecraft:tnt: not found in the world when asked
+# not measured: minecraft:tripod_camera: not summoned: Syntax error: Unexpected "minecraft:tripod_camera": at "/summon >>minecraft:tripod_camera<< 7.5 151 7"
+# not measured: minecraft:vex: moved between the answers
+# not measured: minecraft:villager: not found in the world when asked
+# not measured: minecraft:wither_skull: not summoned: Syntax error: Unexpected "minecraft:wither_skull": at "/summon >>minecraft:wither_skull<< 62.5 151 "
+# not measured: minecraft:wither_skull_dangerous: not summoned: Syntax error: Unexpected "minecraft:wither_skull_dangerous": at "/summon >>minecraft:wither_skull_dangerous<< 62.5 151 "
+# not measured: minecraft:xp_bottle: not found in the world when asked
+# not measured: minecraft:zombie_villager: not found in the world when asked

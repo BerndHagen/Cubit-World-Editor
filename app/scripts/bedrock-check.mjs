@@ -323,7 +323,8 @@ try {
   await details.getByRole('button', { name: 'Check world' }).click();
   await details.locator('.check-verdict').waitFor({ timeout: 120000 });
   const gameVerdict = (await details.locator('.check-verdict').innerText()).replace(/\s+/g, ' ');
-  check("Check world reads every record of the game's world back byte for byte", (await details.locator('.check-verdict').getAttribute('class'))?.includes('passed') && /398 records of the world's database checked\. Every one comes back exactly/.test(gameVerdict), gameVerdict);
+  // 425 of its 571 keys: the 398 of chunks and NBT values, and the 27 chunks' lists of entities.
+  check("Check world reads every record of the game's world back byte for byte", (await details.locator('.check-verdict').getAttribute('class'))?.includes('passed') && /425 records of the world's database checked\. Every one comes back exactly/.test(gameVerdict), gameVerdict);
   // Its view: every chunk the game generated is loaded (the status counts those in sight of all loaded).
   await page.locator('.details-open').click();
   let gameDrawn = '';

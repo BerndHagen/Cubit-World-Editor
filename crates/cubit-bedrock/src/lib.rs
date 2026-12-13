@@ -7,6 +7,7 @@
 //! (sub-chunks of versions 1, 8 and 9, `Data3D` biomes); the forms before
 //! 1.2.13 and the old world type's 2D biomes are recognised and not read.
 
+pub mod actors;
 pub mod block_data;
 pub mod data_3d;
 pub mod edit;
@@ -17,6 +18,7 @@ pub mod sub_chunk;
 pub mod verify;
 pub mod world;
 
+pub use actors::{Actor, ChunkActors, Stored};
 pub use data_3d::{Biomes, Data3d};
 pub use edit::{BLOCK_STATE_VERSION, Edits, PutBlockEntity, SetBiome, SetBlock};
 pub use java::{BEDROCK_BLOCK_ENTITY, JAVA_DOCUMENT_VERSION, JavaSection, java_state, state_parts};

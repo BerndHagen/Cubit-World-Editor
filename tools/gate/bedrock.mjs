@@ -203,7 +203,9 @@ export async function touch(s, chunks) {
  * cubit:names` with every biome the game has, and `scriptevent cubit:block
  * x y z` with a block: its type, its item and the item's name (where the
  * game names a bed's or a banner's colour, or a pot's plant), its slots and
- * what they hold, and a piston's state. The server logs what scripts say
+ * what they hold, and a piston's state; `scriptevent cubit:entities <tag>`
+ * with every entity loaded ({@link gameEntities}); `scriptevent cubit:types`
+ * with every entity type ({@link gameEntityTypes}). The server logs what scripts say
  * only with its content log on the console, which this turns on. Call
  * before the server first opens the world.
  */
@@ -222,8 +224,24 @@ export function scriptProbe(dir, world) {
   );
   writeFileSync(
     path.join(pack, 'scripts', 'main.js'),
-    `import { BiomeTypes, system, world } from '@minecraft/server';
+    `import { BiomeTypes, EntityTypes, system, world } from '@minecraft/server';
 system.afterEvents.scriptEventReceive.subscribe((e) => {
+  if (e.id === 'cubit:entities') {
+    let n = 0;
+    for (const dimension of ['overworld', 'nether', 'the_end']) {
+      for (const a of world.getDimension(dimension).getEntities()) {
+        const r = a.getRotation();
+        console.warn('CUBIT entity ' + e.message + ' ' + JSON.stringify({ dimension, type: a.typeId, id: a.id, at: [a.location.x, a.location.y, a.location.z], rotation: [r.y, r.x], name: a.nameTag }));
+        n++;
+      }
+    }
+    console.warn('CUBIT entities ' + e.message + ' ' + n);
+    return;
+  }
+  if (e.id === 'cubit:types') {
+    console.warn('CUBIT types ' + EntityTypes.getAll().map((t) => t.id).sort().join(' '));
+    return;
+  }
   if (e.id === 'cubit:names') {
     console.warn('CUBIT names ' + BiomeTypes.getAll().map((b) => b.id).sort().join(' '));
     return;
@@ -279,6 +297,37 @@ export async function biomesIn(s, from, to) {
   const rest = line.slice(line.indexOf(`CUBIT cell ${key} `) + `CUBIT cell ${key} `.length).trim();
   if (rest.startsWith('error')) throw new Error(`the game could not tell the biomes from ${from} to ${to}: ${rest}`);
   return new Map(rest.split(' ').map((p) => [p.split('=')[0], Number(p.split('=')[1])]));
+}
+
+/**
+ * Every entity the game has loaded, in all three dimensions, through
+ * {@link scriptProbe}: `{ dimension, type, id, at, rotation, name }` each,
+ * `id` the entity's unique id as a decimal string, `at` its position, as
+ * the Script API gives them (`Entity.id`, `location`, `getRotation()` as
+ * yaw and pitch, `nameTag`).
+ */
+let entityAsks = 0;
+export async function gameEntities(s) {
+  const tag = `ask${++entityAsks}`;
+  const from = s.log.length;
+  const done = new RegExp(`CUBIT entities ${tag} (\\d+)`);
+  s.send(`scriptevent cubit:entities ${tag}`);
+  const seen = await s.until(done, 60000, from);
+  const count = Number(done.exec(seen)[1]);
+  const key = `CUBIT entity ${tag} `;
+  const entities = s.log
+    .slice(from)
+    .split(/\r?\n/)
+    .filter((l) => l.includes(key))
+    .map((l) => JSON.parse(l.slice(l.indexOf(key) + key.length)));
+  if (entities.length !== count) throw new Error(`the game told ${entities.length} entities of ${count}`);
+  return entities;
+}
+
+/** Every entity type the game has, as ids such as minecraft:cow, through {@link scriptProbe}. */
+export async function gameEntityTypes(s) {
+  const line = await s.command('scriptevent cubit:types', 30000, /CUBIT types /);
+  return line.slice(line.indexOf('CUBIT types ') + 'CUBIT types '.length).trim().split(' ');
 }
 
 /** Every biome the game has, as ids such as minecraft:plains, through {@link scriptProbe}. */

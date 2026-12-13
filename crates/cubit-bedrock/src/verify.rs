@@ -3,14 +3,18 @@
 //!
 //! Sub-chunks and `Data3D` records are decoded into their model and encoded
 //! again from it alone. Block entities, legacy entities, scheduled and random
-//! ticks, `level.dat`, and every other value that is little-endian NBT
-//! (entities under `actorprefix` keys, the scoreboard, villages, maps) are
-//! read and written back. Other records are counted as kept unread.
+//! ticks, `level.dat`, entities under `actorprefix` keys and every other
+//! value that is little-endian NBT (players, the scoreboard, villages, maps)
+//! are read and written back. Each chunk's list of entities (`digp`) must
+//! name entities that have records, each once; an entity no list names is
+//! counted apart, as the game does not load it. Other records are counted
+//! as kept unread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cubit_nbt::Flavor;
 
+use crate::actors::{self, hex};
 use crate::data_3d::Data3d;
 use crate::key::{ChunkKey, tag};
 use crate::sub_chunk::SubChunk;
@@ -22,6 +26,12 @@ pub const HEIGHTS_AND_BIOMES: &str = "Heights and biomes";
 /// Block entities, entities of the old form, scheduled and random ticks.
 pub const BLOCK_DATA: &str = "Block data and ticks";
 pub const CHUNK_VERSIONS: &str = "Chunk versions";
+/// Entities under their own keys (`actorprefix`).
+pub const ENTITIES: &str = "Entities";
+/// Each chunk's list of its entities (`digp`).
+pub const ENTITY_LISTS: &str = "Lists of entities";
+/// Entities no chunk's list names: kept, but the game does not load them.
+pub const UNLISTED_ENTITIES: &str = "Entities in no chunk's list";
 /// Every other value that is NBT: entities, players, the scoreboard, villages, maps.
 pub const OTHER_VALUES: &str = "Other values";
 
@@ -46,6 +56,9 @@ impl Report {
 }
 
 fn describe(key: &[u8]) -> String {
+    if let Some(storage) = actors::parse_actor_key(key) {
+        return format!("entity {}", hex(&storage));
+    }
     match ChunkKey::parse(key) {
         Some(k) => match k.sub_chunk {
             Some(y) => format!("sub-chunk {} {y} {} of the {}", k.x, k.z, k.dimension.name()),
@@ -82,6 +95,8 @@ pub fn verify(world: &World) -> Report {
         }
         _ => r.failures.push("level.dat does not write back the same".to_owned()),
     }
+    // Each storage key: the lists naming it, and whether it has a record.
+    let mut listed: HashMap<[u8; 8], (usize, bool)> = HashMap::new();
     for key in world.db.keys() {
         let value = match world.db.get(key) {
             Ok(Some(v)) => v,
@@ -92,6 +107,32 @@ pub fn verify(world: &World) -> Report {
             }
         };
         let fail = |r: &mut Report, why: String| r.failures.push(format!("{}: {why}", describe(key)));
+        if let Some((dimension, cx, cz)) = actors::parse_digp_key(key) {
+            if value.len() % 8 == 0 {
+                *r.checked.entry(ENTITY_LISTS).or_default() += 1;
+                for storage in value.as_chunks::<8>().0 {
+                    listed.entry(*storage).or_default().0 += 1;
+                }
+            } else {
+                r.failures.push(format!(
+                    "the list of entities of chunk {cx} {cz} of the {}: {} bytes, not a whole number of eight-byte keys",
+                    dimension.name(),
+                    value.len()
+                ));
+            }
+            continue;
+        }
+        if let Some(storage) = actors::parse_actor_key(key) {
+            match nbt_run(&value) {
+                Ok(1) => {
+                    *r.checked.entry(ENTITIES).or_default() += 1;
+                    listed.entry(storage).or_default().1 = true;
+                }
+                Ok(n) => fail(&mut r, format!("{n} NBT documents, not one")),
+                Err(e) => fail(&mut r, e),
+            }
+            continue;
+        }
         match ChunkKey::parse(key) {
             Some(k) if k.tag == tag::SUB_CHUNK => match SubChunk::read(&value) {
                 Ok(sub) if sub.y.is_some_and(|y| Some(y) != k.sub_chunk) => {
@@ -145,6 +186,18 @@ pub fn verify(world: &World) -> Report {
                         1;
                 }
             },
+        }
+    }
+    let mut keys: Vec<_> = listed.into_iter().collect();
+    keys.sort_unstable();
+    for (storage, (lists, has_record)) in keys {
+        match (lists, has_record) {
+            (0, _) => *r.unread.entry(UNLISTED_ENTITIES.to_owned()).or_default() += 1,
+            (_, false) => {
+                r.failures.push(format!("entity {} is in a chunk's list but has no record", hex(&storage)))
+            }
+            (1, true) => {}
+            (n, true) => r.failures.push(format!("entity {} is in {n} chunks' lists", hex(&storage))),
         }
     }
     r

@@ -181,6 +181,9 @@ export interface NativeClipboardFit {
   unknown: { block: string; positions: number }[];
   dataChanged: number;
   dataLost: { what: string; count: number }[];
+  converted: number;
+  fromEdition: string;
+  toEdition: string;
 }
 
 export interface NativePasteOperation {

@@ -620,6 +620,11 @@ pub struct ClipboardFit {
     pub data_changed: u32,
     /// What this version cannot hold, with how often.
     pub data_lost: Vec<LostData>,
+    /// Entities converted from the other edition.
+    pub converted: u32,
+    /// `java` or `bedrock`: the edition the copy was made in, and this world's.
+    pub from_edition: String,
+    pub to_edition: String,
 }
 
 /// What a copy or cut did: the clipboard afterwards, and for a cut the edit.
@@ -650,33 +655,48 @@ fn set_clipboard(clip: Arc<Clipboard>, source: Option<String>) {
     *lock(&SOURCE) = source;
 }
 
-/// The clipboard translated for a world of `version`, kept for the clipboard it came from.
+/// The clipboard translated for a world of `version` and edition, kept for the clipboard it came from.
 struct Fitted {
     original: Arc<Clipboard>,
     version: i32,
+    bedrock: bool,
     fitted: Arc<Clipboard>,
     translation: Translation,
 }
 
 static FITTED: Mutex<Option<Fitted>> = Mutex::new(None);
 
-/// The clipboard in the form a world of `version` has its blocks, and what
-/// translating it did; the clipboard itself when the versions match. A
-/// translation is worked out once per clipboard and version.
-pub(crate) fn clipboard_for(version: i32) -> Option<(Arc<Clipboard>, Translation)> {
+/// The clipboard in the form a world of `version` (a Bedrock world where
+/// `bedrock` is true) has its blocks and entities, and what translating it
+/// did; the clipboard itself when nothing needs translating. A translation
+/// is worked out once per clipboard, version and edition.
+pub(crate) fn clipboard_for(version: i32, bedrock: bool) -> Option<(Arc<Clipboard>, Translation)> {
     let clip = clipboard_now()?;
-    if clip.data_version() == version {
+    if clip.data_version() == version && !needs_converting(&clip, bedrock) {
         return Some((clip, Translation::default()));
     }
     let mut cache = lock(&FITTED);
-    if let Some(f) = cache.as_ref().filter(|f| Arc::ptr_eq(&f.original, &clip) && f.version == version) {
+    if let Some(f) = cache
+        .as_ref()
+        .filter(|f| Arc::ptr_eq(&f.original, &clip) && f.version == version && f.bedrock == bedrock)
+    {
         return Some((f.fitted.clone(), f.translation.clone()));
     }
-    let (fitted, translation) = clip.for_version(version);
+    let (fitted, translation) = clip.for_world(version, bedrock);
     let fitted = Arc::new(fitted);
-    *cache =
-        Some(Fitted { original: clip, version, fitted: fitted.clone(), translation: translation.clone() });
+    *cache = Some(Fitted {
+        original: clip,
+        version,
+        bedrock,
+        fitted: fitted.clone(),
+        translation: translation.clone(),
+    });
     Some((fitted, translation))
+}
+
+/// Whether the clipboard holds entities of the other edition than a world's.
+pub(crate) fn needs_converting(clip: &Clipboard, bedrock: bool) -> bool {
+    clip.entities().iter().any(|e| (e.get_str("id") == Some(cubit_bedrock::BEDROCK_ENTITY)) != bedrock)
 }
 
 fn info(c: &Clipboard) -> ClipboardInfo {
@@ -803,8 +823,9 @@ pub fn clipboard() -> Option<ClipboardInfo> {
 }
 
 /// The paste of the clipboard into a world of `version`, translated to it.
-fn paste_operation(op: &PasteOperation, version: i32) -> Result<Operation> {
-    let (clipboard, _) = clipboard_for(version).ok_or_else(|| error("nothing has been copied yet"))?;
+fn paste_operation(op: &PasteOperation, version: i32, bedrock: bool) -> Result<Operation> {
+    let (clipboard, _) =
+        clipboard_for(version, bedrock).ok_or_else(|| error("nothing has been copied yet"))?;
     let mirror = match op.mirror.as_str() {
         "none" => Mirror::None,
         "north_south" => Mirror::NorthSouth,
@@ -840,6 +861,8 @@ type Running = Arc<Mutex<Option<Arc<Progress>>>>;
 pub struct Editor {
     /// The world's data version, which pastes are translated to.
     version: i32,
+    /// A Bedrock world: pastes bring Java entities into Bedrock's form.
+    bedrock: bool,
     stage: Arc<Mutex<Stage>>,
     running: Running,
     wand: Wand,
@@ -857,6 +880,7 @@ impl Task for OpenEditorTask {
         let stage = Stage::open(&dir, &self.0).map_err(error)?;
         Ok(Editor {
             version: stage.world_version(),
+            bedrock: stage.is_bedrock(),
             stage: Arc::new(Mutex::new(stage)),
             running: Running::default(),
             wand: Wand::default(),
@@ -1552,11 +1576,15 @@ impl Editor {
     }
 
     /// How the clipboard fits this world when it comes from another game
-    /// version; absent without a clipboard or when the versions match.
+    /// version or edition; absent without a clipboard or when it needs no
+    /// translating.
     #[napi]
     pub fn clipboard_fit(&self) -> Option<ClipboardFit> {
-        let from = clipboard_now()?.data_version();
-        let (_, t) = clipboard_for(self.version).filter(|_| from != self.version)?;
+        let clip = clipboard_now()?;
+        let from = clip.data_version();
+        let other_edition = needs_converting(&clip, self.bedrock);
+        let other = from != self.version || other_edition;
+        let (_, t) = clipboard_for(self.version, self.bedrock).filter(|_| other)?;
         Some(ClipboardFit {
             from_version: from,
             to_version: self.version,
@@ -1569,19 +1597,22 @@ impl Editor {
                 .collect(),
             data_changed: u32::try_from(t.data_changed).unwrap_or(u32::MAX),
             data_lost: t.data_lost.into_iter().map(|(what, n)| LostData { what, count: to_f64(n) }).collect(),
+            converted: u32::try_from(t.converted).unwrap_or(u32::MAX),
+            from_edition: if (self.bedrock) == other_edition { "java" } else { "bedrock" }.to_owned(),
+            to_edition: if self.bedrock { "bedrock" } else { "java" }.to_owned(),
         })
     }
 
     /// Counts what pasting the clipboard would change, staging nothing.
     #[napi]
     pub fn preview_paste(&self, op: PasteOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(paste_operation(&op, self.version)?)))
+        Ok(self.task(Step::Preview(paste_operation(&op, self.version, self.bedrock)?)))
     }
 
     /// Stages a paste of the clipboard and records it in the history.
     #[napi]
     pub fn paste(&self, op: PasteOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(paste_operation(&op, self.version)?)))
+        Ok(self.task(Step::Apply(paste_operation(&op, self.version, self.bedrock)?)))
     }
 
     /// Copies a region of the staged world into the clipboard.

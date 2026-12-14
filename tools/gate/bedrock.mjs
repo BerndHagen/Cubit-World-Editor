@@ -304,6 +304,29 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
     console.warn('CUBIT enchants ' + all.length);
     return;
   }
+  if (e.id === 'cubit:spawn') {
+    // An entity of a type, at x y z, as the game makes one (an item: a named, enchanted, worn sword on the ground).
+    const [type, x, y, z] = e.message.split(' ');
+    const at = { x: Number(x), y: Number(y), z: Number(z) };
+    const key = 'CUBIT spawn ' + type + ' ';
+    try {
+      const d = world.getDimension('overworld');
+      // An item: a sword named "Dropped", with a line of lore, Sharpness 4 and wear 9.
+      const sword = () => {
+        const s = new ItemStack('minecraft:diamond_sword', 1);
+        s.nameTag = 'Dropped';
+        s.setLore(['Lore one']);
+        s.getComponent('minecraft:enchantable').addEnchantment({ type: EnchantmentTypes.get('sharpness'), level: 4 });
+        s.getComponent('minecraft:durability').damage = 9;
+        return s;
+      };
+      const made = type === 'minecraft:item' ? d.spawnItem(sword(), at) : d.spawnEntity(type, at);
+      console.warn(key + JSON.stringify({ id: made.id }));
+    } catch (err) {
+      console.warn(key + JSON.stringify({ error: String(err) }));
+    }
+    return;
+  }
   if (e.id === 'cubit:world') {
     // What the game says of the world itself: difficulty, spawn, time, weather, hardcore, default game mode.
     const r = {};
@@ -453,7 +476,20 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
           const c = a.getComponent('minecraft:inventory')?.container;
           if (c) for (let i = 0; i < c.size; i++) { const s = c.getItem(i); if (s) items.push(s.typeId + '*' + s.amount); }
         } catch {}
-        console.warn('CUBIT entity ' + e.message + ' ' + JSON.stringify({ dimension, type: a.typeId, id: a.id, at: [a.location.x, a.location.y, a.location.z], rotation: [r.y, r.x], name: a.nameTag, rides, items }));
+        let health = null;
+        let tags = [];
+        let stack = null;
+        try { health = a.getComponent('minecraft:health')?.currentValue ?? null; } catch {}
+        try { tags = a.getTags(); } catch {}
+        try {
+          const s = a.getComponent('minecraft:item')?.itemStack;
+          if (s) {
+            stack = { type: s.typeId, amount: s.amount, name: s.nameTag ?? null, lore: s.getLore() };
+            try { stack.enchantments = s.getComponent('minecraft:enchantable')?.getEnchantments().map((x) => x.type.id + ':' + x.level) ?? []; } catch {}
+            try { stack.damage = s.getComponent('minecraft:durability')?.damage ?? null; } catch {}
+          }
+        } catch {}
+        console.warn('CUBIT entity ' + e.message + ' ' + JSON.stringify({ dimension, type: a.typeId, id: a.id, at: [a.location.x, a.location.y, a.location.z], rotation: [r.y, r.x], name: a.nameTag, rides, items, health, tags, stack }));
         n++;
       }
     }
@@ -529,7 +565,9 @@ export async function biomesIn(s, from, to) {
  * position, as the Script API gives them (`Entity.id`, `location`,
  * `getRotation()` as yaw and pitch, `nameTag`), `rides` the id of the
  * entity it rides or null, `items` what its inventory holds, as
- * `type*amount`.
+ * `type*amount`, `health` its health now, `tags` its tags, and for an item
+ * on the ground `stack` its stack (type, amount, name, lore, enchantments,
+ * damage).
  */
 let entityAsks = 0;
 export async function gameEntities(s) {

@@ -192,6 +192,8 @@ pub struct Translation {
     /// by an older version, never in a chunk already at its own, so a paste
     /// must write it as the target version stores it.
     pub data_changed: usize,
+    /// Entities converted from the other edition ([`Clipboard::for_world`]).
+    pub converted: usize,
     /// What the target version cannot hold, with how often: parts of
     /// newer data dropped when going to an older version, and item data
     /// whose upgrade Cubit does not know, kept where the game will not read it.
@@ -265,6 +267,50 @@ pub fn state_for_version(state: &BlockState, target: i32) -> Option<BlockState> 
 }
 
 impl Clipboard {
+    /// The copy for pasting into a world of version `target`, a Bedrock
+    /// world where `bedrock` is true, and what changed: entities converted
+    /// between the editions where the copy comes from the other one
+    /// ([`cubit_bedrock::convert`]), then everything brought into the
+    /// target version's form ([`Clipboard::for_version`]). Into a Bedrock
+    /// world, Java entities are brought to Java 26.3's form first, then
+    /// made Bedrock entities, each rider of a Java entity's `Passengers` an
+    /// entity of its own its vehicle links. Into a Java world, Bedrock
+    /// entities become Java entities of 26.3's form, each rider in its
+    /// vehicle's `Passengers`, then that version's form. What does not
+    /// convert is counted in [`Translation::data_lost`].
+    pub fn for_world(&self, target: i32, bedrock: bool) -> (Clipboard, Translation) {
+        let carried = |e: &Compound| e.get_str("id") == Some(cubit_bedrock::BEDROCK_ENTITY);
+        let mut lost: Vec<String> = Vec::new();
+        if bedrock {
+            let (mut clip, mut t) = self.for_version(target);
+            if clip.entities.iter().all(carried) {
+                return (clip, t);
+            }
+            let mut out = Vec::new();
+            let mut converted = 0;
+            for e in &clip.entities {
+                if carried(e) {
+                    out.push(e.clone());
+                } else {
+                    converted += to_bedrock(e, &mut out, &mut lost);
+                }
+            }
+            clip.entities = out;
+            t.converted = converted;
+            add_lost(&mut t, lost);
+            return (clip, t);
+        }
+        if !self.entities.iter().any(carried) {
+            return self.for_version(target);
+        }
+        let mut java = self.clone();
+        let converted = to_java(&self.entities, &mut java.entities, &mut lost);
+        let (clip, mut t) = java.for_version(target);
+        t.converted = converted;
+        add_lost(&mut t, lost);
+        (clip, t)
+    }
+
     /// The copy in the form the game at `target` has its blocks, for pasting
     /// into a world of that version, and what changed. Positions holding a
     /// block the target lacks become positions the paste leaves alone; their
@@ -355,6 +401,114 @@ impl Clipboard {
         };
         (clip, translation)
     }
+}
+
+/// Counts each thing left out into the translation's list.
+fn add_lost(t: &mut Translation, lost: Vec<String>) {
+    for what in lost {
+        match t.data_lost.iter_mut().find(|(w, _)| *w == what) {
+            Some((_, n)) => *n += 1,
+            None => t.data_lost.push((what, 1)),
+        }
+    }
+    t.data_lost.sort();
+}
+
+/// A Java entity and its riders as Bedrock entities carried for the stage,
+/// into `out`: each rider an entity of its own, linked by its vehicle.
+/// Returns how many converted; a rider of an entity Bedrock has not stays
+/// where it is, alone.
+fn to_bedrock(e: &Compound, out: &mut Vec<Compound>, lost: &mut Vec<String>) -> usize {
+    fn walk(
+        e: &Compound,
+        out: &mut Vec<Compound>,
+        lost: &mut Vec<String>,
+        n: &mut usize,
+    ) -> Option<Vec<i32>> {
+        let mut own = e.clone();
+        // A rider without a place of its own is where its vehicle is: the game seats it.
+        let passengers: Vec<Compound> = match own.remove("Passengers") {
+            Some(Tag::List(l)) => l
+                .iter()
+                .filter_map(Tag::as_compound)
+                .map(|p| {
+                    let mut p = p.clone();
+                    if !p.contains_key("Pos")
+                        && let Some(pos) = own.get("Pos")
+                    {
+                        p.insert("Pos", pos.clone());
+                    }
+                    p
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let riders: Vec<Vec<i32>> = passengers.iter().filter_map(|p| walk(p, out, lost, n)).collect();
+        let mut w = cubit_bedrock::convert::bedrock_entity(&own, lost)?;
+        cubit_bedrock::convert::set_riders(&mut w, &riders);
+        let uuid = match w.get("UUID") {
+            Some(Tag::IntArray(u)) => u.clone(),
+            _ => return None,
+        };
+        out.push(w);
+        *n += 1;
+        Some(uuid)
+    }
+    let mut n = 0;
+    walk(e, out, lost, &mut n);
+    n
+}
+
+/// Bedrock entities carried for the stage as Java entities, into `out`
+/// (which holds the copy's entities and is rebuilt): each rider nested in
+/// its vehicle's `Passengers`, in its links' order. Returns how many
+/// converted.
+fn to_java(entities: &[Compound], out: &mut Vec<Compound>, lost: &mut Vec<String>) -> usize {
+    use std::collections::{HashMap, HashSet};
+    let carried = |e: &Compound| e.get_str("id") == Some(cubit_bedrock::BEDROCK_ENTITY);
+    let uuid = |e: &Compound| match e.get("UUID") {
+        Some(Tag::IntArray(u)) => Some(u.clone()),
+        _ => None,
+    };
+    let mut converted: HashMap<Vec<i32>, (Compound, Vec<Vec<i32>>)> = HashMap::new();
+    let mut order: Vec<Vec<i32>> = Vec::new();
+    for e in entities.iter().filter(|e| carried(e)) {
+        let (Some(u), Some(j)) = (uuid(e), cubit_bedrock::convert::java_entity(e, lost)) else { continue };
+        order.push(u.clone());
+        converted.insert(u, (j, cubit_bedrock::convert::rider_uuids(e)));
+    }
+    let riding: HashSet<Vec<i32>> = converted
+        .values()
+        .flat_map(|(_, r)| r.iter().filter(|u| converted.contains_key(*u)).cloned())
+        .collect();
+    fn nest(
+        u: &[i32],
+        converted: &HashMap<Vec<i32>, (Compound, Vec<Vec<i32>>)>,
+        seen: &mut HashSet<Vec<i32>>,
+    ) -> Option<Compound> {
+        if !seen.insert(u.to_vec()) {
+            return None;
+        }
+        let (j, riders) = converted.get(u)?;
+        let mut j = j.clone();
+        let passengers: Vec<Tag> =
+            riders.iter().filter_map(|r| nest(r, converted, seen)).map(Tag::Compound).collect();
+        if !passengers.is_empty()
+            && let Ok(l) = cubit_nbt::List::from_items(passengers)
+        {
+            j.insert("Passengers", Tag::List(l));
+        }
+        Some(j)
+    }
+    let mut seen = HashSet::new();
+    let mut rebuilt: Vec<Compound> = entities.iter().filter(|e| !carried(e)).cloned().collect();
+    for u in order.iter().filter(|u| !riding.contains(*u)) {
+        if let Some(j) = nest(u, &converted, &mut seen) {
+            rebuilt.push(j);
+        }
+    }
+    *out = rebuilt;
+    converted.len()
 }
 
 #[cfg(test)]

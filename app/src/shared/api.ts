@@ -751,8 +751,13 @@ export interface ClipboardFit {
   unknown: { block: string; positions: number }[];
   /** Block entities and entities whose data is brought into this version's form. */
   dataChanged: number;
-  /** What this version cannot hold, such as the back of a sign going to a version before 1.20, with how often. */
+  /** What this version cannot hold, such as the back of a sign going to a version before 1.20, with how often; between editions, also what Cubit does not convert yet. */
   dataLost: { what: string; count: number }[];
+  /** Entities converted from the other edition: a Bedrock world's made Java's, or the other way. */
+  converted: number;
+  /** The edition the copy was made in, and this world's. */
+  fromEdition: 'java' | 'bedrock';
+  toEdition: 'java' | 'bedrock';
 }
 
 /** A structure file saved from the clipboard. */

@@ -1,0 +1,702 @@
+//! Entities and item stacks converted between the editions: a Bedrock
+//! entity, as the stage carries it ([`crate::BEDROCK_ENTITY`]), to a Java
+//! entity in the form of Java [`cubit_registry::bedrock::JAVA_VERSION`],
+//! and a Java entity of that form to a new Bedrock entity, carried the same
+//! way, for [`World::entity_edit`](crate::World::entity_edit) to give an id
+//! of its own.
+//!
+//! The type is the table's ([`cubit_registry::bedrock::entity_of_java`]):
+//! most types have the same id, a few another (a villager is
+//! `villager_v2`), and a Java boat of a wood is a Bedrock `boat` of that
+//! `Variant`. A Bedrock entity is made from the record the game stored for
+//! a new one of its type, so it has the component groups (`definitions`)
+//! the game gives it; a type the game makes none of on its own (a
+//! projectile) is not converted to Bedrock. Both ways go:
+//!
+//! - where it stands, its motion and how it is turned (Bedrock stores some
+//!   types above their feet; [`crate::World::entity_edit`] adds that);
+//! - its name (Java's styled text as its plain text) and whether it is
+//!   always shown, its tags, its health (Bedrock's the `Current` of its
+//!   health attribute, within the type's most), its air, whether it stays
+//!   (`PersistenceRequired`, Bedrock's `Persistent`);
+//! - what it wears and holds: Java's `equipment` (head, chest, legs, feet,
+//!   body, main hand, off hand), Bedrock's `Armor`, `Mainhand` and
+//!   `Offhand`;
+//! - an item on the ground: its stack, age and health.
+//!
+//! Item stacks go by the item table ([`cubit_registry::bedrock::item`]):
+//! the item (a bed of colour 14 is Java's red bed), the count, the name,
+//! the lore, the enchantments and the wear. Riders are the caller's: Java
+//! nests them in `Passengers`, Bedrock links separate entities.
+//!
+//! What either keeps that the other cannot hold, or that Cubit does not
+//! convert yet (a variant such as a cat's coat, a baby, an owner, an
+//! inventory, trades), is named in `left_out`, so a paste can say so.
+
+use cubit_nbt::{Compound, List, Tag, TagKind};
+use cubit_registry::bedrock as table;
+
+use crate::entity_edit::{BEDROCK_ENTITY, ENTITY_REFS};
+
+/// The Java equipment slots and where Bedrock keeps each: a list and an index.
+const EQUIPMENT: [(&str, &str, usize); 7] = [
+    ("head", "Armor", 0),
+    ("chest", "Armor", 1),
+    ("legs", "Armor", 2),
+    ("feet", "Armor", 3),
+    ("body", "Armor", 4),
+    ("mainhand", "Mainhand", 0),
+    ("offhand", "Offhand", 0),
+];
+
+/// Bedrock fields that hold what Cubit does not convert yet, named when
+/// they say more than a new entity's.
+const BEDROCK_UNCONVERTED: [&str; 14] = [
+    "Variant",
+    "MarkVariant",
+    "Color",
+    "Color2",
+    "IsBaby",
+    "IsTamed",
+    "Saddled",
+    "Chested",
+    "IsAngry",
+    "Sheared",
+    "Offers",
+    "ChestItems",
+    "Pose",
+    "OwnerNew",
+];
+
+/// Java fields Cubit converts, carries otherwise, or leaves for the game
+/// to work out again (falling, standing on the ground, a portal's
+/// cooldown, being hurt).
+const JAVA_HANDLED: [&str; 26] = [
+    "id",
+    "Pos",
+    "Motion",
+    "Rotation",
+    "UUID",
+    "CustomName",
+    "CustomNameVisible",
+    "Tags",
+    "Health",
+    "Air",
+    "PersistenceRequired",
+    "equipment",
+    "Item",
+    "Age",
+    "Passengers",
+    "FallDistance",
+    "fall_distance",
+    "OnGround",
+    "PortalCooldown",
+    "HurtTime",
+    "HurtByTimestamp",
+    "DeathTime",
+    "Fire",
+    "Brain",
+    "attributes",
+    "drop_chances",
+];
+
+fn three(c: &Compound, key: &str) -> Option<[f64; 3]> {
+    let list = c.get_list(key)?;
+    let mut out = [0.0; 3];
+    let mut items = list.iter();
+    for v in &mut out {
+        *v = match items.next()? {
+            Tag::Float(f) => f64::from(*f),
+            Tag::Double(d) => *d,
+            _ => return None,
+        };
+    }
+    Some(out)
+}
+
+fn doubles(values: [f64; 3]) -> Tag {
+    Tag::List(List::from_items(values.map(Tag::Double).to_vec()).unwrap_or(List::empty(TagKind::Double)))
+}
+
+fn strings(items: &[String]) -> Tag {
+    if items.is_empty() {
+        return Tag::List(List::empty(TagKind::String));
+    }
+    Tag::List(
+        List::from_items(items.iter().map(|s| Tag::String(s.as_str().into())).collect())
+            .unwrap_or(List::empty(TagKind::String)),
+    )
+}
+
+fn string_list(c: &Compound, key: &str) -> Vec<String> {
+    c.get_list(key).into_iter().flat_map(List::iter).filter_map(Tag::as_str).map(str::to_owned).collect()
+}
+
+/// The plain text of a Java text component (since 1.21.5 NBT: a string, a
+/// compound with `text` and `extra`, or a list), and whether it held more
+/// than plain text (a style, a translation).
+pub fn plain_text(t: &Tag) -> (String, bool) {
+    match t {
+        Tag::String(s) => (s.to_string_lossy().into_owned(), false),
+        Tag::Compound(c) => {
+            let mut text = c.get_str("text").unwrap_or_default().to_owned();
+            let mut styled = c.iter().any(|(k, _)| !matches!(k.to_string_lossy().as_ref(), "text" | "extra"));
+            for part in c.get_list("extra").into_iter().flat_map(List::iter) {
+                let (more, s) = plain_text(part);
+                text.push_str(&more);
+                styled |= s;
+            }
+            (text, styled)
+        }
+        Tag::List(l) => {
+            let mut text = String::new();
+            let mut styled = false;
+            for part in l.iter() {
+                let (more, s) = plain_text(part);
+                text.push_str(&more);
+                styled |= s;
+            }
+            (text, styled)
+        }
+        _ => (String::new(), true),
+    }
+}
+
+// ----- Item stacks
+
+/// A Bedrock item stack as a Java stack; `None` for an empty slot or an
+/// item Java has not (named in `left_out`).
+pub fn java_stack(b: &Compound, left_out: &mut Vec<String>) -> Option<Compound> {
+    let name = b.get_str("Name").filter(|n| !n.is_empty())?;
+    let count = b.get_i64("Count").unwrap_or(1);
+    if count <= 0 {
+        return None;
+    }
+    let Some(java) = table::item(name, b.get_i64("Damage").unwrap_or(0)).and_then(|i| i.java) else {
+        left_out.push(format!("item {name}, which Java has not"));
+        return None;
+    };
+    let mut out = Compound::new();
+    out.insert("id", Tag::String(java.into()));
+    out.insert("count", Tag::Int(i32::try_from(count).unwrap_or(1)));
+    let mut components = Compound::new();
+    if let Some(tag) = b.get_compound("tag") {
+        for (k, v) in tag.iter() {
+            match (k.to_string_lossy().as_ref(), v) {
+                ("display", Tag::Compound(d)) => {
+                    if let Some(n) = d.get_str("Name") {
+                        components.insert("minecraft:custom_name", Tag::String(n.into()));
+                    }
+                    let lore = string_list(d, "Lore");
+                    if !lore.is_empty() {
+                        components.insert("minecraft:lore", strings(&lore));
+                    }
+                    for (dk, _) in
+                        d.iter().filter(|(dk, _)| !matches!(dk.to_string_lossy().as_ref(), "Name" | "Lore"))
+                    {
+                        left_out.push(format!("item display.{}", dk.to_string_lossy()));
+                    }
+                }
+                ("ench", Tag::List(list)) => {
+                    let mut levels = Compound::new();
+                    for e in list.iter().filter_map(Tag::as_compound) {
+                        let (Some(n), Some(lvl)) = (e.get_i64("id"), e.get_i64("lvl")) else { continue };
+                        match i16::try_from(n).ok().and_then(table::enchantment) {
+                            Some(en) => {
+                                levels.insert(
+                                    table::java_enchantment(&en).as_str(),
+                                    Tag::Int(i32::try_from(lvl).unwrap_or(1)),
+                                );
+                            }
+                            None => left_out.push(format!("enchantment number {n}")),
+                        }
+                    }
+                    if !levels.is_empty() {
+                        let key = if java == "minecraft:enchanted_book" {
+                            "minecraft:stored_enchantments"
+                        } else {
+                            "minecraft:enchantments"
+                        };
+                        components.insert(key, Tag::Compound(levels));
+                    }
+                }
+                ("Damage", d) => {
+                    if let Some(n) = d.as_i64().filter(|n| *n != 0) {
+                        components.insert("minecraft:damage", Tag::Int(i32::try_from(n).unwrap_or(0)));
+                    }
+                }
+                (other, _) => left_out.push(format!("item tag {other}")),
+            }
+        }
+    }
+    if !components.is_empty() {
+        out.insert("components", Tag::Compound(components));
+    }
+    Some(out)
+}
+
+/// A Java stack (of the form of Java 26.3) as a Bedrock stack, the item a
+/// new stack of it as the game stores one; `None` for an item Bedrock has
+/// not (named in `left_out`).
+pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compound> {
+    let id = j.get_str("id")?;
+    if id == "minecraft:air" {
+        return None;
+    }
+    let Some(item) = table::item_of_shown(id) else {
+        left_out.push(format!("item {id}, which Bedrock has not"));
+        return None;
+    };
+    let Ok(Tag::Compound(mut out)) = cubit_nbt::snbt::parse(item.stack) else { return None };
+    let count = j.get_i64("count").or_else(|| j.get_i64("Count")).unwrap_or(1).clamp(1, 127);
+    crate::players::put_sorted(&mut out, "Count", Tag::Byte(i8::try_from(count).unwrap_or(1)));
+    let mut tag = Compound::new();
+    let mut display = Compound::new();
+    if let Some(components) = j.get_compound("components") {
+        for (k, v) in components.iter() {
+            match k.to_string_lossy().as_ref() {
+                "minecraft:custom_name" => {
+                    let (text, styled) = plain_text(v);
+                    if styled {
+                        left_out.push("the style of an item's name".to_owned());
+                    }
+                    crate::players::put_sorted(&mut display, "Name", Tag::String(text.as_str().into()));
+                }
+                "minecraft:lore" => {
+                    let lines: Vec<String> = match v {
+                        Tag::List(l) => l.iter().map(|t| plain_text(t).0).collect(),
+                        _ => Vec::new(),
+                    };
+                    if !lines.is_empty() {
+                        crate::players::put_sorted(&mut display, "Lore", strings(&lines));
+                    }
+                }
+                "minecraft:enchantments" | "minecraft:stored_enchantments" => {
+                    let levels = match v {
+                        Tag::Compound(c) => c.get_compound("levels").unwrap_or(c).clone(),
+                        _ => Compound::new(),
+                    };
+                    let mut list = Vec::new();
+                    for (name, lvl) in levels.iter() {
+                        let name = name.to_string_lossy();
+                        match table::enchantment_of_java(&name) {
+                            Some(e) => {
+                                let mut x = Compound::new();
+                                x.insert("id", Tag::Short(e.number));
+                                x.insert(
+                                    "lvl",
+                                    Tag::Short(i16::try_from(lvl.as_i64().unwrap_or(1)).unwrap_or(1)),
+                                );
+                                list.push(Tag::Compound(x));
+                            }
+                            None => left_out.push(format!("enchantment {name}, which Bedrock has not")),
+                        }
+                    }
+                    if !list.is_empty()
+                        && let Ok(l) = List::from_items(list)
+                    {
+                        tag.insert("ench", Tag::List(l));
+                    }
+                }
+                "minecraft:damage" => {
+                    if let Some(n) = v.as_i64() {
+                        tag.insert("Damage", Tag::Int(i32::try_from(n).unwrap_or(0)));
+                    }
+                }
+                other => left_out.push(format!("item component {other}")),
+            }
+        }
+    }
+    if !display.is_empty() {
+        tag.insert("display", Tag::Compound(display));
+    }
+    if !tag.is_empty() {
+        // In the order of their names, as the game writes them.
+        let mut sorted = Compound::new();
+        let mut keys: Vec<String> = tag.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+        keys.sort();
+        for k in keys {
+            if let Some(v) = tag.get(&k) {
+                sorted.insert(k.as_str(), v.clone());
+            }
+        }
+        crate::players::put_sorted(&mut out, "tag", Tag::Compound(sorted));
+    }
+    Some(out)
+}
+
+// ----- Entities
+
+fn health_attribute(c: &Compound) -> Option<&Compound> {
+    c.get_list("Attributes")?
+        .iter()
+        .filter_map(Tag::as_compound)
+        .find(|a| a.get_str("Name") == Some("minecraft:health"))
+}
+
+/// A carried Bedrock entity ([`BEDROCK_ENTITY`]) as a Java entity of the
+/// form of Java 26.3, its riders left to the caller; `None` for a type
+/// Java has not (named in `left_out`).
+pub fn java_entity(wrapper: &Compound, left_out: &mut Vec<String>) -> Option<Compound> {
+    let b = wrapper.get_compound("bedrock")?;
+    let identifier = b.get_str("identifier").unwrap_or_default();
+    let Some(java) = table::entity_of_bedrock(identifier, b.get_i64("Variant")).and_then(|t| t.java) else {
+        left_out.push(format!("entity {identifier}, which Java has not"));
+        return None;
+    };
+    let mut j = Compound::new();
+    j.insert("id", Tag::String(java.into()));
+    for key in ["Pos", "Motion", "Rotation", "UUID"] {
+        if let Some(v) = wrapper.get(key) {
+            j.insert(key, v.clone());
+        }
+    }
+    if let Some(name) = b.get_str("CustomName") {
+        j.insert("CustomName", Tag::String(name.into()));
+    }
+    if let Some(v) = b.get_i64("CustomNameVisible") {
+        j.insert("CustomNameVisible", Tag::Byte(i8::from(v != 0)));
+    }
+    let tags = string_list(b, "Tags");
+    if !tags.is_empty() {
+        j.insert("Tags", strings(&tags));
+    }
+    if identifier == "minecraft:item" {
+        // An item without a stack Java has is not converted.
+        let stack = b.get_compound("Item").and_then(|s| java_stack(s, left_out))?;
+        j.insert("Item", Tag::Compound(stack));
+        if let Some(age) = b.get_i64("Age") {
+            j.insert("Age", Tag::Short(i16::try_from(age).unwrap_or(0)));
+        }
+        if let Some(h) = b.get_i64("Health") {
+            j.insert("Health", Tag::Short(i16::try_from(h).unwrap_or(5)));
+        }
+    } else if let Some(h) = health_attribute(b) {
+        let current = h.get("Current").or_else(|| h.get("Base")).and_then(|t| match t {
+            Tag::Float(f) => Some(*f),
+            _ => None,
+        });
+        if let Some(f) = current {
+            j.insert("Health", Tag::Float(f));
+        }
+    }
+    if let Some(air) = b.get_i64("Air") {
+        j.insert("Air", Tag::Short(i16::try_from(air).unwrap_or(300)));
+    }
+    if b.get_i64("Persistent") == Some(1) && health_attribute(b).is_some() {
+        j.insert("PersistenceRequired", Tag::Byte(1));
+    }
+    let mut equipment = Compound::new();
+    for (slot, list, index) in EQUIPMENT {
+        if let Some(stack) = b
+            .get_list(list)
+            .and_then(|l| l.items().get(index))
+            .and_then(Tag::as_compound)
+            .and_then(|s| java_stack(s, left_out))
+        {
+            equipment.insert(slot, Tag::Compound(stack));
+        }
+    }
+    if !equipment.is_empty() {
+        j.insert("equipment", Tag::Compound(equipment));
+    }
+    let fresh = table::entity_of_bedrock(identifier, b.get_i64("Variant"))
+        .and_then(|t| t.record)
+        .and_then(|r| cubit_nbt::snbt::parse(r).ok());
+    let fresh = fresh.as_ref().and_then(Tag::as_compound);
+    for key in BEDROCK_UNCONVERTED {
+        let Some(v) = b.get(key) else { continue };
+        // A boat's wood is its type; an owner of none, or what a new one has, says nothing.
+        if (key == "Variant"
+            && table::entity_of_bedrock(identifier, b.get_i64("Variant"))
+                .is_some_and(|t| t.variant.is_some()))
+            || (key == "OwnerNew" && v.as_i64() == Some(-1))
+            || fresh.and_then(|f| f.get(key)) == Some(v)
+        {
+            continue;
+        }
+        left_out.push(format!("{java} {key}"));
+    }
+    Some(j)
+}
+
+/// A Java entity of the form of Java 26.3, its `Passengers` left to the
+/// caller, as a new Bedrock entity carried for the stage
+/// ([`BEDROCK_ENTITY`]), made from the record the game stores for a new
+/// one of its type; `None` for a type Bedrock has not or one the game
+/// makes none of on its own (named in `left_out`).
+pub fn bedrock_entity(j: &Compound, left_out: &mut Vec<String>) -> Option<Compound> {
+    let id = j.get_str("id").unwrap_or_default();
+    let Some(t) = table::entity_of_java(id).filter(|t| t.bedrock.is_some()) else {
+        left_out.push(format!("entity {id}, which Bedrock has not"));
+        return None;
+    };
+    let Some(Ok(Tag::Compound(mut b))) = t.record.map(cubit_nbt::snbt::parse) else {
+        left_out.push(format!("entity {id}, which Bedrock makes only as it flies or happens"));
+        return None;
+    };
+    // What belongs to the one the game made: its id, place, target and fire; and the trades it was given.
+    for key in
+        ["UniqueID", "Pos", "Rotation", "Motion", "internalComponents", "HurtTime", "Offers", "TargetID"]
+    {
+        b.remove(key);
+    }
+    for key in ["LeasherID", "OwnerNew"] {
+        if b.contains_key(key) {
+            b.insert(key, Tag::Long(-1));
+        }
+    }
+    if let Some(v) = t.variant {
+        crate::players::put_sorted(&mut b, "Variant", Tag::Int(v));
+    }
+    let mut handled_name = false;
+    if let Some(name) = j.get("CustomName") {
+        let (text, styled) = plain_text(name);
+        if styled {
+            left_out.push(format!("{id} CustomName's style"));
+        }
+        crate::players::put_sorted(&mut b, "CustomName", Tag::String(text.as_str().into()));
+        handled_name = true;
+    }
+    if let Some(v) = j.get_i64("CustomNameVisible") {
+        crate::players::put_sorted(&mut b, "CustomNameVisible", Tag::Byte(i8::from(v != 0)));
+    } else if handled_name {
+        crate::players::put_sorted(&mut b, "CustomNameVisible", Tag::Byte(0));
+    }
+    crate::players::put_sorted(&mut b, "Tags", strings(&string_list(j, "Tags")));
+    if id == "minecraft:item" {
+        // An item without a stack Bedrock has is not converted.
+        let stack = j.get_compound("Item").and_then(|s| bedrock_stack(s, left_out))?;
+        b.insert("Item", Tag::Compound(stack));
+        if let Some(age) = j.get_i64("Age") {
+            b.insert("Age", Tag::Short(i16::try_from(age).unwrap_or(0)));
+        }
+        if let Some(h) = j.get_i64("Health") {
+            b.insert("Health", Tag::Short(i16::try_from(h).unwrap_or(5)));
+        }
+    } else if let Some(health) = j.get("Health").and_then(|t| match t {
+        Tag::Float(f) => Some(*f),
+        _ => None,
+    }) && let Some(Tag::List(list)) = b.get_mut("Attributes")
+        && let Some(i) = list
+            .iter()
+            .position(|a| a.as_compound().and_then(|a| a.get_str("Name")) == Some("minecraft:health"))
+        && let Some(mut item) = list.get_mut(i)
+        && let Some(a) = item.as_compound_mut()
+    {
+        let most = match a.get("DefaultMax") {
+            Some(Tag::Float(f)) => *f,
+            _ => f32::MAX,
+        };
+        if health > most {
+            left_out.push(format!("{id} health above Bedrock's {most}"));
+        }
+        crate::players::put_sorted(a, "Current", Tag::Float(health.min(most)));
+    }
+    if let Some(air) = j.get_i64("Air")
+        && b.contains_key("Air")
+    {
+        b.insert("Air", Tag::Short(i16::try_from(air).unwrap_or(300)));
+    }
+    if b.contains_key("Persistent") {
+        b.insert("Persistent", Tag::Byte(i8::from(j.get_i64("PersistenceRequired") == Some(1))));
+    }
+    if let Some(equipment) = j.get_compound("equipment") {
+        for (slot, stack) in equipment.iter() {
+            let slot = slot.to_string_lossy();
+            let Some((_, list, index)) = EQUIPMENT.iter().find(|(s, ..)| *s == slot) else {
+                left_out.push(format!("{id} equipment {slot}"));
+                continue;
+            };
+            let Some(stack) = stack.as_compound().and_then(|s| bedrock_stack(s, left_out)) else { continue };
+            if let Some(Tag::List(l)) = b.get_mut(list)
+                && let Some(mut item) = l.get_mut(*index)
+            {
+                let _ = item.set(Tag::Compound(stack));
+            } else {
+                left_out.push(format!("{id} equipment {slot}"));
+            }
+        }
+    }
+    if j.get_i64("Fire").is_some_and(|f| f > 0) {
+        left_out.push(format!("{id} Fire"));
+    }
+    // A field is named only where it says something: not nothing, no, or none.
+    for (k, v) in j.iter() {
+        let k = k.to_string_lossy();
+        if !JAVA_HANDLED.contains(&k.as_ref()) && !says_nothing(v) {
+            left_out.push(format!("{id} {k}"));
+        }
+    }
+    let Some(pos) = three(j, "Pos") else {
+        left_out.push(format!("entity {id} without a position"));
+        return None;
+    };
+    let mut w = Compound::new();
+    w.insert("id", Tag::String(BEDROCK_ENTITY.into()));
+    w.insert("Pos", doubles(pos));
+    if let Some(m) = three(j, "Motion") {
+        w.insert("Motion", doubles(m));
+    }
+    if let Some(r) = j.get("Rotation") {
+        w.insert("Rotation", r.clone());
+    }
+    w.insert("UUID", j.get("UUID").cloned().unwrap_or(Tag::IntArray(vec![0, 0, 0, 0])));
+    w.insert("bedrock", Tag::Compound(b));
+    Some(w)
+}
+
+/// Whether a value says nothing: zero, false, empty.
+fn says_nothing(v: &Tag) -> bool {
+    match v {
+        Tag::Float(f) => *f == 0.0,
+        Tag::Double(d) => *d == 0.0,
+        Tag::String(s) => s.to_string_lossy().is_empty(),
+        Tag::List(l) => l.is_empty(),
+        Tag::Compound(c) => c.is_empty() || c.iter().all(|(_, v)| says_nothing(v)),
+        t => t.as_i64() == Some(0),
+    }
+}
+
+/// A carried entity's riders, by UUID, in its `LinksTag`'s order.
+pub fn rider_uuids(wrapper: &Compound) -> Vec<Vec<i32>> {
+    wrapper
+        .get_compound(ENTITY_REFS)
+        .and_then(|r| r.get_list("Links"))
+        .into_iter()
+        .flat_map(List::iter)
+        .filter_map(|t| match t {
+            Tag::IntArray(u) => Some(u.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Makes the carried entity `vehicle` carry `riders` (their UUIDs), as a
+/// Bedrock vehicle names its riders in `LinksTag`.
+pub fn set_riders(vehicle: &mut Compound, riders: &[Vec<i32>]) {
+    if riders.is_empty() {
+        return;
+    }
+    let links: Vec<Tag> = riders
+        .iter()
+        .enumerate()
+        .map(|(n, _)| {
+            let mut l = Compound::new();
+            l.insert("entityID", Tag::Long(-1));
+            l.insert("linkID", Tag::Int(i32::try_from(n).unwrap_or(0)));
+            Tag::Compound(l)
+        })
+        .collect();
+    let uuids: Vec<Tag> = riders.iter().map(|u| Tag::IntArray(u.clone())).collect();
+    if let Some(Tag::Compound(b)) = vehicle.get_mut("bedrock")
+        && let Ok(l) = List::from_items(links)
+    {
+        crate::players::put_sorted(b, "LinksTag", Tag::List(l));
+    }
+    let mut refs = vehicle.get_compound(ENTITY_REFS).cloned().unwrap_or_default();
+    if let Ok(l) = List::from_items(uuids) {
+        refs.insert("Links", Tag::List(l));
+    }
+    vehicle.insert(ENTITY_REFS, Tag::Compound(refs));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snbt(s: &str) -> Compound {
+        match cubit_nbt::snbt::parse(s).unwrap() {
+            Tag::Compound(c) => c,
+            _ => unreachable!(),
+        }
+    }
+
+    fn show(c: &Compound) -> String {
+        cubit_nbt::snbt::to_snbt(&Tag::Compound(c.clone()))
+    }
+
+    #[test]
+    fn stacks_go_both_ways_with_their_name_lore_enchantments_and_wear() {
+        let mut lost = Vec::new();
+        let java = snbt(
+            r#"{id: "minecraft:diamond_sword", count: 1, components: {"minecraft:custom_name": {text: "Blade", color: "red"}, "minecraft:lore": ["One", "Two"], "minecraft:enchantments": {"minecraft:sharpness": 4, "minecraft:vanishing_curse": 1}, "minecraft:damage": 12}}"#,
+        );
+        let b = bedrock_stack(&java, &mut lost).unwrap();
+        assert_eq!(
+            show(&b),
+            r#"{Count: 1b, Damage: 0s, Name: "minecraft:diamond_sword", WasPickedUp: 0b, tag: {Damage: 12, display: {Lore: ["One", "Two"], Name: "Blade"}, ench: [{id: 9s, lvl: 4s}, {id: 28s, lvl: 1s}]}}"#
+        );
+        assert_eq!(lost, ["the style of an item's name"]);
+        let mut lost = Vec::new();
+        let back = java_stack(&b, &mut lost).unwrap();
+        assert!(lost.is_empty(), "{lost:?}");
+        assert_eq!(
+            show(&back),
+            r#"{id: "minecraft:diamond_sword", count: 1, components: {"minecraft:damage": 12, "minecraft:custom_name": "Blade", "minecraft:lore": ["One", "Two"], "minecraft:enchantments": {"minecraft:sharpness": 4, "minecraft:vanishing_curse": 1}}}"#
+        );
+        // A bed's colour is its item; a block item gets the game's block state.
+        let bed = bedrock_stack(&snbt(r#"{id: "minecraft:red_bed", count: 1}"#), &mut lost).unwrap();
+        assert_eq!(show(&bed), r#"{Count: 1b, Damage: 14s, Name: "minecraft:bed", WasPickedUp: 0b}"#);
+        let log = bedrock_stack(&snbt(r#"{id: "minecraft:oak_log", count: 64}"#), &mut lost).unwrap();
+        assert!(show(&log).starts_with(r#"{Block: {name: "minecraft:oak_log""#), "{}", show(&log));
+        assert_eq!(java_stack(&bed, &mut lost).unwrap().get_str("id"), Some("minecraft:red_bed"));
+        let mut lost = Vec::new();
+        assert!(bedrock_stack(&snbt(r#"{id: "minecraft:debug_stick", count: 1}"#), &mut lost).is_none());
+        assert_eq!(lost, ["item minecraft:debug_stick, which Bedrock has not"]);
+    }
+
+    #[test]
+    fn a_java_mob_becomes_a_new_bedrock_one_and_back() {
+        let mut lost = Vec::new();
+        let java = snbt(
+            r#"{id: "minecraft:zombie", Pos: [10.5d, 64.0d, -3.25d], Motion: [0.0d, 0.0d, 0.0d], Rotation: [90.0f, 0.0f], UUID: [I; 1, 2, 3, 4], CustomName: "Bob", CustomNameVisible: 1b, Tags: ["a", "b"], Health: 7.5f, PersistenceRequired: 1b, equipment: {head: {id: "minecraft:iron_helmet", count: 1}, mainhand: {id: "minecraft:iron_sword", count: 1}}, IsBaby: 1b, AbsorptionAmount: 0.0f, LeftHanded: 0b}"#,
+        );
+        let w = bedrock_entity(&java, &mut lost).unwrap();
+        assert_eq!(w.get_str("id"), Some(BEDROCK_ENTITY));
+        let b = w.get_compound("bedrock").unwrap();
+        assert_eq!(b.get_str("identifier"), Some("minecraft:zombie"));
+        assert_eq!(b.get_str("CustomName"), Some("Bob"));
+        assert_eq!(b.get_i64("Persistent"), Some(1));
+        assert!(b.get("UniqueID").is_none() && b.get("Pos").is_none(), "the made one's id and place go");
+        assert!(show(b).contains(r#"Current: 7.5f"#), "{}", show(b));
+        assert!(
+            show(b).contains(r#"Armor: [{Count: 1b, Damage: 0s, Name: "minecraft:iron_helmet""#),
+            "{}",
+            show(b)
+        );
+        assert!(
+            show(b).contains(r#"Mainhand: [{Count: 1b, Damage: 0s, Name: "minecraft:iron_sword""#),
+            "{}",
+            show(b)
+        );
+        assert_eq!(lost, ["minecraft:zombie IsBaby"], "what is not converted yet is named");
+        let mut lost = Vec::new();
+        let back = java_entity(&w, &mut lost).unwrap();
+        assert_eq!(back.get_str("id"), Some("minecraft:zombie"));
+        assert_eq!(back.get_str("CustomName"), Some("Bob"));
+        assert!(show(&back).contains(r#"Health: 7.5f"#), "{}", show(&back));
+        assert!(show(&back).contains(r#"equipment: {head: {id: "minecraft:iron_helmet", count: 1}, mainhand: {id: "minecraft:iron_sword", count: 1}}"#), "{}", show(&back));
+    }
+
+    #[test]
+    fn a_boat_is_bedrock_s_boat_of_its_wood_and_types_bedrock_lacks_are_named() {
+        let mut lost = Vec::new();
+        let boat =
+            bedrock_entity(&snbt(r#"{id: "minecraft:cherry_boat", Pos: [0.0d, 64.0d, 0.0d]}"#), &mut lost)
+                .unwrap();
+        let b = boat.get_compound("bedrock").unwrap();
+        assert_eq!((b.get_str("identifier"), b.get_i64("Variant")), (Some("minecraft:boat"), Some(8)));
+        assert_eq!(java_entity(&boat, &mut lost).unwrap().get_str("id"), Some("minecraft:cherry_boat"));
+        assert!(lost.is_empty(), "{lost:?}");
+        assert!(
+            bedrock_entity(&snbt(r#"{id: "minecraft:marker", Pos: [0.0d, 64.0d, 0.0d]}"#), &mut lost)
+                .is_none()
+        );
+        assert!(
+            bedrock_entity(&snbt(r#"{id: "minecraft:snowball", Pos: [0.0d, 64.0d, 0.0d]}"#), &mut lost)
+                .is_none()
+        );
+        assert_eq!(lost.len(), 2, "{lost:?}");
+    }
+}

@@ -2891,14 +2891,20 @@ impl BedrockStore {
 }
 
 /// Why an operation cannot be done to a Java world: a copy from a Bedrock
-/// world holds Bedrock data (block entities and entities carried as they
-/// are), which Cubit does not convert to Java yet.
+/// world holds the data of Bedrock block entities, which Cubit does not
+/// convert to Java yet, or Bedrock entities not converted
+/// ([`Clipboard::for_world`] converts them).
 fn java_refusal(op: &Operation) -> Result<()> {
     if let Edit::Paste(paste) | Edit::Move { paste, .. } = &op.edit {
         let (blocks, entities) = bedrock_data_in(&paste.clipboard);
-        if blocks + entities > 0 {
+        if blocks > 0 {
             return Err(stage_error(format!(
-                "the copy is from a Bedrock world and holds the data of {blocks} block entities and {entities} entities, which Cubit cannot convert to a Java world yet"
+                "the copy is from a Bedrock world and holds the data of {blocks} block entities, which Cubit cannot convert to a Java world yet"
+            )));
+        }
+        if entities > 0 {
+            return Err(stage_error(format!(
+                "the copy holds {entities} Bedrock entities not converted for a Java world"
             )));
         }
     }
@@ -2939,7 +2945,7 @@ fn bedrock_refusal(op: &Operation) -> Result<()> {
                 .count();
             if java_entities > 0 {
                 return Err(stage_error(format!(
-                    "the copy holds {java_entities} entities from a Java world, which Cubit cannot write to Bedrock worlds yet"
+                    "the copy holds {java_entities} Java entities not converted for a Bedrock world"
                 )));
             }
             let java =

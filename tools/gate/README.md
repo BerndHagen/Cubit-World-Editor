@@ -126,7 +126,16 @@ and tell which enchantments each takes and which exclude each other.
 without the blocks, chest and entity marked in them, keeps the chunk beside
 them as it was, and the new land is the land of a fresh world of the seed.
 
+`bedrock-entity-convert.mjs` checks entities converted between the editions:
+the Java 26.3 server makes entities of many kinds, Cubit copies them into a
+Bedrock world through the app's native module (`convert-paste.mjs`), and the
+Bedrock server finds each as it was; then the other way, the Java server
+judging. The type table it relies on is the game's:
+`tools/registry/bedrock-entity-types.mjs`.
+
 ```
+node tools/gate/bedrock-entity-convert.mjs
+node tools/gate/bedrock-entity-convert.mjs --negative
 node tools/gate/bedrock-delete.mjs
 node tools/gate/bedrock-delete.mjs --negative
 node tools/gate/bedrock-world-data.mjs

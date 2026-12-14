@@ -250,12 +250,18 @@ function Choice<T extends string>(props: { label: string; value: T; options: rea
 /** A whole number field that keeps half-typed text and commits on Enter or leaving it. */
 
 /** The inspector: what the tool in hand or the operation on the selection does, with its preview. */
-/** What pasting a clipboard made in another game version does: translated, left out, carried over as written. */
+/** What pasting a clipboard made in another game version or edition does: translated, converted, left out, carried over as written. */
 function FitNotes({ fit, worldVersion }: { fit: ClipboardFit; worldVersion: string | null }) {
   const shown = fit.unknown.slice(0, 6);
   const more = fit.unknown.length - shown.length;
-  const made = fit.fromName ? `Minecraft ${fit.fromName}` : `another game version (data version ${fit.fromVersion})`;
-  const here = worldVersion ? `this world is ${worldVersion}` : `this world is data version ${fit.toVersion}`;
+  const edition = (e: ClipboardFit['fromEdition']) => (e === 'bedrock' ? 'Bedrock' : 'Java');
+  const otherEdition = fit.fromEdition !== fit.toEdition;
+  const made = otherEdition
+    ? `a ${edition(fit.fromEdition)} world`
+    : fit.fromName
+      ? `Minecraft ${fit.fromName}`
+      : `another game version (data version ${fit.fromVersion})`;
+  const here = otherEdition ? `this world is ${edition(fit.toEdition)}${worldVersion ? ` ${worldVersion}` : ''}` : worldVersion ? `this world is ${worldVersion}` : `this world is data version ${fit.toVersion}`;
   return (
     <>
       <p className="edit-hint edit-fit">
@@ -279,9 +285,14 @@ function FitNotes({ fit, worldVersion }: { fit: ClipboardFit; worldVersion: stri
           {formatCount(fit.dataChanged)} with data (chests and their items, signs, entities) {fit.dataChanged === 1 ? 'takes' : 'take'} this version's form.
         </p>
       )}
+      {fit.converted > 0 && (
+        <p className="edit-hint edit-fit">
+          {formatCount(fit.converted)} {fit.converted === 1 ? 'entity becomes' : 'entities become'} {edition(fit.toEdition)}'s: its type, where it stands and faces, its name, tags and health, what it wears and holds, an item's stack, and riders on their mounts.
+        </p>
+      )}
       {fit.dataLost.length > 0 && (
         <p className="edit-hint edit-fit">
-          This version cannot hold, so the paste leaves out: {fit.dataLost.map((l) => `${formatCount(l.count)} x ${l.what}`).join(', ')}.
+          {otherEdition ? `${edition(fit.toEdition)} cannot hold, or Cubit does not convert yet, so the paste leaves out` : 'This version cannot hold, so the paste leaves out'}: {fit.dataLost.map((l) => `${formatCount(l.count)} x ${l.what}`).join(', ')}.
         </p>
       )}
     </>

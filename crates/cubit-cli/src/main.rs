@@ -81,14 +81,16 @@ Usage:
                                 world, with its second layer (such as the
                                 water of a waterlogged block), its block
                                 entity and that one's data, and its biome
-  cubit entities <world-folder> [nether|end|all]
+  cubit entities <world-folder> [nether|end|all] [records]
                                 List the entities of a Bedrock world, one a
                                 line separated by tabs: the dimension, the
                                 kind, x y z where it stands, the unique id,
                                 the storage key, x y z as stored (higher for
                                 boats, minecarts and items),
                                 the chunk whose list holds it ('old form' for
-                                its record 50), and its name tag
+                                its record 50), and its name tag; with
+                                'records', each entity's whole record on the
+                                line after it
   cubit block-at <world-folder> -
                                 The same for every line 'x y z [nether|end]'
                                 of standard input, one line each, separated by
@@ -219,8 +221,8 @@ fn main() -> ExitCode {
         ["block-at", world, x, y, z, rest @ ..] if rest.len() <= 1 => {
             bedrock_block_at(Path::new(world), [x, y, z], rest.first().copied())
         }
-        ["entities", world, rest @ ..] if rest.len() <= 1 => {
-            bedrock_entities(Path::new(world), rest.first().copied())
+        ["entities", world, rest @ ..] if rest.len() <= 2 => {
+            bedrock_entities(Path::new(world), rest.first().copied(), rest.get(1) == Some(&"records"))
         }
         ["data", world, rest @ ..] => data_command(Path::new(world), rest),
         ["player", world, rest @ ..]
@@ -401,7 +403,7 @@ fn bedrock_players(folder: &Path, key: Option<&str>) -> Result<bool> {
 }
 
 /// `cubit entities`: each entity of a Bedrock world, one a line.
-fn bedrock_entities(folder: &Path, dimension: Option<&str>) -> Result<bool> {
+fn bedrock_entities(folder: &Path, dimension: Option<&str>, records: bool) -> Result<bool> {
     use cubit_bedrock::{Dimension, Stored};
     let only = match dimension {
         None | Some("overworld") => Some(Dimension::OVERWORLD),
@@ -431,6 +433,10 @@ fn bedrock_entities(folder: &Path, dimension: Option<&str>) -> Result<bool> {
             a.unique_id().map_or_else(|| "-".to_owned(), |id| id.to_string()),
             a.name().unwrap_or("")
         );
+        // With `records`, the whole record on the next line, for gates that compare what else it keeps.
+        if records {
+            println!("record\t{}", cubit_nbt::snbt::to_snbt(&a.nbt.tag));
+        }
         shown += 1;
     }
     eprintln!("{shown} entities");
@@ -1823,7 +1829,7 @@ fn parse_import(stage: &Stage, file: &Path, args: &[&str]) -> Result<Operation> 
         whole_numbers(args).map_err(|_| "import needs where to paste: x y z; see cubit help")?;
     let options = PasteOptions::parse(&args[3..])?;
     let read = structure::read(&std::fs::read(file)?)?;
-    let (clipboard, translation) = read.for_version(stage.world_version());
+    let (clipboard, translation) = read.for_world(stage.world_version(), stage.is_bedrock());
     if read.data_version() != stage.world_version() {
         println!(
             "Translated from data version {} to {}: {} kinds of block changed form.",

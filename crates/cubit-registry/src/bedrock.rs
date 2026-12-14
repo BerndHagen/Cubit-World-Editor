@@ -50,6 +50,7 @@ const ENCHANTMENTS: &str = include_str!("../data/bedrock-1.26.70.enchantment-num
 const GAME_RULES: &str = include_str!("../data/bedrock-1.26.70.rules.txt");
 const ITEMS: &str = include_str!("../data/bedrock-1.26.70.item-stacks.txt");
 const CLASHES: &str = include_str!("../data/bedrock-1.26.70.enchantment-clashes.txt");
+const ENTITY_TYPES: &str = include_str!("../data/bedrock-1.26.70.entity-types.txt");
 
 struct Table {
     exact: HashMap<&'static str, &'static str>,
@@ -392,6 +393,65 @@ pub fn item_of_shown(shown: &str) -> Option<&'static Item> {
     static TABLE: OnceLock<HashMap<&'static str, usize>> = OnceLock::new();
     let at = TABLE.get_or_init(|| items().iter().enumerate().map(|(n, i)| (i.shown_id(), n)).collect());
     at.get(shown).map(|&n| &items()[n])
+}
+
+/// An entity type of either edition (`data/bedrock-<version>.entity-types.txt`,
+/// by `tools/registry/bedrock-entity-types.mjs`): the Java type, the Bedrock
+/// identifier, and where several Java types are one Bedrock type, the
+/// `Variant` that tells them apart (the wood of a boat).
+#[derive(Debug)]
+pub struct EntityType {
+    pub java: Option<&'static str>,
+    pub bedrock: Option<&'static str>,
+    pub variant: Option<i32>,
+    /// A new one of the type as the game stored it, in Cubit's notation;
+    /// `None` where the game makes none on its own (a projectile).
+    pub record: Option<&'static str>,
+}
+
+/// Every entity type of either edition.
+pub fn entity_types() -> &'static [EntityType] {
+    static TABLE: OnceLock<Vec<EntityType>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        ENTITY_TYPES
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .filter_map(|l| {
+                let f: Vec<&str> = l.splitn(4, '\t').collect();
+                let [java, bedrock, variant, record] = f.as_slice() else { return None };
+                let some = |v: &'static str| Some(v).filter(|v| *v != "-");
+                Some(EntityType {
+                    java: some(java),
+                    bedrock: some(bedrock),
+                    variant: some(variant).and_then(|v| v.parse().ok()),
+                    record: some(record),
+                })
+            })
+            .collect()
+    })
+}
+
+/// The type of a Java entity id.
+pub fn entity_of_java(java: &str) -> Option<&'static EntityType> {
+    entity_types().iter().find(|t| t.java == Some(java))
+}
+
+/// The type of a Bedrock identifier and its `Variant`: where the variant
+/// tells Java types apart (a boat's wood), the one of that variant, else
+/// the one of the identifier. Bedrock's first villagers (`villager`,
+/// `zombie_villager`, before `_v2`) are Java's villagers.
+pub fn entity_of_bedrock(identifier: &str, variant: Option<i64>) -> Option<&'static EntityType> {
+    let identifier = match identifier {
+        "minecraft:villager" => "minecraft:villager_v2",
+        "minecraft:zombie_villager" => "minecraft:zombie_villager_v2",
+        i => i,
+    };
+    let mut of = entity_types().iter().filter(|t| t.bedrock == Some(identifier)).peekable();
+    let first = of.next()?;
+    if of.peek().is_none() {
+        return Some(first);
+    }
+    std::iter::once(first).chain(of).find(|t| t.variant.map(i64::from) == Some(variant.unwrap_or(0)))
 }
 
 /// A Bedrock game rule (`data/bedrock-<version>.rules.txt`, from what

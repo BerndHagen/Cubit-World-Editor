@@ -110,15 +110,27 @@ fn bedrock_entities_are_copied_moved_and_cleared_and_saved() {
     assert_eq!(clip.entity_count(), 1);
     assert_eq!(clip.entities()[0].get_str("id"), Some(cubit_bedrock::BEDROCK_ENTITY));
     let at = [c[0] - 1, c[1] + 3, c[2] - 1];
-    // A Java world takes no copy holding Bedrock data, which Cubit does not convert yet.
+    // A Java world takes the copy with its entity converted, not as Bedrock carries it.
     let java_root = common::TempDir::new("bedrock-entities-java");
     let java = common::world(&java_root.0);
     let mut java_stage = Stage::open(&java_root.0.join("stage"), &java).unwrap();
     let into_java =
         Operation::paste("Paste", Dimension::Overworld, [0, 64, 0], clip.clone(), Transform::IDENTITY, true);
     let refused = java_stage.apply(&into_java).unwrap_err().to_string();
-    assert!(refused.contains("from a Bedrock world") && refused.contains("1 entities"), "{refused}");
+    assert!(refused.contains("not converted"), "{refused}");
     assert_eq!(cubit_world::stage::bedrock_data_in(&clip).1, 1);
+    let (converted, translation) = clip.for_world(java_stage.world_version(), false);
+    assert_eq!(converted.entities()[0].get_str("id"), Some("minecraft:chest_minecart"));
+    assert_eq!(translation.converted, 1);
+    let into_java = Operation::paste(
+        "Paste",
+        Dimension::Overworld,
+        [0, 64, 0],
+        Arc::new(converted),
+        Transform::IDENTITY,
+        true,
+    );
+    java_stage.apply(&into_java).unwrap();
     java_stage.close().unwrap();
     stage
         .apply(&Operation::paste("Paste", Dimension::Overworld, at, clip, Transform::IDENTITY, true))

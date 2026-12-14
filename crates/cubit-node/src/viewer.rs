@@ -161,6 +161,8 @@ pub struct PreviewTask {
     mesher: Arc<Mesher>,
     /// The world's data version, which the clipboard is translated to.
     data_version: i32,
+    /// A Bedrock world, whose entities the clipboard's are made like.
+    bedrock: bool,
     transform: Transform,
 }
 
@@ -173,7 +175,9 @@ impl Task for PreviewTask {
     /// The same batch format as [`Viewer::mesh`]. `None` without a
     /// clipboard, or for one too large to show.
     fn compute(&mut self) -> Result<Self::Output> {
-        let Some((clip, _)) = crate::editor::clipboard_for(self.data_version) else { return Ok(None) };
+        let Some((clip, _)) = crate::editor::clipboard_for(self.data_version, self.bedrock) else {
+            return Ok(None);
+        };
         let size = clip.size();
         if size.iter().map(|&s| u64::from(s)).product::<u64>() > PREVIEW_MAX {
             return Ok(None);
@@ -213,6 +217,7 @@ pub struct StructurePreview {
 pub struct StructurePreviewTask {
     mesher: Arc<Mesher>,
     data_version: i32,
+    bedrock: bool,
     path: PathBuf,
 }
 
@@ -250,7 +255,7 @@ impl Task for StructurePreviewTask {
             });
         }
         // In the world's version, as a paste would put it: its textures draw it.
-        let (fitted, translation) = clip.for_version(self.data_version);
+        let (fitted, translation) = clip.for_world(self.data_version, self.bedrock);
         let content = content_bounds(&fitted);
         let mesh = (blocks > 0).then(|| {
             mesh_clip(&self.mesher, &fitted, Transform::new(Rotation::from_quarters(0), Mirror::None))
@@ -1254,6 +1259,7 @@ impl Viewer {
         Ok(AsyncTask::new(PreviewTask {
             mesher: self.mesher.clone(),
             data_version: self.data_version,
+            bedrock: self.source.is_bedrock(),
             transform: Transform::new(Rotation::from_quarters(quarters), mirror),
         }))
     }
@@ -1265,6 +1271,7 @@ impl Viewer {
         AsyncTask::new(StructurePreviewTask {
             mesher: self.mesher.clone(),
             data_version: self.data_version,
+            bedrock: self.source.is_bedrock(),
             path: PathBuf::from(path),
         })
     }

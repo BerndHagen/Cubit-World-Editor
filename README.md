@@ -22,7 +22,7 @@
 
 Every change is staged first, with undo and redo, and is only written when you save. Before the first change Cubit backs the world up, it refuses to write while the game has the world open, and each save is journalled, so a crash or power cut never leaves a world half written.
 
-Cubit is in early development and has no release yet; build it from source as described below. Bedrock Edition worlds can be opened, explored, and edited block by block and biome by biome; their entities and World data not yet. Cubit is an independent project: it is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
+Cubit is in early development and has no release yet; build it from source as described below. Bedrock Edition worlds can be opened, explored and edited too: blocks, biomes, entities, settings, game rules and players. Cubit is an independent project: it is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
 
 ## Features
 
@@ -32,7 +32,7 @@ Cubit is in early development and has no release yet; build it from source as de
 - **Server worlds**: where a server such as Paper keeps the Nether and End in folders beside the main world, the three open as one world
 - **Check world** reads every chunk and file of a world and writes it back in memory, byte for byte, and lists anything that does not match
 - **Backups** before the first change of each session, restorable from the app; the world as it was is kept by name
-- **Bedrock worlds** in the library and the 3D view, read exactly and drawn with the Java game's models and textures (their blocks and biomes read as Java 26.3's); Check world and the command line (`cubit info`, `cubit verify`, `cubit block-at`) read them byte for byte. Their blocks and biomes are edited with the same tools as a Java world's and saved into the world's database after a backup, a placed bed or banner keeps its colour and a double chest its pair, a moved chest keeps its contents, and entities are copied, moved and cleared with the blocks, a copied rider riding its copied mount (deleting chunks, and the data of blocks and entities copied from Java worlds, are not written to them yet; the Java biomes Bedrock does not have, the void and the End's four, are not offered)
+- **Bedrock worlds** in the library and the 3D view, read exactly and drawn with the Java game's models and textures (their blocks and biomes read as Java 26.3's); Check world and the command line (`cubit info`, `cubit verify`, `cubit block-at`) read them byte for byte. Their blocks and biomes are edited with the same tools as a Java world's and saved into the world's database after a backup, a placed bed or banner keeps its colour and a double chest its pair, a moved chest keeps its contents, entities are copied, moved and cleared with the blocks, a copied rider riding its copied mount, and chunks are deleted for the game to make anew. Entities copied between a Java and a Bedrock world are converted, with their names, health, gear, looks and ages (the data of blocks copied from Java worlds is not converted yet; the Java biomes Bedrock does not have, the void and the End's four, are not offered)
 
 **The 3D view**
 

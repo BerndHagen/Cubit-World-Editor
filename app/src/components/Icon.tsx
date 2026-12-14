@@ -1,4 +1,4 @@
-import { MARK_VIEWBOX, markStyleFor, markSvg, type MarkStyle } from '../lib/mark';
+import { MARK_VIEWBOX, markSvg } from '../lib/mark';
 
 /** Stroke icons drawn on a 16-unit grid. They take the surrounding text colour. */
 const paths = {
@@ -67,11 +67,7 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   );
 }
 
-/**
- * Cubit's mark (lib/mark.ts): textured from 40 px, flat below, where the
- * texture would only blur. The markup is the module's own, made once.
- */
-export function CubitMark({ size = 20, style }: { size?: number; style?: MarkStyle }) {
-  const chosen = style ?? markStyleFor(size);
-  return <svg width={size} height={size} viewBox={MARK_VIEWBOX} aria-hidden="true" focusable="false" dangerouslySetInnerHTML={{ __html: markSvg(chosen) }} />;
+/** Cubit's mark (lib/mark.ts), one drawing at every size; the markup is the module's own, made once. */
+export function CubitMark({ size = 20 }: { size?: number }) {
+  return <svg width={size} height={size} viewBox={MARK_VIEWBOX} aria-hidden="true" focusable="false" dangerouslySetInnerHTML={{ __html: markSvg() }} />;
 }

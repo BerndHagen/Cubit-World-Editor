@@ -40,11 +40,23 @@ app.whenReady().then(async () => {
       frame = image;
     });
     await win.loadFile(page);
-    // Wait for a frame painted after the load.
+    // Wait for a frame with every size drawn in it: a frame painted before the SVGs were drawn is
+    // the page's size but clear, and would make blank icons.
+    const drawn = (image) => {
+      if (!image || image.isEmpty()) return false;
+      const k = image.getSize().width / width;
+      return slots.every((s) => {
+        const pixels = image.crop({ x: Math.round(s.x * k), y: Math.round(s.y * k), width: Math.round(s.size * k), height: Math.round(s.size * k) }).toBitmap();
+        for (let i = 3; i < pixels.length; i += 4) if (pixels[i] === 255) return true;
+        return false;
+      });
+    };
     frame = null;
-    win.webContents.invalidate();
-    for (let i = 0; i < 100 && (!frame || frame.isEmpty()); i++) await new Promise((r) => setTimeout(r, 50));
-    if (!frame || frame.isEmpty()) throw new Error('no frame was painted');
+    for (let i = 0; i < 100 && !drawn(frame); i++) {
+      win.webContents.invalidate();
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!drawn(frame)) throw new Error('no frame with every size drawn was painted');
     const scale = frame.getSize().width / width;
     for (const s of slots) {
       const cut = frame.crop({ x: Math.round(s.x * scale), y: Math.round(s.y * scale), width: Math.round(s.size * scale), height: Math.round(s.size * scale) });

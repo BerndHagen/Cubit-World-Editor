@@ -1,19 +1,50 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { grassDepth, MARK_VIEWBOX, markDrawing, markStyleFor, markSvg, sideMaterial } from './mark.ts';
+import { grassDepth, MARK_VIEWBOX, markDrawing, markSvg, sideMaterial, tracePixels } from './mark.ts';
 
-test('the mark sits in the middle of its square view box, with room for the outline', () => {
+const points = (text: string) => text.split(' ').map((p) => p.split(',').map(Number) as [number, number]);
+
+/** Whether (x, y) is inside the convex polygon, or on its edge within `slack`. */
+function inside(poly: [number, number][], [x, y]: [number, number], slack = 0.01): boolean {
+  let sign = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [ax, ay] = poly[i]!;
+    const [bx, by] = poly[(i + 1) % poly.length]!;
+    const cross = ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / Math.hypot(bx - ax, by - ay);
+    if (Math.abs(cross) <= slack) continue;
+    if (sign === 0) sign = Math.sign(cross);
+    else if (Math.sign(cross) !== sign) return false;
+  }
+  return true;
+}
+
+test('the mark sits in the middle of its square view box, with room round it', () => {
   const [x, y, w, h] = MARK_VIEWBOX.split(' ').map(Number) as [number, number, number, number];
   assert.equal(w, h);
-  const corners = markDrawing('flat').outline.points.split(' ').map((p) => p.split(',').map(Number) as [number, number]);
-  const xs = corners.map(([cx]) => cx);
-  const ys = corners.map(([, cy]) => cy);
-  const pad = markDrawing('flat').outline.strokeWidth / 2;
-  assert.ok(Math.min(...xs) - pad >= x && Math.max(...xs) + pad <= x + w);
-  assert.ok(Math.min(...ys) - pad >= y && Math.max(...ys) + pad <= y + h);
+  const hull = points(markDrawing().hull);
+  const xs = hull.map(([cx]) => cx);
+  const ys = hull.map(([, cy]) => cy);
+  assert.ok(Math.min(...xs) > x && Math.max(...xs) < x + w);
+  assert.ok(Math.min(...ys) > y && Math.max(...ys) < y + h);
   assert.ok(Math.abs((Math.min(...xs) + Math.max(...xs)) / 2 - (x + w / 2)) < 0.01, 'centred across');
   assert.ok(Math.abs((Math.min(...ys) + Math.max(...ys)) / 2 - (y + h / 2)) < 0.01, 'centred down');
+});
+
+test('nothing is drawn past the block: every pixel and the underlay inside its silhouette', () => {
+  const d = markDrawing();
+  const hull = points(d.hull);
+  for (const f of d.faces) {
+    const [a, b, c, dd, e, g] = f.matrix;
+    const at = (u: number, v: number): [number, number] => [a * u + c * v + e, b * u + dd * v + g];
+    for (const r of f.runs) {
+      for (const corner of [at(r.x, r.y), at(r.x + r.width, r.y), at(r.x, r.y + 1), at(r.x + r.width, r.y + 1)]) {
+        assert.ok(inside(hull, corner), `${f.kind} run at ${r.x},${r.y}: ${corner} is outside the block`);
+      }
+    }
+  }
+  for (const u of d.underlay) for (const p of points(u.points)) assert.ok(inside(hull, p), `underlay ${p}`);
+  assert.ok(!/stroke/.test(markSvg()), 'no outline');
 });
 
 test('one rule for every side: the grass hangs 2 to 5 pixels, dirt below, stone from half way', () => {
@@ -28,8 +59,8 @@ test('one rule for every side: the grass hangs 2 to 5 pixels, dirt below, stone 
 });
 
 test('every side face, outside and on the cut, shows the same jagged grass edge', () => {
-  // In the flat style the grass edge is one colour per face, so its depth can be read off the pixels.
-  for (const f of markDrawing('flat').faces.filter((f) => f.kind !== 'top' && f.kind !== 'floor')) {
+  // The grass edge is one colour per face, so its depth can be read off the pixels.
+  for (const f of markDrawing().faces.filter((f) => f.kind !== 'top' && f.kind !== 'floor')) {
     const at = new Map<string, string>();
     for (const r of f.runs) for (let u = r.x; u < r.x + r.width; u++) at.set(`${u},${r.y}`, r.fill);
     const columns = [...new Set(f.runs.flatMap((r) => Array.from({ length: r.width }, (_, i) => r.x + i)))];
@@ -44,20 +75,31 @@ test('every side face, outside and on the cut, shows the same jagged grass edge'
     }
   }
   // The cut's walls reach from the top to half way, where the stone floor is.
-  for (const f of markDrawing('flat').faces.filter((f) => f.kind === 'cutLeft' || f.kind === 'cutRight')) {
+  for (const f of markDrawing().faces.filter((f) => f.kind === 'cutLeft' || f.kind === 'cutRight')) {
     assert.deepEqual([Math.min(...f.runs.map((r) => r.y)), Math.max(...f.runs.map((r) => r.y))], [0, 7], f.kind);
   }
 });
 
-test('the flat style keeps to a few colours; the textured one is the same on every draw', () => {
-  const flat = new Set(markDrawing('flat').faces.flatMap((f) => f.runs.map((r) => r.fill)));
-  assert.ok(flat.size <= 14, `${flat.size} colours`);
-  const textured = new Set(markDrawing('textured').faces.flatMap((f) => f.runs.map((r) => r.fill)));
-  assert.ok(textured.size > 30, `${textured.size} colours`);
-  assert.equal(markSvg('textured'), markSvg('textured'));
-  assert.ok(markSvg('flat').length < markSvg('textured').length);
+test('a few colours, each one path per face, the same on every draw', () => {
+  const colours = new Set(markDrawing().faces.flatMap((f) => f.runs.map((r) => r.fill)));
+  assert.ok(colours.size <= 14, `${colours.size} colours`);
+  const svg = markSvg();
+  assert.equal(svg, markSvg());
+  const paths = (svg.match(/<path /g) ?? []).length;
+  const perFace = markDrawing().faces.reduce((n, f) => n + new Set(f.runs.map((r) => r.fill)).size, 0);
+  assert.equal(paths, perFace);
 });
 
-test('small sizes take the flat mark, large ones the textured', () => {
-  assert.deepEqual([16, 20, 24, 32, 40, 48, 256].map(markStyleFor), ['flat', 'flat', 'flat', 'flat', 'textured', 'textured', 'textured']);
+test('pixels are traced round as one outline: no side between two pixels of a set', () => {
+  // An L of three pixels and a ring of eight round a hole.
+  assert.equal(tracePixels([{ x: 0, y: 0, width: 2, fill: 'a' }, { x: 0, y: 1, width: 1, fill: 'a' }]), 'M0 0L2 0L2 1L1 1L1 2L0 2Z');
+  const ring = tracePixels([
+    { x: 0, y: 0, width: 3, fill: 'a' },
+    { x: 0, y: 1, width: 1, fill: 'a' },
+    { x: 2, y: 1, width: 1, fill: 'a' },
+    { x: 0, y: 2, width: 3, fill: 'a' },
+  ]);
+  assert.equal(ring.match(/M/g)?.length, 2, `the outside and the hole: ${ring}`);
+  assert.ok(ring.includes('M0 0L3 0L3 3L0 3Z'), ring);
+  assert.ok(ring.includes('M1 1L1 2L2 2L2 1Z'), `the hole the other way round: ${ring}`);
 });

@@ -1,9 +1,8 @@
 // Draws the window icon from the mark's own geometry (src/lib/mark.ts):
 // resources/icon.ico with 16 to 256 px images, and resources/icon.png at
 // 256 px for platforms that take a PNG. Each size is drawn from the vector
-// by Electron's renderer, not scaled down from a larger picture: the flat
-// mark up to 32 px, the textured one from 40 px, as markStyleFor says.
-// It also writes images/cubit-logo.svg, the textured mark the README shows.
+// by Electron's renderer, not scaled down from a larger picture. It also
+// writes images/cubit-logo.svg, the mark the README shows.
 //
 //   node scripts/icon/make-icon.mjs
 import { spawnSync } from 'node:child_process';
@@ -12,14 +11,14 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MARK_VIEWBOX, markStyleFor, markSvg } from '../../src/lib/mark.ts';
+import { MARK_VIEWBOX, markSvg } from '../../src/lib/mark.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = path.join(here, '..', '..');
 const SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
-/** Each size's SVG, in the style that size calls for. */
-const svgFor = (size) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${MARK_VIEWBOX}" shape-rendering="geometricPrecision">${markSvg(markStyleFor(size))}</svg>`;
+/** The mark's SVG, the same at every size. */
+const svgFor = () => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${MARK_VIEWBOX}" shape-rendering="geometricPrecision">${markSvg()}</svg>`;
 
 const temp = mkdtempSync(path.join(os.tmpdir(), 'cubit-icon-'));
 try {

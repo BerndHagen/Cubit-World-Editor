@@ -1,17 +1,19 @@
 /**
  * Cubit's mark: a grass block cut open at its front top corner, dirt under
- * the grass and stone from half way down, drawn as pixels in two styles of
- * one shape:
- *
- * - `textured` (P2 on the logo board) for large sizes: Cubit's own seeded
- *   pixel textures, not the game's.
- * - `flat` (P7) for 16 to 32 px: one colour per material and side, the
- *   same outline, so it stays sharp when small.
+ * the grass and stone from half way down, drawn as pixels of one colour per
+ * material and side, without an outline. One drawing for every size.
  *
  * One rule draws every side, outside or on the cut's walls: the grass
  * hangs down a jagged edge of 2 to 5 pixels from the block's top
  * (`grassDepth`), dirt below, stone from half way. That keeps the cut
  * reading as one block cut open.
+ *
+ * Each colour of a face is one path: the outline of its pixels traced
+ * round, so no edge runs between two pixels of one colour (where a renderer
+ * would show a seam) and nothing is drawn past the face's own edges.
+ * Under the faces, a little inside the block's silhouette, plain fills (the
+ * dirt's under the whole block, the stone's under its lower half) hide the
+ * hairline seams where faces and colours meet, without showing round it.
  *
  * Coordinates: x right-down, z left-down, y up, the block from 0 to 1;
  * the projection is isometric and fills `MARK_VIEWBOX`.
@@ -20,13 +22,9 @@
 /** Texture pixels per block edge. */
 const R = 16;
 const HALF = R / 2;
-/** The outline under everything. */
-const OUTLINE = '#0c100b';
 
-/** The SVG view box the mark fills, square, with room for its outline. */
-export const MARK_VIEWBOX = '11 11 78 78';
-
-export type MarkStyle = 'flat' | 'textured';
+/** The SVG view box the mark fills, square, with a unit of room round the block. */
+export const MARK_VIEWBOX = '13 13 74 74';
 
 /** One run of same-coloured texture pixels in a face's own grid. */
 export interface MarkRun {
@@ -44,8 +42,10 @@ export interface MarkFace {
 }
 
 export interface MarkDrawing {
-  /** The block's silhouette, filled and stroked dark under the faces. */
-  outline: { points: string; fill: string; strokeWidth: number };
+  /** Fills under the faces, inside the block's silhouette, not stroked: the whole block, then its stone half. */
+  underlay: { points: string; fill: string }[];
+  /** The block's silhouette itself. */
+  hull: string;
   faces: MarkFace[];
 }
 
@@ -56,7 +56,7 @@ const toHex = (c: number[]) => '#' + c.map((v) => Math.max(0, Math.min(255, Math
 /** The colour darkened by `f`, as a side turned from the light is. */
 const shade = (h: string, f: number) => toHex(hex(h).map((v) => v * f));
 
-/** A repeatable number from 0 to 1 for the given integers: the same pixels on every draw. */
+/** A repeatable number from 0 to 1 for the given integers: the same edge on every draw. */
 function hash(...n: number[]): number {
   let h = 2166136261;
   for (const v of n) {
@@ -66,16 +66,11 @@ function hash(...n: number[]): number {
   h = Math.imul(h ^ (h >>> 13), 3266489909) >>> 0;
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
-const pick = (list: readonly string[], r: number) => list[Math.min(list.length - 1, Math.floor(r * list.length))]!;
 
-const GRASS_TOP = ['#4f9a31', '#5fae3a', '#5fae3a', '#6cbd42', '#6cbd42', '#79c94b', '#8ad455'];
-const GRASS_EDGE = ['#4c932c', '#5ba636', '#5ba636', '#6cb842'];
-const DIRT = ['#6d4226', '#7a4d2b', '#7a4d2b', '#8b5a34', '#8b5a34', '#9a6840'];
-const PEBBLE = ['#8a8a8a', '#a0a0a0'];
-const STONE = ['#6e7173', '#7b7e80', '#7b7e80', '#8a8d8f', '#8a8d8f', '#999c9e'];
-
-/** The flat style's one colour per material. */
-const FLAT = { grassTop: '#6cbd42', grassEdge: '#5ba636', dirt: '#8b5a34', stone: '#8a8d8f' } as const;
+/** One colour per material. */
+const COLOUR = { grassTop: '#6cbd42', grassEdge: '#5ba636', dirt: '#8b5a34', stone: '#8a8d8f' } as const;
+/** Under the faces: the dirt of the cut's walls, and under the stone a grey between its sides'. */
+const UNDERLAY = { dirt: '#5a3b24', stone: '#6a6c6e' } as const;
 
 /** Light on each side: the top in full, the left a little darker, the right more, the cut's walls in shadow. */
 const LIGHT = { top: 1, floor: 0.86, left: 0.84, right: 0.68, cutLeft: 0.6, cutRight: 0.5 } as const;
@@ -93,18 +88,10 @@ export function sideMaterial(u: number, depth: number): Material {
   return depth >= HALF ? 'stone' : 'dirt';
 }
 
-function sideColour(style: MarkStyle, u: number, depth: number): string {
+function sideColour(u: number, depth: number): string {
   const m = sideMaterial(u, depth);
-  if (style === 'flat') return m === 'grass' ? FLAT.grassEdge : m === 'stone' ? FLAT.stone : FLAT.dirt;
-  const r = hash(u, depth, 3);
-  if (m === 'grass') return pick(GRASS_EDGE, r);
-  if (m === 'stone') return pick(STONE, r);
-  return hash(u, depth, 8) > 0.95 ? pick(PEBBLE, r) : pick(DIRT, r);
+  return m === 'grass' ? COLOUR.grassEdge : m === 'stone' ? COLOUR.stone : COLOUR.dirt;
 }
-
-const topColour = (style: MarkStyle, u: number, v: number) =>
-  style === 'flat' ? FLAT.grassTop : pick(GRASS_TOP, hash(u >> (hash(u, v, 3) > 0.5 ? 1 : 0), v, 3));
-const floorColour = (style: MarkStyle, u: number, v: number) => (style === 'flat' ? FLAT.stone : pick(STONE, hash(u, v, 3)));
 
 // ---- projection -----------------------------------------------------------
 
@@ -114,7 +101,7 @@ const EDGE = 36;
 const COS = 0.8660254;
 type P3 = readonly [number, number, number];
 const project = ([x, y, z]: P3): [number, number] => [CX + (x - z) * EDGE * COS, TOP + (x + z) * EDGE * 0.5 + (1 - y) * EDGE];
-const round = (n: number) => Math.round(n * 1000) / 1000;
+const round = (n: number) => Math.round(n * 10000) / 10000;
 
 /**
  * A face of texture pixels: `place(u, v)` gives the block-space point of
@@ -142,58 +129,114 @@ function face(kind: MarkFace['kind'], place: (u: number, v: number) => P3, u0: n
   return { kind, matrix, runs };
 }
 
-function drawing(style: MarkStyle): MarkDrawing {
+/** The silhouette moved `by` view box units towards its middle. */
+function inset(points: [number, number][], by: number): [number, number][] {
+  const [mx, my] = [CX, TOP + EDGE];
+  return points.map(([x, y]) => {
+    const d = Math.hypot(x - mx, y - my);
+    // The middle itself (the cut's inner corner) stays.
+    return d === 0 ? [x, y] : [x - ((x - mx) / d) * by, y - ((y - my) / d) * by];
+  });
+}
+
+function drawing(): MarkDrawing {
   const lit = (kind: keyof typeof LIGHT, c: string) => (LIGHT[kind] === 1 ? c : shade(c, LIGHT[kind]));
   // Different columns on each side, so the edges do not repeat; the same rule on all of them.
-  const side = (kind: 'left' | 'right' | 'cutLeft' | 'cutRight', offset: number) => (u: number, v: number) => lit(kind, sideColour(style, u + offset, v));
+  const side = (kind: 'left' | 'right' | 'cutLeft' | 'cutRight', offset: number) => (u: number, v: number) => lit(kind, sideColour(u + offset, v));
   const outer = (u: number, v: number) => u >= HALF && v < HALF;
   const faces = [
-    face('top', (u, v) => [u / R, 1, v / R], 0, R, 0, R, (u, v) => (u >= HALF && v >= HALF ? null : topColour(style, u, v))),
-    face('floor', (u, v) => [u / R, 0.5, v / R], HALF, R, HALF, R, (u, v) => lit('floor', floorColour(style, u, v))),
+    face('top', (u, v) => [u / R, 1, v / R], 0, R, 0, R, (u, v) => (u >= HALF && v >= HALF ? null : COLOUR.grassTop)),
+    face('floor', (u, v) => [u / R, 0.5, v / R], HALF, R, HALF, R, () => lit('floor', COLOUR.stone)),
     face('left', (u, v) => [u / R, 1 - v / R, 1], 0, R, 0, R, (u, v) => (outer(u, v) ? null : side('left', 0)(u, v))),
     face('right', (u, v) => [1, 1 - v / R, u / R], 0, R, 0, R, (u, v) => (outer(u, v) ? null : side('right', 40)(u, v))),
     face('cutLeft', (u, v) => [u / R, 1 - v / R, 0.5], HALF, R, 0, HALF, side('cutLeft', 80)),
     face('cutRight', (u, v) => [0.5, 1 - v / R, u / R], HALF, R, 0, HALF, side('cutRight', 120)),
   ];
-  const hull: P3[] = [[0, 1, 0], [1, 1, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1], [0, 1, 1]];
-  return { outline: { points: hull.map((p) => project(p).map(round).join(',')).join(' '), fill: OUTLINE, strokeWidth: 4 }, faces };
+  const hull = ([[0, 1, 0], [1, 1, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1], [0, 1, 1]] as P3[]).map(project);
+  const text = (ps: [number, number][]) => ps.map((p) => p.map(round).join(',')).join(' ');
+  // The stone: both sides' lower halves and the cut's floor.
+  const stone = ([[1, 0.5, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1], [0, 0.5, 1], [0.5, 0.5, 1], [0.5, 0.5, 0.5], [1, 0.5, 0.5]] as P3[]).map(project);
+  return {
+    underlay: [
+      { points: text(inset(hull, 1.2)), fill: UNDERLAY.dirt },
+      { points: text(inset(stone, 1.2)), fill: UNDERLAY.stone },
+    ],
+    hull: text(hull),
+    faces,
+  };
 }
 
-const cache = new Map<MarkStyle, MarkDrawing>();
+let made: MarkDrawing | null = null;
 
-/** The mark in a style, computed once. */
-export function markDrawing(style: MarkStyle): MarkDrawing {
-  let d = cache.get(style);
-  if (!d) {
-    d = drawing(style);
-    cache.set(style, d);
+/** The mark, computed once. */
+export function markDrawing(): MarkDrawing {
+  made ??= drawing();
+  return made;
+}
+
+/**
+ * The outline of the pixels of `runs`, traced round: each pixel's sides
+ * that no pixel of the set shares, linked into closed loops, clockwise
+ * round the pixels (a hole the other way round), straight runs joined.
+ */
+export function tracePixels(runs: readonly MarkRun[]): string {
+  const filled = new Set<string>();
+  for (const r of runs) for (let u = r.x; u < r.x + r.width; u++) filled.add(`${u},${r.y}`);
+  const has = (u: number, v: number) => filled.has(`${u},${v}`);
+  // Outgoing sides by their start: a pixel's top left to right, right down, bottom right to left, left up.
+  const next = new Map<string, [number, number][]>();
+  const add = (a: [number, number], b: [number, number]) => {
+    const k = `${a[0]},${a[1]}`;
+    next.set(k, [...(next.get(k) ?? []), b]);
+  };
+  for (const key of filled) {
+    const [u, v] = key.split(',').map(Number) as [number, number];
+    if (!has(u, v - 1)) add([u, v], [u + 1, v]);
+    if (!has(u + 1, v)) add([u + 1, v], [u + 1, v + 1]);
+    if (!has(u, v + 1)) add([u + 1, v + 1], [u, v + 1]);
+    if (!has(u - 1, v)) add([u, v + 1], [u, v]);
+  }
+  let d = '';
+  for (const start of [...next.keys()].sort()) {
+    while (next.get(start)?.length) {
+      const loop: [number, number][] = [start.split(',').map(Number) as [number, number]];
+      for (;;) {
+        const at = loop[loop.length - 1]!;
+        const out = next.get(`${at[0]},${at[1]}`);
+        const to = out?.shift();
+        if (!to) break;
+        if (to[0] === loop[0]![0] && to[1] === loop[0]![1]) break;
+        loop.push(to);
+      }
+      // Corners only: a point between two sides of one direction goes.
+      const corners = loop.filter((p, i) => {
+        const a = loop[(i + loop.length - 1) % loop.length]!;
+        const b = loop[(i + 1) % loop.length]!;
+        return (p[0] - a[0]) * (b[1] - p[1]) !== (p[1] - a[1]) * (b[0] - p[0]);
+      });
+      d += `M${corners.map((p) => p.join(' ')).join('L')}Z`;
+    }
   }
   return d;
 }
 
-/** The style for a size in pixels: textured from 40 px, where its pixels can be seen. */
-export function markStyleFor(size: number): MarkStyle {
-  return size >= 40 ? 'textured' : 'flat';
-}
+let svg: string | null = null;
 
 /**
- * The mark as SVG markup inside an `<svg viewBox=MARK_VIEWBOX>`. Pixel runs
- * overlap their neighbours a little so no seam shows where faces are
- * drawn at small sizes.
+ * The mark as SVG markup inside an `<svg viewBox=MARK_VIEWBOX>`: the
+ * underlay, then each face's colours, each one traced path.
  */
-export function markSvg(style: MarkStyle): string {
-  const kept = svgCache.get(style);
-  if (kept) return kept;
-  const d = markDrawing(style);
-  const o = d.outline;
-  let s = `<polygon points="${o.points}" fill="${o.fill}" stroke="${o.fill}" stroke-width="${o.strokeWidth}" stroke-linejoin="round"/>`;
+export function markSvg(): string {
+  if (svg) return svg;
+  const d = markDrawing();
+  let s = d.underlay.map((u) => `<polygon points="${u.points}" fill="${u.fill}"/>`).join('');
   for (const f of d.faces) {
+    const byColour = new Map<string, MarkRun[]>();
+    for (const r of f.runs) byColour.set(r.fill, [...(byColour.get(r.fill) ?? []), r]);
     s += `<g transform="matrix(${f.matrix.join(' ')})">`;
-    for (const r of f.runs) s += `<rect x="${r.x}" y="${r.y}" width="${r.width + 0.3}" height="1.3" fill="${r.fill}"/>`;
+    for (const [fill, runs] of byColour) s += `<path d="${tracePixels(runs)}" fill="${fill}"/>`;
     s += '</g>';
   }
-  svgCache.set(style, s);
+  svg = s;
   return s;
 }
-
-const svgCache = new Map<MarkStyle, string>();

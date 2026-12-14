@@ -1893,17 +1893,16 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             ))}
           </select>
         </label>
-        {bedrock ? (
-          <span className="badge" title={`Cubit reads and writes Bedrock worlds exactly and draws their blocks with the Java ${viewing?.assets[0] ?? ''} game files. Not saved to them yet: deleted chunks, and the data of blocks and entities from Java worlds.`}>
+        {bedrock && (
+          <span className="badge" title={`Cubit reads and writes Bedrock worlds exactly and draws their blocks with the Java ${viewing?.assets[0] ?? ''} game files. Not saved to them yet: deleted chunks, the data of blocks and entities from Java worlds, and World data, which Cubit reads only.`}>
             Bedrock {world.version ?? ''}
           </span>
-        ) : (
-        <button className="button quiet" onClick={openData} title="The world's settings and game rules: game mode, difficulty, spawn, time, weather">
+        )}
+        <button className="button quiet" onClick={openData} title={bedrock ? "The world's settings, game rules and players, read only: game mode, difficulty, spawn, time, weather" : "The world's settings and game rules: game mode, difficulty, spawn, time, weather"}>
           <Icon name="worldData" />
           World data
           {dataPending > 0 && <span className="badge warning">{dataPending} not saved</span>}
         </button>
-        )}
         <div className="world-view-edit-state">
           {runningJob?.kind === 'save' ? (
             <span className="badge" role="status" title={progressText(runningJob) || undefined} data-save-progress>

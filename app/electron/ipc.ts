@@ -134,7 +134,14 @@ function paletteEntry(e: NativePaletteEntry): PaletteEntry {
 
 /** A player's file as the core names it: level.dat (the host before 26.1) or their own, in either layout. The core checks again. */
 function isPlayerFile(file: unknown): file is string {
-  return typeof file === 'string' && (file === 'level.dat' || /^(playerdata|players\/data)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.dat$/.test(file));
+  return (
+    typeof file === 'string' &&
+    (file === 'level.dat' ||
+      /^(playerdata|players\/data)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.dat$/.test(file) ||
+      // A Bedrock world's players, by the key of their record in its database.
+      file === '~local_player' ||
+      /^player_server_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(file))
+  );
 }
 
 /**
@@ -279,6 +286,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       rules: d.rules.map((r) => ({ id: r.id, value: { kind: kind(r.value.kind), value: r.value.value }, stored: r.stored, group: r.group, name: r.name, description: r.description, defaultValue: r.defaultValue ?? null })),
       rulesFile: d.rulesFile,
       groups: d.groups,
+      editable: d.editable,
     };
   });
   handle('world:player-data', async (_e, value, file): Promise<PlayerData> => {
@@ -291,6 +299,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       items: p.items.map((i) => ({ container: i.container === 'ender_chest' ? 'ender_chest' : 'inventory', slot: i.slot, id: i.id, count: i.count, extra: i.extra, details: detailsOf(i.details) })),
       equipmentCompound: p.equipmentCompound,
       respawn: p.respawn ? { pos: [p.respawn.pos[0] ?? 0, p.respawn.pos[1] ?? 0, p.respawn.pos[2] ?? 0], dimension: p.respawn.dimension, yaw: p.respawn.yaw, pitch: p.respawn.pitch, forced: p.respawn.forced } : null,
+      editable: p.editable,
     };
   });
   handle('world:items', async (_e, dataVersion): Promise<ItemTableEntry[]> => {

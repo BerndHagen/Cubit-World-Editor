@@ -19,6 +19,8 @@ interface Props {
   decimals?: number;
   /** Shown beside the field, such as "of 20". */
   title?: string;
+  /** Shown only: the value can be read and copied, not changed. */
+  readOnly?: boolean;
 }
 
 /** The value as the field shows it: rounded to its places, without trailing zeros. */
@@ -27,7 +29,7 @@ export function numberText(value: number, decimals = 0): string {
   return String(Number(value.toFixed(decimals)));
 }
 
-export function NumberField({ value, label, onCommit, min = -30_000_000, max = 30_000_000, decimals = 0, title }: Props) {
+export function NumberField({ value, label, onCommit, min = -30_000_000, max = 30_000_000, decimals = 0, title, readOnly = false }: Props) {
   const shown = numberText(value, decimals);
   const [text, setText] = useState(shown);
   useEffect(() => setText(shown), [shown]);
@@ -47,6 +49,7 @@ export function NumberField({ value, label, onCommit, min = -30_000_000, max = 3
       aria-label={label}
       title={title}
       value={text}
+      readOnly={readOnly}
       inputMode={decimals === 0 ? 'numeric' : 'decimal'}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}

@@ -8,6 +8,13 @@ import type { DataEdit, DataRule, DataValue, DetailsChange, EnchantmentLevel, It
 export const GROUP_ORDER = ['player', 'mobs', 'spawning', 'drops', 'updates', 'chat', 'misc'];
 
 export const GAME_MODES = ['Survival', 'Creative', 'Adventure', 'Spectator'];
+
+/** A game mode's name by its number: Java's 0 to 3, and Bedrock's 5 (a player who follows the world's) and 6 (spectator). */
+export function gameModeName(n: number): string {
+  if (n === 5) return "The world's default";
+  if (n === 6) return 'Spectator';
+  return GAME_MODES[n] ?? String(n);
+}
 export const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'];
 
 /** An edit waiting to be saved, with the value it replaces and a name for the list. */
@@ -195,10 +202,13 @@ export function slotName(container: ItemContainer, slot: string): string {
 }
 
 /** How the page names a player: their name, else "Host player" or the start of their UUID. */
-export function playerLabel(p: Pick<PlayerInfo, 'name' | 'host' | 'uuid'>): string {
+export function playerLabel(p: Pick<PlayerInfo, 'name' | 'host' | 'uuid'> & { file?: string }): string {
   if (p.name) return p.name;
   if (p.host) return 'Host player';
-  return p.uuid ? `${p.uuid.slice(0, 8)}...` : 'Player';
+  if (p.uuid) return `${p.uuid.slice(0, 8)}...`;
+  // A Bedrock server's player, whose world keeps no name: by the start of their record's id.
+  const server = p.file?.startsWith('player_server_') ? p.file.slice('player_server_'.length, 'player_server_'.length + 8) : null;
+  return server ? `Player ${server}` : 'Player';
 }
 
 /** The block a player stands in and their dimension, with the edits waiting; null without a position. */

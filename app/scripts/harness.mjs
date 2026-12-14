@@ -91,7 +91,17 @@ export async function launchApp({ saves, port = 9339, debug = false, env = {}, s
       const fail = async (e) => {
         console.error(`ERROR after "${progress.step}": ${e?.stack ?? e}`);
         clearInterval(timer);
-        await close().catch(() => {});
+        // The window as it was, to see why; a check that closed it on the way out leaves nothing to picture.
+        if (page.isClosed()) {
+          console.error('The window was closed before the error reached the harness: a check pictures it on its own way out.');
+        } else {
+          const picture = path.join(os.tmpdir(), `cubit-error-${Date.now()}.png`);
+          const taken = await page.screenshot({ path: picture, timeout: 5000 }).then(() => true, () => false);
+          console.error(taken ? `The window: ${picture}` : 'The window could not be pictured: the page did not answer in 5 s.');
+        }
+        // Failed whatever closing does: a close that never ends leaves Node nothing to wait on, and it would exit 0.
+        process.exitCode = 1;
+        await Promise.race([close().catch(() => {}), sleep(30000)]);
         process.exit(1);
       };
       process.once('unhandledRejection', fail);

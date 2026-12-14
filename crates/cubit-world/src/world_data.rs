@@ -67,6 +67,8 @@ pub struct WorldData {
     pub rules: Vec<Rule>,
     /// Where the game rules are kept, relative to the world folder.
     pub rules_file: String,
+    /// False where Cubit reads the world's data only (a Bedrock world, yet).
+    pub editable: bool,
 }
 
 impl WorldData {
@@ -286,7 +288,7 @@ pub(crate) fn rule_places() -> impl Iterator<Item = (&'static str, &'static [&'s
 const RULE_PLACES: &[(&str, &[&str])] =
     &[("level.dat", &["Data", "GameRules"]), ("level.dat", &["Data", "game_rules"]), (RULES_26, &["data"])];
 
-const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
+pub(crate) const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
 
 pub(crate) fn data_error(reason: impl Into<String>) -> Error {
     Error::Edit { reason: reason.into() }
@@ -464,10 +466,11 @@ fn rule_value(tag: &Tag, text: bool) -> Option<Value> {
     }
 }
 
-fn default_value(info: &cubit_registry::RuleInfo) -> Value {
+pub(crate) fn default_value(info: &cubit_registry::RuleInfo) -> Value {
     match info.kind {
         RuleKind::Bool => Value::Bool(info.default == "true"),
         RuleKind::Int => Value::Int(info.default.parse().unwrap_or(0)),
+        RuleKind::Word => Value::Text(info.default.to_owned()),
     }
 }
 
@@ -510,7 +513,7 @@ pub fn read_world_data(world: &Path) -> Result<WorldData> {
         }
     }
     rules.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(WorldData { data_version, settings, rules, rules_file })
+    Ok(WorldData { data_version, settings, rules, rules_file, editable: true })
 }
 
 /// The changes that write `edits` into the world, relative to the root of

@@ -1,5 +1,6 @@
 // Bedrock worlds in the built app: the library names them Bedrock and leaves
-// out what Cubit does not do for them (World data, players, backups); Check
+// out what Cubit does not do for them (backups); World data shows their
+// settings, game rules and players read only; Check
 // world reads them byte for byte; the 3D view draws them with the Java game
 // files their blocks are read as, offers the editing tools but Delete chunks,
 // which Cubit does not save to Bedrock worlds yet; a fill and a biome made
@@ -81,8 +82,8 @@ try {
   await details.locator('h2').waitFor();
   const facts = (await details.innerText()).replace(/\s+/g, ' ');
   check('The inspector says Bedrock Edition, the Java version its blocks are drawn as, and where its chunks are', /Bedrock Edition 1\.26\.70/.test(facts) && /Blocks drawn as Java \d/.test(facts) && /in the world's database/.test(facts), facts.slice(0, 160));
-  const absent = await Promise.all([details.getByRole('button', { name: 'World data' }).count(), details.locator('.details-section', { hasText: 'Players' }).count(), details.getByText('Back up now').count()]);
-  check('World data, players and backups are left out for Bedrock', absent.every((n) => n === 0), absent.join(', '));
+  const offered = await Promise.all([details.getByRole('button', { name: 'World data' }).count(), details.locator('.players').count(), details.getByText('Back up now').count()]);
+  check('World data and the players are offered for Bedrock; backups are left out', offered.join() === '1,1,0', offered.join(', '));
   // Its picture: from the spawn where the game made its chunk, else over the land it made.
   const picture = await page
     .waitForFunction(
@@ -130,8 +131,8 @@ try {
   const header = (await page.locator('.world-view-toolbar').innerText()).replace(/\s+/g, ' ');
   await page.waitForFunction(() => /No unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).catch(() => {});
   check(
-    'The header says Bedrock, with Save and Discard, and no World data',
-    /Bedrock 1\.26\.70/.test(header) && (await page.getByRole('button', { name: 'Save', exact: true }).count()) === 1 && (await page.getByRole('button', { name: 'Discard', exact: true }).count()) === 1 && (await page.getByRole('button', { name: 'World data' }).count()) === 0,
+    'The header says Bedrock, with Save, Discard and World data',
+    /Bedrock 1\.26\.70/.test(header) && (await page.getByRole('button', { name: 'Save', exact: true }).count()) === 1 && (await page.getByRole('button', { name: 'Discard', exact: true }).count()) === 1 && (await page.getByRole('button', { name: 'World data' }).count()) === 1,
     header.slice(0, 160),
   );
   const tools = await page.locator('.world-view-tools button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') ?? x.textContent?.trim()));
@@ -320,6 +321,45 @@ try {
     : 1;
   check("The game's world is pictured facing its land", sky < 0.5, `the commonest colour ${(sky * 100).toFixed(0)}% of the picture`);
   await page.screenshot({ path: path.join(out, 'bedrock-game-library.png') });
+  // Its host, in the library's Players.
+  const hostRow = (await details.locator('.players').innerText().catch(() => '')).replace(/\s+/g, ' ');
+  check("The library lists the game's world's host, with Open here", /Host player/.test(hostRow) && (await details.locator('.players').getByRole('button', { name: /Open the 3D view where Host player stood/ }).isEnabled()), hostRow.slice(0, 120));
+  // World data, read only: what the game stored in level.dat and for its host.
+  await details.getByRole('button', { name: 'World data', exact: true }).click();
+  const dataPage = page.locator('.world-data:not([hidden])');
+  await dataPage.locator('.world-data-card').first().waitFor({ timeout: 20000 });
+  const general = (await dataPage.locator('.world-data-content').innerText()).replace(/\s+/g, ' ');
+  check(
+    "World data shows the game's world read only: no Save, no Raw data, the game's own settings",
+    (await dataPage.locator('.world-data-toolbar .badge', { hasText: 'Read only' }).count()) === 1 &&
+      (await dataPage.getByRole('button', { name: 'Save', exact: true }).count()) === 0 &&
+      (await dataPage.locator('.world-data-link', { hasText: 'Raw data' }).count()) === 0 &&
+      /Game mode Creative/.test(general) && /Difficulty Normal/.test(general) && /-7148389242537051542/.test(general) && /Minecraft Bedrock 1\.26\.70/.test(general) &&
+      (await dataPage.locator('#wd-name').inputValue()) === 'Meine Welt' && (await dataPage.locator('#wd-name').getAttribute('readonly')) !== null,
+    general.slice(0, 200),
+  );
+  await dataPage.locator('.world-data-link', { hasText: 'Game rules' }).click();
+  await dataPage.locator('.world-data-table').waitFor();
+  const ruleBoxes = dataPage.locator('.world-data-table input[type="checkbox"]');
+  const rulesText = (await dataPage.locator('.world-data-content').innerText()).replace(/\s+/g, ' ');
+  check(
+    'Its 40 game rules, as the game names them, none to change',
+    /The 40 rules of this version/.test(rulesText) && /Keep inventory/.test(rulesText) && /Player waypoints playerWaypoints everyone/.test(rulesText) && (await ruleBoxes.count()) > 30 && (await ruleBoxes.evaluateAll((b) => b.every((x) => x.disabled))),
+    `${await ruleBoxes.count()} switches; ${rulesText.slice(0, 120)}`,
+  );
+  await dataPage.locator('.world-data-link', { hasText: 'Host player' }).click();
+  await dataPage.locator('.world-data-slot').first().waitFor({ timeout: 20000 });
+  const host = (await dataPage.locator('.world-data-content').innerText()).replace(/\s+/g, ' ');
+  const x = await dataPage.getByRole('textbox', { name: 'Position X' }).inputValue().catch(() => '');
+  check(
+    "The host as the game saved them: where they stand, the world's default game mode, nothing to change",
+    /kept in its database as ~local_player/.test(host) && /The world's default/.test(host) && /Overworld/.test(host) && x === '-446.14' &&
+      (await dataPage.getByRole('button', { name: 'Take out' }).count()) === 0 && (await dataPage.getByRole('button', { name: 'To the world spawn' }).count()) === 0,
+    `x ${x}; ${host.slice(0, 160)}`,
+  );
+  await page.screenshot({ path: path.join(out, 'bedrock-world-data.png') });
+  await dataPage.locator('.world-data-back').click();
+  await details.locator('h2', { hasText: 'Meine Welt' }).waitFor();
   await details.getByRole('button', { name: 'Check world' }).click();
   await details.locator('.check-verdict').waitFor({ timeout: 120000 });
   const gameVerdict = (await details.locator('.check-verdict').innerText()).replace(/\s+/g, ' ');
@@ -333,6 +373,7 @@ try {
     gameDrawn = (await page.locator('.world-view-status').innerText().catch(() => '')).replace(/\s+/g, ' ');
     if (/[1-9]\d* of 28 columns drawn/.test(gameDrawn) || (await page.locator('.world-view-overlay.error').count()) > 0) break;
   }
+  if (!/[1-9]\d* of 28 columns drawn/.test(gameDrawn)) await page.screenshot({ path: path.join(out, 'bedrock-game-view-not-loaded.png') });
   const gamePixels = await colours(page, await page.locator('.world-view-canvas').screenshot());
   check("The game's world is loaded whole and drawn with the game textures", /[1-9]\d* of 28 columns drawn/.test(gameDrawn) && gamePixels.distinct > 2000, `${gameDrawn}; ${gamePixels.distinct} colours`);
   // Its spawn lies at the land's east edge: the view opens facing west over the land, as its picture does, not out over the sky.
@@ -368,6 +409,12 @@ try {
   check('Its view has the editing tools and Save', javaTools > 20 && (await page.getByRole('button', { name: 'Save', exact: true }).count()) === 1, `${javaTools} tools`);
 
   check('No errors in the page', consoleErrors.length === 0, consoleErrors.slice(0, 2).join(' | '));
+} catch (error) {
+  // The window as it was when the check failed, before it is closed.
+  const picture = path.join(out, `bedrock-check-error-${Date.now()}.png`);
+  const taken = await harness.page.screenshot({ path: picture, timeout: 5000 }).then(() => true, () => false);
+  console.error(taken ? `The window when it failed: ${picture}` : 'The window could not be pictured: the page did not answer in 5 s.');
+  throw error;
 } finally {
   await harness.close();
   rmSync(saves, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

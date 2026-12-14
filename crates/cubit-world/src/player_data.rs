@@ -100,6 +100,8 @@ pub struct PlayerData {
     pub equipment_compound: bool,
     /// Where they come back after dying; none for the world spawn.
     pub respawn: Option<crate::respawn::Respawn>,
+    /// False where Cubit reads the player only (a Bedrock world's, yet).
+    pub editable: bool,
 }
 
 impl PlayerData {
@@ -258,6 +260,7 @@ pub fn read_player(world: &std::path::Path, file: &str) -> Result<PlayerData> {
         items,
         equipment_compound: equipment.is_some(),
         respawn: crate::respawn::read_respawn(player),
+        editable: true,
     })
 }
 

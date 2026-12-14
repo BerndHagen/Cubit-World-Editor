@@ -8,6 +8,9 @@ use std::sync::OnceLock;
 pub enum RuleKind {
     Bool,
     Int,
+    /// One of a few words, as Bedrock's `playerWaypoints` (`everyone`,
+    /// `off`), which it keeps as a number.
+    Word,
 }
 
 /// One game rule of a version.
@@ -20,7 +23,7 @@ pub struct RuleInfo {
     /// empty before 1.16, which has no groups.
     pub group: &'static str,
     pub kind: RuleKind,
-    /// As the rule writes it: `true`, `false` or a whole number.
+    /// As the rule writes it: `true`, `false`, a whole number or a word.
     pub default: &'static str,
     /// As the game names it, such as "Keep inventory after death".
     pub name: &'static str,

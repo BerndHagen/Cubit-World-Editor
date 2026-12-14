@@ -300,11 +300,12 @@ impl Task for PlayersTask {
 
     #[allow(clippy::cast_precision_loss)] // Times stay far below 2^53.
     fn compute(&mut self) -> Result<Self::Output> {
-        // Bedrock keeps its players in the database (`~local_player`, `player_...`), which Cubit does not read yet.
-        if cubit_bedrock::is_bedrock_world(&self.0) {
-            return Ok(PlayerList { players: Vec::new(), unreadable: Vec::new() });
+        let found = if cubit_bedrock::is_bedrock_world(&self.0) {
+            cubit_world::bedrock_data::read_players(&self.0)
+        } else {
+            cubit_world::players::read_players(&self.0)
         }
-        let found = cubit_world::players::read_players(&self.0).map_err(io_error)?;
+        .map_err(io_error)?;
         Ok(PlayerList {
             players: found
                 .players
@@ -797,6 +798,8 @@ pub struct WorldDataInfo {
     pub rules: Vec<DataRule>,
     pub rules_file: String,
     pub groups: Vec<DataGroup>,
+    /// False where Cubit reads the world's data only (a Bedrock world, yet).
+    pub editable: bool,
 }
 
 #[derive(Debug)]
@@ -807,10 +810,18 @@ impl Task for ReadDataTask {
     type JsValue = WorldDataInfo;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let data = cubit_world::world_data::read_world_data(&self.0).map_err(io_error)?;
+        let bedrock = cubit_bedrock::is_bedrock_world(&self.0);
+        let data = if bedrock {
+            cubit_world::bedrock_data::read_world_data(&self.0)
+        } else {
+            cubit_world::world_data::read_world_data(&self.0)
+        }
+        .map_err(io_error)?;
         let editable: std::collections::HashMap<&str, bool> =
             cubit_world::world_data::setting_keys().collect();
-        let table = cubit_registry::game_rules(data.data_version);
+        // Bedrock's rules have no groups.
+        let groups: &[(&str, &str)] =
+            if bedrock { &[] } else { &cubit_registry::game_rules(data.data_version).groups };
         Ok(WorldDataInfo {
             data_version: data.data_version,
             settings: data
@@ -820,7 +831,7 @@ impl Task for ReadDataTask {
                     key: s.key.to_owned(),
                     value: DataValue::from(&s.value),
                     file: s.file.clone(),
-                    editable: editable.get(s.key).copied().unwrap_or(false),
+                    editable: data.editable && editable.get(s.key).copied().unwrap_or(false),
                 })
                 .collect(),
             rules: data
@@ -837,11 +848,11 @@ impl Task for ReadDataTask {
                 })
                 .collect(),
             rules_file: data.rules_file,
-            groups: table
-                .groups
+            groups: groups
                 .iter()
                 .map(|(k, n)| DataGroup { key: (*k).to_owned(), name: (*n).to_owned() })
                 .collect(),
+            editable: data.editable,
         })
     }
 
@@ -1200,6 +1211,8 @@ pub struct PlayerDataInfo {
     pub equipment_compound: bool,
     /// None: they come back at the world spawn.
     pub respawn: Option<RespawnInfo>,
+    /// False where Cubit reads the player only (a Bedrock world's, yet).
+    pub editable: bool,
 }
 
 #[derive(Debug)]
@@ -1214,7 +1227,12 @@ impl Task for ReadPlayerTask {
 
     #[allow(clippy::cast_precision_loss)] // Item counts are at most 99.
     fn compute(&mut self) -> Result<Self::Output> {
-        let p = cubit_world::player_data::read_player(&self.folder, &self.file).map_err(io_error)?;
+        let p = if cubit_bedrock::is_bedrock_world(&self.folder) {
+            cubit_world::bedrock_data::read_player(&self.folder, &self.file)
+        } else {
+            cubit_world::player_data::read_player(&self.folder, &self.file)
+        }
+        .map_err(io_error)?;
         Ok(PlayerDataInfo {
             file: p.file,
             values: p
@@ -1240,6 +1258,7 @@ impl Task for ReadPlayerTask {
                 .collect(),
             equipment_compound: p.equipment_compound,
             respawn: p.respawn.as_ref().map(RespawnInfo::from),
+            editable: p.editable,
         })
     }
 

@@ -1,0 +1,42 @@
+# Bedrock 1.26.70.3: game rules as /gamerule names them, the level.dat key, kind, default and name, separated by tabs.
+# Written by tools/registry/bedrock-game-rules.mjs from what the game lists and stores.
+commandBlockOutput	commandblockoutput	bool	true	Command block output
+doDayLightCycle	dodaylightcycle	bool	true	Normal Day/Night Cycle
+doEntityDrops	doentitydrops	bool	true	Do entity drops
+doFireTick	dofiretick	bool	true	Do fire tick
+recipesUnlock	recipesunlock	bool	true	Recipes unlocking
+doLimitedCrafting	dolimitedcrafting	bool	false	Do limited crafting
+doMobLoot	domobloot	bool	true	Mob loot
+doMobSpawning	domobspawning	bool	true	Do mob spawning
+doTileDrops	dotiledrops	bool	true	Tile drops
+doWeatherCycle	doweathercycle	bool	true	Normal weather cycle
+drowningDamage	drowningdamage	bool	true	Drowning damage
+fallDamage	falldamage	bool	true	Fall damage
+fireDamage	firedamage	bool	true	Fire damage
+keepInventory	keepinventory	bool	false	Keep inventory
+mobGriefing	mobgriefing	bool	true	Mob griefing
+pvp	pvp	bool	true	Friendly fire
+showCoordinates	showcoordinates	bool	false	Show coordinates
+playerWaypoints	playerwaypoints	enum:everyone=1,off=0	everyone	Player waypoints
+locatorbar	-	bool	true	Locatorbar
+showDaysPlayed	showdaysplayed	bool	false	Show days played
+naturalRegeneration	naturalregeneration	bool	true	Natural regeneration
+tntExplodes	tntexplodes	bool	true	TNT explodes
+sendCommandFeedback	sendcommandfeedback	bool	true	Send command feedback
+maxCommandChainLength	maxcommandchainlength	int	65535	Max command chain length
+doInsomnia	doinsomnia	bool	true	Do insomnia
+commandBlocksEnabled	commandblocksenabled	bool	true	Command blocks enabled
+randomTickSpeed	randomtickspeed	int	1	Tick Speed
+doImmediateRespawn	doimmediaterespawn	bool	false	Immediate respawn
+showDeathMessages	showdeathmessages	bool	true	Show death messages
+functionCommandLimit	functioncommandlimit	int	10000	Function command limit
+spawnRadius	spawnradius	int	10	Spawn radius
+showTags	showtags	bool	true	Show tags
+freezeDamage	freezedamage	bool	true	Freeze damage
+respawnBlocksExplode	respawnblocksexplode	bool	true	Respawn blocks explode
+showBorderEffect	showbordereffect	bool	true	Show Border Effect
+showRecipeMessages	showrecipemessages	bool	true	Show recipe messages
+playersSleepingPercentage	playerssleepingpercentage	int	100	Players sleeping percentage
+projectilesCanBreakBlocks	projectilescanbreakblocks	bool	true	Projectiles can break blocks
+tntExplosionDropDecay	tntexplosiondropdecay	bool	false	Tnt explosion drop decay
+invisibleArmor	invisiblearmor	bool	false	Invisible armor

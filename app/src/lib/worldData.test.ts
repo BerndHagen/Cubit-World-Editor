@@ -20,6 +20,7 @@ import {
   offDefault,
   playerBlock,
   playerLabel,
+  gameModeName,
   playerValue,
   removing,
   ruleGroups,
@@ -58,6 +59,7 @@ const data: WorldData = {
     rule('mypack:rule', '', 'true', null),
   ],
   rulesFile: 'level.dat',
+  editable: true,
   groups: [
     { key: 'player', name: 'Player' },
     { key: 'mobs', name: 'Mobs' },
@@ -157,6 +159,7 @@ const player: PlayerData = {
   items: [{ container: 'inventory', slot: '4', id: 'minecraft:iron_nautilus_armor', count: 1, extra: [], details: NO_DETAILS }],
   equipmentCompound: true,
   respawn: { pos: [10, 70, -20], dimension: 'minecraft:overworld', yaw: 90, pitch: 0, forced: true },
+  editable: true,
 };
 
 test("a player's edits are their own: another player's same value or slot is apart", () => {
@@ -211,6 +214,9 @@ test('slots and items read as the game names them', () => {
   assert.equal(slotName('ender_chest', '0'), 'Ender chest slot 1');
   assert.equal(playerLabel({ name: null, host: true, uuid: 'x' }), 'Host player');
   assert.equal(playerLabel({ name: null, host: false, uuid: '7c0b1e5a-2d3f-4a6b-8c9d-0e1f2a3b4c55' }), '7c0b1e5a...');
+  // A Bedrock server's player: the world keeps no name, so the start of their record's id.
+  assert.equal(playerLabel({ name: null, host: false, uuid: null, file: 'player_server_c2a088c0-3375-4e75-ab1d-4f6bec26491d' }), 'Player c2a088c0');
+  assert.equal(playerLabel({ name: null, host: true, uuid: null, file: '~local_player' }), 'Host player');
 });
 
 test("a stack's extra data changes as one change per slot, only what differs", () => {
@@ -267,4 +273,12 @@ test('a respawn point waits as one change per player, cleared to the world spawn
   // Back to what the player has: no change.
   pending = withEdit(pending, { ...edit, respawn: player.respawn, value: edit.from });
   assert.equal(pending[respawnKey(player.file)], undefined);
+});
+
+test("game modes are named, Bedrock's world default and spectator among them", () => {
+  assert.equal(gameModeName(0), 'Survival');
+  assert.equal(gameModeName(3), 'Spectator');
+  assert.equal(gameModeName(5), "The world's default");
+  assert.equal(gameModeName(6), 'Spectator');
+  assert.equal(gameModeName(9), '9');
 });

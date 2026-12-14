@@ -114,8 +114,61 @@ export function parseBatch(bytes: Uint8Array): ColumnData[] {
   return out;
 }
 
+/**
+ * The one GPU device of the app, which every renderer draws with and none
+ * gives up.
+ *
+ * Chromium 152 to 158 (Electron 45's included; fixed in 159) can deadlock
+ * the page for good when a device's last reference goes while work is in
+ * flight: the GPU's late "work done" reply drops the last reference to the
+ * device's queue inside the command buffer's lock, and freeing the queue
+ * takes that lock again (https://github.com/shim9610/figgy/issues/322 shows
+ * the same stack). Cubit's checks froze so at random, after the library's
+ * pictures and previews gave up their devices, and still did with each
+ * device destroyed and held until its submitted work was done. A device
+ * that lives as long as the app never loses its last reference: each
+ * renderer frees its own textures and buffers instead. It is asked for with
+ * the adapter's most texture array layers, enough for any version's block
+ * textures; one that is lost (the driver reset) is asked for anew by the
+ * next renderer.
+ */
+let sharedDevice: Promise<GPUDevice> | null = null;
+/** The renderers drawing with the shared device, told when it is lost or has an error no setup caught. */
+const liveRenderers = new Set<WorldRenderer>();
+/** Setups take turns: the error scopes they watch belong to the shared device. */
+let setupTurn: Promise<unknown> = Promise.resolve();
+
+function deviceForAll(): Promise<GPUDevice> {
+  sharedDevice ??= (async () => {
+    if (!navigator.gpu) throw new Error('This computer does not support WebGPU, which the 3D view needs.');
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) throw new Error('No graphics adapter supports WebGPU.');
+    // WebGPU grants 256 texture array layers unless asked; the game's block
+    // textures need more, which desktop adapters (D3D12, Vulkan, Metal) offer.
+    const device = await adapter.requestDevice({ requiredLimits: { maxTextureArrayLayers: adapter.limits.maxTextureArrayLayers } });
+    void device.lost.then((info) => {
+      sharedDevice = null;
+      for (const r of liveRenderers) r.deviceLost(info);
+    });
+    device.addEventListener('uncapturederror', (event) => {
+      const message = (event as GPUUncapturedErrorEvent).error.message;
+      console.error('WebGPU:', message);
+      // Not to be told apart by renderer: each that draws is told, once.
+      for (const r of liveRenderers) r.gpuError(message);
+    });
+    return device;
+  })().catch((e: unknown) => {
+    sharedDevice = null;
+    throw e;
+  });
+  return sharedDevice;
+}
+
 export class WorldRenderer {
   private device!: GPUDevice;
+  /** The block textures, this renderer's own. */
+  private blockTexture: GPUTexture | null = null;
+  private reported = false;
   private context!: GPUCanvasContext;
   private format!: GPUTextureFormat;
   private depth: GPUTexture | null = null;
@@ -159,35 +212,36 @@ export class WorldRenderer {
 
   /** Sets up the GPU; the texture levels come from `viewer.textures`. */
   async init(textureSize: number, layers: number, levels: Uint8Array[]): Promise<void> {
-    if (!navigator.gpu) throw new Error('This computer does not support WebGPU, which the 3D view needs.');
-    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-    if (!adapter) throw new Error('No graphics adapter supports WebGPU.');
-    // WebGPU grants 256 texture array layers unless asked; the game's block
-    // textures need more, which desktop adapters (D3D12, Vulkan, Metal) offer.
-    const maxLayers = adapter.limits.maxTextureArrayLayers;
+    this.device = await deviceForAll();
+    const maxLayers = this.device.limits.maxTextureArrayLayers;
     if (layers > maxLayers) {
       throw new Error(`The game's ${layers} block textures need a graphics adapter with ${layers} texture layers; this one has ${maxLayers}.`);
     }
-    this.device = await adapter.requestDevice({ requiredLimits: { maxTextureArrayLayers: Math.max(256, layers) } });
-    void this.device.lost.then((info) => {
-      if (info.reason !== 'destroyed') this.onError(`the graphics device was lost (${info.message || 'no reason given'})`);
-    });
     // A GPU error while setting up makes init throw with that error's own
-    // message; later errors go to onError.
-    this.device.pushErrorScope('out-of-memory');
-    this.device.pushErrorScope('validation');
-    const setup = await this.setup(textureSize, layers, levels).then(() => null, (e: unknown) => e);
-    const gpuError = (await this.device.popErrorScope()) ?? (await this.device.popErrorScope());
-    if (gpuError) throw new Error(gpuError.message);
-    if (setup) throw setup;
-    let reported = false;
-    this.device.addEventListener('uncapturederror', (event) => {
-      const message = (event as GPUUncapturedErrorEvent).error.message;
-      console.error('WebGPU:', message);
-      // The first error is the cause; the ones after it mostly follow from it.
-      if (!reported) this.onError(message);
-      reported = true;
+    // message; later errors go to onError. One setup at a time watches the device's errors.
+    const turn = setupTurn.then(async () => {
+      this.device.pushErrorScope('out-of-memory');
+      this.device.pushErrorScope('validation');
+      const setup = await this.setup(textureSize, layers, levels).then(() => null, (e: unknown) => e);
+      const gpuError = (await this.device.popErrorScope()) ?? (await this.device.popErrorScope());
+      if (gpuError) throw new Error(gpuError.message);
+      if (setup) throw setup;
     });
+    setupTurn = turn.catch(() => {});
+    await turn;
+    liveRenderers.add(this);
+  }
+
+  /** The shared device is gone (the driver reset): this renderer cannot draw any more. */
+  deviceLost(info: GPUDeviceLostInfo): void {
+    liveRenderers.delete(this);
+    this.onError(`the graphics device was lost (${info.message || 'no reason given'})`);
+  }
+
+  /** A GPU error after setup; the first is the cause, the ones after it mostly follow from it. */
+  gpuError(message: string): void {
+    if (!this.reported) this.onError(message);
+    this.reported = true;
   }
 
   private async setup(textureSize: number, layers: number, levels: Uint8Array[]): Promise<void> {
@@ -196,11 +250,13 @@ export class WorldRenderer {
     this.context.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
 
     const texture = this.device.createTexture({
+      label: 'block textures',
       size: [textureSize, textureSize, layers],
       format: 'rgba8unorm',
       mipLevelCount: levels.length,
       usage: TextureUsage.TEXTURE_BINDING | TextureUsage.COPY_DST,
     });
+    this.blockTexture = texture;
     levels.forEach((data, level) => {
       const size = Math.max(1, textureSize >> level);
       this.device.queue.writeTexture(
@@ -804,13 +860,23 @@ export class WorldRenderer {
     return { columns: this.columns.size, visible: visible.length, faces, quads, bytes };
   }
 
+  /** Frees what this renderer holds on the GPU; the shared device stays. */
   destroy(): void {
+    liveRenderers.delete(this);
     this.meshes?.destroy();
     this.columns.clear();
     this.ghost.clear();
     this.depth?.destroy();
     this.mapDepth?.destroy();
     this.stillDepth?.destroy();
-    this.device?.destroy();
+    this.blockTexture?.destroy();
+    for (const buffer of [this.cameraBuffer, this.columnUniforms, this.outlineUniform, this.outlineVertices]) buffer?.destroy();
+    for (const box of this.boxes.values()) {
+      box.vertices.destroy();
+      for (const u of box.uniforms) u.destroy();
+    }
+    this.boxes.clear();
+    this.context?.unconfigure();
   }
 }
+

@@ -17,6 +17,7 @@ import {
   enchantmentText,
   facingOf,
   GAME_MODES,
+  gameModeName,
   HOTBAR_SLOTS,
   itemName,
   MAIN_SLOTS,
@@ -102,9 +103,11 @@ interface Props {
   /** Shows the player in the 3D view (the world view), or opens the world there (the library). */
   onShow?: (() => void) | undefined;
   showLabel: string;
+  /** A player of a Bedrock world: kept in its database, without a name. */
+  bedrock?: boolean;
 }
 
-export function PlayerSection({ info, data, error, face, icons, pending, spawn, onSet, onRespawn, items, enchantments, dataVersion, onRemove, onPut, onCount, onDetails, onUndoSlot, onWantAllIcons, camera, onShow, showLabel }: Props) {
+export function PlayerSection({ info, data, error, face, icons, pending, spawn, onSet, onRespawn, items, enchantments, dataVersion, onRemove, onPut, onCount, onDetails, onUndoSlot, onWantAllIcons, camera, onShow, showLabel, bedrock = false }: Props) {
   const [container, setContainer] = useState<ItemContainer>('inventory');
   const [selected, setSelected] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -123,8 +126,11 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
     ].join('\n');
   };
   const name = playerLabel(info);
-  const where =
-    info.file === 'level.dat'
+  const where = bedrock
+    ? info.host
+      ? `The player of this world played alone, kept in its database as ${info.file}.`
+      : `A player of a server, kept in the world's database as ${info.file}. Bedrock keeps no player's name.`
+    : info.file === 'level.dat'
       ? 'The player of this singleplayer world, kept in level.dat, which is the copy the game loads.'
       : `Kept in ${info.file}${info.host ? ', the host of this singleplayer world' : ''}.`;
 
@@ -166,6 +172,8 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
     );
   }
 
+  /** A player Cubit reads only (a Bedrock world's, yet): every value shown, none offered to change. */
+  const readOnly = !data.editable;
   const value = (key: string) => playerValue(data, pending, key);
   const has = (key: string) => data.values.some((v) => v.key === key);
   const num = (key: string) => Number(value(key)?.value ?? 0);
@@ -182,13 +190,13 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
   const setNumber = (key: string, n: number) => onSet(key, { kind: kindOf(key) === 'float' ? 'float' : 'int', value: String(n) });
   const numberField = (key: string, opts: { min: number; max: number; decimals?: number; label?: string }) => (
     <span className={changed(key) ? 'world-data-changed-field' : ''}>
-      <NumberField label={opts.label ?? PLAYER_LABEL[key] ?? key} value={num(key)} min={opts.min} max={opts.max} decimals={opts.decimals ?? 0} onCommit={(n) => setNumber(key, n)} />
+      <NumberField label={opts.label ?? PLAYER_LABEL[key] ?? key} value={num(key)} min={opts.min} max={opts.max} decimals={opts.decimals ?? 0} readOnly={readOnly} onCommit={(n) => setNumber(key, n)} />
     </span>
   );
   const flag = (key: string) =>
     has(key) && (
       <label className={`checkbox${changed(key) ? ' world-data-changed-field' : ''}`}>
-        <input type="checkbox" checked={value(key)?.value === 'true'} onChange={(e) => onSet(key, { kind: 'bool', value: e.target.checked ? 'true' : 'false' })} />
+        <input type="checkbox" checked={value(key)?.value === 'true'} disabled={readOnly} onChange={(e) => onSet(key, { kind: 'bool', value: e.target.checked ? 'true' : 'false' })} />
         {PLAYER_LABEL[key]}
       </label>
     );
@@ -216,7 +224,20 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
   const respawnAt = (pos: [number, number, number], dimension: string, yaw: number, pitch: number) =>
     onRespawn({ pos: pos.map(Math.floor) as [number, number, number], dimension: keepsDimension ? dimension : 'minecraft:overworld', yaw: keepsDimension ? yaw : 0, pitch: withPitch ? pitch : 0, forced: respawn?.forced ?? true });
   const dimensions = Object.keys(DIMENSION_NAMES);
-  const respawnRows = (
+  // Shown only: the block and its dimension (Bedrock keeps no facing for it).
+  const respawnShown = (
+    <>
+      <span className="world-data-k">Respawn point</span>
+      {respawn ? (
+        <span className="mono">
+          {respawn.pos.join(' ')} <span className="world-data-muted">in the {DIMENSION_NAMES[respawn.dimension] ?? respawn.dimension}</span>
+        </span>
+      ) : (
+        <span className="world-data-muted">None: they come back at the world spawn.</span>
+      )}
+    </>
+  );
+  const respawnRows = readOnly ? respawnShown : (
     <>
       <span className="world-data-k">Respawn point</span>
       {respawn ? (
@@ -341,7 +362,8 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
         </div>
         <span className="world-data-k">Dimension</span>
         <span>{dimension.charAt(0).toUpperCase() + dimension.slice(1)}</span>
-        <span className="world-data-k" />
+        {!readOnly && <span className="world-data-k" />}
+        {!readOnly && (
         <div className="world-data-inline world-data-wrap">
           <button
             className="button small"
@@ -362,6 +384,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
             </button>
           )}
         </div>
+        )}
         {respawnRows}
       </div>
     </section>
@@ -374,6 +397,9 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
         {has('game_mode') && (
           <>
             <span className="world-data-k">Game mode</span>
+            {readOnly ? (
+              <span>{gameModeName(num('game_mode'))}</span>
+            ) : (
             <div className="world-data-inline">
               <div className={`segmented${changed('game_mode') ? ' world-data-changed-field' : ''}`} role="radiogroup" aria-label="Player game mode">
                 {GAME_MODES.map((m, i) => (
@@ -384,6 +410,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
               </div>
               {was('game_mode')}
             </div>
+            )}
           </>
         )}
         {has('health') && (
@@ -419,7 +446,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
                 <>
                   <span className="world-data-muted">and</span>
                   <span className={changed('xp_progress') ? 'world-data-changed-field' : ''}>
-                    <NumberField label={PLAYER_LABEL.xp_progress!} value={Math.round(num('xp_progress') * 100)} min={0} max={99} onCommit={(n) => onSet('xp_progress', { kind: 'float', value: String(n / 100) })} />
+                    <NumberField label={PLAYER_LABEL.xp_progress!} value={Math.round(num('xp_progress') * 100)} min={0} max={99} readOnly={readOnly} onCommit={(n) => onSet('xp_progress', { kind: 'float', value: String(n / 100) })} />
                   </span>
                   <span className="world-data-muted">
                     % to the next level{has('xp_total') ? `, ${value('xp_total')?.value} points in all` : ''}
@@ -490,7 +517,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
         onClick={() => setSelected(isSelected ? null : `${c}:${s}`)}
         onDoubleClick={() => {
           setSelected(`${c}:${s}`);
-          openPicker();
+          if (!readOnly) openPicker();
         }}
       >
         {shown && (icons?.index.has(shown.id) ? <BlockIcon id={shown.id} sheet={icons} size={28} /> : <span className="world-data-slot-name">{named(shown.id)}</span>)}
@@ -562,7 +589,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
         <span className="world-data-slot-title" title={picked ? `${slotName(picked.container, picked.slot)}${picked.stack ? `: ${named(picked.stack.id)}` : ''}` : undefined}>
           {picked ? `${slotName(picked.container, picked.slot)}${picked.stack ? `: ${named(picked.stack.id)}` : ''}` : 'Slot'}
         </span>
-        {picked && (
+        {picked && !readOnly && (
           <span className="world-data-inline">
             {(picked.change || picked.detailsChanged) && (
               <button className="button small" onClick={() => onUndoSlot(picked.container, picked.slot)}>
@@ -585,7 +612,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
       </h2>
       <div className="world-data-rows">
         {!picked ? (
-          <span className="world-data-muted world-data-span">Choose a slot to see its item; double-click one to put an item in.</span>
+          <span className="world-data-muted world-data-span">{readOnly ? 'Choose a slot to see its item.' : 'Choose a slot to see its item; double-click one to put an item in.'}</span>
         ) : !picked.stack ? (
           <span className="world-data-muted world-data-span">{picked.change === 'removed' ? 'Taken out when you save.' : 'Empty.'}</span>
         ) : (
@@ -598,11 +625,47 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
             <span className="world-data-k">Count</span>
             <span className="world-data-inline">
               <span className={picked.change === 'count' || picked.change === 'set' ? 'world-data-changed-field' : ''}>
-                <NumberField label="Count" value={picked.stack.count} min={1} max={pickedMax} onCommit={(n) => onCount(picked.container, picked.slot, n)} />
+                <NumberField label="Count" value={picked.stack.count} min={1} max={pickedMax} readOnly={readOnly} onCommit={(n) => onCount(picked.container, picked.slot, n)} />
               </span>
               <span className="world-data-muted">{pickedMax === 1 ? 'does not stack' : `stacks to ${pickedMax}`}</span>
               {picked.change === 'count' && picked.was && <span className="world-data-was">was {picked.was.count}</span>}
             </span>
+            {readOnly ? (
+              <>
+                {picked.stack.details.name && (
+                  <>
+                    <span className="world-data-k">Name</span>
+                    <span>{picked.stack.details.name.text}</span>
+                  </>
+                )}
+                {picked.stack.details.lore.length > 0 && (
+                  <>
+                    <span className="world-data-k">Lore</span>
+                    <div className="world-data-stack">
+                      {picked.stack.details.lore.map((l, i) => (
+                        <span key={i}>{l.text}</span>
+                      ))}
+                    </div>
+                  </>
+                )}
+                {picked.stack.details.enchantments.length > 0 && (
+                  <>
+                    <span className="world-data-k">Enchantments</span>
+                    <div className="world-data-stack">
+                      {picked.stack.details.enchantments.map((e) => (
+                        <span key={e.id}>{enchantmentText(e.id, e.level, enchantmentNames)}</span>
+                      ))}
+                    </div>
+                  </>
+                )}
+                {picked.stack.details.damage !== null && (
+                  <>
+                    <span className="world-data-k">Damage</span>
+                    <span>{picked.stack.details.damage}</span>
+                  </>
+                )}
+              </>
+            ) : (
             <ItemDetailsEditor
               key={`${picked.container}:${picked.slot}:${picked.stack.id}`}
               id={picked.stack.id}
@@ -614,6 +677,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
               hex={dataVersion >= 2566}
               onChange={(next) => onDetails(picked.container, picked.slot, next)}
             />
+            )}
             {picked.change === 'set' && picked.was && (
               <span className="world-data-note world-data-span">
                 Replaces {picked.was.count > 1 ? `${picked.was.count} ` : ''}
@@ -624,7 +688,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
           </>
         )}
       </div>
-      {picking && picked && items && (
+      {picking && picked && items && !readOnly && (
         <ItemPicker
           slot={slotName(picked.container, picked.slot)}
           items={items}

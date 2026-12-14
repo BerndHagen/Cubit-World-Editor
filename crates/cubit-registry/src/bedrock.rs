@@ -47,6 +47,7 @@ const NOT_IN_GAME: &str = include_str!("../data/bedrock-1.26.70.not-in-game.txt"
 const HOLDS_WATER: &str = include_str!("../data/bedrock-1.26.70.holds-water.txt");
 const ENTITY_OFFSETS: &str = include_str!("../data/bedrock-1.26.70.entity-offsets.txt");
 const ENCHANTMENTS: &str = include_str!("../data/bedrock-1.26.70.enchantment-numbers.txt");
+const GAME_RULES: &str = include_str!("../data/bedrock-1.26.70.rules.txt");
 
 struct Table {
     exact: HashMap<&'static str, &'static str>,
@@ -288,6 +289,54 @@ pub fn java_enchantment(e: &Enchantment) -> String {
         n => n,
     };
     format!("minecraft:{name}")
+}
+
+/// A Bedrock game rule (`data/bedrock-<version>.rules.txt`, from what
+/// the game lists, stores and calls it, by
+/// `tools/registry/bedrock-game-rules.mjs`).
+#[derive(Debug)]
+pub struct GameRule {
+    /// As `/gamerule` names it (`id`, such as `doDayLightCycle`), its kind,
+    /// default and name; no group, as the game's settings have none.
+    pub info: crate::RuleInfo,
+    /// The key of `level.dat` it is kept under (such as `dodaylightcycle`);
+    /// `None` for one the game does not keep there (`locatorbar`).
+    pub key: Option<&'static str>,
+    /// For a rule of words: each word and the number it is kept as.
+    pub words: Vec<(&'static str, i64)>,
+}
+
+/// Every Bedrock game rule, in the order the game lists them.
+pub fn game_rules() -> &'static [GameRule] {
+    static TABLE: OnceLock<Vec<GameRule>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        GAME_RULES
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let (id, key, kind, default, name) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
+                let (kind, words) = match kind {
+                    "bool" => (crate::RuleKind::Bool, Vec::new()),
+                    "int" => (crate::RuleKind::Int, Vec::new()),
+                    k => {
+                        let words = k
+                            .strip_prefix("enum:")?
+                            .split(',')
+                            .filter_map(|w| w.split_once('='))
+                            .filter_map(|(w, n)| Some((w, n.parse().ok()?)))
+                            .collect();
+                        (crate::RuleKind::Word, words)
+                    }
+                };
+                Some(GameRule {
+                    info: crate::RuleInfo { id, group: "", kind, default, name, description: "" },
+                    key: Some(key).filter(|k| *k != "-"),
+                    words,
+                })
+            })
+            .collect()
+    })
 }
 
 /// The Java biome a Bedrock biome number is read as.

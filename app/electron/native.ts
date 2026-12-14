@@ -2,6 +2,7 @@
  * Loads the Rust core, compiled as a Node-API addon by `npm run native`.
  * Only the main process loads it; the sandboxed renderer reaches it through IPC.
  */
+import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
 import type { ChunkInfo, Dimension, EditOperation, EditSummary, HistoryEntry } from '../src/shared/api';
@@ -337,6 +338,8 @@ export interface Native {
     rules: { id: string; value: { kind: string; value: string }; stored: boolean; group: string; name: string; description: string; defaultValue?: string | null }[];
     rulesFile: string;
     groups: { key: string; name: string }[];
+    /** False where Cubit reads the world's data only: a Bedrock world, yet. */
+    editable: boolean;
   }>;
   saveWorldData(
     folder: string,
@@ -358,6 +361,8 @@ export interface Native {
     items: { container: string; slot: string; id: string; count: number; extra: string[]; details: NativeItemDetails }[];
     equipmentCompound: boolean;
     respawn?: NativeRespawn | null;
+    /** False where Cubit reads the player only: a Bedrock world's, yet. */
+    editable: boolean;
   }>;
   worldInUse(folder: string): Promise<boolean>;
   /** Opens a dimension of a world; the core knows where each version keeps it. */
@@ -387,7 +392,67 @@ export function loadNative(): Native {
   const file = app.isPackaged
     ? path.join(process.resourcesPath, 'native', 'cubit_node.node')
     : path.join(__dirname, '..', '..', 'native', 'cubit_node.node');
-  return require(file) as Native;
+  const native = require(file) as Native;
+  const trace = process.env.CUBIT_TRACE;
+  return trace ? traced(native, 'native', (line) => appendFileSync(trace, `${line}\n`)) : native;
+}
+
+/**
+ * With CUBIT_TRACE naming a file, every call into the core is written to it
+ * as it starts and as it ends (a promise's when it settles), each line at
+ * once: a call that never returns, such as one that blocks the main process,
+ * is the start without an end. Objects the core gives back (a viewer, an
+ * editor) are traced the same way.
+ */
+let traceCalls = 0;
+function traced<T extends object>(target: T, name: string, log: (line: string) => void): T {
+  const isCoreObject = (v: unknown): v is object =>
+    typeof v === 'object' && v !== null && !Array.isArray(v) && !Buffer.isBuffer(v) && !ArrayBuffer.isView(v) && Object.getPrototypeOf(v) !== Object.prototype;
+  const wrap = (v: unknown, of: string): unknown => (isCoreObject(v) ? traced(v, `${of}()`, log) : v);
+  return new Proxy(target, {
+    get(obj, key) {
+      const value: unknown = Reflect.get(obj, key, obj);
+      if (typeof value !== 'function' || typeof key !== 'string') return value;
+      // A class of the core (such as VerifyJob): made with new, its objects traced.
+      if (/^[A-Z]/.test(key)) {
+        return new Proxy(value, {
+          construct(Class, args) {
+            log(`${new Date().toISOString()} new ${name}.${key}`);
+            return traced(Reflect.construct(Class, args) as object, `new ${key}`, log);
+          },
+        });
+      }
+      return (...args: unknown[]) => {
+        const id = ++traceCalls;
+        const call = `#${id} ${name}.${key}`;
+        const started = performance.now();
+        const ms = () => (performance.now() - started).toFixed(1);
+        log(`${new Date().toISOString()} start ${call}`);
+        let result: unknown;
+        try {
+          result = (value as (...a: unknown[]) => unknown).apply(obj, args);
+        } catch (e) {
+          log(`${new Date().toISOString()} threw ${call} after ${ms()} ms: ${String(e)}`);
+          throw e;
+        }
+        if (result instanceof Promise) {
+          log(`${new Date().toISOString()} pending ${call}, returned after ${ms()} ms`);
+          return result.then(
+            (v) => {
+              log(`${new Date().toISOString()} end ${call} after ${ms()} ms`);
+              return wrap(v, `${name}.${key}`);
+            },
+            (e) => {
+              log(`${new Date().toISOString()} failed ${call} after ${ms()} ms: ${String(e)}`);
+              throw e;
+            },
+          );
+        }
+        log(`${new Date().toISOString()} end ${call} after ${ms()} ms`);
+        return wrap(result, `${name}.${key}`);
+      };
+    },
+  });
 }
 
 /** A line of text; the core reads no colour as a missing `color`, and gives one back as null or missing. */

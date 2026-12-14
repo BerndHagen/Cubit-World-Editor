@@ -289,6 +289,8 @@ export interface WorldData {
   rules: DataRule[];
   rulesFile: string;
   groups: { key: string; name: string }[];
+  /** False where Cubit reads the world's data only: a Bedrock world, yet. */
+  editable: boolean;
 }
 
 /**
@@ -471,6 +473,8 @@ export interface PlayerData {
   equipmentCompound: boolean;
   /** Null: they come back at the world spawn. */
   respawn: RespawnPoint | null;
+  /** False where Cubit reads the player only: a Bedrock world's, yet. */
+  editable: boolean;
 }
 
 export interface PlaceInfo {

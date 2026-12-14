@@ -122,12 +122,10 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
             <Icon name="shield" />
             Check world
           </button>
-          {w?.edition !== 'bedrock' && (
-            <button className="button" onClick={onWorldData} disabled={!w} title="The world's settings and game rules: game mode, difficulty, spawn, time, weather">
-              <Icon name="worldData" />
-              World data
-            </button>
-          )}
+          <button className="button" onClick={onWorldData} disabled={!w} title={w?.edition === 'bedrock' ? "The world's settings, game rules and players, read only: game mode, difficulty, spawn, time, weather" : "The world's settings and game rules: game mode, difficulty, spawn, time, weather"}>
+            <Icon name="worldData" />
+            World data
+          </button>
           <button className="button" onClick={onShowInFolder} title="Show in folder" aria-label="Show in folder">
             <Icon name="folder" />
           </button>
@@ -200,8 +198,7 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
         </section>
       )}
 
-      {/* Bedrock keeps its players in the world's database, which Cubit does not read for players yet. */}
-      {w && w.edition !== 'bedrock' && <PlayersPanel folder={entry.folder} canOpen onOpenAt={onOpenAt} />}
+      {w && <PlayersPanel folder={entry.folder} canOpen onOpenAt={onOpenAt} />}
 
       <CheckPanel folder={entry.folder} check={check} onCancel={onCancelCheck} />
 

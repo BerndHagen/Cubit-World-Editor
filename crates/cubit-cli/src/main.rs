@@ -395,6 +395,8 @@ fn bedrock_players(folder: &Path, key: Option<&str>) -> Result<bool> {
             i.lore.join("|")
         );
     }
+    // The whole record, last: for gates that compare what else it keeps.
+    println!("record\t{}", cubit_nbt::snbt::to_snbt(&p.nbt.tag));
     Ok(true)
 }
 
@@ -652,8 +654,13 @@ fn show_value(v: &cubit_world::world_data::Value) -> String {
 /// `set <key> <value>` and `rule <id> <value>`, any number, in one commit.
 fn data_command(world: &Path, args: &[&str]) -> Result<bool> {
     use cubit_world::world_data::{DataEdit, read_world_data, world_data_changes};
+    let bedrock = cubit_bedrock::is_bedrock_world(world);
     if args.is_empty() {
-        let data = read_world_data(world)?;
+        let data = if bedrock {
+            cubit_world::bedrock_data::read_world_data(world)?
+        } else {
+            read_world_data(world)?
+        };
         for s in &data.settings {
             println!("{:<20}{:<28}{}", s.key, show_value(&s.value), s.file);
         }
@@ -686,6 +693,15 @@ fn data_command(world: &Path, args: &[&str]) -> Result<bool> {
     if !rest.is_empty() || edits.is_empty() {
         return Err("give set <key> <value> or rule <id> <value>, any number of them".into());
     }
+    if bedrock {
+        let saved = cubit_world::bedrock_data::save(
+            world,
+            &edits,
+            &BackupStore::new(BackupStore::default_location()),
+        )?;
+        println!("Wrote {} edit(s){}.", edits.len(), if saved.level { " into level.dat" } else { "" });
+        return Ok(true);
+    }
     let changes = world_data_changes(world, &edits)?;
     let mut session = edit_session(world)?;
     report_recovery(&session);
@@ -697,10 +713,21 @@ fn data_command(world: &Path, args: &[&str]) -> Result<bool> {
 /// Lists the world's players, shows one, or writes edits to one:
 /// `set <key> <value>` and `remove <container> <slot>`, in one commit.
 fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
-    use cubit_world::item_data::DetailsEdit;
-    use cubit_world::player_data::{Container, read_player};
+    use cubit_world::player_data::read_player;
     use cubit_world::players::{format_uuid, read_players};
-    use cubit_world::world_data::{DataEdit, world_data_changes};
+    use cubit_world::world_data::world_data_changes;
+    if cubit_bedrock::is_bedrock_world(world) {
+        // Listing and showing are bedrock_players'; here a record's edits.
+        let [key, rest @ ..] = args else { return Err("name the player by their record's key".into()) };
+        let edits = player_edits(key, rest)?;
+        let saved = cubit_world::bedrock_data::save(
+            world,
+            &edits,
+            &BackupStore::new(BackupStore::default_location()),
+        )?;
+        println!("Wrote {} edit(s) into {} player record(s).", edits.len(), saved.players);
+        return Ok(true);
+    }
     let players = read_players(world)?;
     let Some((who, rest)) = args.split_first() else {
         for p in &players.players {
@@ -772,7 +799,25 @@ fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
         return Ok(true);
     }
-    let file = player.file.clone();
+    let edits = player_edits(&player.file, rest)?;
+    let changes = world_data_changes(world, &edits)?;
+    let mut session = edit_session(world)?;
+    report_recovery(&session);
+    session.commit(&changes, &format!("Changed {} player value(s)", edits.len()))?;
+    println!("Wrote {} edit(s) into {} file(s).", edits.len(), changes.len());
+    Ok(true)
+}
+
+/// The edits `args` give for the player `file` (their file, or a Bedrock
+/// player's record): `set <key> <value>`, `remove <container> <slot>`,
+/// `item <container> <slot> <id> <count>`, `count`, `name`, `unname`,
+/// `lore`, `enchantments`, `damage`, `respawn` and `unbreakable`.
+fn player_edits(file: &str, args: &[&str]) -> Result<Vec<cubit_world::world_data::DataEdit>> {
+    use cubit_world::item_data::DetailsEdit;
+    use cubit_world::player_data::Container;
+    use cubit_world::world_data::DataEdit;
+    let rest = args;
+    let file = file.to_owned();
     let mut edits = Vec::new();
     let mut tail = rest;
     let container =
@@ -883,12 +928,7 @@ fn player_command(world: &Path, args: &[&str]) -> Result<bool> {
     if edits.is_empty() {
         return Err("give at least one change".into());
     }
-    let changes = world_data_changes(world, &edits)?;
-    let mut session = edit_session(world)?;
-    report_recovery(&session);
-    session.commit(&changes, &format!("Changed {} player value(s)", edits.len()))?;
-    println!("Wrote {} edit(s) into {} file(s).", edits.len(), changes.len());
-    Ok(true)
+    Ok(edits)
 }
 
 /// A change to the extra data of the stack in a player's slot.

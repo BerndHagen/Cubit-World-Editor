@@ -174,6 +174,18 @@ impl World {
         Ok(Self { folder: folder.to_path_buf(), level, db })
     }
 
+    /// Replaces the world's `level.dat` with `level`, whole or not at all:
+    /// written beside it, then moved over it.
+    pub fn write_level(&mut self, level: LevelDat) -> Result<()> {
+        let bytes = level.write().map_err(|e| Error::Refused { reason: e.to_string() })?;
+        let path = self.folder.join("level.dat");
+        let partial = self.folder.join(".level.dat.cubit-part");
+        std::fs::write(&partial, bytes).map_err(|source| Error::Io { path: partial.clone(), source })?;
+        std::fs::rename(&partial, &path).map_err(|source| Error::Io { path: path.clone(), source })?;
+        self.level = level;
+        Ok(())
+    }
+
     pub fn summary(&self) -> Summary {
         let root = self.level.nbt.tag.as_compound();
         let get = |k: &str| root.and_then(|r| r.get_i64(k));

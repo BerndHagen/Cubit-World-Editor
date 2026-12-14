@@ -210,31 +210,33 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
   const [itemTable, setItemTable] = useState<ItemTableEntry[] | null>(null);
   const [allIcons, setAllIcons] = useState(false);
   const dataVersion = data?.dataVersion;
+  // A Bedrock world's items and enchantments are Bedrock's, named as Java's where Java has them.
+  const tableOf = world.edition === 'bedrock' ? 'bedrock' : dataVersion;
   useEffect(() => {
-    if (dataVersion === undefined) return;
+    if (tableOf === undefined) return;
     let stale = false;
-    api.world.items(dataVersion).then(
+    api.world.items(tableOf).then(
       (t) => !stale && setItemTable(t),
       () => !stale && setItemTable([]),
     );
     return () => {
       stale = true;
     };
-  }, [dataVersion]);
+  }, [tableOf]);
   const itemNames = useMemo(() => new Map((itemTable ?? []).map((i) => [i.id, i.name])), [itemTable]);
   // The enchantments of the world's version, for the slot's enchantments and the list's words.
   const [enchantmentTable, setEnchantmentTable] = useState<EnchantmentTableEntry[] | null>(null);
   useEffect(() => {
-    if (dataVersion === undefined) return;
+    if (tableOf === undefined) return;
     let stale = false;
-    api.world.enchantments(dataVersion).then(
+    api.world.enchantments(tableOf).then(
       (t) => !stale && setEnchantmentTable(t),
       () => !stale && setEnchantmentTable([]),
     );
     return () => {
       stale = true;
     };
-  }, [dataVersion]);
+  }, [tableOf]);
   const enchantmentNames = useMemo(() => new Map((enchantmentTable ?? []).map((e) => [e.id, e])), [enchantmentTable]);
   const itemIds = useMemo(() => {
     const ids = new Set<string>();
@@ -544,8 +546,9 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
   });
 
   const changedIn = (s: Section) => edits.filter((e) => e.section === s).length;
-  /** A world whose data Cubit reads only (a Bedrock world, yet): every value shown, none offered to change. */
+  /** A world whose data Cubit reads only: every value shown, none offered to change. */
   const readOnly = data !== null && !data.editable;
+  const bedrock = world.edition === 'bedrock';
 
   return (
     <div className="world-data" hidden={hidden}>
@@ -560,7 +563,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
         {world.version && <span className="badge">{world.version}</span>}
         <span className="world-data-spacer" />
         {readOnly ? (
-          <span className="badge" title="Cubit reads a Bedrock world's settings, game rules and players; it does not change them yet.">
+          <span className="badge" title="Cubit reads this world's settings, game rules and players; it does not change them.">
             Read only
           </span>
         ) : (
@@ -609,7 +612,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
             })
           )}
           {/* Raw data shows a Java world's files; a Bedrock world keeps its data in its database. */}
-          {data && !readOnly && (
+          {data && !readOnly && !bedrock && (
             <>
               <div className="world-data-group">Everything</div>
               <button className={`world-data-link${section === 'raw' ? ' active' : ''}`} aria-current={section === 'raw' ? 'page' : undefined} onClick={() => setSection('raw')}>
@@ -628,7 +631,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
             <p className="world-data-muted">Reading the world's data...</p>
           ) : section === 'general' ? (
             <General data={data} world={world} folder={folder} pending={pending} onSet={setSetting} onShowSpawn={onShowSpawn} readOnly={readOnly} />
-          ) : section === 'raw' && !readOnly ? (
+          ) : section === 'raw' && !readOnly && !bedrock ? (
             <RawDataSection folder={folder} epoch={epoch} pending={pending} known={knownTag} playerOf={rawPlayerOf} {...rawHandlers} />
           ) : section === 'rules' ? (
             <Rules data={data} pending={pending} filter={filter} onFilter={setFilter} changedOnly={changedOnly} onChangedOnly={setChangedOnly} onSet={setRule} readOnly={readOnly} />
@@ -675,7 +678,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
         </main>
         <aside className="world-data-changes" aria-label={readOnly ? 'Read only' : 'Changes not saved'}>
           <h2>{readOnly ? 'Read only' : 'Changes not saved'}</h2>
-          <p className="world-data-muted">{readOnly ? "Cubit reads a Bedrock world's settings, game rules and players, and does not change them yet." : 'Written into the world when you save, after a backup.'}</p>
+          <p className="world-data-muted">{readOnly ? "Cubit reads this world's settings, game rules and players, and does not change them." : bedrock ? "Written into the world's level.dat and database when you save, after a backup, while the game does not have it open." : 'Written into the world when you save, after a backup.'}</p>
           {readOnly ? null : count === 0 ? (
             <p className="world-data-none">Nothing changed yet.</p>
           ) : (
@@ -765,6 +768,11 @@ interface GeneralProps {
 
 function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }: GeneralProps) {
   const value = (key: string) => settingValue(data, pending, key);
+  /** A setting shown but not offered to change: all of a read-only world's, and those the world keeps as they are (a Bedrock world's hardcore). */
+  const locked = (key: string) => readOnly || !data.settings.find((s) => s.key === key)?.editable;
+  const bedrock = world.edition === 'bedrock';
+  /** The game modes a world can be given, by number: Java's 0 to 3, Bedrock's 0 to 2 and 6 (spectator). */
+  const modes: [number, string][] = bedrock ? [[0, 'Survival'], [1, 'Creative'], [2, 'Adventure'], [6, 'Spectator']] : GAME_MODES.map((m, i) => [i, m]);
   const has = (key: string) => data.settings.some((s) => s.key === key);
   const changed = (key: string) => !!pending[editKey('setting', key)];
   const was = (key: string) => {
@@ -779,7 +787,7 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
       <>
         <span className="world-data-k">{SETTING_LABEL[key]}</span>
         <label className={`checkbox${changed(key) ? ' world-data-changed-field' : ''}`}>
-          <input type="checkbox" checked={value(key)?.value === 'true'} disabled={readOnly} onChange={(e) => bool(key, e.target.checked)} />
+          <input type="checkbox" checked={value(key)?.value === 'true'} disabled={locked(key)} onChange={(e) => bool(key, e.target.checked)} />
           {label}
           {was(key)}
         </label>
@@ -791,7 +799,7 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
         <span className="world-data-k">{SETTING_LABEL[key]}</span>
         <div className="world-data-inline">
           <span className={changed(key) ? 'world-data-changed-field' : ''}>
-            <NumberField label={SETTING_LABEL[key] ?? key} value={num(key)} min={min} max={max} readOnly={readOnly} onCommit={(v) => int(key, v)} />
+            <NumberField label={SETTING_LABEL[key] ?? key} value={num(key)} min={min} max={max} readOnly={locked(key)} onCommit={(v) => int(key, v)} />
           </span>
           <span className="world-data-muted">{unit}</span>
           {was(key)}
@@ -819,13 +827,13 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
         {has('game_mode') && (
           <>
             <span className="world-data-k">Game mode</span>
-            {readOnly ? (
+            {locked('game_mode') ? (
               <span>{gameModeName(num('game_mode'))}</span>
             ) : (
               <div className="world-data-inline">
                 <div className={`segmented${changed('game_mode') ? ' world-data-changed-field' : ''}`} role="radiogroup" aria-label="Game mode">
-                  {GAME_MODES.map((m, i) => (
-                    <button key={m} role="radio" aria-checked={num('game_mode') === i} className={num('game_mode') === i ? 'active' : ''} onClick={() => onSet('game_mode', { kind: 'int', value: String(i) })}>
+                  {modes.map(([n, m]) => (
+                    <button key={m} role="radio" aria-checked={num('game_mode') === n} className={num('game_mode') === n ? 'active' : ''} onClick={() => onSet('game_mode', { kind: 'int', value: String(n) })}>
                       {m}
                     </button>
                   ))}
@@ -838,7 +846,7 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
         {has('difficulty') && (
           <>
             <span className="world-data-k">Difficulty</span>
-            {readOnly ? (
+            {locked('difficulty') ? (
               <span>{title(value('difficulty')?.value ?? '')}</span>
             ) : (
               <div className="world-data-inline">
@@ -883,7 +891,7 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
             </label>
             <div className="world-data-inline">
               <div className={`field world-data-name-field${changed('name') ? ' world-data-changed-field' : ''}`}>
-                <input id="wd-name" value={value('name')?.value ?? ''} maxLength={100} readOnly={readOnly} onChange={(e) => onSet('name', { kind: 'text', value: e.target.value })} />
+                <input id="wd-name" value={value('name')?.value ?? ''} maxLength={100} readOnly={locked('name')} onChange={(e) => onSet('name', { kind: 'text', value: e.target.value })} />
               </div>
               {was('name')}
             </div>
@@ -941,7 +949,7 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
             <span key={k} className="world-data-inline">
               <span className="world-data-muted">{'XYZ'[i]}</span>
               <span className={changed(k) ? 'world-data-changed-field' : ''}>
-                <NumberField label={SETTING_LABEL[k]!} value={num(k)} min={-30_000_000} max={30_000_000} readOnly={readOnly} onCommit={(v) => int(k, v)} />
+                <NumberField label={SETTING_LABEL[k]!} value={num(k)} min={-30_000_000} max={30_000_000} readOnly={locked(k)} onCommit={(v) => int(k, v)} />
               </span>
             </span>
           ))}
@@ -951,7 +959,7 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
             <span className="world-data-k">Facing</span>
             <div className="world-data-inline">
               <span className={changed('spawn_angle') ? 'world-data-changed-field' : ''}>
-                <NumberField label="Spawn facing" value={Math.round(num('spawn_angle'))} min={-360} max={360} readOnly={readOnly} onCommit={(v) => onSet('spawn_angle', { kind: 'float', value: String(v) })} />
+                <NumberField label="Spawn facing" value={Math.round(num('spawn_angle'))} min={-360} max={360} readOnly={locked('spawn_angle')} onCommit={(v) => onSet('spawn_angle', { kind: 'float', value: String(v) })} />
               </span>
               <span className="world-data-muted">degrees, {facingOf(num('spawn_angle'))}</span>
             </div>
@@ -977,7 +985,7 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
             <span className="world-data-k">Time of day</span>
             <div className="world-data-inline">
               <span className={changed('day_time') ? 'world-data-changed-field' : ''}>
-                <NumberField label="Time of day" value={num('day_time')} min={0} max={Number.MAX_SAFE_INTEGER} readOnly={readOnly} onCommit={(v) => int('day_time', v)} />
+                <NumberField label="Time of day" value={num('day_time')} min={0} max={Number.MAX_SAFE_INTEGER} readOnly={locked('day_time')} onCommit={(v) => int('day_time', v)} />
               </span>
               <span className="world-data-muted">
                 {clock.text} on day {clock.day}; noon is 6000
@@ -988,7 +996,7 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
         {has('raining') && (
           <>
             <span className="world-data-k">Weather</span>
-            {readOnly ? (
+            {locked('raining') ? (
               <span>{title(weather)}</span>
             ) : (
               <div className={`segmented${changed('raining') || changed('thundering') ? ' world-data-changed-field' : ''}`} role="radiogroup" aria-label="Weather">
@@ -1109,11 +1117,11 @@ function Rules({ data, pending, filter, onFilter, changedOnly, onChangedOnly, on
                         <div className="world-data-inline">
                           {v.kind === 'bool' ? (
                             <label className="checkbox">
-                              <input type="checkbox" aria-label={ruleName(r)} checked={v.value === 'true'} disabled={readOnly} onChange={(e) => onSet(r, { kind: 'bool', value: e.target.checked ? 'true' : 'false' })} />
+                              <input type="checkbox" aria-label={ruleName(r)} checked={v.value === 'true'} disabled={readOnly || !r.editable} onChange={(e) => onSet(r, { kind: 'bool', value: e.target.checked ? 'true' : 'false' })} />
                               {v.value === 'true' ? 'On' : 'Off'}
                             </label>
                           ) : v.kind === 'int' ? (
-                            <NumberField label={ruleName(r)} value={Number(v.value)} min={-2_147_483_648} max={2_147_483_647} readOnly={readOnly} onCommit={(n) => onSet(r, { kind: 'int', value: String(n) })} />
+                            <NumberField label={ruleName(r)} value={Number(v.value)} min={-2_147_483_648} max={2_147_483_647} readOnly={readOnly || !r.editable} onCommit={(n) => onSet(r, { kind: 'int', value: String(n) })} />
                           ) : (
                             <span className="mono">{v.value}</span>
                           )}

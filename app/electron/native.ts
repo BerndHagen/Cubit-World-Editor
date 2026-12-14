@@ -335,10 +335,10 @@ export interface Native {
   readWorldData(folder: string): Promise<{
     dataVersion: number;
     settings: { key: string; value: { kind: string; value: string }; file: string; editable: boolean }[];
-    rules: { id: string; value: { kind: string; value: string }; stored: boolean; group: string; name: string; description: string; defaultValue?: string | null }[];
+    rules: { id: string; value: { kind: string; value: string }; stored: boolean; group: string; name: string; description: string; defaultValue?: string | null; editable: boolean }[];
     rulesFile: string;
     groups: { key: string; name: string }[];
-    /** False where Cubit reads the world's data only: a Bedrock world, yet. */
+    /** False where Cubit reads the world's data only. */
     editable: boolean;
   }>;
   saveWorldData(
@@ -347,11 +347,15 @@ export interface Native {
   ): Promise<{ edits: number; files: number }>;
   /** The items of a world at this data version, with stack sizes, durability and names. */
   itemTable(dataVersion: number): { id: string; maxStack: number; maxDamage: number; name: string }[];
+  /** The items Cubit puts in a Bedrock player's slots, by the Java item each is where Java has it. */
+  bedrockItemTable(): { id: string; maxStack: number; maxDamage: number; name: string }[];
   rawFiles(folder: string): { file: string; bytes: number }[];
   readRaw(folder: string, file: string): Promise<NativeRawNode>;
   parseSnbt(text: string): { kind?: string | null; text?: string | null; error?: string | null };
   /** The enchantments of a world at this data version. */
   enchantmentTable(dataVersion: number): { id: string; maxLevel: number; name: string; items: string[]; exclusive: string[] }[];
+  /** Bedrock's enchantments by Java's names, with the items the game puts each on and those it clashes with. */
+  bedrockEnchantmentTable(): { id: string; maxLevel: number; name: string; items: string[]; exclusive: string[] }[];
   readPlayerData(
     folder: string,
     file: string,

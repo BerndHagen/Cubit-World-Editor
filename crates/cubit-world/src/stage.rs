@@ -1450,12 +1450,8 @@ impl Stage {
         // one less for that load, so a save cut short after it leaves no id the game could make again.
         if let Some(count) = world_start_count {
             let level = cubit_bedrock::with_world_start_count(&world.level, count)
-                .and_then(|l| l.write().map_err(|e| cubit_bedrock::Error::Refused { reason: e.to_string() }))
                 .map_err(|e| stage_error(e.to_string()))?;
-            let path = self.world.join("level.dat");
-            let partial = self.world.join(".level.dat.cubit-part");
-            std::fs::write(&partial, level).map_err(|e| Error::io(&partial, e))?;
-            std::fs::rename(&partial, &path).map_err(|e| Error::io(&path, e))?;
+            world.write_level(level).map_err(|e| stage_error(e.to_string()))?;
         }
         world.db.write(&changes).map_err(|e| stage_error(e.to_string()))?;
         report(3, 1, 1);

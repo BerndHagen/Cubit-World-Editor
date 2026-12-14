@@ -196,6 +196,8 @@ export function itemName(id: string): string {
 export function slotName(container: ItemContainer, slot: string): string {
   if (container === 'ender_chest') return `Ender chest slot ${Number(slot) + 1}`;
   if (slot === 'offhand') return 'Off hand';
+  // Bedrock's fifth armour slot: a mount's.
+  if (slot === 'body') return 'Body';
   if ((ARMOUR_SLOTS as readonly string[]).includes(slot)) return slot === 'head' ? 'Head' : slot === 'chest' ? 'Chest' : slot === 'legs' ? 'Legs' : 'Feet';
   const n = Number(slot);
   return n < 9 ? `Hotbar slot ${n + 1}` : `Inventory slot ${n - 8}`;

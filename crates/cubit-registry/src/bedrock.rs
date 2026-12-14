@@ -48,6 +48,8 @@ const HOLDS_WATER: &str = include_str!("../data/bedrock-1.26.70.holds-water.txt"
 const ENTITY_OFFSETS: &str = include_str!("../data/bedrock-1.26.70.entity-offsets.txt");
 const ENCHANTMENTS: &str = include_str!("../data/bedrock-1.26.70.enchantment-numbers.txt");
 const GAME_RULES: &str = include_str!("../data/bedrock-1.26.70.rules.txt");
+const ITEMS: &str = include_str!("../data/bedrock-1.26.70.item-stacks.txt");
+const CLASHES: &str = include_str!("../data/bedrock-1.26.70.enchantment-clashes.txt");
 
 struct Table {
     exact: HashMap<&'static str, &'static str>,
@@ -289,6 +291,107 @@ pub fn java_enchantment(e: &Enchantment) -> String {
         n => n,
     };
     format!("minecraft:{name}")
+}
+
+/// Whether the game keeps two enchantments (by Bedrock's names) off one
+/// item (`data/bedrock-<version>.enchantment-clashes.txt`, from the game's
+/// own refusals, by `tools/registry/bedrock-items.mjs`).
+pub fn enchantments_clash(a: &str, b: &str) -> bool {
+    static TABLE: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            CLASHES.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once(' ')).collect()
+        })
+        .iter()
+        .any(|&(x, y)| (x == a && y == b) || (x == b && y == a))
+}
+
+/// The Bedrock enchantment of a Java name ([`java_enchantment`] the other way).
+pub fn enchantment_of_java(java: &str) -> Option<Enchantment> {
+    enchantments().iter().find(|e| java_enchantment(e) == java).copied()
+}
+
+/// An item stack Cubit can put in a Bedrock player's slot
+/// (`data/bedrock-<version>.item-stacks.txt`, by
+/// `tools/registry/bedrock-items.mjs`): the item as Bedrock names it, and
+/// what the game says of it.
+#[derive(Debug)]
+pub struct Item {
+    /// Such as `minecraft:bed`.
+    pub id: &'static str,
+    /// The stack's `Damage`: a bed's or a banner's colour, else 0.
+    pub variant: i16,
+    /// The Java item it is read and chosen as; `None` for one Java has not.
+    pub java: Option<&'static str>,
+    pub max_stack: u8,
+    /// The wear it takes before it breaks; 0 for an item that does not wear.
+    pub max_damage: u16,
+    /// The enchantments the game puts on it, by Bedrock's names.
+    pub enchantments: Vec<&'static str>,
+    /// Its English name, for an item Java has not.
+    pub name: Option<&'static str>,
+    /// A new stack as the game stores it, without `Slot` and `Count`, in
+    /// Cubit's notation ([`cubit_nbt::snbt`] reads it).
+    pub stack: &'static str,
+}
+
+impl Item {
+    /// The id the page shows it as: the Java item's, else its own.
+    pub fn shown_id(&self) -> &'static str {
+        self.java.unwrap_or(self.id)
+    }
+}
+
+/// Every item stack Cubit can put in a Bedrock player's slot, by Bedrock id and variant.
+pub fn items() -> &'static [Item] {
+    static TABLE: OnceLock<Vec<Item>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        ITEMS
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                let [id, variant, java, max_stack, max_damage, enchantments, name, stack] = f.as_slice()
+                else {
+                    return None;
+                };
+                Some(Item {
+                    id,
+                    variant: variant.parse().ok()?,
+                    java: Some(*java).filter(|j| *j != "-"),
+                    max_stack: max_stack.parse().ok()?,
+                    max_damage: max_damage.parse().ok()?,
+                    enchantments: if *enchantments == "-" {
+                        Vec::new()
+                    } else {
+                        enchantments.split(',').collect()
+                    },
+                    name: Some(*name).filter(|n| *n != "-"),
+                    stack,
+                })
+            })
+            .collect()
+    })
+}
+
+/// The item a stored stack is: by its id, and by its variant where that
+/// tells items apart (a bed's colour); any other variant (a potion's kind,
+/// a tipped arrow's) is the item's own. `None` for an item the table lacks.
+pub fn item(id: &str, variant: i64) -> Option<&'static Item> {
+    let mut of_id = items().iter().filter(|i| i.id == id).peekable();
+    let first = of_id.next()?;
+    if of_id.peek().is_none() {
+        return Some(first);
+    }
+    std::iter::once(first).chain(of_id).find(|i| i64::from(i.variant) == variant)
+}
+
+/// The item a page's id names: a Java item's, or one Java has not by its
+/// Bedrock id. `None` for a Java item Bedrock has not (a debug stick).
+pub fn item_of_shown(shown: &str) -> Option<&'static Item> {
+    static TABLE: OnceLock<HashMap<&'static str, usize>> = OnceLock::new();
+    let at = TABLE.get_or_init(|| items().iter().enumerate().map(|(n, i)| (i.shown_id(), n)).collect());
+    at.get(shown).map(|&n| &items()[n])
 }
 
 /// A Bedrock game rule (`data/bedrock-<version>.rules.txt`, from what
@@ -585,5 +688,32 @@ mod tests {
         let black = bedrock_state(&"minecraft:black_banner[rotation=4]".parse().unwrap()).unwrap();
         assert_eq!(black, bedrock_state(&"minecraft:white_banner[rotation=4]".parse().unwrap()).unwrap());
         assert_eq!(bedrock_state(&"minecraft:no_such_block".parse().unwrap()), None);
+    }
+
+    #[test]
+    fn items_are_read_as_java_items_and_back() {
+        assert!(items().len() > 1600, "{} items", items().len());
+        // A bed's colour is its variant; a potion's kind is not a different item.
+        let red = item("minecraft:bed", 14).unwrap();
+        assert_eq!((red.java, red.max_stack), (Some("minecraft:red_bed"), 1));
+        assert_eq!(
+            item_of_shown("minecraft:red_bed").map(|i| (i.id, i.variant)),
+            Some(("minecraft:bed", 14))
+        );
+        assert_eq!(item("minecraft:potion", 21).and_then(|i| i.java), Some("minecraft:potion"));
+        // Java items Bedrock has not, and Bedrock items Java has not.
+        assert!(item_of_shown("minecraft:debug_stick").is_none());
+        assert_eq!(item_of_shown("minecraft:stick").map(|i| i.id), Some("minecraft:stick"));
+        let light = item_of_shown("minecraft:light_block_7").unwrap();
+        assert_eq!((light.java, light.name), (None, Some("Light 7")));
+        // Different ids: Java's nether bricks are Bedrock's nether_brick, Java's nether brick its netherbrick.
+        assert_eq!(item_of_shown("minecraft:nether_bricks").map(|i| i.id), Some("minecraft:nether_brick"));
+        assert_eq!(item("minecraft:nether_brick", 0).and_then(|i| i.java), Some("minecraft:nether_bricks"));
+        let sword = item_of_shown("minecraft:diamond_sword").unwrap();
+        assert_eq!(sword.max_damage, 1561);
+        assert!(sword.enchantments.contains(&"sharpness") && !sword.enchantments.contains(&"protection"));
+        assert!(cubit_nbt::snbt::parse(item_of_shown("minecraft:oak_log").unwrap().stack).is_ok());
+        assert!(enchantments_clash("smite", "sharpness") && !enchantments_clash("sharpness", "unbreaking"));
+        assert_eq!(enchantment_of_java("minecraft:vanishing_curse").map(|e| e.name), Some("vanishing"));
     }
 }

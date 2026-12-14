@@ -61,7 +61,7 @@ export const PLAYER_LABEL: Record<string, string> = {
 
 /** How a player's value reads in the list of changes. */
 export function playerShown(key: string, v: DataValue): string {
-  if (key === 'game_mode') return GAME_MODES[Number(v.value)] ?? v.value;
+  if (key === 'game_mode') return gameModeName(Number(v.value));
   if (v.kind === 'bool') return v.value === 'true' ? 'On' : 'Off';
   if (key === 'xp_progress') return `${Math.round(Number(v.value) * 100)}%`;
   if (key === 'selected_slot') return `Slot ${Number(v.value) + 1}`;
@@ -172,8 +172,12 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
     );
   }
 
-  /** A player Cubit reads only (a Bedrock world's, yet): every value shown, none offered to change. */
+  /** A player Cubit reads only: every value shown, none offered to change. */
   const readOnly = !data.editable;
+  /** A value shown but not offered to change: all of a read-only player's, and those the game sets itself (a Bedrock player's abilities). */
+  const locked = (key: string) => readOnly || !data.values.find((v) => v.key === key)?.editable;
+  /** The game modes a player can be given, by number: Java's 0 to 3; Bedrock's 0 to 2, 5 (the world's) and 6 (spectator). */
+  const modes: [number, string][] = bedrock ? [[0, 'Survival'], [1, 'Creative'], [2, 'Adventure'], [5, 'Default'], [6, 'Spectator']] : GAME_MODES.map((m, i) => [i, m]);
   const value = (key: string) => playerValue(data, pending, key);
   const has = (key: string) => data.values.some((v) => v.key === key);
   const num = (key: string) => Number(value(key)?.value ?? 0);
@@ -190,13 +194,13 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
   const setNumber = (key: string, n: number) => onSet(key, { kind: kindOf(key) === 'float' ? 'float' : 'int', value: String(n) });
   const numberField = (key: string, opts: { min: number; max: number; decimals?: number; label?: string }) => (
     <span className={changed(key) ? 'world-data-changed-field' : ''}>
-      <NumberField label={opts.label ?? PLAYER_LABEL[key] ?? key} value={num(key)} min={opts.min} max={opts.max} decimals={opts.decimals ?? 0} readOnly={readOnly} onCommit={(n) => setNumber(key, n)} />
+      <NumberField label={opts.label ?? PLAYER_LABEL[key] ?? key} value={num(key)} min={opts.min} max={opts.max} decimals={opts.decimals ?? 0} readOnly={locked(key)} onCommit={(n) => setNumber(key, n)} />
     </span>
   );
   const flag = (key: string) =>
     has(key) && (
       <label className={`checkbox${changed(key) ? ' world-data-changed-field' : ''}`}>
-        <input type="checkbox" checked={value(key)?.value === 'true'} disabled={readOnly} onChange={(e) => onSet(key, { kind: 'bool', value: e.target.checked ? 'true' : 'false' })} />
+        <input type="checkbox" checked={value(key)?.value === 'true'} disabled={locked(key)} onChange={(e) => onSet(key, { kind: 'bool', value: e.target.checked ? 'true' : 'false' })} />
         {PLAYER_LABEL[key]}
       </label>
     );
@@ -217,12 +221,14 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
   const respawn = respawnOf(data, pending);
   const respawnChanged = JSON.stringify(respawn) !== JSON.stringify(data.respawn);
   const dimensionId = (d: Spawn['dimension']) => (d === 'nether' ? 'minecraft:the_nether' : d === 'end' ? 'minecraft:the_end' : 'minecraft:overworld');
-  const keepsDimension = dataVersion >= RESPAWN_DIMENSION_FORM;
-  const withPitch = dataVersion >= RESPAWN_PITCH_FORM;
+  const keepsDimension = bedrock || dataVersion >= RESPAWN_DIMENSION_FORM;
+  // Bedrock keeps a respawn point's block and dimension only: no facing, and Cubit sets it as /spawnpoint does.
+  const keepsFacing = !bedrock && keepsDimension;
+  const withPitch = !bedrock && dataVersion >= RESPAWN_PITCH_FORM;
   const setRespawn = (part: Partial<RespawnPoint>) => respawn && onRespawn({ ...respawn, ...part });
   /** A respawn point at a place: where the player stands, or where the camera is. */
   const respawnAt = (pos: [number, number, number], dimension: string, yaw: number, pitch: number) =>
-    onRespawn({ pos: pos.map(Math.floor) as [number, number, number], dimension: keepsDimension ? dimension : 'minecraft:overworld', yaw: keepsDimension ? yaw : 0, pitch: withPitch ? pitch : 0, forced: respawn?.forced ?? true });
+    onRespawn({ pos: pos.map(Math.floor) as [number, number, number], dimension: keepsDimension ? dimension : 'minecraft:overworld', yaw: keepsFacing ? yaw : 0, pitch: withPitch ? pitch : 0, forced: bedrock || (respawn?.forced ?? true) });
   const dimensions = Object.keys(DIMENSION_NAMES);
   // Shown only: the block and its dimension (Bedrock keeps no facing for it).
   const respawnShown = (
@@ -281,7 +287,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
               <span title="Before 1.16 a respawn point is always in the overworld">Overworld</span>
             )}
           </div>
-          {keepsDimension && (
+          {keepsFacing && (
             <>
               <span className="world-data-k" />
               <div className="world-data-inline world-data-wrap">
@@ -300,14 +306,18 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
               </div>
             </>
           )}
-          <span className="world-data-k" />
-          <label
-            className={`checkbox${respawnChanged && respawn.forced !== data.respawn?.forced ? ' world-data-changed-field' : ''}`}
-            title="Without this, the game uses the point only while a bed or a charged respawn anchor is there, as when the player slept in a bed or used an anchor; /spawnpoint sets points that hold anywhere."
-          >
-            <input type="checkbox" checked={respawn.forced} onChange={(e) => setRespawn({ forced: e.target.checked })} />
-            Holds without a bed or respawn anchor there
-          </label>
+          {!bedrock && (
+            <>
+              <span className="world-data-k" />
+              <label
+                className={`checkbox${respawnChanged && respawn.forced !== data.respawn?.forced ? ' world-data-changed-field' : ''}`}
+                title="Without this, the game uses the point only while a bed or a charged respawn anchor is there, as when the player slept in a bed or used an anchor; /spawnpoint sets points that hold anywhere."
+              >
+                <input type="checkbox" checked={respawn.forced} onChange={(e) => setRespawn({ forced: e.target.checked })} />
+                Holds without a bed or respawn anchor there
+              </label>
+            </>
+          )}
         </>
       )}
       <span className="world-data-k" />
@@ -315,7 +325,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
         <button
           className="button small"
           disabled={!has('pos_x')}
-          title={keepsDimension ? 'The block the player stands on, the way they face' : 'The block the player stands on; before 1.16 only in the overworld'}
+          title={keepsFacing ? 'The block the player stands on, the way they face' : keepsDimension ? 'The block the player stands on' : 'The block the player stands on; before 1.16 only in the overworld'}
           onClick={() => respawnAt([num('pos_x'), num('pos_y'), num('pos_z')], playerDimension, yaw, pitch)}
         >
           Where they stand
@@ -402,8 +412,8 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
             ) : (
             <div className="world-data-inline">
               <div className={`segmented${changed('game_mode') ? ' world-data-changed-field' : ''}`} role="radiogroup" aria-label="Player game mode">
-                {GAME_MODES.map((m, i) => (
-                  <button key={m} role="radio" aria-checked={num('game_mode') === i} className={num('game_mode') === i ? 'active' : ''} onClick={() => onSet('game_mode', { kind: 'int', value: String(i) })}>
+                {modes.map(([n, m]) => (
+                  <button key={m} role="radio" aria-checked={num('game_mode') === n} className={num('game_mode') === n ? 'active' : ''} title={n === 5 ? "Plays in the world's game mode" : undefined} onClick={() => onSet('game_mode', { kind: 'int', value: String(n) })}>
                     {m}
                   </button>
                 ))}
@@ -417,7 +427,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
           <>
             <span className="world-data-k">Health</span>
             <div className="world-data-inline">
-              {numberField('health', { min: 0, max: 1024, decimals: 1 })}
+              {numberField('health', { min: 0, max: bedrock ? 20 : 1024, decimals: 1 })}
               <span className="world-data-muted">of 20</span>
               <span className="world-data-bar" aria-hidden="true">
                 <span style={{ width: `${Math.min(100, (health / 20) * 100)}%` }} />
@@ -441,12 +451,12 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
             <span className="world-data-k">Experience</span>
             <div className="world-data-inline world-data-wrap">
               <span className="world-data-muted">Level</span>
-              {numberField('xp_level', { min: 0, max: 21_863 })}
+              {numberField('xp_level', { min: 0, max: bedrock ? 24_791 : 21_863 })}
               {has('xp_progress') && (
                 <>
                   <span className="world-data-muted">and</span>
                   <span className={changed('xp_progress') ? 'world-data-changed-field' : ''}>
-                    <NumberField label={PLAYER_LABEL.xp_progress!} value={Math.round(num('xp_progress') * 100)} min={0} max={99} readOnly={readOnly} onCommit={(n) => onSet('xp_progress', { kind: 'float', value: String(n / 100) })} />
+                    <NumberField label={PLAYER_LABEL.xp_progress!} value={Math.round(num('xp_progress') * 100)} min={0} max={99} readOnly={locked('xp_progress')} onCommit={(n) => onSet('xp_progress', { kind: 'float', value: String(n / 100) })} />
                   </span>
                   <span className="world-data-muted">
                     % to the next level{has('xp_total') ? `, ${value('xp_total')?.value} points in all` : ''}
@@ -475,6 +485,12 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
               {flag('invulnerable')}
               {flag('may_build')}
             </div>
+            {bedrock && !readOnly && (
+              <>
+                <span className="world-data-k" />
+                <span className="world-data-note">Shown only: Cubit does not change a Bedrock player's abilities and speeds, as the game cannot be asked whether it keeps them.</span>
+              </>
+            )}
           </>
         )}
         {has('walk_speed') && (
@@ -675,6 +691,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
               itemName={named(picked.stack.id)}
               enchantments={enchantments}
               hex={dataVersion >= 2566}
+              bedrock={bedrock}
               onChange={(next) => onDetails(picked.container, picked.slot, next)}
             />
             )}

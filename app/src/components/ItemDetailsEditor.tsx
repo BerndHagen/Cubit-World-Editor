@@ -106,11 +106,13 @@ interface LineProps {
   changed: boolean;
   /** Takes the keyboard when shown: a line just added. */
   autoFocus?: boolean;
+  /** Text only, as Bedrock keeps it: no colour, bold or italic to choose. */
+  plain: boolean;
   onCommit(line: TextLine): void;
 }
 
 /** A line of text with one colour, bold and italic: typed, committed on Enter or on leaving it; Escape puts it back. */
-function TextLineField({ line, label, placeholder, hex, ownColour, changed, autoFocus, onCommit }: LineProps) {
+function TextLineField({ line, label, placeholder, hex, ownColour, changed, autoFocus, plain, onCommit }: LineProps) {
   const [text, setText] = useState(line.text);
   useEffect(() => setText(line.text), [line.text]);
   const commit = () => text !== line.text && onCommit({ ...line, text });
@@ -133,13 +135,13 @@ function TextLineField({ line, label, placeholder, hex, ownColour, changed, auto
           }}
         />
       </label>
-      <ColourButton label={label} colour={line.color} ownColour={ownColour} hex={hex} onChoose={(color) => onCommit({ ...line, text, color })} />
-      <button className={`item-text-style${line.bold ? ' on' : ''}`} aria-pressed={line.bold} aria-label={`${label}: bold`} title="Bold" onClick={() => onCommit({ ...line, text, bold: !line.bold })}>
+      {!plain && <ColourButton label={label} colour={line.color} ownColour={ownColour} hex={hex} onChoose={(color) => onCommit({ ...line, text, color })} />}
+      {!plain && <button className={`item-text-style${line.bold ? ' on' : ''}`} aria-pressed={line.bold} aria-label={`${label}: bold`} title="Bold" onClick={() => onCommit({ ...line, text, bold: !line.bold })}>
         B
-      </button>
-      <button className={`item-text-style italic${line.italic ? ' on' : ''}`} aria-pressed={line.italic} aria-label={`${label}: italic`} title="Italic: the game draws names and lore in italics unless told not to" onClick={() => onCommit({ ...line, text, italic: !line.italic })}>
+      </button>}
+      {!plain && <button className={`item-text-style italic${line.italic ? ' on' : ''}`} aria-pressed={line.italic} aria-label={`${label}: italic`} title="Italic: the game draws names and lore in italics unless told not to" onClick={() => onCommit({ ...line, text, italic: !line.italic })}>
         I
-      </button>
+      </button>}
     </div>
   );
 }
@@ -155,12 +157,16 @@ interface Props {
   itemName: string;
   enchantments: readonly EnchantmentTableEntry[] | null;
   hex: boolean;
+  /**
+   * A Bedrock stack: names and lore are plain text (the game keeps no style
+   * with them and draws them upright), and it has no unbreakable flag.
+   */
+  bedrock?: boolean;
   onChange(next: ItemDetails): void;
 }
 
-const blank = (): TextLine => ({ text: '', color: null, bold: false, italic: true });
-
-export function ItemDetailsEditor({ id, details, base, maxDamage, itemName, enchantments, hex, onChange }: Props) {
+export function ItemDetailsEditor({ id, details, base, maxDamage, itemName, enchantments, hex, bedrock = false, onChange }: Props) {
+  const blank = (): TextLine => ({ text: '', color: null, bold: false, italic: !bedrock });
   const [picking, setPicking] = useState(false);
   // A lore line just added takes the keyboard.
   const [added, setAdded] = useState(false);
@@ -183,6 +189,7 @@ export function ItemDetailsEditor({ id, details, base, maxDamage, itemName, ench
             label="Name"
             placeholder={itemName}
             hex={hex}
+            plain={bedrock}
             ownColour="#ffffff"
             changed={!sameLine(details.name, base.name)}
             onCommit={(line) => set({ name: line.text ? line : null, nameRich: false })}
@@ -209,6 +216,7 @@ export function ItemDetailsEditor({ id, details, base, maxDamage, itemName, ench
               label={`Lore line ${i + 1}`}
               placeholder="A line under the name"
               hex={hex}
+              plain={bedrock}
               ownColour="#aa00aa"
               changed={!sameLine(line, base.lore[i])}
               autoFocus={added && i === details.lore.length - 1}
@@ -320,11 +328,15 @@ export function ItemDetailsEditor({ id, details, base, maxDamage, itemName, ench
             </button>
           )}
         </div>
-        <span className="world-data-k" />
-        <label className={`checkbox${details.unbreakable !== base.unbreakable ? ' world-data-changed-field' : ''}`}>
-          <input type="checkbox" checked={details.unbreakable} onChange={(e) => set({ unbreakable: e.target.checked })} />
-          Unbreakable: it takes no damage
-        </label>
+        {!bedrock && (
+          <>
+            <span className="world-data-k" />
+            <label className={`checkbox${details.unbreakable !== base.unbreakable ? ' world-data-changed-field' : ''}`}>
+              <input type="checkbox" checked={details.unbreakable} onChange={(e) => set({ unbreakable: e.target.checked })} />
+              Unbreakable: it takes no damage
+            </label>
+          </>
+        )}
       </>
     ) : details.damage !== null || details.unbreakable ? (
       <>

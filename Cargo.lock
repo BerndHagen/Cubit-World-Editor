@@ -156,6 +156,7 @@ name = "cubit-registry"
 version = "0.1.0"
 dependencies = [
  "cubit-chunk",
+ "cubit-nbt",
 ]
 
 [[package]]

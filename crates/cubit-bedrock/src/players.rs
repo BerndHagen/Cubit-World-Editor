@@ -65,7 +65,8 @@ impl Container {
         }
     }
 
-    fn list(self) -> &'static str {
+    /// The list of the player's record that holds it.
+    pub fn list(self) -> &'static str {
         match self {
             Self::Inventory => "Inventory",
             Self::Armor => "Armor",
@@ -73,6 +74,62 @@ impl Container {
             Self::EnderChest => "EnderChestInventory",
         }
     }
+}
+
+impl Container {
+    /// Whether its stacks name their slot (`Slot`), as the inventory's and
+    /// the ender chest's do; armour and the off hand are by place in their list.
+    pub fn numbered(self) -> bool {
+        matches!(self, Self::Inventory | Self::EnderChest)
+    }
+
+    /// How many slots the game keeps in it.
+    pub fn size(self) -> u8 {
+        match self {
+            Self::Inventory => 36,
+            Self::Armor => 5,
+            Self::Offhand => 1,
+            Self::EnderChest => 27,
+        }
+    }
+}
+
+/// An empty slot as the game keeps one: in the inventory and the ender
+/// chest a stack of no item that names its slot, in the armour and the off
+/// hand an empty compound.
+pub fn empty_stack(container: Container, slot: u8) -> Compound {
+    let mut c = Compound::new();
+    if container.numbered() {
+        c.insert("Count", Tag::Byte(0));
+        c.insert("Damage", Tag::Short(0));
+        c.insert("Name", Tag::String("".into()));
+        c.insert("Slot", Tag::Byte(slot_byte(slot)));
+        c.insert("WasPickedUp", Tag::Byte(0));
+    }
+    c
+}
+
+/// A slot number as the game stores it: a byte, the slots being fewer than 128.
+fn slot_byte(slot: u8) -> i8 {
+    i8::try_from(slot).unwrap_or(i8::MAX)
+}
+
+/// `c` with `key` set to `value`, the keys kept in the order of their
+/// names, as the game writes them.
+pub fn put_sorted(c: &mut Compound, key: &str, value: Tag) {
+    if c.contains_key(key) {
+        c.insert(key, value);
+        return;
+    }
+    let mut entries: Vec<(String, Tag)> =
+        c.iter().map(|(k, v)| (k.to_string_lossy().into_owned(), v.clone())).collect();
+    let at = entries.iter().position(|(k, _)| k.as_str() > key).unwrap_or(entries.len());
+    entries.insert(at, (key.to_owned(), value));
+    let mut out = Compound::new();
+    for (k, v) in entries {
+        out.insert(k.as_str(), v);
+    }
+    *c = out;
 }
 
 /// The armour slots by index of `Armor`.
@@ -97,6 +154,9 @@ pub struct Item {
     /// Its name (`tag.display.Name`).
     pub custom_name: Option<String>,
     pub lore: Vec<String>,
+    /// The keys of what else its `tag` holds, such as `Unbreakable` or
+    /// `display.color`: kept as they are.
+    pub other: Vec<String>,
 }
 
 /// A player of a Bedrock world, as stored.
@@ -145,6 +205,85 @@ impl Player {
 
     pub fn unique_id(&self) -> Option<i64> {
         self.compound()?.get_i64("UniqueID")
+    }
+
+    pub fn compound_mut(&mut self) -> Option<&mut Compound> {
+        self.nbt.tag.as_compound_mut()
+    }
+
+    /// The record as the database keeps it, for a write batch.
+    pub fn change(&self) -> Result<cubit_leveldb::Change> {
+        let bytes = cubit_nbt::to_vec(&self.nbt, Flavor::Bedrock)
+            .map_err(|e| Error::Refused { reason: format!("player {}: {e}", self.key) })?;
+        Ok(cubit_leveldb::Change::Put(self.key.as_bytes().to_vec(), bytes))
+    }
+
+    /// The stack in a slot, as stored; `None` for an empty slot.
+    pub fn stack(&self, container: Container, slot: u8) -> Option<&Compound> {
+        let list = self.compound()?.get_list(container.list())?;
+        let c = if container.numbered() {
+            list.iter().filter_map(Tag::as_compound).find(|c| c.get_i64("Slot") == Some(i64::from(slot)))
+        } else {
+            list.items().get(usize::from(slot)).and_then(Tag::as_compound)
+        }?;
+        c.get_str("Name").filter(|n| !n.is_empty()).map(|_| c)
+    }
+
+    /// Puts `stack` into a slot, `None` emptying it as the game does
+    /// ([`empty_stack`]); a numbered stack gets the slot's `Slot`. The
+    /// list keeps its order and size, and is made where the record has none.
+    pub fn put_stack(&mut self, container: Container, slot: u8, stack: Option<Compound>) -> Result<()> {
+        if slot >= container.size() {
+            return Err(Error::Refused { reason: format!("{} has no slot {slot}", container.name()) });
+        }
+        let mut stack = stack.unwrap_or_else(|| empty_stack(container, slot));
+        if container.numbered() {
+            put_sorted(&mut stack, "Slot", Tag::Byte(slot_byte(slot)));
+        }
+        let key = self.key.clone();
+        let c = self
+            .compound_mut()
+            .ok_or_else(|| Error::Refused { reason: format!("player {key} is not a compound") })?;
+        if c.get_list(container.list()).is_none() {
+            let items: Vec<Tag> =
+                (0..container.size()).map(|n| Tag::Compound(empty_stack(container, n))).collect();
+            put_sorted(c, container.list(), Tag::List(List::from_items(items).map_err(refused)?));
+        }
+        let Some(Tag::List(list)) = c.get_mut(container.list()) else {
+            return Err(Error::Refused {
+                reason: format!("the player's {} is not a list", container.list()),
+            });
+        };
+        let index = if container.numbered() {
+            list.iter().position(|t| t.as_compound().and_then(|c| c.get_i64("Slot")) == Some(i64::from(slot)))
+        } else {
+            Some(usize::from(slot))
+        };
+        match index {
+            Some(i) if i < list.len() => {
+                list.get_mut(i)
+                    .ok_or_else(|| refused("the slot went away"))?
+                    .set(Tag::Compound(stack))
+                    .map_err(refused)?;
+            }
+            _ if container.numbered() => {
+                // A slot the list lacks goes where its number puts it.
+                let at = list
+                    .iter()
+                    .position(|t| {
+                        t.as_compound().and_then(|c| c.get_i64("Slot")).is_some_and(|s| s > i64::from(slot))
+                    })
+                    .unwrap_or(list.len());
+                list.insert(at, Tag::Compound(stack)).map_err(refused)?;
+            }
+            _ => {
+                while list.len() < usize::from(slot) {
+                    list.push(Tag::Compound(Compound::new())).map_err(refused)?;
+                }
+                list.push(Tag::Compound(stack)).map_err(refused)?;
+            }
+        }
+        Ok(())
     }
 
     /// `Pos` as stored, at the player's eyes.
@@ -219,6 +358,10 @@ impl Player {
     }
 }
 
+fn refused(e: impl std::fmt::Display) -> Error {
+    Error::Refused { reason: e.to_string() }
+}
+
 fn read_item(container: Container, slot: i64, id: &str, item: &Compound) -> Item {
     let tag = item.get_compound("tag");
     let display = tag.and_then(|t| t.get_compound("display"));
@@ -236,6 +379,23 @@ fn read_item(container: Container, slot: i64, id: &str, item: &Compound) -> Item
             .filter_map(Tag::as_compound)
             .filter_map(|e| {
                 Some((i16::try_from(e.get_i64("id")?).ok()?, i16::try_from(e.get_i64("lvl")?).ok()?))
+            })
+            .collect(),
+        other: tag
+            .into_iter()
+            .flat_map(|t| t.iter())
+            .flat_map(|(k, v)| {
+                let k = k.to_string_lossy().into_owned();
+                match (k.as_str(), v) {
+                    ("Damage" | "ench", _) => Vec::new(),
+                    ("display", Tag::Compound(d)) => d
+                        .iter()
+                        .map(|(dk, _)| dk.to_string_lossy().into_owned())
+                        .filter(|dk| dk != "Name" && dk != "Lore")
+                        .map(|dk| format!("display.{dk}"))
+                        .collect(),
+                    _ => vec![k],
+                }
             })
             .collect(),
         custom_name: display.and_then(|d| d.get_str("Name")).map(str::to_owned),

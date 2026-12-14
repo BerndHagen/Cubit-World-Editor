@@ -281,6 +281,8 @@ export interface DataRule {
   description: string;
   /** As the rule writes it; null for a rule the version does not know. */
   defaultValue: string | null;
+  /** False for a rule Cubit shows only: one Bedrock keeps nowhere in level.dat. */
+  editable: boolean;
 }
 
 export interface WorldData {
@@ -934,16 +936,16 @@ export interface CubitApi {
     saveData(folder: string, edits: DataEdit[]): Promise<{ edits: number; files: number }>;
     /** One player's values and items; `file` as PlayerInfo.file names them. */
     playerData(folder: string, file: string): Promise<PlayerData>;
-    /** The items of a world at this data version, by id: what a slot can hold and how many. */
-    items(dataVersion: number): Promise<ItemTableEntry[]>;
+    /** The items of a Java world at this data version, or of a Bedrock world ('bedrock', as Java items where Java has them), by id: what a slot can hold and how many. */
+    items(table: number | 'bedrock'): Promise<ItemTableEntry[]>;
     /** The world's data files, for Raw data. */
     rawFiles(folder: string): Promise<RawFileEntry[]>;
     /** Every tag of one data file. */
     rawRead(folder: string, file: string): Promise<RawNode>;
     /** Reads a value in the game's notation, such as 5b or {a: 1}. */
     parseSnbt(text: string): Promise<SnbtValue>;
-    /** The enchantments of a world at this data version: levels, names, the items each goes on. */
-    enchantments(dataVersion: number): Promise<EnchantmentTableEntry[]>;
+    /** The enchantments of a Java world at this data version, or of a Bedrock world ('bedrock', by Java's names): levels, names, the items each goes on. */
+    enchantments(table: number | 'bedrock'): Promise<EnchantmentTableEntry[]>;
     /** Icons of items, from the game files of the world's version already on this computer; null where there are none. Never downloads. */
     itemIcons(folder: string, ids: string[]): Promise<ItemIcons | null>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;

@@ -1,6 +1,6 @@
 // Bedrock worlds in the built app: the library names them Bedrock and leaves
 // out what Cubit does not do for them (backups); World data shows their
-// settings, game rules and players read only; Check
+// settings, game rules and players, and saves changes to them; Check
 // world reads them byte for byte; the 3D view draws them with the Java game
 // files their blocks are read as, offers the editing tools but Delete chunks,
 // which Cubit does not save to Bedrock worlds yet; a fill and a biome made
@@ -20,7 +20,7 @@
 // that folder's layout (CUBIT_BEDROCK_USERS), as the game named its folder.
 // CUBIT_BEDROCK_OUT keeps the screenshots (else the temp folder).
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -324,42 +324,92 @@ try {
   // Its host, in the library's Players.
   const hostRow = (await details.locator('.players').innerText().catch(() => '')).replace(/\s+/g, ' ');
   check("The library lists the game's world's host, with Open here", /Host player/.test(hostRow) && (await details.locator('.players').getByRole('button', { name: /Open the 3D view where Host player stood/ }).isEnabled()), hostRow.slice(0, 120));
-  // World data, read only: what the game stored in level.dat and for its host.
+  // World data: what the game stored in level.dat and for its host, changed and saved into the world.
   await details.getByRole('button', { name: 'World data', exact: true }).click();
   const dataPage = page.locator('.world-data:not([hidden])');
   await dataPage.locator('.world-data-card').first().waitFor({ timeout: 20000 });
   const general = (await dataPage.locator('.world-data-content').innerText()).replace(/\s+/g, ' ');
   check(
-    "World data shows the game's world read only: no Save, no Raw data, the game's own settings",
-    (await dataPage.locator('.world-data-toolbar .badge', { hasText: 'Read only' }).count()) === 1 &&
-      (await dataPage.getByRole('button', { name: 'Save', exact: true }).count()) === 0 &&
+    "World data shows the game's world to change: Save and Discard, no Raw data, the game's own settings, hardcore and the seed shown only",
+    (await dataPage.locator('.world-data-toolbar .badge', { hasText: 'Read only' }).count()) === 0 &&
+      (await dataPage.getByRole('button', { name: 'Save', exact: true }).count()) === 1 &&
       (await dataPage.locator('.world-data-link', { hasText: 'Raw data' }).count()) === 0 &&
-      /Game mode Creative/.test(general) && /Difficulty Normal/.test(general) && /-7148389242537051542/.test(general) && /Minecraft Bedrock 1\.26\.70/.test(general) &&
-      (await dataPage.locator('#wd-name').inputValue()) === 'Meine Welt' && (await dataPage.locator('#wd-name').getAttribute('readonly')) !== null,
+      /Creative/.test(general) && /-7148389242537051542/.test(general) && /Minecraft Bedrock 1\.26\.70/.test(general) &&
+      (await dataPage.locator('#wd-name').inputValue()) === 'Meine Welt' && (await dataPage.locator('#wd-name').getAttribute('readonly')) === null &&
+      (await dataPage.getByRole('checkbox', { name: 'Players have one life' }).isDisabled()) &&
+      (await dataPage.getByRole('radiogroup', { name: 'Game mode' }).getByRole('radio').allInnerTexts()).join() === 'Survival,Creative,Adventure,Spectator',
     general.slice(0, 200),
   );
+  await dataPage.locator('#wd-name').fill('Cubit Welt');
+  await dataPage.getByRole('radiogroup', { name: 'Difficulty' }).getByRole('radio', { name: 'Hard' }).click();
+  await dataPage.getByRole('radiogroup', { name: 'Game mode' }).getByRole('radio', { name: 'Survival' }).click();
   await dataPage.locator('.world-data-link', { hasText: 'Game rules' }).click();
   await dataPage.locator('.world-data-table').waitFor();
   const ruleBoxes = dataPage.locator('.world-data-table input[type="checkbox"]');
   const rulesText = (await dataPage.locator('.world-data-content').innerText()).replace(/\s+/g, ' ');
+  const lockedRules = await ruleBoxes.evaluateAll((b) => b.filter((x) => x.disabled).map((x) => x.getAttribute('aria-label')));
   check(
-    'Its 40 game rules, as the game names them, none to change',
-    /The 40 rules of this version/.test(rulesText) && /Keep inventory/.test(rulesText) && /Player waypoints playerWaypoints everyone/.test(rulesText) && (await ruleBoxes.count()) > 30 && (await ruleBoxes.evaluateAll((b) => b.every((x) => x.disabled))),
-    `${await ruleBoxes.count()} switches; ${rulesText.slice(0, 120)}`,
+    'Its 40 game rules, as the game names them; only the one the game keeps nowhere is shown only',
+    /The 40 rules of this version/.test(rulesText) && /Keep inventory/.test(rulesText) && /Player waypoints playerWaypoints everyone/.test(rulesText) && (await ruleBoxes.count()) > 30 && lockedRules.join() === 'Locatorbar',
+    `${await ruleBoxes.count()} switches, shown only: ${lockedRules.join(', ')}`,
   );
+  await dataPage.getByRole('checkbox', { name: 'Keep inventory' }).check();
+  await dataPage.getByRole('textbox', { name: 'Tick Speed' }).fill('3');
+  await dataPage.getByRole('textbox', { name: 'Tick Speed' }).press('Enter');
   await dataPage.locator('.world-data-link', { hasText: 'Host player' }).click();
   await dataPage.locator('.world-data-slot').first().waitFor({ timeout: 20000 });
   const host = (await dataPage.locator('.world-data-content').innerText()).replace(/\s+/g, ' ');
   const x = await dataPage.getByRole('textbox', { name: 'Position X' }).inputValue().catch(() => '');
+  const modes = await dataPage.getByRole('radiogroup', { name: 'Player game mode' }).getByRole('radio').allInnerTexts();
   check(
-    "The host as the game saved them: where they stand, the world's default game mode, nothing to change",
-    /kept in its database as ~local_player/.test(host) && /The world's default/.test(host) && /Overworld/.test(host) && x === '-446.14' &&
-      (await dataPage.getByRole('button', { name: 'Take out' }).count()) === 0 && (await dataPage.getByRole('button', { name: 'To the world spawn' }).count()) === 0,
-    `x ${x}; ${host.slice(0, 160)}`,
+    "The host as the game saved them, to change: where they stand, Bedrock's game modes, abilities shown only",
+    /kept in its database as ~local_player/.test(host) && /Overworld/.test(host) && x === '-446.14' && modes.join() === 'Survival,Creative,Adventure,Default,Spectator' &&
+      (await dataPage.getByRole('radiogroup', { name: 'Player game mode' }).getByRole('radio', { name: 'Default' }).getAttribute('aria-checked')) === 'true' &&
+      (await dataPage.getByRole('checkbox', { name: 'May fly' }).isDisabled()) && !(await dataPage.getByRole('textbox', { name: 'Health' }).isDisabled()) &&
+      (await dataPage.getByRole('button', { name: 'To the world spawn' }).count()) === 1,
+    `x ${x}; modes ${modes.join(',')}; ${host.slice(0, 120)}`,
   );
+  await dataPage.getByRole('textbox', { name: 'Health' }).fill('7.5');
+  await dataPage.getByRole('textbox', { name: 'Health' }).press('Enter');
+  await dataPage.getByRole('radiogroup', { name: 'Player game mode' }).getByRole('radio', { name: 'Adventure' }).click();
+  // A blue bed into the first empty hotbar slot: Bedrock's bed of colour 11, chosen as Java's blue bed.
+  const empty = dataPage.locator('.world-data-slot:not(.filled)[aria-label^="Hotbar slot"]').first();
+  const emptyName = ((await empty.getAttribute('aria-label')) ?? '').split(':')[0];
+  await empty.dblclick();
+  await page.getByRole('textbox', { name: 'Find an item' }).fill('blue bed');
+  await page.locator('.item-picker-row[data-item="minecraft:blue_bed"]').dblclick();
+  const pickerNames = await page.locator('.item-picker').count();
+  // Its picture, drawn with the Java game files the world is read as.
+  const bedIcon = await dataPage.locator(`.world-data-slot[aria-label^="${emptyName}:"] .block-icon`).waitFor({ timeout: 60000 }).then(() => true, () => false);
+  check('The bed shows its icon in the slot, drawn with the Java game files', bedIcon, emptyName);
+  await dataPage.locator('.world-data-changes').getByText(/blue bed/i).first().waitFor({ timeout: 5000 });
+  const listed = (await dataPage.locator('.world-data-changes').innerText()).replace(/\s+/g, ' ');
+  check('Each change waits in the list until saved', /Cubit Welt/.test(listed) && /Hard/.test(listed) && /Keep inventory/.test(listed) && /7\.5/.test(listed) && /Adventure/.test(listed) && /blue bed/i.test(listed) && pickerNames === 0, listed.slice(0, 240));
   await page.screenshot({ path: path.join(out, 'bedrock-world-data.png') });
+  await dataPage.getByRole('button', { name: 'Save', exact: true }).click();
+  await dataPage.locator('.world-data-none', { hasText: 'Nothing changed yet.' }).waitFor({ timeout: 60000 });
+  const saved = (await dataPage.innerText()).replace(/\s+/g, ' ');
+  // Cubit reads what was written back from the world's files.
+  const gameFolder = path.join(gameWorlds('6429765600287847837'), 'gHIzdLz-X-4=');
+  const cli = (args) => spawnSync(path.join(repoDir, 'target', 'release', process.platform === 'win32' ? 'cubit.exe' : 'cubit'), args, { encoding: 'utf8' }).stdout;
+  const dataNow = cli(['data', gameFolder]);
+  const hostNow = cli(['player', gameFolder, '~local_player']);
+  const slotNumber = Number(/Hotbar slot (\d+)/.exec(emptyName)?.[1] ?? 0) - 1;
+  const parts = {
+    notice: /Saved 8 changes into the world\. A backup was taken first\./.test(saved),
+    name: /name\s+Cubit Welt/.test(dataNow) && readFileSync(path.join(gameFolder, 'levelname.txt'), 'utf8') === 'Cubit Welt',
+    difficulty: /difficulty\s+hard/.test(dataNow),
+    'game mode': /game_mode\s+0\s/.test(dataNow),
+    rules: /keepInventory\s+true/.test(dataNow) && /randomTickSpeed\s+3/.test(dataNow),
+    health: /^health\t7\.5$/m.test(hostNow),
+    'player game mode': /^game_mode\t2$/m.test(hostNow),
+    bed: new RegExp(`^item\tinventory\t${slotNumber}\tminecraft:bed\t1`, 'm').test(hostNow) && /Damage: 11s, Name: "minecraft:bed"/.test(hostNow),
+  };
+  const missing = Object.entries(parts).filter(([, ok]) => !ok).map(([k]) => k);
+  check('Saved into the world, after a backup: level.dat, levelname.txt and the host as changed', missing.length === 0, missing.length ? `not as changed: ${missing.join(', ')}` : `${/Saved[^.]*\./.exec(saved)?.[0]}; the bed in ${emptyName}`);
+  await page.screenshot({ path: path.join(out, 'bedrock-world-data-saved.png') });
   await dataPage.locator('.world-data-back').click();
-  await details.locator('h2', { hasText: 'Meine Welt' }).waitFor();
+  await details.locator('h2', { hasText: 'Cubit Welt' }).waitFor();
   await details.getByRole('button', { name: 'Check world' }).click();
   await details.locator('.check-verdict').waitFor({ timeout: 120000 });
   const gameVerdict = (await details.locator('.check-verdict').innerText()).replace(/\s+/g, ' ');

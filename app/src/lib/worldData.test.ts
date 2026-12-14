@@ -47,6 +47,7 @@ const rule = (id: string, group: string, value: string, dflt: string | null, nam
   name,
   description: '',
   defaultValue: dflt,
+  editable: true,
 });
 
 const data: WorldData = {

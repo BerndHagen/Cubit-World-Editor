@@ -11,5 +11,8 @@ authors.workspace = true
 [dependencies]
 cubit-chunk.workspace = true
 
+[dev-dependencies]
+cubit-nbt.workspace = true
+
 [lints]
 workspace = true

@@ -106,6 +106,27 @@ node tools/gate/bedrock-write.mjs
 node tools/gate/bedrock-write.mjs --negative --every 20
 ```
 
+`bedrock-world-data.mjs` checks what `crates/cubit-world/src/bedrock_data.rs`
+writes into a world's `level.dat` (`cubit data`): the server reopens the world
+and tells the spawn, the time, the weather and every game rule as Cubit set
+them; the server takes its game mode and difficulty from server.properties,
+so for those (and the rest) the game makes the same changes by command in a
+world of its own, and Cubit's `level.dat` must hold the same keys, kinds and
+values, read with `bedrock-nbt.mjs`, not Cubit's reader.
+`bedrock-player-edit.mjs` checks what it writes into a player's record
+(`cubit player <world> <record> ...`), and needs a person who joins twice:
+the game dresses them, Cubit changes their values, items, enchantments and
+respawn point, and the game tells each as they join again. Both take
+`--negative` (Cubit writes nothing). The tables they use are the game's:
+`tools/registry/bedrock-items.mjs` has the server make a stack of every item
+and tell which enchantments each takes and which exclude each other.
+
+```
+node tools/gate/bedrock-world-data.mjs
+node tools/gate/bedrock-world-data.mjs --negative
+node tools/gate/bedrock-player-edit.mjs
+```
+
 They set up the server with `bedrock.mjs`, which also sends commands one
 at a time and waits for each answer: the server drops the answers of
 commands typed faster than it runs them.

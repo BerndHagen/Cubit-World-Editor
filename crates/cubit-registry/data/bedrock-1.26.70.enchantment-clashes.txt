@@ -1,0 +1,21 @@
+# Bedrock 1.26.70.3: enchantments the game does not put on one item together. Written by tools/registry/bedrock-items.mjs.
+bane_of_arthropods breach
+bane_of_arthropods density
+bane_of_arthropods sharpness
+bane_of_arthropods smite
+blast_protection fire_protection
+blast_protection projectile_protection
+blast_protection protection
+breach density
+breach smite
+channeling riptide
+density smite
+depth_strider frost_walker
+fire_protection projectile_protection
+fire_protection protection
+fortune silk_touch
+infinity mending
+loyalty riptide
+multishot piercing
+projectile_protection protection
+sharpness smite

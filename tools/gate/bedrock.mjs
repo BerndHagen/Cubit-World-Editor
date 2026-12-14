@@ -205,7 +205,15 @@ export async function touch(s, chunks) {
  * game names a bed's or a banner's colour, or a pot's plant), its slots and
  * what they hold, and a piston's state; `scriptevent cubit:entities <tag>`
  * with every entity loaded ({@link gameEntities}); `scriptevent cubit:types`
- * with every entity type ({@link gameEntityTypes}). The server logs what scripts say
+ * with every entity type ({@link gameEntityTypes}); `scriptevent cubit:world`
+ * with the world's difficulty, spawn, time and hardcore ({@link gameWorld});
+ * and, for tools/registry/bedrock-items.mjs, `cubit:item-types` (every item
+ * type with a new stack's size, durability and name key), `cubit:item-barrels`
+ * (a new stack of each into barrels) and `cubit:enchant-items` (the
+ * enchantments each item takes, and the pairs the game keeps off one item:
+ * it refuses those by throwing, not by answering no). A block's answer
+ * names each slot's item by its name key (`keys`), which tells a bed's
+ * colour. The server logs what scripts say
  * only with its content log on the console, which this turns on. Call
  * before the server first opens the world.
  */
@@ -224,7 +232,9 @@ export function scriptProbe(dir, world) {
   );
   writeFileSync(
     path.join(pack, 'scripts', 'main.js'),
-    `import { BiomeTypes, EnchantmentTypes, EntityTypes, ItemStack, system, world } from '@minecraft/server';
+    `import { BiomeTypes, EnchantmentTypes, EntityTypes, ItemStack, ItemTypes, system, world } from '@minecraft/server';
+const itemIds = () => ItemTypes.getAll().map((t) => t.id).sort();
+const enchantmentTypes = () => EnchantmentTypes.getAll().sort((a, b) => (a.id < b.id ? -1 : 1));
 function playerReport(p) {
   const r = {};
   const tryIt = (k, f) => { try { r[k] = f(); } catch (err) { r[k] = 'error: ' + String(err); } };
@@ -238,13 +248,15 @@ function playerReport(p) {
   for (const a of ['player.hunger', 'player.saturation', 'player.exhaustion']) tryIt(a, () => p.getComponent('minecraft:' + a)?.currentValue ?? null);
   tryIt('level', () => p.level);
   tryIt('xpAtLevel', () => p.xpEarnedAtCurrentLevel);
+  tryIt('xpNeeded', () => p.totalXpNeededForNextLevel);
+  tryIt('air', () => p.getComponent('minecraft:breathable')?.airSupply ?? null);
   tryIt('totalXp', () => p.getTotalXp());
   tryIt('selectedSlot', () => p.selectedSlotIndex);
   tryIt('flying', () => p.isFlying);
   tryIt('spawn', () => { const s = p.getSpawnPoint(); return s ? [s.x, s.y, s.z, s.dimension.id] : null; });
   const stack = (s) => {
     if (!s) return null;
-    const out = { type: s.typeId, amount: s.amount };
+    const out = { type: s.typeId, amount: s.amount, key: s.localizationKey };
     try { if (s.nameTag) out.name = s.nameTag; } catch {}
     try { const l = s.getLore(); if (l.length) out.lore = l; } catch {}
     try { const e = s.getComponent('minecraft:enchantable')?.getEnchantments(); if (e?.length) out.enchantments = e.map((x) => x.type.id + ':' + x.level); } catch {}
@@ -290,6 +302,115 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
       if (placed) n++;
     }
     console.warn('CUBIT enchants ' + all.length);
+    return;
+  }
+  if (e.id === 'cubit:world') {
+    // What the game says of the world itself: difficulty, spawn, time, weather, hardcore, default game mode.
+    const r = {};
+    const tryIt = (k, f) => { try { r[k] = f(); } catch (err) { r[k] = 'error: ' + String(err); } };
+    tryIt('difficulty', () => world.getDifficulty());
+    tryIt('spawn', () => { const s = world.getDefaultSpawnLocation(); return [s.x, s.y, s.z]; });
+    tryIt('timeOfDay', () => world.getTimeOfDay());
+    tryIt('day', () => world.getDay());
+    tryIt('absoluteTime', () => world.getAbsoluteTime());
+    tryIt('weather', () => world.getDimension('overworld').getWeather());
+    tryIt('hardcore', () => world.isHardcore);
+    tryIt('defaultGameMode', () => world.getDefaultGameMode());
+    console.warn('CUBIT world ' + e.message + ' ' + JSON.stringify(r));
+    return;
+  }
+  if (e.id === 'cubit:item-types') {
+    // Every item type: a new stack's size limit, name key, durability and whether it takes enchantments.
+    const tag = e.message;
+    const all = itemIds();
+    system.runJob((function* () {
+      for (const id of all) {
+        const r = { id };
+        try {
+          const s = new ItemStack(id, 1);
+          r.max = s.maxAmount;
+          r.key = s.localizationKey;
+          const d = s.getComponent('minecraft:durability');
+          if (d) r.durability = d.maxDurability;
+          r.enchantable = !!s.getComponent('minecraft:enchantable');
+        } catch (err) { r.error = String(err); }
+        console.warn('CUBIT itemtype ' + tag + ' ' + JSON.stringify(r));
+        yield;
+      }
+      console.warn('CUBIT itemtypes ' + tag + ' ' + all.length);
+    })());
+    return;
+  }
+  if (e.id === 'cubit:item-barrels') {
+    // A new stack of one of every item type into the barrels from x0 y z0 on, \`width\` to a row, 27 to a barrel.
+    const [x0, y, z0, width] = e.message.split(' ').map(Number);
+    const d = world.getDimension('overworld');
+    const all = itemIds();
+    system.runJob((function* () {
+      let k = 0;
+      for (const id of all) {
+        try {
+          const s = new ItemStack(id, 1);
+          const b = Math.floor(k / 27);
+          d.getBlock({ x: x0 + (b % width), y, z: z0 + Math.floor(b / width) }).getComponent('minecraft:inventory').container.setItem(k % 27, s);
+          console.warn('CUBIT barrel-item ' + JSON.stringify({ k, id }));
+          k++;
+        } catch (err) {
+          console.warn('CUBIT barrel-item ' + JSON.stringify({ k: null, id, error: String(err) }));
+        }
+        yield;
+      }
+      console.warn('CUBIT barrel-items ' + k);
+    })());
+    return;
+  }
+  if (e.id === 'cubit:enchant-items') {
+    // Which enchantments each item takes (at level 1), then the pairs that exclude each other on an item taking both.
+    const tag = e.message;
+    const types = enchantmentTypes();
+    const all = itemIds();
+    system.runJob((function* () {
+      const takes = new Map();
+      for (const id of all) {
+        let en = null;
+        try { en = new ItemStack(id, 1).getComponent('minecraft:enchantable'); } catch {}
+        if (en) {
+          const ok = [];
+          for (const t of types) { try { if (en.canAddEnchantment({ type: t, level: 1 })) ok.push(t.id); } catch {} }
+          console.warn('CUBIT takes ' + tag + ' ' + id + ' ' + ok.join(','));
+          for (const x of ok) { if (!takes.has(x)) takes.set(x, []); takes.get(x).push(id); }
+        }
+        yield;
+      }
+      // The pairs outside the job: the game adds no enchantment to a stack from within one.
+      system.run(() => {
+        for (const a of types) for (const b of types) {
+          if (a.id >= b.id) continue;
+          // Judged on an item that is not a book: the game puts nothing on a plain book, and a book takes every enchantment.
+          const on = (takes.get(a.id) ?? []).find((i) => !/book$/.test(i) && (takes.get(b.id) ?? []).includes(i));
+          if (!on) continue;
+          const clash = (first, second) => {
+            // The stack itself is held: its component does nothing once the stack is let go.
+            const stack = new ItemStack(on, 1);
+            const en = stack.getComponent('minecraft:enchantable');
+            en.addEnchantment({ type: EnchantmentTypes.get(first.id), level: 1 });
+            const next = { type: EnchantmentTypes.get(second.id), level: 1 };
+            // The game refuses a clashing one by throwing (as a level out of bounds), not by answering no.
+            try {
+              if (!en.canAddEnchantment(next)) return true;
+              en.addEnchantment(next);
+            } catch {
+              return true;
+            }
+            return false;
+          };
+          try {
+            if (clash(a, b) || clash(b, a)) console.warn('CUBIT excl ' + tag + ' ' + a.id + ' ' + b.id + ' ' + on);
+          } catch (err) { console.warn('CUBIT excl-error ' + tag + ' ' + a.id + ' ' + b.id + ' ' + on + ' ' + String(err)); }
+        }
+        console.warn('CUBIT enchant-items ' + tag + ' done');
+      });
+    })());
     return;
   }
   if (e.id === 'cubit:dress') {
@@ -355,8 +476,9 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
       const item = b.getItemStack(1, true);
       const inv = b.getComponent('minecraft:inventory');
       const held = [];
-      if (inv) for (let i = 0; i < inv.container.size; i++) { const s = inv.container.getItem(i); if (s) held.push(s.typeId + '*' + s.amount); }
-      const answer = { type: b.typeId, item: item?.typeId ?? null, name: item?.localizationKey ?? null, slots: inv ? inv.container.size : null, holds: held, piston: b.getComponent('minecraft:piston')?.state ?? null };
+      const keys = {};
+      if (inv) for (let i = 0; i < inv.container.size; i++) { const s = inv.container.getItem(i); if (s) { held.push(s.typeId + '*' + s.amount); keys[i] = s.localizationKey; } }
+      const answer = { type: b.typeId, item: item?.typeId ?? null, name: item?.localizationKey ?? null, slots: inv ? inv.container.size : null, holds: held, keys, piston: b.getComponent('minecraft:piston')?.state ?? null };
       console.warn(key + JSON.stringify(answer));
     } catch (err) {
       console.warn(key + JSON.stringify({ error: String(err) }));
@@ -460,4 +582,25 @@ export async function gameEntityTypes(s) {
 export async function gameBiomes(s) {
   const line = await s.command('scriptevent cubit:names', 30000, /CUBIT names /);
   return line.slice(line.indexOf('CUBIT names ') + 'CUBIT names '.length).trim().split(' ');
+}
+
+/** What the game says of the world itself, through {@link scriptProbe}: `{ difficulty, spawn, timeOfDay, day, absoluteTime, weather, hardcore, defaultGameMode }`, each an error text where the Script API has none. */
+let worldAsks = 0;
+export async function gameWorld(s) {
+  const key = `CUBIT world w${++worldAsks} `;
+  const line = await s.command(`scriptevent cubit:world w${worldAsks}`, 30000, new RegExp(key));
+  return JSON.parse(line.slice(line.indexOf(key) + key.length));
+}
+
+/** Every game rule with its value, as `/gamerule` lists them: a Map of name to text. */
+export async function gameRules(s) {
+  const from = s.log.length;
+  s.send('gamerule');
+  const listed = await s.until(/INFO\] (commandBlockOutput = [^\r\n]*)/, 30000, from);
+  return new Map(
+    /INFO\] (commandBlockOutput = [^\r\n]*)/
+      .exec(listed)[1]
+      .split(', ')
+      .map((p) => p.split(' = ')),
+  );
 }

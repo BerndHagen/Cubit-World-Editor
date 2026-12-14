@@ -779,6 +779,8 @@ pub struct DataRule {
     pub description: String,
     /// As the rule writes it; absent for rules the version does not know.
     pub default_value: Option<String>,
+    /// False for a rule Cubit shows only: one Bedrock keeps nowhere in level.dat.
+    pub editable: bool,
 }
 
 /// A group of game rules.
@@ -798,7 +800,7 @@ pub struct WorldDataInfo {
     pub rules: Vec<DataRule>,
     pub rules_file: String,
     pub groups: Vec<DataGroup>,
-    /// False where Cubit reads the world's data only (a Bedrock world, yet).
+    /// False where Cubit reads the world's data only.
     pub editable: bool,
 }
 
@@ -831,7 +833,12 @@ impl Task for ReadDataTask {
                     key: s.key.to_owned(),
                     value: DataValue::from(&s.value),
                     file: s.file.clone(),
-                    editable: data.editable && editable.get(s.key).copied().unwrap_or(false),
+                    editable: data.editable
+                        && if bedrock {
+                            cubit_world::bedrock_data::setting_editable(s.key)
+                        } else {
+                            editable.get(s.key).copied().unwrap_or(false)
+                        },
                 })
                 .collect(),
             rules: data
@@ -845,6 +852,11 @@ impl Task for ReadDataTask {
                     name: r.info.map_or("", |i| i.name).to_owned(),
                     description: r.info.map_or("", |i| i.description).to_owned(),
                     default_value: r.info.map(|i| i.default.to_owned()),
+                    editable: data.editable
+                        && (!bedrock
+                            || cubit_registry::bedrock::game_rules()
+                                .iter()
+                                .any(|b| b.info.id == r.id && b.key.is_some())),
                 })
                 .collect(),
             rules_file: data.rules_file,
@@ -1008,6 +1020,15 @@ impl Task for SaveDataTask {
     type JsValue = DataSaved;
 
     fn compute(&mut self) -> Result<Self::Output> {
+        if cubit_bedrock::is_bedrock_world(&self.folder) {
+            // Refuses while the game has the world open; backs it up before writing.
+            let saved =
+                cubit_world::bedrock_data::save(&self.folder, &self.edits, &store()).map_err(io_error)?;
+            return Ok(DataSaved {
+                edits: to_u32(self.edits.len()),
+                files: to_u32(usize::from(saved.level) + saved.players),
+            });
+        }
         let changes =
             cubit_world::world_data::world_data_changes(&self.folder, &self.edits).map_err(io_error)?;
         // Refuses while the game has the world open; backs it up before the first change.
@@ -1211,7 +1232,7 @@ pub struct PlayerDataInfo {
     pub equipment_compound: bool,
     /// None: they come back at the world spawn.
     pub respawn: Option<RespawnInfo>,
-    /// False where Cubit reads the player only (a Bedrock world's, yet).
+    /// False where Cubit reads the player only.
     pub editable: bool,
 }
 
@@ -1393,6 +1414,58 @@ pub fn item_table(data_version: i32) -> Vec<ItemTableEntry> {
             max_stack: u32::from(i.max_stack),
             max_damage: u32::from(i.max_damage),
             name: i.name.to_owned(),
+        })
+        .collect()
+}
+
+/// The items Cubit can put in a Bedrock player's slots, as the page names
+/// them: by the Java item each is (its name Java's), one Java has not by
+/// its Bedrock id and English name; stack sizes and wear the game's.
+#[napi]
+pub fn bedrock_item_table() -> Vec<ItemTableEntry> {
+    use cubit_registry::bedrock as table;
+    table::items()
+        .iter()
+        .map(|i| ItemTableEntry {
+            id: i.shown_id().to_owned(),
+            max_stack: u32::from(i.max_stack),
+            max_damage: u32::from(i.max_damage),
+            name: i
+                .java
+                .and_then(|j| cubit_registry::item(table::JAVA_DATA_VERSION, j))
+                .map(|j| j.name)
+                .or(i.name)
+                .unwrap_or(i.id)
+                .to_owned(),
+        })
+        .collect()
+}
+
+/// Bedrock's enchantments as the page names them: by Java's names, each
+/// with the items the game puts it on and those it clashes with there.
+#[napi]
+pub fn bedrock_enchantment_table() -> Vec<EnchantmentTableEntry> {
+    use cubit_registry::bedrock as table;
+    table::enchantments()
+        .iter()
+        .map(|e| {
+            let id = table::java_enchantment(e);
+            EnchantmentTableEntry {
+                name: cubit_registry::enchantment(table::JAVA_DATA_VERSION, &id)
+                    .map_or_else(|| e.name.replace('_', " "), |j| j.name.to_owned()),
+                max_level: u32::from(e.max_level),
+                items: table::items()
+                    .iter()
+                    .filter(|i| i.enchantments.contains(&e.name))
+                    .map(|i| i.shown_id().to_owned())
+                    .collect(),
+                exclusive: table::enchantments()
+                    .iter()
+                    .filter(|o| table::enchantments_clash(e.name, o.name))
+                    .map(table::java_enchantment)
+                    .collect(),
+                id,
+            }
         })
         .collect()
 }

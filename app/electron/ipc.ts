@@ -283,7 +283,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return {
       dataVersion: d.dataVersion,
       settings: d.settings.map((s) => ({ key: s.key, value: { kind: kind(s.value.kind), value: s.value.value }, file: s.file, editable: s.editable })),
-      rules: d.rules.map((r) => ({ id: r.id, value: { kind: kind(r.value.kind), value: r.value.value }, stored: r.stored, group: r.group, name: r.name, description: r.description, defaultValue: r.defaultValue ?? null })),
+      rules: d.rules.map((r) => ({ id: r.id, value: { kind: kind(r.value.kind), value: r.value.value }, stored: r.stored, group: r.group, name: r.name, description: r.description, defaultValue: r.defaultValue ?? null, editable: r.editable })),
       rulesFile: d.rulesFile,
       groups: d.groups,
       editable: d.editable,
@@ -302,9 +302,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       editable: p.editable,
     };
   });
-  handle('world:items', async (_e, dataVersion): Promise<ItemTableEntry[]> => {
-    if (!Number.isInteger(dataVersion)) throw new Error('items take a data version');
-    return native.itemTable(dataVersion as number);
+  handle('world:items', async (_e, table): Promise<ItemTableEntry[]> => {
+    if (table === 'bedrock') return native.bedrockItemTable();
+    if (!Number.isInteger(table)) throw new Error('items take a data version or bedrock');
+    return native.itemTable(table as number);
   });
   handle('world:raw-files', async (_e, value): Promise<RawFileEntry[]> => native.rawFiles(world(value)));
   handle('world:raw-read', async (_e, value, file): Promise<RawNode> => {
@@ -316,9 +317,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const r = native.parseSnbt(text);
     return { kind: r.kind ?? null, text: r.text ?? null, error: r.error ?? null };
   });
-  handle('world:enchantments', async (_e, dataVersion): Promise<EnchantmentTableEntry[]> => {
-    if (!Number.isInteger(dataVersion)) throw new Error('enchantments take a data version');
-    return native.enchantmentTable(dataVersion as number);
+  handle('world:enchantments', async (_e, table): Promise<EnchantmentTableEntry[]> => {
+    if (table === 'bedrock') return native.bedrockEnchantmentTable();
+    if (!Number.isInteger(table)) throw new Error('enchantments take a data version or bedrock');
+    return native.enchantmentTable(table as number);
   });
   handle('world:save-data', async (_e, value, edits) => {
     const folder = world(value);

@@ -122,7 +122,7 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
             <Icon name="shield" />
             Check world
           </button>
-          <button className="button" onClick={onWorldData} disabled={!w} title={w?.edition === 'bedrock' ? "The world's settings, game rules and players, read only: game mode, difficulty, spawn, time, weather" : "The world's settings and game rules: game mode, difficulty, spawn, time, weather"}>
+          <button className="button" onClick={onWorldData} disabled={!w} title={w?.edition === 'bedrock' ? "The world's settings, game rules and players: game mode, difficulty, spawn, time, weather" : "The world's settings and game rules: game mode, difficulty, spawn, time, weather"}>
             <Icon name="worldData" />
             World data
           </button>

@@ -1333,12 +1333,14 @@ impl Stage {
     /// states staged, the Bedrock block entities a copy or a move carried
     /// to new places, and each 4 x 4 x 4 cell whose biome differs, set
     /// whole ([`cubit_bedrock::World::edit`]), and its entities, kept,
-    /// removed and copied ([`cubit_bedrock::World::entity_edit`]). Refused where the world's
+    /// removed and copied ([`cubit_bedrock::World::entity_edit`]), and the
+    /// chunks deleted, each whole with its entities
+    /// ([`cubit_bedrock::World::delete_chunks`]). Refused where the world's
     /// records of a staged region changed since they were staged (the game
     /// wrote them), and for what Cubit does not write to Bedrock worlds
     /// yet: a Java entity's or block entity's data (a block placed with none
     /// gets the record the game makes for it, with what its Java state
-    /// decides of it, [`cubit_bedrock::block_data`]), deleted chunks.
+    /// decides of it, [`cubit_bedrock::block_data`]).
     pub fn bedrock_edit(
         &self,
         world: &Arc<cubit_bedrock::World>,
@@ -1363,6 +1365,9 @@ impl Stage {
         let mut digests: BTreeMap<String, Digest> = BTreeMap::new();
         let mut edits = cubit_bedrock::Edits::default();
         let mut entity_chunks: Vec<cubit_bedrock::EntityChunkEdit> = Vec::new();
+        // Chunks deleted, and entity chunks emptied by a deletion: a chunk's entities go with it.
+        let mut deleted: Vec<(cubit_bedrock::Dimension, i32, i32)> = Vec::new();
+        let mut entities_gone: Vec<(cubit_bedrock::Dimension, i32, i32)> = Vec::new();
         for (done, (area, cx, cz, path)) in staged.into_iter().enumerate() {
             let region =
                 format!("{}/r.{}.{}.mca", self.area_folder(area), cx.div_euclid(32), cz.div_euclid(32));
@@ -1385,7 +1390,14 @@ impl Stage {
                 )));
             }
             if path.extension().is_some_and(|e| e == "gone") {
-                return Err(stage_error("Cubit cannot delete chunks of Bedrock worlds yet"));
+                let chunk = (bedrock_dimension(area.dimension), cx, cz);
+                if area.entities {
+                    entities_gone.push(chunk)
+                } else {
+                    deleted.push(chunk)
+                }
+                report(done + 1, total);
+                continue;
             }
             let nbt = read_z(&path)?;
             if area.entities {
@@ -1410,9 +1422,21 @@ impl Stage {
             bedrock_differences(area.dimension, &before, &after, &mut edits)?;
             report(done + 1, total);
         }
+        // An entity chunk gone without its chunk (not made by Delete chunks, which takes both) loses its entities only.
+        for (dimension, cx, cz) in entities_gone {
+            if !deleted.contains(&(dimension, cx, cz)) {
+                entity_chunks.push(cubit_bedrock::EntityChunkEdit {
+                    dimension,
+                    cx,
+                    cz,
+                    entities: Vec::new(),
+                });
+            }
+        }
         let mut changes = world.edit(&edits).map_err(|e| stage_error(e.to_string()))?;
         let entities = world.entity_edit(&entity_chunks).map_err(|e| stage_error(e.to_string()))?;
         changes.extend(entities.changes);
+        changes.extend(world.delete_chunks(&deleted).map_err(|e| stage_error(e.to_string()))?);
         Ok(BedrockSave { changes, world_start_count: entities.world_start_count })
     }
 
@@ -2906,7 +2930,6 @@ fn bedrock_refusal(op: &Operation) -> Result<()> {
                 "Bedrock has no biome {biome}: its End has one biome, minecraft:the_end, and it has no void or biomes of data packs"
             ))),
         },
-        Edit::DeleteChunks => Err(stage_error("Cubit cannot delete chunks of Bedrock worlds yet")),
         Edit::Paste(paste) | Edit::Move { paste, .. } => {
             let clipboard = &paste.clipboard;
             let java_entities = clipboard

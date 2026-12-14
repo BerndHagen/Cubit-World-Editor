@@ -2,9 +2,9 @@
 // out what Cubit does not do for them (backups); World data shows their
 // settings, game rules and players, and saves changes to them; Check
 // world reads them byte for byte; the 3D view draws them with the Java game
-// files their blocks are read as, offers the editing tools but Delete chunks,
-// which Cubit does not save to Bedrock worlds yet; a fill and a biome made
-// through the inspector are staged and saved into the world's database,
+// files their blocks are read as, offers the editing tools; a fill, a biome
+// and Delete chunks made through the inspector are staged and saved into the
+// world's database,
 // where Cubit reads them from disk, and the biome list holds only the
 // biomes Bedrock has. A Java world beside
 // them keeps everything.
@@ -137,8 +137,8 @@ try {
   );
   const tools = await page.locator('.world-view-tools button').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label') ?? x.textContent?.trim()));
   check(
-    'The editing tools are offered, Biome too, but Delete chunks, which Cubit does not save to Bedrock worlds yet',
-    ['Fill', 'Replace', 'Smooth', 'Move', 'Paste', 'Brush', 'Shape', 'Biome', 'Look', 'Ruler', 'Map'].every((t) => tools.includes(t)) && !tools.includes('Delete chunks'),
+    'The editing tools are offered, Biome and Delete chunks too',
+    ['Fill', 'Replace', 'Smooth', 'Move', 'Paste', 'Brush', 'Shape', 'Biome', 'Delete chunks', 'Look', 'Ruler', 'Map'].every((t) => tools.includes(t)),
     tools.join(', '),
   );
 
@@ -164,10 +164,9 @@ try {
   check('The status line names no region file', !/\.mca/.test(status));
   await page.screenshot({ path: path.join(out, 'bedrock-view.png') });
 
-  // Y chooses Biome, with only the biomes Bedrock has; the key of Delete chunks, not offered, does nothing.
+  // Y chooses Biome, with only the biomes Bedrock has.
   await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('y');
-  await page.keyboard.press('Shift+Delete');
   const pressed = await page.locator('.world-view-tools [aria-pressed="true"]').evaluateAll((b) => b.map((x) => x.getAttribute('aria-label')));
   const biomeRows = await page.locator('.biome-row').count();
   await page.getByLabel('Search biomes').fill('void');
@@ -176,8 +175,8 @@ try {
   const endRows = (await page.locator('.biome-row').allInnerTexts()).map((t) => t.trim());
   await page.getByLabel('Search biomes').fill('');
   check(
-    'Y chooses Biome, listing the biomes Bedrock has: not the void or the End\'s islands and highlands; Shift+Del chooses nothing',
-    pressed.includes('Biome') && !pressed.includes('Delete chunks') && biomeRows === 62 && voidRows === 0 && endRows.length === 1 && /The End/i.test(endRows[0] ?? ''),
+    'Y chooses Biome, listing the biomes Bedrock has: not the void or the End\'s islands and highlands',
+    pressed.includes('Biome') && biomeRows === 62 && voidRows === 0 && endRows.length === 1 && /The End/i.test(endRows[0] ?? ''),
     `${pressed.join(', ')}; ${biomeRows} biomes; ${voidRows} void; end: ${endRows.join(' | ')}`,
   );
   await page.getByRole('button', { name: 'Brush' }).click();
@@ -262,6 +261,26 @@ try {
     `${biomeNotice}; ${desert.filter((b) => b === '2').length} of ${desert.length} desert; beyond ${beyondBefore} -> ${beyondAfter}`,
   );
   check('cubit verify: every record writes back byte for byte after the biome', spawnSync(cubitExe, ['verify', path.join(saves, 'Bedrock world')], { encoding: 'utf8' }).status === 0);
+
+  // Shift+Delete deletes the chunk the box is in (chunk 18 6), saved: Cubit finds it no more, and the chunk west of it stays.
+  const chunkThere = (input) => spawnSync(cubitExe, ['block-at', path.join(saves, 'Bedrock world'), '-'], { input, encoding: 'utf8' }).stdout.trim().split(/\r?\n/).map((l) => l.split('\t')[1]);
+  const [westBefore] = chunkThere('284 150 100');
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Shift+Delete');
+  const deleteSaid = (await page.locator('.edit-panel').innerText()).replace(/\s+/g, ' ');
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+Enter');
+  const deleteStaged = await page.waitForFunction(() => /1 unsaved change/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true).catch(() => false);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const deleteSaved = await page.waitForFunction(() => /No unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true).catch(() => false);
+  const deleteNotice = await page.locator('.history-notice').innerText().catch(() => '');
+  const [goneNow, westNow] = chunkThere('300 150 100\n284 150 100');
+  check(
+    'Shift+Delete deletes the chunk, and the save takes it out of the world: Cubit finds it no more, the chunk beside it stays',
+    (await page.locator('.edit-title').innerText().catch(() => '')) === 'Delete chunks' && /1 chunk, from chunk 18 6 to 18 6, whole/.test(deleteSaid) && deleteStaged && deleteSaved && /Saved 1 operation/.test(deleteNotice) && goneNow === 'none' && westNow === westBefore && westNow !== 'none',
+    `${deleteNotice}; at 300 150 100 ${goneNow}; west ${westBefore} -> ${westNow}`,
+  );
+  check('cubit verify: every record writes back byte for byte after the deletion', spawnSync(cubitExe, ['verify', path.join(saves, 'Bedrock world')], { encoding: 'utf8' }).status === 0);
 
   await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('i');

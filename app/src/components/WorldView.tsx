@@ -317,8 +317,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   mapState.current = { open: mapOpen, span: mapSpan, cut: mapCut, biomes: mapOpen && mapLayer === 'biomes' };
   /**
    * A Bedrock world is edited as its blocks read as Java's, and saved into its
-   * database; what Cubit does not write there yet (deleted chunks, World
-   * data) is not offered, and its biome list holds only the biomes Bedrock has.
+   * database; its biome list holds only the biomes Bedrock has.
    */
   const bedrock = world.edition === 'bedrock';
   const cellKind = biomeCell(world.dataVersion, dimension ?? 'overworld');
@@ -1222,8 +1221,6 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     }
     if (typing) return;
     const key = e.key.toLowerCase();
-    // Not offered for a Bedrock world: deleting chunks.
-    if (bedrock && e.key === 'Delete' && e.shiftKey) return;
     if (ctrl && key === 'z' && !e.shiftKey) doUndo();
     else if (ctrl && (key === 'y' || (key === 'z' && e.shiftKey))) doRedo();
     else if (ctrl && key === 's' && e.shiftKey) void doSaveStructure();
@@ -1894,11 +1891,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           </select>
         </label>
         {bedrock && (
-          <span className="badge" title={`Cubit reads and writes Bedrock worlds exactly and draws their blocks with the Java ${viewing?.assets[0] ?? ''} game files. Not saved to them yet: deleted chunks, the data of blocks and entities from Java worlds, and World data, which Cubit reads only.`}>
+          <span className="badge" title={`Cubit reads and writes Bedrock worlds exactly and draws their blocks with the Java ${viewing?.assets[0] ?? ''} game files. Not saved to them yet: the data of blocks and entities from Java worlds.`}>
             Bedrock {world.version ?? ''}
           </span>
         )}
-        <button className="button quiet" onClick={openData} title={bedrock ? "The world's settings, game rules and players, read only: game mode, difficulty, spawn, time, weather" : "The world's settings and game rules: game mode, difficulty, spawn, time, weather"}>
+        <button className="button quiet" onClick={openData} title={bedrock ? "The world's settings, game rules and players: game mode, difficulty, spawn, time, weather" : "The world's settings and game rules: game mode, difficulty, spawn, time, weather"}>
           <Icon name="worldData" />
           World data
           {dataPending > 0 && <span className="badge warning">{dataPending} not saved</span>}
@@ -1936,7 +1933,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="overlay" label="Overlay" keys="T" detail="Lays blocks on top of the ground in the selection." pressed={!inspectsTool && mode === 'overlay'} onClick={() => chooseMode('overlay')} />
         <ToolButton icon="hollow" label="Hollow" keys="Shift+H" detail="Empties what the solid blocks in the selection enclose, keeping a shell." pressed={!inspectsTool && mode === 'hollow'} onClick={() => chooseMode('hollow')} />
         <ToolButton icon="naturalize" label="Naturalize" keys="Shift+N" detail="Makes the grass, dirt and stone of the selection as the ground is: grass, three of dirt, stone." pressed={!inspectsTool && mode === 'naturalize'} onClick={() => chooseMode('naturalize')} />
-        {!bedrock && <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />}
+        <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />
         <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
         <ToolButton icon="move" label="Move" keys="V" detail="Moves the selection's blocks, block data and entities." pressed={!inspectsTool && mode === 'move'} onClick={() => chooseMode('move')} />

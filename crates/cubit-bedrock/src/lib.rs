@@ -10,6 +10,7 @@
 pub mod actors;
 pub mod block_data;
 pub mod data_3d;
+pub mod delete;
 pub mod edit;
 pub mod entity_edit;
 pub mod java;

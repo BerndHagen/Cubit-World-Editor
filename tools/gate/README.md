@@ -121,7 +121,14 @@ respawn point, and the game tells each as they join again. Both take
 `tools/registry/bedrock-items.mjs` has the server make a stack of every item
 and tell which enchantments each takes and which exclude each other.
 
+`bedrock-delete.mjs` checks Delete chunks on a Bedrock world (`cubit stage
+<world> delete-chunks ...`, `save`): the game makes the deleted chunks anew,
+without the blocks, chest and entity marked in them, keeps the chunk beside
+them as it was, and the new land is the land of a fresh world of the seed.
+
 ```
+node tools/gate/bedrock-delete.mjs
+node tools/gate/bedrock-delete.mjs --negative
 node tools/gate/bedrock-world-data.mjs
 node tools/gate/bedrock-world-data.mjs --negative
 node tools/gate/bedrock-player-edit.mjs

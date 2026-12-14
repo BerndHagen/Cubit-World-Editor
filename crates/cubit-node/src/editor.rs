@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use cubit_bedrock::states::Owner;
 use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, CommitStep, Session};
 use cubit_world::Dimension;
@@ -622,6 +623,8 @@ pub struct ClipboardFit {
     pub data_lost: Vec<LostData>,
     /// Entities converted from the other edition.
     pub converted: u32,
+    /// Of those, tamed animals, given to the player `setPetOwner` named.
+    pub tamed: u32,
     /// `java` or `bedrock`: the edition the copy was made in, and this world's.
     pub from_edition: String,
     pub to_edition: String,
@@ -657,6 +660,7 @@ fn set_clipboard(clip: Arc<Clipboard>, source: Option<String>) {
 
 /// The clipboard translated for a world of `version` and edition, kept for the clipboard it came from.
 struct Fitted {
+    owner: Option<Owner>,
     original: Arc<Clipboard>,
     version: i32,
     bedrock: bool,
@@ -667,24 +671,29 @@ struct Fitted {
 static FITTED: Mutex<Option<Fitted>> = Mutex::new(None);
 
 /// The clipboard in the form a world of `version` (a Bedrock world where
-/// `bedrock` is true) has its blocks and entities, and what translating it
-/// did; the clipboard itself when nothing needs translating. A translation
-/// is worked out once per clipboard, version and edition.
-pub(crate) fn clipboard_for(version: i32, bedrock: bool) -> Option<(Arc<Clipboard>, Translation)> {
+/// `bedrock` is true) has its blocks and entities, tamed animals given to
+/// `owner`, and what translating it did; the clipboard itself when nothing
+/// needs translating. A translation is worked out once per clipboard,
+/// version, edition and owner.
+pub(crate) fn clipboard_for(
+    version: i32,
+    bedrock: bool,
+    owner: Option<Owner>,
+) -> Option<(Arc<Clipboard>, Translation)> {
     let clip = clipboard_now()?;
     if clip.data_version() == version && !needs_converting(&clip, bedrock) {
         return Some((clip, Translation::default()));
     }
     let mut cache = lock(&FITTED);
-    if let Some(f) = cache
-        .as_ref()
-        .filter(|f| Arc::ptr_eq(&f.original, &clip) && f.version == version && f.bedrock == bedrock)
-    {
+    if let Some(f) = cache.as_ref().filter(|f| {
+        Arc::ptr_eq(&f.original, &clip) && f.version == version && f.bedrock == bedrock && f.owner == owner
+    }) {
         return Some((f.fitted.clone(), f.translation.clone()));
     }
-    let (fitted, translation) = clip.for_world(version, bedrock);
+    let (fitted, translation) = clip.for_world(version, bedrock, owner);
     let fitted = Arc::new(fitted);
     *cache = Some(Fitted {
+        owner,
         original: clip,
         version,
         bedrock,
@@ -822,10 +831,16 @@ pub fn clipboard() -> Option<ClipboardInfo> {
     clipboard_now().as_deref().map(info)
 }
 
-/// The paste of the clipboard into a world of `version`, translated to it.
-fn paste_operation(op: &PasteOperation, version: i32, bedrock: bool) -> Result<Operation> {
+/// The paste of the clipboard into a world of `version`, translated to it,
+/// tamed animals given to `owner`.
+fn paste_operation(
+    op: &PasteOperation,
+    version: i32,
+    bedrock: bool,
+    owner: Option<Owner>,
+) -> Result<Operation> {
     let (clipboard, _) =
-        clipboard_for(version, bedrock).ok_or_else(|| error("nothing has been copied yet"))?;
+        clipboard_for(version, bedrock, owner).ok_or_else(|| error("nothing has been copied yet"))?;
     let mirror = match op.mirror.as_str() {
         "none" => Mirror::None,
         "north_south" => Mirror::NorthSouth,
@@ -866,6 +881,8 @@ pub struct Editor {
     stage: Arc<Mutex<Stage>>,
     running: Running,
     wand: Wand,
+    /// The player of this world whom tamed animals pasted from the other edition are given to.
+    pet_owner: Mutex<Option<Owner>>,
 }
 
 #[derive(Debug)]
@@ -884,6 +901,7 @@ impl Task for OpenEditorTask {
             stage: Arc::new(Mutex::new(stage)),
             running: Running::default(),
             wand: Wand::default(),
+            pet_owner: Mutex::new(None),
         })
     }
 
@@ -1584,7 +1602,7 @@ impl Editor {
         let from = clip.data_version();
         let other_edition = needs_converting(&clip, self.bedrock);
         let other = from != self.version || other_edition;
-        let (_, t) = clipboard_for(self.version, self.bedrock).filter(|_| other)?;
+        let (_, t) = clipboard_for(self.version, self.bedrock, *lock(&self.pet_owner)).filter(|_| other)?;
         Some(ClipboardFit {
             from_version: from,
             to_version: self.version,
@@ -1598,6 +1616,7 @@ impl Editor {
             data_changed: u32::try_from(t.data_changed).unwrap_or(u32::MAX),
             data_lost: t.data_lost.into_iter().map(|(what, n)| LostData { what, count: to_f64(n) }).collect(),
             converted: u32::try_from(t.converted).unwrap_or(u32::MAX),
+            tamed: u32::try_from(t.tamed).unwrap_or(u32::MAX),
             from_edition: if (self.bedrock) == other_edition { "java" } else { "bedrock" }.to_owned(),
             to_edition: if self.bedrock { "bedrock" } else { "java" }.to_owned(),
         })
@@ -1606,13 +1625,53 @@ impl Editor {
     /// Counts what pasting the clipboard would change, staging nothing.
     #[napi]
     pub fn preview_paste(&self, op: PasteOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(paste_operation(&op, self.version, self.bedrock)?)))
+        Ok(self.task(Step::Preview(paste_operation(
+            &op,
+            self.version,
+            self.bedrock,
+            *lock(&self.pet_owner),
+        )?)))
     }
 
     /// Stages a paste of the clipboard and records it in the history.
     #[napi]
     pub fn paste(&self, op: PasteOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(paste_operation(&op, self.version, self.bedrock)?)))
+        Ok(self.task(Step::Apply(paste_operation(&op, self.version, self.bedrock, *lock(&self.pet_owner))?)))
+    }
+
+    /// Names the player of this world whom tamed animals pasted from the
+    /// other edition are given to: a Java player's UUID, or a Bedrock
+    /// player's record key (as the player list names them); `None` for
+    /// nobody, which leaves those that need an owner wild.
+    #[napi]
+    pub fn set_pet_owner(&self, player: Option<String>) -> Result<()> {
+        let owner = match player {
+            None => None,
+            Some(key) if self.bedrock => {
+                let folder = lock(&self.stage).world().to_path_buf();
+                let world = cubit_bedrock::World::open(&folder).map_err(error)?;
+                let p = world
+                    .player(&key)
+                    .map_err(error)?
+                    .ok_or_else(|| error(format!("{key} is no player of this world")))?;
+                Some(Owner::Bedrock(p.unique_id().ok_or_else(|| error(format!("{key} has no unique id")))?))
+            }
+            Some(uuid) => {
+                let n = u128::from_str_radix(&uuid.replace('-', ""), 16)
+                    .map_err(|_| error(format!("{uuid} is not a UUID")))?;
+                // The four ints of a UUID, most significant first, as Java stores it.
+                #[allow(clippy::cast_possible_truncation)]
+                let ints = [
+                    (n >> 96) as u32 as i32,
+                    (n >> 64) as u32 as i32,
+                    (n >> 32) as u32 as i32,
+                    n as u32 as i32,
+                ];
+                Some(Owner::Java(ints))
+            }
+        };
+        *lock(&self.pet_owner) = owner;
+        Ok(())
     }
 
     /// Copies a region of the staged world into the clipboard.

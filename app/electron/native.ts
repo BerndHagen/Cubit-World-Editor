@@ -182,6 +182,7 @@ export interface NativeClipboardFit {
   dataChanged: number;
   dataLost: { what: string; count: number }[];
   converted: number;
+  tamed: number;
   fromEdition: string;
   toEdition: string;
 }
@@ -291,6 +292,8 @@ export interface NativeStackOperation {
 export interface NativeEditor {
   /** How the clipboard fits this world when it comes from another game version; null otherwise. */
   clipboardFit(): NativeClipboardFit | null;
+  /** A Java player's UUID or a Bedrock player's record key; null for nobody. */
+  setPetOwner(player: string | null): void;
   preview(op: NativeEditOperation): Promise<NativeEditResult>;
   previewPaste(op: NativePasteOperation): Promise<NativeEditResult>;
   paste(op: NativePasteOperation): Promise<NativeEditResult>;

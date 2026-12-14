@@ -54,6 +54,7 @@ const ENTITY_TYPES: &str = include_str!("../data/bedrock-1.26.70.entity-types.tx
 const ENTITY_GROUPS: &str = include_str!("../data/bedrock-1.26.70.entity-groups.txt");
 const ENTITY_PROPERTIES: &str = include_str!("../data/bedrock-1.26.70.entity-properties.txt");
 const ENTITY_SEATS: &str = include_str!("../data/bedrock-1.26.70.entity-seats.txt");
+const ENTITY_STATES: &str = include_str!("../data/bedrock-1.26.70.entity-states.txt");
 
 struct Table {
     exact: HashMap<&'static str, &'static str>,
@@ -597,6 +598,62 @@ pub fn entity_seats(identifier: &str, groups: &[&str]) -> Option<(u32, &'static 
 /// The families of a Bedrock entity with the groups it has.
 pub fn entity_families(identifier: &str, groups: &[&str]) -> &'static [&'static str] {
     active_seat_row(identifier, groups, false).map_or(&[], |r| r.families.as_slice())
+}
+
+/// An event that puts a Bedrock entity in a state, as the game applies it
+/// (`data/bedrock-<version>.entity-states.txt`, by
+/// `tools/registry/bedrock-entity-states.mjs`).
+#[derive(Debug)]
+pub struct EntityEvent {
+    /// Such as `minecraft:on_tame`.
+    pub event: &'static str,
+    /// The component groups it adds, and those it removes.
+    pub add: Vec<&'static str>,
+    pub remove: Vec<&'static str>,
+    /// The values the game stored differently for one it was given, in
+    /// Cubit's notation (a compound; `{}` for none).
+    pub set: &'static str,
+}
+
+struct StateTables {
+    records: HashMap<(&'static str, &'static str), &'static str>,
+    events: HashMap<(&'static str, &'static str), EntityEvent>,
+}
+
+fn state_tables() -> &'static StateTables {
+    static TABLES: OnceLock<StateTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let mut t = StateTables { records: HashMap::new(), events: HashMap::new() };
+        let list = |s: &'static str| s.split(',').filter(|g| !g.is_empty()).collect::<Vec<_>>();
+        for l in ENTITY_STATES.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
+            let f: Vec<&'static str> = l.split('\t').collect();
+            match f.as_slice() {
+                ["record", id, state, record] => {
+                    t.records.insert((*id, *state), *record);
+                }
+                ["event", id, state, event, add, remove, set] => {
+                    t.events.insert(
+                        (*id, *state),
+                        EntityEvent { event, add: list(add), remove: list(remove), set },
+                    );
+                }
+                _ => {}
+            }
+        }
+        t
+    })
+}
+
+/// The record the game stored for a new grown entity in a state, such as a
+/// villager's `profession:farmer` or a slime's `size:2`.
+pub fn entity_state_record(identifier: &str, state: &str) -> Option<&'static str> {
+    state_tables().records.iter().find(|((i, s), _)| *i == identifier && *s == state).map(|(_, r)| *r)
+}
+
+/// The event that puts an entity of a type in a state (`tamed`, `saddled`,
+/// `chested`), where the type has one.
+pub fn entity_event(identifier: &str, state: &str) -> Option<&'static EntityEvent> {
+    state_tables().events.iter().find(|((i, s), _)| *i == identifier && *s == state).map(|(_, e)| e)
 }
 
 /// A Bedrock game rule (`data/bedrock-<version>.rules.txt`, from what

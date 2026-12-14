@@ -5,7 +5,10 @@
 // converted between the editions, and what did not convert). In its own
 // process, so the worlds are free when the servers start.
 //
-//   node tools/gate/convert-paste.mjs <cubit_node.node> <from world> <to world> x1 y1 z1 x2 y2 z2 x y z
+//   node tools/gate/convert-paste.mjs <cubit_node.node> <from world> <to world> x1 y1 z1 x2 y2 z2 x y z [owner]
+//
+// With an owner (a Java player's UUID or a Bedrock player's record key),
+// tamed animals are given to that player of the world pasted into.
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -17,6 +20,7 @@ const copied = await source.copy('overworld', { kind: 'box', from: [x1, y1, z1],
 console.log(`  copied: ${JSON.stringify(copied)}`);
 await source.discard();
 const target = await n.openEditor(to);
+if (process.argv[14]) target.setPetOwner(process.argv[14]);
 const fit = target.clipboardFit();
 console.log(`  fit: ${JSON.stringify(fit)}`);
 const pasted = await target.paste({ name: 'Paste', dimension: 'overworld', at: [x, y, z], quarters: 0, mirror: 'none', includeAir: true });

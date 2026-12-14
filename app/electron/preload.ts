@@ -106,6 +106,7 @@ const api: CubitApi = {
     paste: (op) => invoke('editor:paste', op),
     clipboard: () => invoke('editor:clipboard'),
     clipboardFit: () => invoke('editor:clipboard-fit'),
+    setPetOwner: (player) => invoke('editor:set-pet-owner', player),
     openStructure: () => invoke('editor:open-structure'),
     importStructure: (file) => invoke('editor:import-structure', file),
     importDropped: (file) => invoke('editor:import-dropped', file),

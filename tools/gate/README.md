@@ -142,11 +142,23 @@ as it was after Bedrock saved it, and finds the looks of 22 mobs the Bedrock
 server chose. The groups and properties it relies on are the game's:
 `tools/registry/bedrock-entity-groups.mjs`.
 
+`bedrock-entity-states.mjs` checks entities' states converted between the
+editions: tamed animals given to a chosen player, saddles, chests and the
+items in their slots, horse armour, llama strength, villagers' professions,
+biomes, levels, experience, trades and pockets, a wandering trader's trades,
+slimes' sizes, a goat's horns. The Java server makes them, Cubit pastes them
+into the world the Bedrock game made (its host the owner), the Bedrock
+server tells each through its Script API and what it saves is read back;
+the other way, the Java server judges. The states it relies on are the
+game's: `tools/registry/bedrock-entity-states.mjs`.
+
 ```
 node tools/gate/bedrock-entity-convert.mjs
 node tools/gate/bedrock-entity-convert.mjs --negative
 node tools/gate/bedrock-entity-looks.mjs
 node tools/gate/bedrock-entity-looks.mjs --negative
+node tools/gate/bedrock-entity-states.mjs
+node tools/gate/bedrock-entity-states.mjs --negative
 node tools/gate/bedrock-delete.mjs
 node tools/gate/bedrock-delete.mjs --negative
 node tools/gate/bedrock-world-data.mjs

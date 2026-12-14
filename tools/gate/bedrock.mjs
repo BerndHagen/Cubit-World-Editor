@@ -151,8 +151,8 @@ export function server(dir) {
   };
 }
 
-/** The answer to a command about a block: one naming its position. */
-export const at3 = (x, y, z) => new RegExp(`\\b${x},${y},${z}\\b`);
+/** The answer to a command about a block: one naming its position (not part of a longer number, a negative one included: `\b` finds no edge before a minus sign). */
+export const at3 = (x, y, z) => new RegExp(`(?<![\\d-])${x},${y},${z}(?!\\d)`);
 
 /**
  * Waits until the server has loaded every chunk of `areas` (each
@@ -496,10 +496,20 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
         }
         try { look.baby = !!a.getComponent('minecraft:is_baby'); } catch {}
         try { look.tamed = !!a.getComponent('minecraft:is_tamed'); } catch {}
+        try { look.saddled = !!a.getComponent('minecraft:is_saddled'); } catch {}
+        try { look.chested = !!a.getComponent('minecraft:is_chested'); } catch {}
+        try { const v = a.getComponent('minecraft:strength')?.value; if (v !== undefined) look.strength = v; } catch {}
+        try { const v = a.getComponent('minecraft:health')?.effectiveMax; if (v !== undefined) look.maxHealth = v; } catch {}
+        // What each slot of its inventory holds, by the slot's number.
+        const slots = {};
+        try {
+          const c = a.getComponent('minecraft:inventory')?.container;
+          if (c) for (let i = 0; i < c.size; i++) { const s = c.getItem(i); if (s) slots[i] = s.typeId + '*' + s.amount; }
+        } catch {}
         for (const p of ['minecraft:sound_variant', 'minecraft:climate_variant', 'minecraft:variant', 'minecraft:oxidation_level']) {
           try { const v = a.getProperty(p); if (v !== undefined) look[p.slice(10)] = v; } catch {}
         }
-        console.warn('CUBIT entity ' + e.message + ' ' + JSON.stringify({ dimension, type: a.typeId, id: a.id, at: [a.location.x, a.location.y, a.location.z], rotation: [r.y, r.x], name: a.nameTag, rides, items, health, tags, stack, look }));
+        console.warn('CUBIT entity ' + e.message + ' ' + JSON.stringify({ dimension, type: a.typeId, id: a.id, at: [a.location.x, a.location.y, a.location.z], rotation: [r.y, r.x], name: a.nameTag, rides, items, slots, health, tags, stack, look }));
         n++;
       }
     }
@@ -579,9 +589,11 @@ export async function biomesIn(s, from, to) {
  * on the ground `stack` its stack (type, amount, name, lore, enchantments,
  * damage), and `look` what sets it apart from others of its type: the
  * values of its `variant`, `mark_variant`, `color`, `color2`, `skin_id` and
- * `scale` components where it has them, `baby` and `tamed` (whether it has
- * `is_baby`, `is_tamed`), and its `sound_variant`, `climate_variant`,
- * `variant` and `oxidation_level` properties where it has them.
+ * `scale` components where it has them, `baby`, `tamed`, `saddled` and
+ * `chested` (whether it has `is_baby`, `is_tamed`, `is_saddled`,
+ * `is_chested`), its `strength` and `maxHealth`, and its `sound_variant`,
+ * `climate_variant`, `variant` and `oxidation_level` properties where it
+ * has them; `slots` what each slot of its inventory holds, by number.
  */
 let entityAsks = 0;
 export async function gameEntities(s) {

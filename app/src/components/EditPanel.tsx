@@ -35,7 +35,8 @@ import {
   type BoxPart,
   type ShapeSettings,
 } from '../lib/regions';
-import type { BrushShape, ClipboardFit, ClipboardInfo, EditSummary, PaletteEntry, PaletteTab, ShapeKind } from '../shared/api';
+import type { BrushShape, ClipboardFit, ClipboardInfo, EditSummary, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind } from '../shared/api';
+import { petOwnerKey, playerLabel } from '../lib/worldData';
 import type { Tool } from './WorldView';
 import type { IconSheet } from '../view/icons';
 import { cancellable, jobShare, progressText, runningLabel, type Job } from '../lib/jobs';
@@ -142,6 +143,11 @@ interface Props {
   clipboard: ClipboardInfo | null;
   /** How the clipboard fits this world when made in another game version, or null. */
   clipboardFit: ClipboardFit | null;
+  /** The world's players, whom tamed animals pasted from the other edition can be given to. */
+  players: PlayerInfo[];
+  /** The one chosen (petOwnerKey), or null for nobody. */
+  petOwner: string | null;
+  onPetOwner(player: string | null): void;
   /** The open world's game version, such as `1.21.11`, when its files name it. */
   worldVersion: string | null;
   /** The pasted box's lowest corner. */
@@ -251,7 +257,11 @@ function Choice<T extends string>(props: { label: string; value: T; options: rea
 
 /** The inspector: what the tool in hand or the operation on the selection does, with its preview. */
 /** What pasting a clipboard made in another game version or edition does: translated, converted, left out, carried over as written. */
-function FitNotes({ fit, worldVersion }: { fit: ClipboardFit; worldVersion: string | null }) {
+function FitNotes({ fit, worldVersion, players, petOwner, onPetOwner }: { fit: ClipboardFit; worldVersion: string | null; players: PlayerInfo[]; petOwner: string | null; onPetOwner(player: string | null): void }) {
+  const owners = players.flatMap((p) => {
+    const key = petOwnerKey(p, fit.toEdition);
+    return key ? [{ key, label: playerLabel(p) }] : [];
+  });
   const shown = fit.unknown.slice(0, 6);
   const more = fit.unknown.length - shown.length;
   const edition = (e: ClipboardFit['fromEdition']) => (e === 'bedrock' ? 'Bedrock' : 'Java');
@@ -287,8 +297,29 @@ function FitNotes({ fit, worldVersion }: { fit: ClipboardFit; worldVersion: stri
       )}
       {fit.converted > 0 && (
         <p className="edit-hint edit-fit">
-          {formatCount(fit.converted)} {fit.converted === 1 ? 'entity becomes' : 'entities become'} {edition(fit.toEdition)}'s: its type, where it stands and faces, its name, tags and health, its look and age (a coat, wool, markings, a young one), what it wears and holds, an item's stack, and riders on their mounts.
+          {formatCount(fit.converted)} {fit.converted === 1 ? 'entity becomes' : 'entities become'} {edition(fit.toEdition)}'s: its type, where it stands and faces, its name, tags and health, its look and age (a coat, wool, markings, a young one), its saddle, chest and what it carries, a villager's profession, level and trades, what it wears and holds, an item's stack, and riders on their mounts.
         </p>
+      )}
+      {fit.tamed > 0 && (
+        <div className="edit-fit-owner">
+          <label className="edit-meta" htmlFor="edit-pet-owner">
+            {formatCount(fit.tamed)} tamed {fit.tamed === 1 ? 'animal belongs' : 'animals belong'} to
+          </label>
+          <select
+            id="edit-pet-owner"
+            className="select edit-wide"
+            value={petOwner ?? ''}
+            title="The worlds do not say which player of one edition is which of the other"
+            onChange={(e) => onPetOwner(e.target.value || null)}
+          >
+            {owners.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+              </option>
+            ))}
+            <option value="">Nobody: wolves, cats and parrots stay wild</option>
+          </select>
+        </div>
       )}
       {fit.dataLost.length > 0 && (
         <p className="edit-hint edit-fit">
@@ -534,7 +565,7 @@ export function EditPanel(props: Props) {
           {clip.blockEntities > 0 && `, ${formatCount(clip.blockEntities)} with data`}
           {clip.entities > 0 && `, ${formatCount(clip.entities)} ${clip.entities === 1 ? 'entity' : 'entities'}`}
         </p>
-        {props.clipboardFit && <FitNotes fit={props.clipboardFit} worldVersion={props.worldVersion} />}
+        {props.clipboardFit && <FitNotes fit={props.clipboardFit} worldVersion={props.worldVersion} players={props.players} petOwner={props.petOwner} onPetOwner={props.onPetOwner} />}
       </section>
       <section className="edit-section" aria-labelledby="edit-paste-at">
         <div className="edit-section-head">

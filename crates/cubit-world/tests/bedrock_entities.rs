@@ -119,7 +119,7 @@ fn bedrock_entities_are_copied_moved_and_cleared_and_saved() {
     let refused = java_stage.apply(&into_java).unwrap_err().to_string();
     assert!(refused.contains("not converted"), "{refused}");
     assert_eq!(cubit_world::stage::bedrock_data_in(&clip).1, 1);
-    let (converted, translation) = clip.for_world(java_stage.world_version(), false);
+    let (converted, translation) = clip.for_world(java_stage.world_version(), false, None);
     assert_eq!(converted.entities()[0].get_str("id"), Some("minecraft:chest_minecart"));
     assert_eq!(translation.converted, 1);
     let into_java = Operation::paste(

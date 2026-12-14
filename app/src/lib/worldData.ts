@@ -213,6 +213,15 @@ export function playerLabel(p: Pick<PlayerInfo, 'name' | 'host' | 'uuid'> & { fi
   return server ? `Player ${server}` : 'Player';
 }
 
+/**
+ * How a paste names a player to give tamed animals to: a Java player by
+ * their UUID, a Bedrock player by their record (the world keeps no UUID);
+ * null for a Java host whose saved data carries no UUID.
+ */
+export function petOwnerKey(p: Pick<PlayerInfo, 'uuid' | 'file'>, edition: 'java' | 'bedrock'): string | null {
+  return edition === 'bedrock' ? p.file : p.uuid;
+}
+
 /** The block a player stands in and their dimension, with the edits waiting; null without a position. */
 export function playerBlock(player: PlayerData, pending: Pending): Spawn | null {
   const n = (key: string) => {

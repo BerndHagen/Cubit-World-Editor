@@ -194,6 +194,9 @@ pub struct Translation {
     pub data_changed: usize,
     /// Entities converted from the other edition ([`Clipboard::for_world`]).
     pub converted: usize,
+    /// Of those, tamed animals: given to the player the conversion names,
+    /// else left wild where they need an owner.
+    pub tamed: usize,
     /// What the target version cannot hold, with how often: parts of
     /// newer data dropped when going to an older version, and item data
     /// whose upgrade Cubit does not know, kept where the game will not read it.
@@ -278,7 +281,13 @@ impl Clipboard {
     /// entities become Java entities of 26.3's form, each rider in its
     /// vehicle's `Passengers`, then that version's form. What does not
     /// convert is counted in [`Translation::data_lost`].
-    pub fn for_world(&self, target: i32, bedrock: bool) -> (Clipboard, Translation) {
+    pub fn for_world(
+        &self,
+        target: i32,
+        bedrock: bool,
+        owner: Option<cubit_bedrock::states::Owner>,
+    ) -> (Clipboard, Translation) {
+        let mut pets = cubit_bedrock::convert::Pets { owner, tamed: 0 };
         let carried = |e: &Compound| e.get_str("id") == Some(cubit_bedrock::BEDROCK_ENTITY);
         let mut lost: Vec<String> = Vec::new();
         if bedrock {
@@ -292,11 +301,12 @@ impl Clipboard {
                 if carried(e) {
                     out.push(e.clone());
                 } else {
-                    converted += to_bedrock(e, &mut out, &mut lost);
+                    converted += to_bedrock(e, &mut out, &mut pets, &mut lost);
                 }
             }
             clip.entities = out;
             t.converted = converted;
+            t.tamed = pets.tamed;
             add_lost(&mut t, lost);
             return (clip, t);
         }
@@ -304,9 +314,10 @@ impl Clipboard {
             return self.for_version(target);
         }
         let mut java = self.clone();
-        let converted = to_java(&self.entities, &mut java.entities, &mut lost);
+        let converted = to_java(&self.entities, &mut java.entities, &mut pets, &mut lost);
         let (clip, mut t) = java.for_version(target);
         t.converted = converted;
+        t.tamed = pets.tamed;
         add_lost(&mut t, lost);
         (clip, t)
     }
@@ -418,10 +429,16 @@ fn add_lost(t: &mut Translation, lost: Vec<String>) {
 /// into `out`: each rider an entity of its own, linked by its vehicle.
 /// Returns how many converted; a rider of an entity Bedrock has not stays
 /// where it is, alone.
-fn to_bedrock(e: &Compound, out: &mut Vec<Compound>, lost: &mut Vec<String>) -> usize {
+fn to_bedrock(
+    e: &Compound,
+    out: &mut Vec<Compound>,
+    pets: &mut cubit_bedrock::convert::Pets,
+    lost: &mut Vec<String>,
+) -> usize {
     fn walk(
         e: &Compound,
         out: &mut Vec<Compound>,
+        pets: &mut cubit_bedrock::convert::Pets,
         lost: &mut Vec<String>,
         n: &mut usize,
     ) -> Option<Vec<i32>> {
@@ -443,8 +460,8 @@ fn to_bedrock(e: &Compound, out: &mut Vec<Compound>, lost: &mut Vec<String>) -> 
                 .collect(),
             _ => Vec::new(),
         };
-        let riders: Vec<Vec<i32>> = passengers.iter().filter_map(|p| walk(p, out, lost, n)).collect();
-        let mut w = cubit_bedrock::convert::bedrock_entity(&own, lost)?;
+        let riders: Vec<Vec<i32>> = passengers.iter().filter_map(|p| walk(p, out, pets, lost, n)).collect();
+        let mut w = cubit_bedrock::convert::bedrock_entity_for(&own, pets, lost)?;
         let carried: Vec<&Compound> = riders
             .iter()
             .filter_map(|u| out.iter().find(|r| matches!(r.get("UUID"), Some(Tag::IntArray(x)) if x == u)))
@@ -460,7 +477,7 @@ fn to_bedrock(e: &Compound, out: &mut Vec<Compound>, lost: &mut Vec<String>) -> 
         Some(uuid)
     }
     let mut n = 0;
-    walk(e, out, lost, &mut n);
+    walk(e, out, pets, lost, &mut n);
     n
 }
 
@@ -468,7 +485,12 @@ fn to_bedrock(e: &Compound, out: &mut Vec<Compound>, lost: &mut Vec<String>) -> 
 /// (which holds the copy's entities and is rebuilt): each rider nested in
 /// its vehicle's `Passengers`, in its links' order. Returns how many
 /// converted.
-fn to_java(entities: &[Compound], out: &mut Vec<Compound>, lost: &mut Vec<String>) -> usize {
+fn to_java(
+    entities: &[Compound],
+    out: &mut Vec<Compound>,
+    pets: &mut cubit_bedrock::convert::Pets,
+    lost: &mut Vec<String>,
+) -> usize {
     use std::collections::{HashMap, HashSet};
     let carried = |e: &Compound| e.get_str("id") == Some(cubit_bedrock::BEDROCK_ENTITY);
     let uuid = |e: &Compound| match e.get("UUID") {
@@ -478,7 +500,9 @@ fn to_java(entities: &[Compound], out: &mut Vec<Compound>, lost: &mut Vec<String
     let mut converted: HashMap<Vec<i32>, (Compound, Vec<Vec<i32>>)> = HashMap::new();
     let mut order: Vec<Vec<i32>> = Vec::new();
     for e in entities.iter().filter(|e| carried(e)) {
-        let (Some(u), Some(j)) = (uuid(e), cubit_bedrock::convert::java_entity(e, lost)) else { continue };
+        let (Some(u), Some(j)) = (uuid(e), cubit_bedrock::convert::java_entity_for(e, pets, lost)) else {
+            continue;
+        };
         order.push(u.clone());
         converted.insert(u, (j, cubit_bedrock::convert::rider_uuids(e)));
     }

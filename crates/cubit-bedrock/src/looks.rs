@@ -250,8 +250,8 @@ pub fn java_keys(java_type: &str) -> Vec<&'static str> {
         "minecraft:horse" => keys.push("Variant"),
         "minecraft:tropical_fish" => keys.push("Variant"),
         "minecraft:panda" => keys.extend(["MainGene", "HiddenGene"]),
-        // A horn is named only where one is missing (both games grow both).
-        "minecraft:goat" => keys.extend(["IsScreamingGoat", "HasLeftHorn", "HasRightHorn"]),
+        // Its horns are crate::states'.
+        "minecraft:goat" => keys.push("IsScreamingGoat"),
         _ => {}
     }
     keys
@@ -259,7 +259,7 @@ pub fn java_keys(java_type: &str) -> Vec<&'static str> {
 
 // ----- Bedrock records
 
-fn definitions(b: &Compound) -> Vec<String> {
+pub(crate) fn definitions(b: &Compound) -> Vec<String> {
     b.get_list("definitions")
         .into_iter()
         .flat_map(List::iter)
@@ -268,7 +268,7 @@ fn definitions(b: &Compound) -> Vec<String> {
         .collect()
 }
 
-fn set_definitions(b: &mut Compound, list: &[String]) {
+pub(crate) fn set_definitions(b: &mut Compound, list: &[String]) {
     let items: Vec<Tag> = list.iter().map(|s| Tag::String(s.as_str().into())).collect();
     let list = List::from_items(items).unwrap_or(List::empty(TagKind::String));
     crate::players::put_sorted(b, "definitions", Tag::List(list));
@@ -298,7 +298,7 @@ fn plain_groups(identifier: &str, component: &str) -> Vec<&'static table::Entity
 /// dyed lime), the record keeps a group that gives it the component, as
 /// one the game dyed keeps the group it had, and the value is stored over
 /// it.
-fn set_component(b: &mut Compound, identifier: &str, component: &str, value: f64) {
+pub(crate) fn set_component(b: &mut Compound, identifier: &str, component: &str, value: f64) {
     // Not a young one's group, which sets its size too.
     let young: Vec<&str> =
         table::entity_groups(identifier).filter(|g| g.component == "is_baby").map(|g| g.group).collect();
@@ -335,7 +335,7 @@ fn set_component(b: &mut Compound, identifier: &str, component: &str, value: f64
 
 /// The value of `component` the record `b` of `identifier` has: the stored
 /// one, else the one its groups set, else 0.
-fn component_of(b: &Compound, identifier: &str, component: &str) -> f64 {
+pub(crate) fn component_of(b: &Compound, identifier: &str, component: &str) -> f64 {
     if let Some((key, _)) = stored(component)
         && let Some(v) = b.get_i64(key)
     {
@@ -462,11 +462,6 @@ pub fn to_bedrock(java_type: &str, j: &Compound, b: &mut Compound, left_out: &mu
                 })
                 .collect();
             set_definitions(b, &defs);
-            for horn in ["HasLeftHorn", "HasRightHorn"] {
-                if j.get_i64(horn) == Some(0) {
-                    left_out.push(format!("{java_type} {horn} 0"));
-                }
-            }
         }
         _ => {}
     }

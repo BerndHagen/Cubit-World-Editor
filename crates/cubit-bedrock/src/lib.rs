@@ -18,6 +18,7 @@ pub mod java;
 pub mod key;
 pub mod looks;
 pub mod players;
+pub mod states;
 pub mod storage;
 pub mod sub_chunk;
 pub mod verify;

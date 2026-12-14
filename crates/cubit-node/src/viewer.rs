@@ -175,7 +175,7 @@ impl Task for PreviewTask {
     /// The same batch format as [`Viewer::mesh`]. `None` without a
     /// clipboard, or for one too large to show.
     fn compute(&mut self) -> Result<Self::Output> {
-        let Some((clip, _)) = crate::editor::clipboard_for(self.data_version, self.bedrock) else {
+        let Some((clip, _)) = crate::editor::clipboard_for(self.data_version, self.bedrock, None) else {
             return Ok(None);
         };
         let size = clip.size();
@@ -255,7 +255,7 @@ impl Task for StructurePreviewTask {
             });
         }
         // In the world's version, as a paste would put it: its textures draw it.
-        let (fitted, translation) = clip.for_world(self.data_version, self.bedrock);
+        let (fitted, translation) = clip.for_world(self.data_version, self.bedrock, None);
         let content = content_bounds(&fitted);
         let mesh = (blocks > 0).then(|| {
             mesh_clip(&self.mesher, &fitted, Transform::new(Rotation::from_quarters(0), Mirror::None))

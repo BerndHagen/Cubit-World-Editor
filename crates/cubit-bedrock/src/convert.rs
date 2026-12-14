@@ -30,16 +30,30 @@
 //! nests them in `Passengers`, Bedrock links separate entities.
 //!
 //! An entity's look and age (a cat's coat, a sheep's wool, a horse's
-//! markings, a pig's climate, a young one) go by [`crate::looks`].
+//! markings, a pig's climate, a young one) go by [`crate::looks`]; its state
+//! (tamed and whose, saddled, a chest and its items, a villager's
+//! profession, level and trades, a slime's size) by [`crate::states`], a
+//! tamed animal given to the player [`Pets::owner`] names.
 //!
 //! What either keeps that the other cannot hold, or that Cubit does not
-//! convert yet (an owner, an inventory, trades, a villager's profession), is
-//! named in `left_out`, so a paste can say so.
+//! convert, is named in `left_out`, so a paste can say so.
 
 use cubit_nbt::{Compound, List, Tag, TagKind};
 use cubit_registry::bedrock as table;
 
 use crate::entity_edit::{BEDROCK_ENTITY, ENTITY_REFS};
+use crate::states::Owner;
+
+/// Tamed animals in a conversion: the player to give them to, and how many
+/// were found.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Pets {
+    /// A player of the world converted into; `None` leaves an animal that
+    /// needs an owner wild.
+    pub owner: Option<Owner>,
+    /// Tamed animals converted so far.
+    pub tamed: usize,
+}
 
 /// The Java equipment slots and where Bedrock keeps each: a list and an index.
 const EQUIPMENT: [(&str, &str, usize); 7] = [
@@ -341,6 +355,11 @@ fn health_attribute(c: &Compound) -> Option<&Compound> {
 /// form of Java 26.3, its riders left to the caller; `None` for a type
 /// Java has not (named in `left_out`).
 pub fn java_entity(wrapper: &Compound, left_out: &mut Vec<String>) -> Option<Compound> {
+    java_entity_for(wrapper, &mut Pets::default(), left_out)
+}
+
+/// [`java_entity`], a tamed one given to the Java player `pets` names.
+pub fn java_entity_for(wrapper: &Compound, pets: &mut Pets, left_out: &mut Vec<String>) -> Option<Compound> {
     let b = wrapper.get_compound("bedrock")?;
     let identifier = b.get_str("identifier").unwrap_or_default();
     let Some(java) = table::entity_of_bedrock(identifier, b.get_i64("Variant")).and_then(|t| t.java) else {
@@ -400,10 +419,13 @@ pub fn java_entity(wrapper: &Compound, left_out: &mut Vec<String>) -> Option<Com
             equipment.insert(slot, Tag::Compound(stack));
         }
     }
+    let (stated, tamed) = crate::states::to_java(java, b, &mut j, &mut equipment, pets.owner, left_out);
+    pets.tamed += tamed;
     if !equipment.is_empty() {
         j.insert("equipment", Tag::Compound(equipment));
     }
-    let looked = crate::looks::to_java(java, b, &mut j, left_out);
+    let mut looked = crate::looks::to_java(java, b, &mut j, left_out);
+    looked.extend(stated);
     let fresh = table::entity_of_bedrock(identifier, b.get_i64("Variant"))
         .and_then(|t| t.record)
         .and_then(|r| cubit_nbt::snbt::parse(r).ok());
@@ -433,28 +455,42 @@ pub fn java_entity(wrapper: &Compound, left_out: &mut Vec<String>) -> Option<Com
 /// one of its type; `None` for a type Bedrock has not or one the game
 /// makes none of on its own (named in `left_out`).
 pub fn bedrock_entity(j: &Compound, left_out: &mut Vec<String>) -> Option<Compound> {
+    bedrock_entity_for(j, &mut Pets::default(), left_out)
+}
+
+/// [`bedrock_entity`], a tamed one given to the Bedrock player `pets` names.
+pub fn bedrock_entity_for(j: &Compound, pets: &mut Pets, left_out: &mut Vec<String>) -> Option<Compound> {
     let id = j.get_str("id").unwrap_or_default();
     let Some(t) = table::entity_of_java(id).filter(|t| t.bedrock.is_some()) else {
         left_out.push(format!("entity {id}, which Bedrock has not"));
         return None;
     };
     // A young one from the game's new young one of the type, where it has young.
-    let template = if crate::looks::java_is_young(id, j) { t.young.or(t.record) } else { t.record };
+    // A villager of its profession and a slime of its size from the game's own; a young one from its young one.
+    let template = crate::states::template(id, j).or(if crate::looks::java_is_young(id, j) {
+        t.young.or(t.record)
+    } else {
+        t.record
+    });
     let Some(Ok(Tag::Compound(mut b))) = template.map(cubit_nbt::snbt::parse) else {
         left_out.push(format!("entity {id}, which Bedrock makes only as it flies or happens"));
         return None;
     };
-    // What belongs to the one the game made: its id, place, target and fire; and the trades it was given.
-    for key in
-        ["UniqueID", "Pos", "Rotation", "Motion", "internalComponents", "HurtTime", "Offers", "TargetID"]
-    {
+    // What belongs to the one the game made: its id, place, target and fire.
+    for key in ["UniqueID", "Pos", "Rotation", "Motion", "internalComponents", "HurtTime", "TargetID"] {
         b.remove(key);
+    }
+    // A trader keeps the game's trades for what Java's do not say (the tiers above a villager's).
+    if !matches!(id, "minecraft:villager" | "minecraft:wandering_trader") {
+        b.remove("Offers");
     }
     for key in ["LeasherID", "OwnerNew"] {
         if b.contains_key(key) {
             b.insert(key, Tag::Long(-1));
         }
     }
+    // Its state before its health, which a tamed one's attributes would otherwise reset.
+    pets.tamed += crate::states::to_bedrock(id, j, &mut b, pets.owner, left_out);
     if let Some(v) = t.variant {
         crate::players::put_sorted(&mut b, "Variant", Tag::Int(v));
     }
@@ -513,6 +549,10 @@ pub fn bedrock_entity(j: &Compound, left_out: &mut Vec<String>) -> Option<Compou
     if let Some(equipment) = j.get_compound("equipment") {
         for (slot, stack) in equipment.iter() {
             let slot = slot.to_string_lossy();
+            // A saddle is the entity's state (crate::states).
+            if slot == "saddle" {
+                continue;
+            }
             let Some((_, list, index)) = EQUIPMENT.iter().find(|(s, ..)| *s == slot) else {
                 left_out.push(format!("{id} equipment {slot}"));
                 continue;
@@ -531,7 +571,8 @@ pub fn bedrock_entity(j: &Compound, left_out: &mut Vec<String>) -> Option<Compou
         left_out.push(format!("{id} Fire"));
     }
     crate::looks::to_bedrock(id, j, &mut b, left_out);
-    let look = crate::looks::java_keys(id);
+    let mut look = crate::looks::java_keys(id);
+    look.extend(crate::states::java_keys(id));
     // A collar says something only on a tamed one (one with an owner).
     let untamed = !j.contains_key("Owner");
     // A field is named only where it says something: not nothing, no, or none.
@@ -559,6 +600,12 @@ pub fn bedrock_entity(j: &Compound, left_out: &mut Vec<String>) -> Option<Compou
         w.insert("Rotation", r.clone());
     }
     w.insert("UUID", j.get("UUID").cloned().unwrap_or(Tag::IntArray(vec![0, 0, 0, 0])));
+    // Its owner, a player, named among its references as a copy names them, so saving keeps it.
+    if let Some(owner) = b.get_i64("OwnerNew").filter(|o| *o != -1) {
+        let mut refs = Compound::new();
+        refs.insert("OwnerNew", Tag::IntArray(crate::entity_edit::uuid_of_unique_id(owner).to_vec()));
+        w.insert(ENTITY_REFS, Tag::Compound(refs));
+    }
     w.insert("bedrock", Tag::Compound(b));
     Some(w)
 }
@@ -737,6 +784,10 @@ mod tests {
         assert_eq!(back.get_i64("IsBaby"), Some(1));
     }
 
+    fn tag(t: &Tag) -> String {
+        cubit_nbt::snbt::to_snbt(t)
+    }
+
     fn defs_of(b: &Compound) -> String {
         cubit_nbt::snbt::to_snbt(b.get("definitions").unwrap())
     }
@@ -863,6 +914,164 @@ mod tests {
             (b.get_i64("IsBaby"), b.get_i64("GrowthPaused"), b.get_i64("Variant")),
             (Some(1), Some(1), Some(3))
         );
+    }
+
+    #[test]
+    fn tamed_animals_go_to_the_chosen_player_or_stay_wild() {
+        let wolf = snbt(
+            r#"{id: "minecraft:wolf", Pos: [0.0d, 64.0d, 0.0d], Owner: [I; 1, 2, 3, 4], CollarColor: 3b, Sitting: 1b}"#,
+        );
+        let mut pets = Pets { owner: Some(Owner::Bedrock(-77)), tamed: 0 };
+        let mut lost = Vec::new();
+        let w = bedrock_entity_for(&wolf, &mut pets, &mut lost).unwrap();
+        assert!(lost.is_empty(), "{lost:?}");
+        let b = w.get_compound("bedrock").unwrap();
+        assert_eq!(
+            (b.get_i64("IsTamed"), b.get_i64("OwnerNew"), b.get_i64("Color"), b.get_i64("Sitting")),
+            (Some(1), Some(-77), Some(3), Some(1))
+        );
+        let defs = defs_of(b);
+        assert!(
+            defs.contains(r#""+minecraft:wolf_tame""#) && defs.contains(r#""-minecraft:wolf_wild""#),
+            "{defs}"
+        );
+        assert_eq!(pets.tamed, 1);
+        let refs = w.get_compound(ENTITY_REFS).unwrap();
+        assert!(
+            matches!(refs.get("OwnerNew"), Some(Tag::IntArray(u)) if *u == crate::entity_edit::uuid_of_unique_id(-77).to_vec()),
+            "the owner is a reference saving keeps"
+        );
+        // Back, to a Java player.
+        let mut back_pets = Pets { owner: Some(Owner::Java([5, 6, 7, 8])), tamed: 0 };
+        let back = java_entity_for(&w, &mut back_pets, &mut lost).unwrap();
+        assert!(lost.is_empty(), "{lost:?}");
+        assert!(
+            show(&back).contains("Owner: [I; 5, 6, 7, 8]") && back.get_i64("CollarColor") == Some(3),
+            "{}",
+            show(&back)
+        );
+        // Without a player: wild, and named.
+        let mut lost = Vec::new();
+        let w = bedrock_entity(&wolf, &mut lost).unwrap();
+        assert_eq!(w.get_compound("bedrock").unwrap().get("IsTamed"), None);
+        assert_eq!(lost, ["minecraft:wolf owner (no player chosen; left wild)"]);
+    }
+
+    #[test]
+    fn saddles_chests_and_their_items_are_where_each_game_keeps_them() {
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:donkey", Pos: [0.0d, 64.0d, 0.0d], Tame: 1b, ChestedHorse: 1b, equipment: {saddle: {id: "minecraft:saddle", count: 1}}, Items: [{Slot: 0b, id: "minecraft:apple", count: 3}, {Slot: 14b, id: "minecraft:diamond", count: 2}]}"#,
+        );
+        assert_eq!(
+            (b.get_i64("IsTamed"), b.get_i64("Chested"), b.get_i64("Saddled")),
+            (Some(1), Some(1), Some(1))
+        );
+        let items = tag(b.get("ChestItems").unwrap());
+        assert!(items.contains(r#"Name: "minecraft:saddle", Slot: 0b"#), "{items}");
+        assert!(
+            items.contains(r#"Name: "minecraft:apple", Slot: 1b"#)
+                && items.contains(r#"Name: "minecraft:diamond", Slot: 15b"#),
+            "{items}"
+        );
+        assert!(show(&back).contains(r#"Items: [{id: "minecraft:apple", count: 3, Slot: 0b}, {id: "minecraft:diamond", count: 2, Slot: 14b}]"#), "{}", show(&back));
+        assert!(
+            show(&back).contains(r#"saddle: {id: "minecraft:saddle", count: 1}"#)
+                && back.get_i64("Tame") == Some(1),
+            "{}",
+            show(&back)
+        );
+
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:horse", Pos: [0.0d, 64.0d, 0.0d], Tame: 1b, equipment: {saddle: {id: "minecraft:saddle", count: 1}, body: {id: "minecraft:iron_horse_armor", count: 1}}}"#,
+        );
+        let items = tag(b.get("ChestItems").unwrap());
+        assert!(
+            items.contains(r#"Name: "minecraft:saddle", Slot: 0b"#)
+                && items.contains(r#"Name: "minecraft:iron_horse_armor", Slot: 1b"#),
+            "{items}"
+        );
+        assert!(
+            show(&back).contains(r#"body: {id: "minecraft:iron_horse_armor", count: 1}"#)
+                && back.get("Items").is_none(),
+            "{}",
+            show(&back)
+        );
+
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:pig", Pos: [0.0d, 64.0d, 0.0d], equipment: {saddle: {id: "minecraft:saddle", count: 1}}}"#,
+        );
+        assert_eq!(b.get_i64("Saddled"), Some(1));
+        assert!(defs_of(&b).contains("+minecraft:pig_saddled"));
+        assert!(show(&back).contains(r#"saddle: {id: "minecraft:saddle", count: 1}"#));
+
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:llama", Pos: [0.0d, 64.0d, 0.0d], Tame: 1b, ChestedHorse: 1b, Strength: 3, equipment: {body: {id: "minecraft:red_carpet", count: 1}}, Items: [{Slot: 0b, id: "minecraft:apple", count: 1}]}"#,
+        );
+        assert!(
+            defs_of(&b).contains("+minecraft:strength_3") && !defs_of(&b).contains("+minecraft:strength_1"),
+            "{}",
+            defs_of(&b)
+        );
+        assert!(tag(b.get("ChestItems").unwrap()).contains(r#"Name: "minecraft:red_carpet", Slot: 0b"#));
+        assert_eq!(back.get_i64("Strength"), Some(3));
+        assert!(show(&back).contains(r#"body: {id: "minecraft:red_carpet", count: 1}"#), "{}", show(&back));
+
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:chest_minecart", Pos: [0.0d, 64.0d, 0.0d], Items: [{Slot: 3b, id: "minecraft:apple", count: 5}]}"#,
+        );
+        assert!(tag(b.get("ChestItems").unwrap()).contains(r#"Name: "minecraft:apple", Slot: 3b"#));
+        assert!(
+            show(&back).contains(r#"Items: [{id: "minecraft:apple", count: 5, Slot: 3b}]"#),
+            "{}",
+            show(&back)
+        );
+    }
+
+    #[test]
+    fn villagers_keep_profession_biome_level_and_trades_slimes_their_size_goats_their_horns() {
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:villager", Pos: [0.0d, 64.0d, 0.0d], VillagerData: {profession: "minecraft:librarian", level: 2, type: "minecraft:taiga"}, Xp: 12, Offers: {Recipes: [{buy: {id: "minecraft:paper", count: 24}, sell: {id: "minecraft:emerald", count: 1}, maxUses: 16, uses: 3, xp: 2, rewardExp: 1b, priceMultiplier: 0.05f, demand: 0, specialPrice: 0}, {buy: {id: "minecraft:emerald", count: 9}, buyB: {id: "minecraft:book", count: 1}, sell: {id: "minecraft:bookshelf", count: 1}, maxUses: 12, uses: 0, xp: 1, rewardExp: 1b, priceMultiplier: 0.05f, demand: 0, specialPrice: 0}, {buy: {id: "minecraft:book", count: 4}, sell: {id: "minecraft:emerald", count: 1}, maxUses: 12, uses: 0, xp: 10, rewardExp: 1b, priceMultiplier: 0.05f, demand: 0, specialPrice: 0}]}}"#,
+        );
+        assert_eq!(
+            (
+                b.get_i64("Variant"),
+                b.get_i64("MarkVariant"),
+                b.get_i64("TradeTier"),
+                b.get_i64("TradeExperience")
+            ),
+            (Some(5), Some(6), Some(1), Some(12))
+        );
+        assert!(
+            defs_of(&b).contains("+librarian") && defs_of(&b).contains("+taiga_villager"),
+            "{}",
+            defs_of(&b)
+        );
+        let recipes = tag(b.get_compound("Offers").unwrap().get("Recipes").unwrap());
+        assert!(
+            recipes.starts_with(r#"[{buyA: {Count: 24b, Damage: 32767s, Name: "minecraft:paper""#),
+            "{recipes}"
+        );
+        assert!(recipes.contains("tier: 1"), "the third is of level 2: {recipes}");
+        assert!(recipes.contains("tier: 4"), "the tiers above are the game's own: {recipes}");
+        let data = tag(back.get("VillagerData").unwrap());
+        assert_eq!(data, r#"{level: 2, profession: "minecraft:librarian", type: "minecraft:taiga"}"#);
+        let offers = tag(back.get("Offers").unwrap());
+        assert_eq!(offers.matches("buy: ").count(), 3, "only the unlocked trades: {offers}");
+        assert!(
+            offers.contains(r#"buyB: {id: "minecraft:book", count: 1}"#) && offers.contains("uses: 3"),
+            "{offers}"
+        );
+
+        let (b, back) = there_and_back(r#"{id: "minecraft:slime", Pos: [0.0d, 64.0d, 0.0d], Size: 1}"#);
+        assert_eq!((b.get_i64("Size"), b.get_i64("Variant")), (Some(2), Some(2)));
+        assert!(show(&b).contains("Base: 4.0f"), "a medium slime's health: {}", show(&b));
+        assert_eq!(back.get_i64("Size"), Some(1));
+
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:goat", Pos: [0.0d, 64.0d, 0.0d], HasLeftHorn: 0b, HasRightHorn: 1b}"#,
+        );
+        assert_eq!(b.get_i64("GoatHornCount"), Some(1));
+        assert_eq!((back.get_i64("HasLeftHorn"), back.get_i64("HasRightHorn")), (Some(1), Some(0)));
     }
 
     #[test]

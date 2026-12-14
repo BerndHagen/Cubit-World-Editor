@@ -119,6 +119,14 @@
   margin-top: 6px;
 }
 
+/* Whom tamed animals from the other edition are given to: its label over the choice. */
+.edit-fit-owner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
 .edit-section .field {
   height: 28px;
 }

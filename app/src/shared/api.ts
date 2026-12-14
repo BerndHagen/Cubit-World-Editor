@@ -755,6 +755,8 @@ export interface ClipboardFit {
   dataLost: { what: string; count: number }[];
   /** Entities converted from the other edition: a Bedrock world's made Java's, or the other way. */
   converted: number;
+  /** Of those, tamed animals: given to the player setPetOwner named, else left wild where they need an owner. */
+  tamed: number;
   /** The edition the copy was made in, and this world's. */
   fromEdition: 'java' | 'bedrock';
   toEdition: 'java' | 'bedrock';
@@ -1059,6 +1061,8 @@ export interface CubitApi {
     clipboard(): Promise<ClipboardInfo | null>;
     /** How the clipboard fits the open world when made in another game version; null without one or when the versions match. */
     clipboardFit(): Promise<ClipboardFit | null>;
+    /** The player of this world whom tamed animals pasted from the other edition are given to: a Java player's UUID, a Bedrock player's file (PlayerInfo.file); null for nobody. */
+    setPetOwner(player: string | null): Promise<void>;
     /** Asks for a structure file (.schem, .nbt, .litematic) and opens it as the clipboard; null when none was chosen. */
     openStructure(): Promise<ClipboardInfo | null>;
     /** Opens a file of the schematic library as the clipboard. */

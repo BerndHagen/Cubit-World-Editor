@@ -50,7 +50,7 @@ import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_W
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
 import { WorldDataPage, type Marks } from './WorldDataPage';
-import { lookoutFor, markerLines, spawnOf } from '../lib/worldData';
+import { lookoutFor, markerLines, petOwnerKey, spawnOf } from '../lib/worldData';
 import { Icon, type IconName } from './Icon';
 import './WorldView.css';
 
@@ -294,6 +294,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [clipboard, setClipboard] = useState<ClipboardInfo | null>(null);
   /** How the clipboard fits this world when it was made in another game version. */
   const [clipboardFit, setClipboardFit] = useState<ClipboardFit | null>(null);
+  /** Whom tamed animals pasted from the other edition are given to (petOwnerKey); null for nobody; undefined until the players are known. */
+  const [petOwner, setPetOwner] = useState<string | null | undefined>(undefined);
   const [pasteAt, setPasteAt] = useState<Vec3 | null>(null);
   const [quarters, setQuarters] = useState<Quarters>(0);
   const [mirror, setMirror] = useState<MirrorChoice>('none');
@@ -947,6 +949,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setMode(m);
     if (inspectsTool) setTool('select');
   };
+  // Tamed animals go to the world's host, or its one player, until another is chosen.
+  useEffect(() => {
+    if (petOwner !== undefined) return;
+    const edition = bedrock ? 'bedrock' : 'java';
+    const keyed = players.filter((p) => petOwnerKey(p, edition));
+    const first = keyed.find((p) => p.host) ?? (keyed.length === 1 ? keyed[0] : undefined);
+    if (first) setPetOwner(petOwnerKey(first, edition));
+  }, [players, bedrock, petOwner]);
   // A clipboard from another game version is translated for this world; the panel says what that does.
   useEffect(() => {
     if (!editorReady || !clipboard) {
@@ -955,13 +965,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     }
     let current = true;
     api.editor
-      .clipboardFit()
+      .setPetOwner(petOwner ?? null)
+      .then(() => api.editor.clipboardFit())
       .then((fit) => current && setClipboardFit(fit))
       .catch(() => current && setClipboardFit(null));
     return () => {
       current = false;
     };
-  }, [clipboard, editorReady]);
+  }, [clipboard, editorReady, petOwner]);
   /** Opens a structure file as the clipboard and starts pasting it: one the system's dialog asks for, or one of the schematic library. */
   const doOpenStructure = async (file?: string, dropped = false) => {
     if (!editorReady) return;
@@ -2171,6 +2182,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         problem={problem}
         clipboard={clipboard}
         clipboardFit={clipboardFit}
+        players={players}
+        petOwner={petOwner ?? null}
+        onPetOwner={setPetOwner}
         worldVersion={world.version ?? null}
         pasteAt={pasteAt}
         onPasteAt={setPasteAt}

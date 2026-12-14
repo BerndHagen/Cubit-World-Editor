@@ -1154,7 +1154,11 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:clipboard', () => clipboardInfo(native.clipboard()));
   handle('editor:clipboard-fit', (): ClipboardFit | null => {
     const f = editor?.clipboardFit();
-    return f ? { fromVersion: f.fromVersion, toVersion: f.toVersion, fromName: f.fromName ?? null, changed: f.changed, unknown: f.unknown, dataChanged: f.dataChanged, dataLost: f.dataLost, converted: f.converted, fromEdition: f.fromEdition === 'bedrock' ? 'bedrock' : 'java', toEdition: f.toEdition === 'bedrock' ? 'bedrock' : 'java' } : null;
+    return f ? { fromVersion: f.fromVersion, toVersion: f.toVersion, fromName: f.fromName ?? null, changed: f.changed, unknown: f.unknown, dataChanged: f.dataChanged, dataLost: f.dataLost, converted: f.converted, tamed: f.tamed, fromEdition: f.fromEdition === 'bedrock' ? 'bedrock' : 'java', toEdition: f.toEdition === 'bedrock' ? 'bedrock' : 'java' } : null;
+  });
+  handle('editor:set-pet-owner', (_event, player: unknown) => {
+    if (player !== null && typeof player !== 'string') throw new Error('the owner is a player or null');
+    requireEditor().setPetOwner(player);
   });
   handle('editor:save', async (event) => {
     const e = requireEditor();

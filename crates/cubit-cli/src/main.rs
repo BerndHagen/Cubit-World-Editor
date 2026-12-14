@@ -351,6 +351,8 @@ fn bedrock_players(folder: &Path, key: Option<&str>) -> Result<bool> {
         return Err(format!("no player {key}: `cubit player <world>` lists them").into());
     };
     let n = |v: Option<f64>| v.map_or_else(|| "-".to_owned(), |v| v.to_string());
+    // The id the game names them by, as a tamed animal's owner (`OwnerNew`).
+    println!("unique_id\t{}", p.unique_id().map_or_else(|| "-".to_owned(), |u| u.to_string()));
     println!("feet\t{}", xyz(p.feet()));
     println!("stored\t{}", xyz(p.position()));
     println!("rotation\t{}", p.rotation().map_or_else(|| "-".to_owned(), |[a, b]| format!("{a} {b}")));
@@ -1829,7 +1831,7 @@ fn parse_import(stage: &Stage, file: &Path, args: &[&str]) -> Result<Operation> 
         whole_numbers(args).map_err(|_| "import needs where to paste: x y z; see cubit help")?;
     let options = PasteOptions::parse(&args[3..])?;
     let read = structure::read(&std::fs::read(file)?)?;
-    let (clipboard, translation) = read.for_world(stage.world_version(), stage.is_bedrock());
+    let (clipboard, translation) = read.for_world(stage.world_version(), stage.is_bedrock(), None);
     if read.data_version() != stage.world_version() {
         println!(
             "Translated from data version {} to {}: {} kinds of block changed form.",

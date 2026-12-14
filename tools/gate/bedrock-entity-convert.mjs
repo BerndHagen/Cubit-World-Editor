@@ -13,8 +13,8 @@
 // Through the app's native module (convert-paste.mjs) the box is copied
 // and pasted into a Bedrock world the Bedrock Dedicated Server made, and
 // saved. The paste names what did not convert: the marker, which Bedrock
-// has not, and the sheep's colour. The Bedrock server opens the world and
-// tells, through its Script API:
+// has not. The Bedrock server opens the world and tells, through its
+// Script API:
 //
 // - each entity of its type, where it was put (a mob in its cell), the
 //   armor stand turned as it was, the names and tags, the zombie's health;
@@ -22,6 +22,7 @@
 // - the sword on the ground with its name, lore, enchantment and wear;
 // - the skeleton riding the skeleton horse (a pair both editions seat:
 //   Bedrock seats no grown zombie on a pig, a spider or a horse);
+// - the sheep red, as it was (looks: bedrock-entity-looks.mjs);
 // - no marker;
 // - each boat of its wood: broken by the game, it drops a boat of it.
 //
@@ -112,8 +113,8 @@ await s.stop();
 const box = [100, 199, 100, 122, 205, 106];
 const fitJB = negative ? paste(J.world, B.world, [100, 199, 100, 100, 199, 100], [0, 199, 0]) : paste(J.world, B.world, box, [0, 199, 0]);
 check(
-  'The paste says what did not convert: the marker, which Bedrock has not, and the sheep\'s colour',
-  /entity minecraft:marker, which Bedrock has not/.test(lostText(fitJB)) && /minecraft:sheep Color/.test(lostText(fitJB)) && fitJB?.converted === 12,
+  'The paste says what did not convert: the marker, which Bedrock has not; not the sheep\'s colour, which converts',
+  /entity minecraft:marker, which Bedrock has not/.test(lostText(fitJB)) && !/minecraft:sheep/.test(lostText(fitJB)) && fitJB?.converted === 12,
   `${fitJB?.converted} converted; ${lostText(fitJB)}`,
 );
 
@@ -144,7 +145,7 @@ check(
 const pig = one('minecraft:skeleton_horse');
 const rider = one('minecraft:skeleton', 'Rider');
 check('The skeleton "Rider" rides the skeleton horse', pig && rider && rider.rides === pig.id, `skeleton horse ${pig?.id}, the skeleton rides ${rider?.rides}`);
-check('The villager "Trader" and the sheep, each of its Bedrock type', near(one('minecraft:villager_v2', 'Trader'), 17.5, 1.5) && near(one('minecraft:sheep'), 21.5, 1.5), seen.map((e) => e.type).join(' '));
+check('The villager "Trader" and the red sheep, each of its Bedrock type', near(one('minecraft:villager_v2', 'Trader'), 17.5, 1.5) && near(one('minecraft:sheep'), 21.5, 1.5) && one('minecraft:sheep')?.look?.color === 14, seen.map((e) => e.type).join(' '));
 check('No marker: Bedrock has none', !seen.some((e) => /marker/.test(e.type)));
 // The boats broken by the game: each drops a boat of its wood.
 const before = new Set(seen.map((e) => e.id));

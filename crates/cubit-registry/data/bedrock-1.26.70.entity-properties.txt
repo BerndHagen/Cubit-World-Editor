@@ -1,0 +1,17 @@
+# Bedrock 1.26.70.3: enumerated entity properties, from the vanilla behavior packs. Written by tools/registry/bedrock-entity-groups.mjs.
+# identifier, property, default, values
+minecraft:armadillo	minecraft:armadillo_state	unrolled	unrolled,rolled_up,rolled_up_peeking,rolled_up_relaxing,rolled_up_unrolling
+minecraft:cat	minecraft:sound_variant	default	default,royal
+minecraft:chicken	minecraft:climate_variant	temperate	temperate,warm,cold
+minecraft:chicken	minecraft:sound_variant	default	default,picky
+minecraft:copper_golem	minecraft:chest_interaction	none	none,take,take_fail,put,put_fail
+minecraft:copper_golem	minecraft:oxidation_level	unoxidized	unoxidized,exposed,weathered,oxidized
+minecraft:cow	minecraft:climate_variant	temperate	temperate,warm,cold
+minecraft:cow	minecraft:sound_variant	default	default,moody
+minecraft:creaking	minecraft:creaking_state	neutral	neutral,hostile_observed,hostile_unobserved,twitching,crumbling
+minecraft:egg	minecraft:climate_variant	temperate	temperate,warm,cold
+minecraft:pig	minecraft:climate_variant	temperate	temperate,warm,cold
+minecraft:pig	minecraft:sound_variant	default	default,big,mini
+minecraft:sulfur_cube	minecraft:sulfur_cube_archetype	none	none,bouncy,regular,slow_bouncy,slow_flat,fast_flat,light,fast_sliding,slow_sliding,sticky,high_resistance,explosive,hot,cold
+minecraft:wolf	minecraft:sound_variant	default	default,big,cute,grumpy,mad,puglin,sad
+minecraft:zombie_nautilus	minecraft:variant	default	default,coral

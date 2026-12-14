@@ -5,9 +5,10 @@
 //     One line per type, tab-separated: the Java type (`-` for one Java has
 //     not), the Bedrock identifier (`-` for one Bedrock has not), the
 //     Bedrock `Variant` that tells it apart where several Java types are
-//     one Bedrock type (the wood of a boat; `-` otherwise), and the record
-//     the game stored for a new one of the type (`-` where the game makes
-//     none on its own, such as a projectile), in Cubit's notation.
+//     one Bedrock type (the wood of a boat; `-` otherwise), the record the
+//     game stored for a new one of the type (`-` where the game makes none
+//     on its own, such as a projectile), and for a new young one (`-` for a
+//     type without young), in Cubit's notation.
 //
 // The Java types are the Java 26.3 server's registry (its data reports in
 // the corpus). Most have the same id in both editions; RENAMED names those
@@ -17,7 +18,10 @@
 // Script API's spawnEntity; an item is a stack the script drops; the types
 // the list leaves out but Java has are tried too), each in a stone box of
 // its own (water in it for those that live in water), and when it has saved and stopped Cubit reads
-// every entity record (`cubit entities <world> all records`). A type the
+// every entity record (`cubit entities <world> all records`). Young ones
+// are each type made again with the events that make one young
+// (`minecraft:entity_born`, `minecraft:as_baby`), kept where the game
+// stored them young (`IsBaby`). A type the
 // game makes none of on its own is kept, without a record: Cubit converts
 // to it only what it carries already.
 //
@@ -96,20 +100,25 @@ const LAST = ['minecraft:hoglin', 'minecraft:piglin', 'minecraft:piglin_brute', 
 const WATER = ['minecraft:cod', 'minecraft:salmon', 'minecraft:pufferfish', 'minecraft:tropicalfish', 'minecraft:squid', 'minecraft:glow_squid', 'minecraft:tadpole', 'minecraft:dolphin', 'minecraft:axolotl', 'minecraft:guardian', 'minecraft:elder_guardian', 'minecraft:nautilus', 'minecraft:zombie_nautilus', 'minecraft:drowned', 'minecraft:turtle'];
 const candidates = [...listed, ...extra].sort();
 const types = [...candidates.filter((t) => !LAST.includes(t)), ...candidates.filter((t) => LAST.includes(t))];
-const made = new Map();
-let i = 0;
-for (const t of types) {
-  const x = 4 + (i % 16) * 9;
-  const z = 4 + Math.floor(i / 16) * 9;
-  i++;
-  // A box of stone, out of the sun (skeletons burn); water inside for those that live in it. A ghast is too big for one.
+await s.command('tickingarea add 160 0 0 319 0 159 babies true');
+const babyChunks = await loaded(s, [[160, 0, 319, 159]]);
+/** A stone box at x z (out of the sun: skeletons burn; water inside for those that live in it; none for a ghast, too big). */
+const box = async (t, x, z) => {
   if (t !== 'minecraft:ghast') await s.command(`fill ${x - 3} 151 ${z - 3} ${x + 3} 155 ${z + 3} stone hollow`, 15000);
   if (WATER.includes(t)) await s.command(`fill ${x - 2} 152 ${z - 2} ${x + 2} 154 ${z + 2} water`, 15000);
+};
+const made = new Map();
+/** One of type t, grown, in the first area's slot i: by `summon`, else the Script API. */
+const grown = async (t, i) => {
+  const [x, z] = [4 + (i % 16) * 9, 4 + Math.floor(i / 16) * 9];
+  await box(t, x, z);
   const short = t.replace('minecraft:', '');
   let how = null;
+  // Three: the game makes some kinds young at random (a donkey, a piglin), and a grown one is wanted.
   for (const name of [short, short.replace(/_v2$/, '')]) {
     if (/successfully/i.test(await s.command(`summon ${name} ${x} 152 ${z}`, 15000))) {
       how = `summon ${name}`;
+      for (let more = 0; more < 2; more++) await s.command(`summon ${name} ${x} 152 ${z}`, 15000);
       break;
     }
   }
@@ -120,33 +129,65 @@ for (const t of types) {
     if (!answer.error) how = 'spawnEntity';
   }
   made.set(t, how);
-}
+};
+/** One of type t made young, in the second area's slot i, by the events that make one young
+ * (`minecraft:entity_born`, and `minecraft:as_baby` for the zombies'); those the game made young are kept. */
+const young = async (t, i) => {
+  const [x, z] = [164 + (i % 16) * 9, 4 + Math.floor(i / 16) * 9];
+  await box(t, x, z);
+  const short = t.replace('minecraft:', '');
+  for (const name of [short, short.replace(/_v2$/, '')]) {
+    for (const event of ['minecraft:entity_born', 'minecraft:as_baby']) {
+      if (/successfully/i.test(await s.command(`summon ${name} ${x} 152 ${z} 0 0 ${event}`, 15000))) return;
+    }
+  }
+};
+// The young first, then the grown, each with the kinds that change in seconds last, so the save comes before they do.
+const steady = types.filter((t) => !LAST.includes(t));
+const quick = types.filter((t) => LAST.includes(t));
+for (const [n, t] of steady.entries()) await young(t, n);
+for (const [n, t] of steady.entries()) await grown(t, n);
+// Every chunk touched first, so the server saves it; then the quick kinds, and the save at once.
 await touch(s, chunks);
+await touch(s, babyChunks);
+for (const [n, t] of quick.entries()) await young(t, steady.length + n);
+for (const [n, t] of quick.entries()) await grown(t, steady.length + n);
 await s.stop();
 
 // ----- What it stored.
 const dump = spawnSync(cubitExe, ['entities', world, 'all', 'records'], { encoding: 'utf8', maxBuffer: 1 << 28 }).stdout.split(/\r?\n/);
 const records = new Map();
+const babies = new Map();
 for (let n = 1; n < dump.length; n++) {
   if (!dump[n].startsWith('record\t')) continue;
   const id = dump[n - 1].split('\t')[1];
   // The first of a type, made by Cubit's request: not one a mob dropped or a spawner made.
-  if (!records.has(id)) records.set(id, dump[n].slice('record\t'.length));
+  const record = dump[n].slice('record\t'.length);
+  const x = Number(dump[n - 1].split('\t')[2]?.split(' ')[0]);
+  // A young one of the second area, made by the events.
+  if (x >= 160) {
+    if (/IsBaby: 1b/.test(record) && !babies.has(id)) babies.set(id, record);
+    continue;
+  }
+  // A grown one: a zombie the game made young by chance is not the type's new one.
+  if (!records.has(id) && !/IsBaby: 1b/.test(record)) records.set(id, record);
 }
 
+// A kind that is only ever young (a tadpole): its young one is its new one.
+for (const [id, record] of babies) if (!records.has(id)) records.set(id, record);
 const rows = [];
 const problems = [];
 for (const j of javaTypes.sort()) {
   const [b, variant] = BOATS[j] ?? [RENAMED[j] ?? j, null];
   // A rename names a Bedrock type even where the game lists none and keeps none for long (evoker fangs).
   if (!listed.includes(b) && !records.has(b) && !Object.values(RENAMED).includes(b) && !KNOWN.includes(b)) {
-    rows.push([j, '-', '-', '-']);
+    rows.push([j, '-', '-', '-', '-']);
     continue;
   }
-  rows.push([j, b, variant ?? '-', records.get(b) ?? '-']);
+  rows.push([j, b, variant ?? '-', records.get(b) ?? '-', babies.get(b) ?? '-']);
 }
 for (const b of types.filter((t) => listed.includes(t) || records.has(t))) {
-  if (!rows.some((r) => r[1] === b)) rows.push(['-', b, '-', records.get(b) ?? '-']);
+  if (!rows.some((r) => r[1] === b)) rows.push(['-', b, '-', records.get(b) ?? '-', babies.get(b) ?? '-']);
 }
 for (const [j, b] of Object.entries(RENAMED)) if (!listed.includes(b) && !records.has(b)) console.log(`      ${j} is ${b} in Bedrock, which the game neither lists nor keeps for long`);
 if (problems.length) throw new Error(problems.join('\n'));
@@ -155,11 +196,12 @@ writeFileSync(
   file,
   `${[
     `# Bedrock ${version} and Java ${JAVA}: each entity type, the Bedrock variant that tells Java's apart, and the record the game stored for a new one. Written by tools/registry/bedrock-entity-types.mjs.`,
-    '# Java type (- none), Bedrock identifier (- none), variant (-), a new one as the game stored it (- none made)',
+    '# Java type (- none), Bedrock identifier (- none), variant (-), a new one as the game stored it (- none made), a new young one (- none)',
     ...rows.map((r) => r.join('\t')),
   ].join('\n')}\n`,
 );
 const both = rows.filter((r) => r[0] !== '-' && r[1] !== '-');
 console.log(`${both.length} Java types with a Bedrock type (${both.filter((r) => r[3] !== '-').length} with a record), ${rows.filter((r) => r[1] === '-').length} Java has only, ${rows.filter((r) => r[0] === '-').length} Bedrock has only`);
 console.log(`listed but not made: ${listed.filter((t) => !records.has(t)).join(' ')}`);
+console.log(`young ones: ${[...babies.keys()].length}: ${[...babies.keys()].join(' ')}`);
 console.log(path.relative(repo, file));

@@ -445,6 +445,11 @@ fn to_bedrock(e: &Compound, out: &mut Vec<Compound>, lost: &mut Vec<String>) -> 
         };
         let riders: Vec<Vec<i32>> = passengers.iter().filter_map(|p| walk(p, out, lost, n)).collect();
         let mut w = cubit_bedrock::convert::bedrock_entity(&own, lost)?;
+        let carried: Vec<&Compound> = riders
+            .iter()
+            .filter_map(|u| out.iter().find(|r| matches!(r.get("UUID"), Some(Tag::IntArray(x)) if x == u)))
+            .collect();
+        lost.extend(cubit_bedrock::convert::unseated(&w, &carried));
         cubit_bedrock::convert::set_riders(&mut w, &riders);
         let uuid = match w.get("UUID") {
             Some(Tag::IntArray(u)) => u.clone(),

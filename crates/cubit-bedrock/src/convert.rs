@@ -29,9 +29,12 @@
 //! the lore, the enchantments and the wear. Riders are the caller's: Java
 //! nests them in `Passengers`, Bedrock links separate entities.
 //!
+//! An entity's look and age (a cat's coat, a sheep's wool, a horse's
+//! markings, a pig's climate, a young one) go by [`crate::looks`].
+//!
 //! What either keeps that the other cannot hold, or that Cubit does not
-//! convert yet (a variant such as a cat's coat, a baby, an owner, an
-//! inventory, trades), is named in `left_out`, so a paste can say so.
+//! convert yet (an owner, an inventory, trades, a villager's profession), is
+//! named in `left_out`, so a paste can say so.
 
 use cubit_nbt::{Compound, List, Tag, TagKind};
 use cubit_registry::bedrock as table;
@@ -400,11 +403,15 @@ pub fn java_entity(wrapper: &Compound, left_out: &mut Vec<String>) -> Option<Com
     if !equipment.is_empty() {
         j.insert("equipment", Tag::Compound(equipment));
     }
+    let looked = crate::looks::to_java(java, b, &mut j, left_out);
     let fresh = table::entity_of_bedrock(identifier, b.get_i64("Variant"))
         .and_then(|t| t.record)
         .and_then(|r| cubit_nbt::snbt::parse(r).ok());
     let fresh = fresh.as_ref().and_then(Tag::as_compound);
     for key in BEDROCK_UNCONVERTED {
+        if looked.contains(&key) {
+            continue;
+        }
         let Some(v) = b.get(key) else { continue };
         // A boat's wood is its type; an owner of none, or what a new one has, says nothing.
         if (key == "Variant"
@@ -431,7 +438,9 @@ pub fn bedrock_entity(j: &Compound, left_out: &mut Vec<String>) -> Option<Compou
         left_out.push(format!("entity {id}, which Bedrock has not"));
         return None;
     };
-    let Some(Ok(Tag::Compound(mut b))) = t.record.map(cubit_nbt::snbt::parse) else {
+    // A young one from the game's new young one of the type, where it has young.
+    let template = if crate::looks::java_is_young(id, j) { t.young.or(t.record) } else { t.record };
+    let Some(Ok(Tag::Compound(mut b))) = template.map(cubit_nbt::snbt::parse) else {
         left_out.push(format!("entity {id}, which Bedrock makes only as it flies or happens"));
         return None;
     };
@@ -521,10 +530,18 @@ pub fn bedrock_entity(j: &Compound, left_out: &mut Vec<String>) -> Option<Compou
     if j.get_i64("Fire").is_some_and(|f| f > 0) {
         left_out.push(format!("{id} Fire"));
     }
+    crate::looks::to_bedrock(id, j, &mut b, left_out);
+    let look = crate::looks::java_keys(id);
+    // A collar says something only on a tamed one (one with an owner).
+    let untamed = !j.contains_key("Owner");
     // A field is named only where it says something: not nothing, no, or none.
     for (k, v) in j.iter() {
         let k = k.to_string_lossy();
-        if !JAVA_HANDLED.contains(&k.as_ref()) && !says_nothing(v) {
+        if !JAVA_HANDLED.contains(&k.as_ref())
+            && !look.contains(&k.as_ref())
+            && !(k == "CollarColor" && untamed)
+            && !says_nothing(v)
+        {
             left_out.push(format!("{id} {k}"));
         }
     }
@@ -568,6 +585,44 @@ pub fn rider_uuids(wrapper: &Compound) -> Vec<Vec<i32>> {
         .filter_map(|t| match t {
             Tag::IntArray(u) => Some(u.clone()),
             _ => None,
+        })
+        .collect()
+}
+
+/// The groups a carried Bedrock entity has (its `+` definitions).
+fn active_groups(b: &Compound) -> Vec<&str> {
+    b.get_list("definitions")
+        .into_iter()
+        .flat_map(List::iter)
+        .filter_map(Tag::as_str)
+        .filter_map(|d| d.strip_prefix('+'))
+        .collect()
+}
+
+/// The riders of the carried `vehicle` the game would not seat on it, as
+/// its definitions and theirs say: past its seats, or of no family that
+/// may sit (a grown zombie on a pig, which seats only a baby zombie).
+pub fn unseated(vehicle: &Compound, riders: &[&Compound]) -> Vec<String> {
+    let identifier_of = |w: &Compound| {
+        w.get_compound("bedrock").and_then(|b| b.get_str("identifier")).unwrap_or_default().to_owned()
+    };
+    let Some(v) = vehicle.get_compound("bedrock") else { return Vec::new() };
+    let vehicle_id = identifier_of(vehicle);
+    let seats = table::entity_seats(&vehicle_id, &active_groups(v));
+    riders
+        .iter()
+        .enumerate()
+        .filter_map(|(n, r)| {
+            let rider_id = identifier_of(r);
+            let fits = seats.is_some_and(|(count, families)| {
+                let theirs = r
+                    .get_compound("bedrock")
+                    .map(|b| table::entity_families(&rider_id, &active_groups(b)))
+                    .unwrap_or_default();
+                u32::try_from(n).is_ok_and(|n| n < count)
+                    && (families.is_empty() || families.iter().any(|f| theirs.contains(f)))
+            });
+            (!fits).then(|| format!("{rider_id}'s seat on {vehicle_id}, which Bedrock does not give (the rider stands beside it)"))
         })
         .collect()
 }
@@ -670,13 +725,166 @@ mod tests {
             "{}",
             show(b)
         );
-        assert_eq!(lost, ["minecraft:zombie IsBaby"], "what is not converted yet is named");
+        assert!(lost.is_empty(), "{lost:?}");
+        assert_eq!(b.get_i64("IsBaby"), Some(1), "a young zombie is the game's young one");
+        assert!(show(b).contains(r#""+minecraft:zombie_baby""#), "{}", show(b));
         let mut lost = Vec::new();
         let back = java_entity(&w, &mut lost).unwrap();
         assert_eq!(back.get_str("id"), Some("minecraft:zombie"));
         assert_eq!(back.get_str("CustomName"), Some("Bob"));
         assert!(show(&back).contains(r#"Health: 7.5f"#), "{}", show(&back));
         assert!(show(&back).contains(r#"equipment: {head: {id: "minecraft:iron_helmet", count: 1}, mainhand: {id: "minecraft:iron_sword", count: 1}}"#), "{}", show(&back));
+        assert_eq!(back.get_i64("IsBaby"), Some(1));
+    }
+
+    fn defs_of(b: &Compound) -> String {
+        cubit_nbt::snbt::to_snbt(b.get("definitions").unwrap())
+    }
+
+    /// A Java entity converted to Bedrock and back, with what each named.
+    fn there_and_back(java: &str) -> (Compound, Compound) {
+        let mut lost = Vec::new();
+        let w = bedrock_entity(&snbt(java), &mut lost).unwrap();
+        assert!(lost.is_empty(), "{java}: {lost:?}");
+        let back = java_entity(&w, &mut lost).unwrap();
+        assert!(lost.is_empty(), "{java} back: {lost:?}");
+        (w.get_compound("bedrock").unwrap().clone(), back)
+    }
+
+    #[test]
+    fn looks_and_ages_go_both_ways() {
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:cat", Pos: [0.0d, 64.0d, 0.0d], variant: "minecraft:all_black", sound_variant: "minecraft:royal", CollarColor: 14b, Age: -12000}"#,
+        );
+        let defs = defs_of(&b);
+        assert!(
+            defs.contains(r#""+minecraft:cat_black""#) && defs.contains(r#""+minecraft:cat_baby""#),
+            "{defs}"
+        );
+        assert!(!defs.contains("siamese"), "the new one's coat goes: {defs}");
+        assert_eq!(
+            (b.get_i64("Variant"), b.get_i64("IsBaby"), b.get_i64("Age")),
+            (Some(9), Some(1), Some(-12000))
+        );
+        assert!(show(&b).contains(r#""minecraft:sound_variant": "royal""#), "{}", show(&b));
+        assert_eq!(back.get_str("variant"), Some("minecraft:all_black"));
+        assert_eq!(back.get_str("sound_variant"), Some("minecraft:royal"));
+        assert_eq!(back.get_i64("Age"), Some(-12000));
+
+        let (b, back) = there_and_back(r#"{id: "minecraft:horse", Pos: [0.0d, 64.0d, 0.0d], Variant: 513}"#);
+        assert_eq!((b.get_i64("Variant"), b.get_i64("MarkVariant")), (Some(1), Some(2)));
+        assert!(defs_of(&b).contains("+minecraft:markings_white_fields"));
+        assert_eq!(back.get_i64("Variant"), Some(513));
+
+        // Kob, orange, white pattern; and a large one with every byte set.
+        for v in [65536, 1 | 3 << 8 | 14 << 16 | 4 << 24] {
+            let (b, back) = there_and_back(&format!(
+                r#"{{id: "minecraft:tropical_fish", Pos: [0.0d, 64.0d, 0.0d], Variant: {v}}}"#
+            ));
+            assert_eq!(back.get_i64("Variant"), Some(v), "{}", show(&b));
+            assert!(!defs_of(&b).contains("pattern_cyan"), "{}", show(&b));
+        }
+
+        // Lime wool no group sets: stored over the group the new one has, as on a sheep the game dyed.
+        let (b, back) = there_and_back(r#"{id: "minecraft:sheep", Pos: [0.0d, 64.0d, 0.0d], Color: 5b}"#);
+        assert_eq!(b.get_i64("Color"), Some(5));
+        assert!(defs_of(&b).contains("+minecraft:sheep_white"), "{}", defs_of(&b));
+        assert_eq!(back.get_i64("Color"), Some(5));
+        // A young one too keeps the colour group the new young one has.
+        let (b, back) =
+            there_and_back(r#"{id: "minecraft:sheep", Pos: [0.0d, 64.0d, 0.0d], Color: 5b, Age: -24000}"#);
+        assert_eq!((b.get_i64("Color"), b.get_i64("IsBaby")), (Some(5), Some(1)));
+        assert_eq!(
+            defs_of(&b).matches("+minecraft:sheep_").count(),
+            3,
+            "baby, dyeable and one colour: {}",
+            defs_of(&b)
+        );
+        assert_eq!(back.get_i64("Color"), Some(5));
+        let (b, _) = there_and_back(r#"{id: "minecraft:sheep", Pos: [0.0d, 64.0d, 0.0d], Color: 0b}"#);
+        assert_eq!(b.get("Color"), None, "white, 0, is not stored, as the game does");
+
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:pig", Pos: [0.0d, 64.0d, 0.0d], variant: "minecraft:warm", sound_variant: "minecraft:classic"}"#,
+        );
+        assert!(
+            show(&b).contains(
+                r#"properties: {"minecraft:climate_variant": "warm", "minecraft:sound_variant": "default"}"#
+            ),
+            "{}",
+            show(&b)
+        );
+        assert_eq!(
+            (back.get_str("variant"), back.get_str("sound_variant")),
+            (Some("minecraft:warm"), Some("minecraft:classic"))
+        );
+
+        let (b, back) =
+            there_and_back(r#"{id: "minecraft:salmon", Pos: [0.0d, 64.0d, 0.0d], type: "large"}"#);
+        assert!(defs_of(&b).contains("+scale_large") && !show(&b).contains("scale_normal"));
+        assert_eq!(back.get_str("type"), Some("large"));
+
+        let (b, back) = there_and_back(r#"{id: "minecraft:axolotl", Pos: [0.0d, 64.0d, 0.0d], Variant: 1}"#);
+        assert_eq!(b.get_i64("Variant"), Some(3), "Java's wild is Bedrock's 3");
+        assert_eq!(back.get_i64("Variant"), Some(1));
+
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:panda", Pos: [0.0d, 64.0d, 0.0d], MainGene: "weak", HiddenGene: "weak"}"#,
+        );
+        assert_eq!(b.get_i64("Variant"), Some(5));
+        assert!(show(&b).contains("GeneArray: [{HiddenAllele: 4, MainAllele: 4}]"), "{}", show(&b));
+        assert_eq!((back.get_str("MainGene"), back.get_str("HiddenGene")), (Some("weak"), Some("weak")));
+
+        let (b, back) = there_and_back(
+            r#"{id: "minecraft:goat", Pos: [0.0d, 64.0d, 0.0d], IsScreamingGoat: 1b, HasLeftHorn: 1b, HasRightHorn: 1b}"#,
+        );
+        let defs = defs_of(&b);
+        assert!(
+            defs.contains("+goat_screamer") && defs.contains("+ram_screamer") && !defs.contains("_default"),
+            "{defs}"
+        );
+        assert_eq!(back.get_i64("IsScreamingGoat"), Some(1));
+
+        let (b, back) = there_and_back(r#"{id: "minecraft:shulker", Pos: [0.0d, 64.0d, 0.0d], Color: 5b}"#);
+        assert_eq!(b.get_i64("Variant"), Some(10), "lime");
+        assert_eq!(back.get_i64("Color"), Some(5));
+
+        // A killer bunny Bedrock has not; a horse young.
+        let mut lost = Vec::new();
+        let _ = bedrock_entity(
+            &snbt(r#"{id: "minecraft:rabbit", Pos: [0.0d, 64.0d, 0.0d], RabbitType: 99}"#),
+            &mut lost,
+        );
+        assert_eq!(lost, ["minecraft:rabbit RabbitType 99"]);
+        let (b, _) = there_and_back(
+            r#"{id: "minecraft:horse", Pos: [0.0d, 64.0d, 0.0d], Age: -24000, AgeLocked: 1b, Variant: 3}"#,
+        );
+        assert_eq!(
+            (b.get_i64("IsBaby"), b.get_i64("GrowthPaused"), b.get_i64("Variant")),
+            (Some(1), Some(1), Some(3))
+        );
+    }
+
+    #[test]
+    fn riders_bedrock_would_not_seat_are_named() {
+        let carried = |java: &str| bedrock_entity(&snbt(java), &mut Vec::new()).unwrap();
+        let at = r#"Pos: [0.0d, 64.0d, 0.0d]"#;
+        let pig = carried(&format!(r#"{{id: "minecraft:pig", {at}}}"#));
+        let zombie = carried(&format!(r#"{{id: "minecraft:zombie", {at}}}"#));
+        let baby = carried(&format!(r#"{{id: "minecraft:zombie", {at}, IsBaby: 1b}}"#));
+        let chicken = carried(&format!(r#"{{id: "minecraft:chicken", {at}}}"#));
+        let horse = carried(&format!(r#"{{id: "minecraft:skeleton_horse", {at}}}"#));
+        let skeleton = carried(&format!(r#"{{id: "minecraft:skeleton", {at}}}"#));
+        assert_eq!(
+            unseated(&pig, &[&zombie]),
+            [
+                "minecraft:zombie's seat on minecraft:pig, which Bedrock does not give (the rider stands beside it)"
+            ]
+        );
+        assert!(unseated(&chicken, &[&baby]).is_empty(), "a chicken jockey");
+        assert!(unseated(&horse, &[&skeleton]).is_empty());
+        assert_eq!(unseated(&horse, &[&skeleton, &zombie]).len(), 1, "one seat");
+        assert_eq!(unseated(&skeleton, &[&zombie]).len(), 1, "a skeleton seats none");
     }
 
     #[test]

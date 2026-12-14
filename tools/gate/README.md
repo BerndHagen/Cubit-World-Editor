@@ -133,9 +133,20 @@ Bedrock server finds each as it was; then the other way, the Java server
 judging. The type table it relies on is the game's:
 `tools/registry/bedrock-entity-types.mjs`.
 
+`bedrock-entity-looks.mjs` checks entities' looks and ages converted between
+the editions (variants, colours, sizes, climates, voices, young ones) and
+riders Bedrock does not seat: the Java server makes 26 entities, the Bedrock
+server tells each one's components and properties through its Script API
+and drops the sheep's wool by its colour, then the Java server finds each
+as it was after Bedrock saved it, and finds the looks of 22 mobs the Bedrock
+server chose. The groups and properties it relies on are the game's:
+`tools/registry/bedrock-entity-groups.mjs`.
+
 ```
 node tools/gate/bedrock-entity-convert.mjs
 node tools/gate/bedrock-entity-convert.mjs --negative
+node tools/gate/bedrock-entity-looks.mjs
+node tools/gate/bedrock-entity-looks.mjs --negative
 node tools/gate/bedrock-delete.mjs
 node tools/gate/bedrock-delete.mjs --negative
 node tools/gate/bedrock-world-data.mjs

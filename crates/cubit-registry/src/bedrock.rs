@@ -51,6 +51,9 @@ const GAME_RULES: &str = include_str!("../data/bedrock-1.26.70.rules.txt");
 const ITEMS: &str = include_str!("../data/bedrock-1.26.70.item-stacks.txt");
 const CLASHES: &str = include_str!("../data/bedrock-1.26.70.enchantment-clashes.txt");
 const ENTITY_TYPES: &str = include_str!("../data/bedrock-1.26.70.entity-types.txt");
+const ENTITY_GROUPS: &str = include_str!("../data/bedrock-1.26.70.entity-groups.txt");
+const ENTITY_PROPERTIES: &str = include_str!("../data/bedrock-1.26.70.entity-properties.txt");
+const ENTITY_SEATS: &str = include_str!("../data/bedrock-1.26.70.entity-seats.txt");
 
 struct Table {
     exact: HashMap<&'static str, &'static str>,
@@ -407,6 +410,8 @@ pub struct EntityType {
     /// A new one of the type as the game stored it, in Cubit's notation;
     /// `None` where the game makes none on its own (a projectile).
     pub record: Option<&'static str>,
+    /// A new young one as the game stored it; `None` for a type without young.
+    pub young: Option<&'static str>,
 }
 
 /// Every entity type of either edition.
@@ -417,14 +422,15 @@ pub fn entity_types() -> &'static [EntityType] {
             .lines()
             .filter(|l| !l.starts_with('#') && !l.is_empty())
             .filter_map(|l| {
-                let f: Vec<&str> = l.splitn(4, '\t').collect();
-                let [java, bedrock, variant, record] = f.as_slice() else { return None };
+                let f: Vec<&str> = l.splitn(5, '\t').collect();
+                let [java, bedrock, variant, record, young] = f.as_slice() else { return None };
                 let some = |v: &'static str| Some(v).filter(|v| *v != "-");
                 Some(EntityType {
                     java: some(java),
                     bedrock: some(bedrock),
                     variant: some(variant).and_then(|v| v.parse().ok()),
                     record: some(record),
+                    young: some(young),
                 })
             })
             .collect()
@@ -452,6 +458,145 @@ pub fn entity_of_bedrock(identifier: &str, variant: Option<i64>) -> Option<&'sta
         return Some(first);
     }
     std::iter::once(first).chain(of).find(|t| t.variant.map(i64::from) == Some(variant.unwrap_or(0)))
+}
+
+/// A component group of a Bedrock entity that sets its variant, colour,
+/// size or age (`data/bedrock-<version>.entity-groups.txt`, from the game's
+/// entity definitions, by `tools/registry/bedrock-entity-groups.mjs`).
+#[derive(Debug)]
+pub struct EntityGroup {
+    /// Such as `minecraft:cat`.
+    pub identifier: &'static str,
+    /// `variant`, `mark_variant`, `color`, `color2`, `skin_id`, `scale` or `is_baby`.
+    pub component: &'static str,
+    /// The value it sets (a scale's is a fraction); `None` for `is_baby`.
+    pub value: Option<f64>,
+    /// As `definitions` name it, without its `+`, such as `minecraft:cat_jellie`.
+    pub group: &'static str,
+}
+
+fn entity_group_table() -> &'static [EntityGroup] {
+    static TABLE: OnceLock<Vec<EntityGroup>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        ENTITY_GROUPS
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let (identifier, component, value, group) = (f.next()?, f.next()?, f.next()?, f.next()?);
+                Some(EntityGroup { identifier, component, value: value.parse().ok(), group })
+            })
+            .collect()
+    })
+}
+
+/// The groups of an entity type that set its variant, colour, size or age.
+pub fn entity_groups(identifier: &str) -> impl Iterator<Item = &'static EntityGroup> + '_ {
+    entity_group_table().iter().filter(move |g| g.identifier == identifier)
+}
+
+/// An enumerated property of a Bedrock entity type
+/// (`data/bedrock-<version>.entity-properties.txt`, by
+/// `tools/registry/bedrock-entity-groups.mjs`), kept in a record's
+/// `properties`.
+#[derive(Debug)]
+pub struct EntityProperty {
+    pub identifier: &'static str,
+    /// Such as `minecraft:climate_variant`.
+    pub name: &'static str,
+    pub default: &'static str,
+    pub values: Vec<&'static str>,
+}
+
+/// The enumerated property `name` of an entity type, if it has one.
+pub fn entity_property(identifier: &str, name: &str) -> Option<&'static EntityProperty> {
+    static TABLE: OnceLock<Vec<EntityProperty>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            ENTITY_PROPERTIES
+                .lines()
+                .filter(|l| !l.starts_with('#') && !l.is_empty())
+                .filter_map(|l| {
+                    let mut f = l.split('\t');
+                    let (identifier, name, default, values) = (f.next()?, f.next()?, f.next()?, f.next()?);
+                    Some(EntityProperty { identifier, name, default, values: values.split(',').collect() })
+                })
+                .collect()
+        })
+        .iter()
+        .find(|p| p.identifier == identifier && p.name == name)
+}
+
+/// Who may ride an entity, and what families an entity is of: a line of
+/// `data/bedrock-<version>.entity-seats.txt` (by
+/// `tools/registry/bedrock-entity-groups.mjs`).
+#[derive(Debug)]
+struct SeatRow {
+    seats: bool,
+    identifier: &'static str,
+    /// `None` for the entity's own component, else the group that has it.
+    group: Option<&'static str>,
+    count: u32,
+    /// For `seats`, those that may sit (empty for any); else the families.
+    families: Vec<&'static str>,
+}
+
+fn seat_rows() -> &'static [SeatRow] {
+    static TABLE: OnceLock<Vec<SeatRow>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        ENTITY_SEATS
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .filter_map(|l| {
+                let f: Vec<&'static str> = l.split('\t').collect();
+                let group = Some(*f.get(2)?).filter(|g| *g != "-");
+                Some(match *f.first()? {
+                    "seats" => SeatRow {
+                        seats: true,
+                        identifier: f.get(1)?,
+                        group,
+                        count: f.get(3)?.parse().ok()?,
+                        families: f
+                            .get(4)
+                            .filter(|v| **v != "*")
+                            .map(|v| v.split(',').collect())
+                            .unwrap_or_default(),
+                    },
+                    _ => SeatRow {
+                        seats: false,
+                        identifier: f.get(1)?,
+                        group,
+                        count: 0,
+                        families: f.get(3)?.split(',').collect(),
+                    },
+                })
+            })
+            .collect()
+    })
+}
+
+/// The row of a kind an entity has with the groups it has (its
+/// `definitions` without their `+`): the last of its groups' in their
+/// order that has one, else its own.
+fn active_seat_row(identifier: &str, groups: &[&str], seats: bool) -> Option<&'static SeatRow> {
+    let rows: Vec<&SeatRow> =
+        seat_rows().iter().filter(|r| r.seats == seats && r.identifier == identifier).collect();
+    groups
+        .iter()
+        .rev()
+        .find_map(|g| rows.iter().find(|r| r.group == Some(g)).copied())
+        .or_else(|| rows.iter().find(|r| r.group.is_none()).copied())
+}
+
+/// The seats of a Bedrock entity with the groups it has: how many, and the
+/// families that may sit (empty for any); `None` where none may ride it.
+pub fn entity_seats(identifier: &str, groups: &[&str]) -> Option<(u32, &'static [&'static str])> {
+    active_seat_row(identifier, groups, true).map(|r| (r.count, r.families.as_slice()))
+}
+
+/// The families of a Bedrock entity with the groups it has.
+pub fn entity_families(identifier: &str, groups: &[&str]) -> &'static [&'static str] {
+    active_seat_row(identifier, groups, false).map_or(&[], |r| r.families.as_slice())
 }
 
 /// A Bedrock game rule (`data/bedrock-<version>.rules.txt`, from what

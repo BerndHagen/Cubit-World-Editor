@@ -287,7 +287,7 @@ function FitNotes({ fit, worldVersion }: { fit: ClipboardFit; worldVersion: stri
       )}
       {fit.converted > 0 && (
         <p className="edit-hint edit-fit">
-          {formatCount(fit.converted)} {fit.converted === 1 ? 'entity becomes' : 'entities become'} {edition(fit.toEdition)}'s: its type, where it stands and faces, its name, tags and health, what it wears and holds, an item's stack, and riders on their mounts.
+          {formatCount(fit.converted)} {fit.converted === 1 ? 'entity becomes' : 'entities become'} {edition(fit.toEdition)}'s: its type, where it stands and faces, its name, tags and health, its look and age (a coat, wool, markings, a young one), what it wears and holds, an item's stack, and riders on their mounts.
         </p>
       )}
       {fit.dataLost.length > 0 && (

@@ -16,6 +16,7 @@ pub mod edit;
 pub mod entity_edit;
 pub mod java;
 pub mod key;
+pub mod looks;
 pub mod players;
 pub mod storage;
 pub mod sub_chunk;

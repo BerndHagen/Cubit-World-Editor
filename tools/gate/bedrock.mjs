@@ -489,7 +489,17 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
             try { stack.damage = s.getComponent('minecraft:durability')?.damage ?? null; } catch {}
           }
         } catch {}
-        console.warn('CUBIT entity ' + e.message + ' ' + JSON.stringify({ dimension, type: a.typeId, id: a.id, at: [a.location.x, a.location.y, a.location.z], rotation: [r.y, r.x], name: a.nameTag, rides, items, health, tags, stack }));
+        // What sets it apart from others of its type: the components the game gave it, and its properties.
+        const look = {};
+        for (const c of ['variant', 'mark_variant', 'color', 'color2', 'skin_id', 'scale']) {
+          try { const v = a.getComponent('minecraft:' + c)?.value; if (v !== undefined) look[c] = v; } catch {}
+        }
+        try { look.baby = !!a.getComponent('minecraft:is_baby'); } catch {}
+        try { look.tamed = !!a.getComponent('minecraft:is_tamed'); } catch {}
+        for (const p of ['minecraft:sound_variant', 'minecraft:climate_variant', 'minecraft:variant', 'minecraft:oxidation_level']) {
+          try { const v = a.getProperty(p); if (v !== undefined) look[p.slice(10)] = v; } catch {}
+        }
+        console.warn('CUBIT entity ' + e.message + ' ' + JSON.stringify({ dimension, type: a.typeId, id: a.id, at: [a.location.x, a.location.y, a.location.z], rotation: [r.y, r.x], name: a.nameTag, rides, items, health, tags, stack, look }));
         n++;
       }
     }
@@ -567,7 +577,11 @@ export async function biomesIn(s, from, to) {
  * entity it rides or null, `items` what its inventory holds, as
  * `type*amount`, `health` its health now, `tags` its tags, and for an item
  * on the ground `stack` its stack (type, amount, name, lore, enchantments,
- * damage).
+ * damage), and `look` what sets it apart from others of its type: the
+ * values of its `variant`, `mark_variant`, `color`, `color2`, `skin_id` and
+ * `scale` components where it has them, `baby` and `tamed` (whether it has
+ * `is_baby`, `is_tamed`), and its `sound_variant`, `climate_variant`,
+ * `variant` and `oxidation_level` properties where it has them.
  */
 let entityAsks = 0;
 export async function gameEntities(s) {

@@ -9,6 +9,7 @@
 
 pub mod actors;
 pub mod block_data;
+pub mod block_entities;
 pub mod convert;
 pub mod data_3d;
 pub mod delete;

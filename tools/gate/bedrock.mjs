@@ -203,7 +203,10 @@ export async function touch(s, chunks) {
  * cubit:names` with every biome the game has, and `scriptevent cubit:block
  * x y z` with a block: its type, its item and the item's name (where the
  * game names a bed's or a banner's colour, or a pot's plant), its slots and
- * what they hold, and a piston's state; `scriptevent cubit:entities <tag>`
+ * what they hold (`at`, by slot), a piston's state, a sign's two sides
+ * (text, dye, waxed) and a jukebox's record; `cubit:fill`, `cubit:sign` and
+ * `cubit:record` have the game fill a container's slot, write a sign's
+ * side and put a record in a jukebox; `scriptevent cubit:entities <tag>`
  * with every entity loaded ({@link gameEntities}); `scriptevent cubit:types`
  * with every entity type ({@link gameEntityTypes}); `scriptevent cubit:world`
  * with the world's difficulty, spawn, time and hardcore ({@link gameWorld});
@@ -232,7 +235,7 @@ export function scriptProbe(dir, world) {
   );
   writeFileSync(
     path.join(pack, 'scripts', 'main.js'),
-    `import { BiomeTypes, EnchantmentTypes, EntityTypes, ItemStack, ItemTypes, system, world } from '@minecraft/server';
+    `import { BiomeTypes, EnchantmentTypes, EntityTypes, ItemStack, ItemTypes, SignSide, system, world } from '@minecraft/server';
 const itemIds = () => ItemTypes.getAll().map((t) => t.id).sort();
 const enchantmentTypes = () => EnchantmentTypes.getAll().sort((a, b) => (a.id < b.id ? -1 : 1));
 function playerReport(p) {
@@ -524,6 +527,30 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
     console.warn('CUBIT names ' + BiomeTypes.getAll().map((b) => b.id).sort().join(' '));
     return;
   }
+  // For gates that have the game fill a block: 'x y z slot item count' into its inventory,
+  // a sign's side ('x y z front|back dye waxed text with _ for spaces and | for lines'), a jukebox's record.
+  if (e.id === 'cubit:fill') {
+    const [x, y, z, slot, id, n] = e.message.split(' ');
+    try { world.getDimension('overworld').getBlock({ x: +x, y: +y, z: +z }).getComponent('minecraft:inventory').container.setItem(+slot, new ItemStack(id, +n)); console.warn('CUBIT filled ' + e.message); } catch (err) { console.warn('CUBIT filled ' + e.message + ' error ' + err); }
+    return;
+  }
+  if (e.id === 'cubit:sign') {
+    const [x, y, z, side, dye, waxed, text] = e.message.split(' ');
+    try {
+      const sign = world.getDimension('overworld').getBlock({ x: +x, y: +y, z: +z }).getComponent('minecraft:sign');
+      const which = side === 'back' ? SignSide.Back : SignSide.Front;
+      sign.setText(text.replaceAll('_', ' ').replaceAll('|', '\\n'), which);
+      if (dye !== '-') sign.setTextDyeColor(dye, which);
+      if (waxed === 'waxed') sign.setWaxed(true);
+      console.warn('CUBIT signed ' + e.message);
+    } catch (err) { console.warn('CUBIT signed ' + e.message + ' error ' + err); }
+    return;
+  }
+  if (e.id === 'cubit:record') {
+    const [x, y, z, id] = e.message.split(' ');
+    try { world.getDimension('overworld').getBlock({ x: +x, y: +y, z: +z }).getComponent('minecraft:record_player').setRecord(id); console.warn('CUBIT recorded ' + e.message); } catch (err) { console.warn('CUBIT recorded ' + e.message + ' error ' + err); }
+    return;
+  }
   if (e.id === 'cubit:block') {
     const [x, y, z] = e.message.split(' ').map(Number);
     const key = 'CUBIT block ' + e.message.replaceAll(' ', ',') + ' ';
@@ -533,8 +560,14 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
       const inv = b.getComponent('minecraft:inventory');
       const held = [];
       const keys = {};
-      if (inv) for (let i = 0; i < inv.container.size; i++) { const s = inv.container.getItem(i); if (s) { held.push(s.typeId + '*' + s.amount); keys[i] = s.localizationKey; } }
-      const answer = { type: b.typeId, item: item?.typeId ?? null, name: item?.localizationKey ?? null, slots: inv ? inv.container.size : null, holds: held, keys, piston: b.getComponent('minecraft:piston')?.state ?? null };
+      const at = {};
+      if (inv) for (let i = 0; i < inv.container.size; i++) { const s = inv.container.getItem(i); if (s) { held.push(s.typeId + '*' + s.amount); keys[i] = s.localizationKey; at[i] = s.typeId + '*' + s.amount; } }
+      const answer = { type: b.typeId, item: item?.typeId ?? null, name: item?.localizationKey ?? null, slots: inv ? inv.container.size : null, holds: held, keys, at, piston: b.getComponent('minecraft:piston')?.state ?? null };
+      try {
+        const sign = b.getComponent('minecraft:sign');
+        if (sign) answer.sign = { front: sign.getText(SignSide.Front) ?? '', back: sign.getText(SignSide.Back) ?? '', frontDye: sign.getTextDyeColor(SignSide.Front) ?? null, backDye: sign.getTextDyeColor(SignSide.Back) ?? null, waxed: sign.isWaxed };
+      } catch (err) { answer.signError = String(err); }
+      try { const r = b.getComponent('minecraft:record_player'); if (r) answer.record = r.getRecord()?.typeId ?? null; } catch {}
       console.warn(key + JSON.stringify(answer));
     } catch (err) {
       console.warn(key + JSON.stringify({ error: String(err) }));

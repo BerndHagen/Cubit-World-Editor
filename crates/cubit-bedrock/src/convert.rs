@@ -242,6 +242,65 @@ pub fn java_stack(b: &Compound, left_out: &mut Vec<String>) -> Option<Compound> 
                         components.insert("minecraft:damage", Tag::Int(i32::try_from(n).unwrap_or(0)));
                     }
                 }
+                // A shulker box's contents.
+                ("Items", Tag::List(items)) => {
+                    let slots: Vec<Tag> = items
+                        .iter()
+                        .filter_map(Tag::as_compound)
+                        .filter_map(|i| {
+                            let slot = i.get_i64("Slot")?;
+                            let item = java_stack(i, left_out)?;
+                            let mut c = Compound::new();
+                            c.insert("slot", Tag::Int(i32::try_from(slot).ok()?));
+                            c.insert("item", Tag::Compound(item));
+                            Some(Tag::Compound(c))
+                        })
+                        .collect();
+                    if let Ok(l) = List::from_items(slots) {
+                        components.insert("minecraft:container", Tag::List(l));
+                    }
+                }
+                // A book's pages, and a signed one's title, author and generation.
+                ("pages", Tag::List(pages)) => {
+                    let texts: Vec<String> = pages
+                        .iter()
+                        .filter_map(Tag::as_compound)
+                        .map(|p| p.get_str("text").unwrap_or_default().to_owned())
+                        .collect();
+                    let raw = |t: Tag| {
+                        let mut c = Compound::new();
+                        c.insert("raw", t);
+                        Tag::Compound(c)
+                    };
+                    let pages = |texts: &[String]| {
+                        Tag::List(
+                            List::from_items(
+                                texts.iter().map(|t| raw(Tag::String(t.as_str().into()))).collect(),
+                            )
+                            .unwrap_or(List::empty(TagKind::Compound)),
+                        )
+                    };
+                    if java == "minecraft:written_book" {
+                        let mut book = Compound::new();
+                        book.insert("pages", pages(&texts));
+                        book.insert(
+                            "title",
+                            raw(Tag::String(tag.get_str("title").unwrap_or_default().into())),
+                        );
+                        book.insert("author", Tag::String(tag.get_str("author").unwrap_or_default().into()));
+                        book.insert(
+                            "generation",
+                            Tag::Int(i32::try_from(tag.get_i64("generation").unwrap_or(0)).unwrap_or(0)),
+                        );
+                        book.insert("resolved", Tag::Byte(1));
+                        components.insert("minecraft:written_book_content", Tag::Compound(book));
+                    } else {
+                        let mut book = Compound::new();
+                        book.insert("pages", pages(&texts));
+                        components.insert("minecraft:writable_book_content", Tag::Compound(book));
+                    }
+                }
+                ("title" | "author" | "generation" | "xuid" | "id", _) if tag.contains_key("pages") => {}
                 (other, _) => left_out.push(format!("item tag {other}")),
             }
         }
@@ -318,6 +377,67 @@ pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compoun
                 "minecraft:damage" => {
                     if let Some(n) = v.as_i64() {
                         tag.insert("Damage", Tag::Int(i32::try_from(n).unwrap_or(0)));
+                    }
+                }
+                // A shulker box's contents.
+                "minecraft:container" => {
+                    let items: Vec<Tag> = match v {
+                        Tag::List(l) => l
+                            .iter()
+                            .filter_map(Tag::as_compound)
+                            .filter_map(|c| {
+                                let mut stack = bedrock_stack(c.get_compound("item")?, left_out)?;
+                                crate::players::put_sorted(
+                                    &mut stack,
+                                    "Slot",
+                                    Tag::Byte(i8::try_from(c.get_i64("slot")?).ok()?),
+                                );
+                                Some(Tag::Compound(stack))
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    if let Ok(l) = List::from_items(items) {
+                        tag.insert("Items", Tag::List(l));
+                    }
+                }
+                // A book's pages (each its raw text), and a signed one's title, author and generation.
+                "minecraft:writable_book_content" | "minecraft:written_book_content" => {
+                    let Tag::Compound(book) = v else { continue };
+                    let raw = |t: &Tag| match t {
+                        Tag::Compound(c) if c.contains_key("raw") => c.get("raw").cloned(),
+                        other => Some(other.clone()),
+                    };
+                    let mut styled = false;
+                    let pages: Vec<Tag> = book
+                        .get_list("pages")
+                        .into_iter()
+                        .flat_map(List::iter)
+                        .filter_map(raw)
+                        .map(|t| {
+                            let (text, s) = plain_text(&t);
+                            styled |= s;
+                            let mut page = Compound::new();
+                            page.insert("photoname", Tag::String("".into()));
+                            page.insert("text", Tag::String(text.as_str().into()));
+                            Tag::Compound(page)
+                        })
+                        .collect();
+                    if styled {
+                        left_out.push("the style of a book's text".to_owned());
+                    }
+                    if let Ok(l) = List::from_items(pages) {
+                        tag.insert("pages", Tag::List(l));
+                    }
+                    if k.to_string_lossy() == "minecraft:written_book_content" {
+                        let title =
+                            book.get("title").and_then(raw).map(|t| plain_text(&t).0).unwrap_or_default();
+                        tag.insert("title", Tag::String(title.as_str().into()));
+                        tag.insert("author", Tag::String(book.get_str("author").unwrap_or_default().into()));
+                        tag.insert(
+                            "generation",
+                            Tag::Int(i32::try_from(book.get_i64("generation").unwrap_or(0)).unwrap_or(0)),
+                        );
                     }
                 }
                 other => left_out.push(format!("item component {other}")),

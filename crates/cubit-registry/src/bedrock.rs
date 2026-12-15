@@ -55,6 +55,7 @@ const ENTITY_GROUPS: &str = include_str!("../data/bedrock-1.26.70.entity-groups.
 const ENTITY_PROPERTIES: &str = include_str!("../data/bedrock-1.26.70.entity-properties.txt");
 const ENTITY_SEATS: &str = include_str!("../data/bedrock-1.26.70.entity-seats.txt");
 const ENTITY_STATES: &str = include_str!("../data/bedrock-1.26.70.entity-states.txt");
+const BLOCK_ENTITIES: &str = include_str!("../data/bedrock-1.26.70.block-entities.txt");
 
 struct Table {
     exact: HashMap<&'static str, &'static str>,
@@ -654,6 +655,55 @@ pub fn entity_state_record(identifier: &str, state: &str) -> Option<&'static str
 /// `chested`), where the type has one.
 pub fn entity_event(identifier: &str, state: &str) -> Option<&'static EntityEvent> {
     state_tables().events.iter().find(|((i, s), _)| *i == identifier && *s == state).map(|(_, e)| e)
+}
+
+/// The block entity of a Java block in both editions
+/// (`data/bedrock-<version>.block-entities.txt`, by
+/// `tools/registry/bedrock-block-entities.mjs`).
+#[derive(Debug)]
+pub struct BlockEntityKind {
+    /// Such as `minecraft:oak_sign`.
+    pub java_block: &'static str,
+    /// Its block entity's id, such as `minecraft:sign`.
+    pub java_id: &'static str,
+    /// What the Java server's block entity held when the block was placed,
+    /// without id and position, in Cubit's notation.
+    pub java_default: &'static str,
+    /// The record the Bedrock server made when the block was placed,
+    /// without position; `None` where Bedrock keeps none. A block the
+    /// server could not keep standing (a wall banner in the air) has the
+    /// record of another block of the same Java block entity.
+    pub bedrock: Option<&'static str>,
+}
+
+fn block_entity_table() -> &'static [BlockEntityKind] {
+    static TABLE: OnceLock<Vec<BlockEntityKind>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut rows: Vec<BlockEntityKind> = BLOCK_ENTITIES
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .filter_map(|l| {
+                let f: Vec<&'static str> = l.split('\t').collect();
+                let [java_block, java_id, java_default, bedrock] = f.as_slice() else { return None };
+                Some(BlockEntityKind {
+                    java_block,
+                    java_id,
+                    java_default,
+                    bedrock: Some(*bedrock).filter(|b| *b != "-"),
+                })
+            })
+            .collect();
+        let by_id: HashMap<&str, &str> = rows.iter().filter_map(|r| Some((r.java_id, r.bedrock?))).collect();
+        for r in rows.iter_mut().filter(|r| r.bedrock.is_none()) {
+            r.bedrock = by_id.get(r.java_id).copied();
+        }
+        rows
+    })
+}
+
+/// The block entity of a Java block (its id, such as `minecraft:chest`).
+pub fn block_entity_of_java(java_block: &str) -> Option<&'static BlockEntityKind> {
+    block_entity_table().iter().find(|r| r.java_block == java_block)
 }
 
 /// A Bedrock game rule (`data/bedrock-<version>.rules.txt`, from what

@@ -757,6 +757,8 @@ export interface ClipboardFit {
   converted: number;
   /** Of those, tamed animals: given to the player setPetOwner named, else left wild where they need an owner. */
   tamed: number;
+  /** Block entities converted from the other edition: a chest with its items, a sign with its text. */
+  convertedBlocks: number;
   /** The edition the copy was made in, and this world's. */
   fromEdition: 'java' | 'bedrock';
   toEdition: 'java' | 'bedrock';

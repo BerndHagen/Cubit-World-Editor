@@ -91,6 +91,10 @@ Usage:
                                 its record 50), and its name tag; with
                                 'records', each entity's whole record on the
                                 line after it
+  cubit block-entities <world-folder> [nether|end|all]
+                                List the block entities of a Bedrock world,
+                                one a line separated by tabs: the dimension,
+                                x y z, and the whole record
   cubit block-at <world-folder> -
                                 The same for every line 'x y z [nether|end]'
                                 of standard input, one line each, separated by
@@ -220,6 +224,9 @@ fn main() -> ExitCode {
         ["block-at", world, "-"] => bedrock_blocks_listed(Path::new(world)),
         ["block-at", world, x, y, z, rest @ ..] if rest.len() <= 1 => {
             bedrock_block_at(Path::new(world), [x, y, z], rest.first().copied())
+        }
+        ["block-entities", world, rest @ ..] if rest.len() <= 1 => {
+            bedrock_block_entities(Path::new(world), rest.first().copied())
         }
         ["entities", world, rest @ ..] if rest.len() <= 2 => {
             bedrock_entities(Path::new(world), rest.first().copied(), rest.get(1) == Some(&"records"))
@@ -401,6 +408,33 @@ fn bedrock_players(folder: &Path, key: Option<&str>) -> Result<bool> {
     }
     // The whole record, last: for gates that compare what else it keeps.
     println!("record\t{}", cubit_nbt::snbt::to_snbt(&p.nbt.tag));
+    Ok(true)
+}
+
+/// `cubit block-entities`: each block entity of a Bedrock world, one a line.
+fn bedrock_block_entities(folder: &Path, dimension: Option<&str>) -> Result<bool> {
+    use cubit_bedrock::Dimension;
+    let dimensions = match dimension {
+        None | Some("overworld") => vec![Dimension::OVERWORLD],
+        Some("nether") => vec![Dimension::NETHER],
+        Some("end") => vec![Dimension::END],
+        Some("all") => vec![Dimension::OVERWORLD, Dimension::NETHER, Dimension::END],
+        Some(other) => return Err(format!("unknown dimension {other}: overworld, nether, end or all").into()),
+    };
+    let world = open_bedrock(folder)?;
+    let mut shown = 0;
+    for d in dimensions {
+        for (cx, cz) in world.chunk_positions(d) {
+            let Some(list) = world.block_entities(d, cx, cz)? else { continue };
+            for (entity, _) in &list.entities {
+                let at = cubit_bedrock::world::position_of(entity)
+                    .map_or_else(|| "? ? ?".to_owned(), |[x, y, z]| format!("{x} {y} {z}"));
+                println!("{}\t{at}\t{}", d.name(), cubit_nbt::snbt::to_snbt(&entity.tag));
+                shown += 1;
+            }
+        }
+    }
+    eprintln!("{shown} block entities");
     Ok(true)
 }
 

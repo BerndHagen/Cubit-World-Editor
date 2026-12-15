@@ -197,6 +197,9 @@ pub struct Translation {
     /// Of those, tamed animals: given to the player the conversion names,
     /// else left wild where they need an owner.
     pub tamed: usize,
+    /// Block entities converted from the other edition (a chest with its
+    /// items, a sign with its text).
+    pub converted_blocks: usize,
     /// What the target version cannot hold, with how often: parts of
     /// newer data dropped when going to an older version, and item data
     /// whose upgrade Cubit does not know, kept where the game will not read it.
@@ -289,12 +292,15 @@ impl Clipboard {
     ) -> (Clipboard, Translation) {
         let mut pets = cubit_bedrock::convert::Pets { owner, tamed: 0 };
         let carried = |e: &Compound| e.get_str("id") == Some(cubit_bedrock::BEDROCK_ENTITY);
+        let carried_block = |e: &Compound| e.get_str("id") == Some(cubit_bedrock::BEDROCK_BLOCK_ENTITY);
         let mut lost: Vec<String> = Vec::new();
         if bedrock {
             let (mut clip, mut t) = self.for_version(target);
-            if clip.entities.iter().all(carried) {
+            if clip.entities.iter().all(carried) && clip.block_entities.iter().all(|(_, c)| carried_block(c))
+            {
                 return (clip, t);
             }
+            t.converted_blocks = clip.block_entities_to_bedrock(&mut lost);
             let mut out = Vec::new();
             let mut converted = 0;
             for e in &clip.entities {
@@ -310,16 +316,81 @@ impl Clipboard {
             add_lost(&mut t, lost);
             return (clip, t);
         }
-        if !self.entities.iter().any(carried) {
+        if !self.entities.iter().any(carried) && !self.block_entities.iter().any(|(_, c)| carried_block(c)) {
             return self.for_version(target);
         }
         let mut java = self.clone();
         let converted = to_java(&self.entities, &mut java.entities, &mut pets, &mut lost);
+        let converted_blocks = java.block_entities_to_java(&mut lost);
         let (clip, mut t) = java.for_version(target);
         t.converted = converted;
+        t.converted_blocks = converted_blocks;
         t.tamed = pets.tamed;
         add_lost(&mut t, lost);
         (clip, t)
+    }
+
+    /// Its Java block entities (of Java 26.3's form) as Bedrock records
+    /// carried for the stage ([`cubit_bedrock::BEDROCK_BLOCK_ENTITY`]): each
+    /// the record Bedrock makes for its block with what it holds
+    /// ([`cubit_bedrock::block_entities`]); one Bedrock keeps none for goes,
+    /// named where it held something. Returns how many converted.
+    fn block_entities_to_bedrock(&mut self, lost: &mut Vec<String>) -> usize {
+        let mut converted = 0;
+        let mut out = Vec::with_capacity(self.block_entities.len());
+        for (local, c) in std::mem::take(&mut self.block_entities) {
+            if c.get_str("id") == Some(cubit_bedrock::BEDROCK_BLOCK_ENTITY) {
+                out.push((local, c));
+                continue;
+            }
+            let at = self.stored_position(local, &c);
+            let Some(state) = self.block(local).cloned() else { continue };
+            // None: a bed's, which Bedrock makes from the block; or one Bedrock has not (named).
+            if let Some(record) = cubit_bedrock::block_entities::bedrock_block_entity(&state, &c, at, lost) {
+                let mut w = Compound::new();
+                w.insert("id", Tag::String(cubit_bedrock::BEDROCK_BLOCK_ENTITY.into()));
+                for (k, v) in ["x", "y", "z"].into_iter().zip(at) {
+                    w.insert(k, Tag::Int(v));
+                }
+                w.insert("bedrock", Tag::Compound(record));
+                out.push((local, w));
+                converted += 1;
+            }
+        }
+        self.block_entities = out;
+        converted
+    }
+
+    /// Its Bedrock block entities carried along as Java block entities of
+    /// Java 26.3's form ([`cubit_bedrock::block_entities`]); one Java keeps
+    /// none for goes. Returns how many converted.
+    fn block_entities_to_java(&mut self, lost: &mut Vec<String>) -> usize {
+        let mut converted = 0;
+        let mut out = Vec::with_capacity(self.block_entities.len());
+        for (local, c) in std::mem::take(&mut self.block_entities) {
+            if c.get_str("id") != Some(cubit_bedrock::BEDROCK_BLOCK_ENTITY) {
+                out.push((local, c));
+                continue;
+            }
+            let at = self.stored_position(local, &c);
+            let (Some(state), Some(record)) = (self.block(local).cloned(), c.get_compound("bedrock")) else {
+                continue;
+            };
+            if let Some(j) = cubit_bedrock::block_entities::java_block_entity(&state, record, at, lost) {
+                out.push((local, j));
+                converted += 1;
+            }
+        }
+        self.block_entities = out;
+        converted
+    }
+
+    /// Where a block entity says it stands, else where its place in the box is.
+    fn stored_position(&self, local: [i32; 3], c: &Compound) -> [i32; 3] {
+        match (c.get_i64("x"), c.get_i64("y"), c.get_i64("z")) {
+            (Some(x), Some(y), Some(z)) => [x, y, z].map(|v| i32::try_from(v).unwrap_or(0)),
+            _ => [0, 1, 2].map(|i| self.origin[i] + local[i]),
+        }
     }
 
     /// The copy in the form the game at `target` has its blocks, for pasting

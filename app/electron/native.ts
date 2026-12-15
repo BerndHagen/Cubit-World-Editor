@@ -183,6 +183,7 @@ export interface NativeClipboardFit {
   dataLost: { what: string; count: number }[];
   converted: number;
   tamed: number;
+  convertedBlocks: number;
   fromEdition: string;
   toEdition: string;
 }

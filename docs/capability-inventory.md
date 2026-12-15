@@ -1,6 +1,6 @@
 # Capability inventory: Cubit against WorldEdit and Amulet
 
-Status on 2026-12-08, at commit 3fd546d; structure files, pasting across versions, region operations, shapes, lines, selection amounts, navigation, biomes and the schematic library updated on 2026-12-09. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
+Status on 2026-12-08, at commit 3fd546d; structure files, pasting across versions, region operations, shapes, lines, selection amounts, navigation, biomes and the schematic library updated on 2026-12-09; world data, players, moves, hollow, naturalize and Bedrock updated on 2026-12-15. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
 
 Sources, read in full on 2026-12-08:
 
@@ -12,22 +12,22 @@ Sources, read in full on 2026-12-08:
 | Capability | Reference | Cubit |
 |---|---|---|
 | Java worlds 1.13 to 26.3, both chunk layouts, every palette form | Amulet: Java 1.12+ | **Have** (1.12 missing) |
-| Bedrock worlds | Amulet: Bedrock 1.7+ | **Partial** (2026-12-12): worlds of 1.18 on (sub-chunk versions 1, 8, 9) read byte for byte and checked by the Bedrock Dedicated Server; shown in the library and the 3D view, read as Java 26.3 blocks; blocks edited in the app and saved into the database (2026-12-13, `tools/gate/bedrock-stage.mjs`: the server finds every edit and takes a moved chest's items), Bedrock block entities carried by copies and moves; the data of placed blocks Bedrock keeps in block entities written (2026-12-13, `tools/gate/bedrock-block-data.mjs`: colours, chest pairs, pots, pistons told by the game); biomes written (2026-12-13, `tools/gate/bedrock-biomes.mjs`: the game, asked through its Script API, tells each written biome, every one of the 62); entities read (2026-12-13, `tools/gate/bedrock-entities.mjs`: the game lists every entity of three loads and Cubit reads each) and copied, moved and cleared with the blocks (`tools/gate/bedrock-entity-edit.mjs`: the game finds each, riders on their copied mounts, ids its own); players read (2026-12-13, `tools/gate/bedrock-players.mjs`, a person joining: position, values and every item as the game tells them) and, with the world's settings and game rules, shown and changed in World data (2026-12-14, `tools/gate/bedrock-world-data.mjs` and `tools/gate/bedrock-player-edit.mjs`, a person joining twice: the game tells every value and item as Cubit wrote it); chunks deleted (2026-12-14, `tools/gate/bedrock-delete.mjs`: the game makes them anew, the land the same as a fresh world's); entities converted between the editions (2026-12-14, `tools/gate/bedrock-entity-convert.mjs`: both games find type, place, name, tags, health, gear, items and riders; variants, babies, owners, inventories, trades not yet); Java block entity data not written; forms before 1.2.13 missing |
+| Bedrock worlds | Amulet: Bedrock 1.7+ | **Partial** (2026-12-12): worlds of 1.18 on (sub-chunk versions 1, 8, 9) read byte for byte and checked by the Bedrock Dedicated Server; shown in the library and the 3D view, read as Java 26.3 blocks; blocks edited in the app and saved into the database (2026-12-13, `tools/gate/bedrock-stage.mjs`: the server finds every edit and takes a moved chest's items), Bedrock block entities carried by copies and moves; the data of placed blocks Bedrock keeps in block entities written (2026-12-13, `tools/gate/bedrock-block-data.mjs`: colours, chest pairs, pots, pistons told by the game); biomes written (2026-12-13, `tools/gate/bedrock-biomes.mjs`: the game, asked through its Script API, tells each written biome, every one of the 62); entities read (2026-12-13, `tools/gate/bedrock-entities.mjs`: the game lists every entity of three loads and Cubit reads each) and copied, moved and cleared with the blocks (`tools/gate/bedrock-entity-edit.mjs`: the game finds each, riders on their copied mounts, ids its own); players read (2026-12-13, `tools/gate/bedrock-players.mjs`, a person joining: position, values and every item as the game tells them) and, with the world's settings and game rules, shown and changed in World data (2026-12-14, `tools/gate/bedrock-world-data.mjs` and `tools/gate/bedrock-player-edit.mjs`, a person joining twice: the game tells every value and item as Cubit wrote it); chunks deleted (2026-12-14, `tools/gate/bedrock-delete.mjs`: the game makes them anew, the land the same as a fresh world's); entities converted between the editions (2026-12-14, `tools/gate/bedrock-entity-convert.mjs`, `bedrock-entity-looks.mjs`, `bedrock-entity-states.mjs`: both games find type, place, name, tags, health, gear, items, riders, looks, ages, owners, inventories, professions and trades); block entities converted between the editions (2026-12-15, `tools/gate/bedrock-block-entities.mjs`: both games find containers slot by slot, signs, banners, lecterns, jukeboxes, campfires, pots, spawners, beacons and crafters; bees in hives, pot sherds and command blocks' commands named); forms before 1.2.13 missing |
 | Convert a world to another version or edition | Amulet: converter | **Missing** |
 | Check a world reads and writes back exactly | (neither) | **Have**, Cubit's own |
 | Back up before changing; back up by hand | WorldEdit: snapshots | **Have** |
 | Restore a backup from the app; restore only a selection from a backup | WorldEdit `/restore`, `/snapshot` | **Partial**: whole backups restore in the app (asked first; the world as it was is kept as a backup by name; staged edits dropped); restoring only a selection is missing |
 | Refuse to write while the game holds the world | (neither documents it) | **Have** |
-| Edit world settings: `level.dat` (spawn, game rules, time, weather, difficulty, game mode) | MCEdit Unified, Amulet's stated aim | **Missing** |
+| Edit world settings: `level.dat` (spawn, game rules, time, weather, difficulty, game mode) | MCEdit Unified, Amulet's stated aim | **Have**: World data, Java 1.13 to 26.3 and Bedrock, each checked by the game; the seed read only |
 | Players: list, position, face, open the view there | (neither) | **Have** |
-| Players: edit inventory, position, game mode | MCEdit Unified | **Missing** |
+| Players: edit inventory, position, game mode | MCEdit Unified | **Have**: one player at a time, values, items with names, lore and enchantments, the respawn point; Java and Bedrock |
 
 ## Navigation and view
 
 | Capability | Reference | Cubit |
 |---|---|---|
 | Fly with game-like controls, speeds, sprint | (game) | **Have** |
-| Go to coordinates, to the spawn, to a player | WorldEdit `/jumpto`, `/up`, `/ascend`, `/descend`, `/thru` | **Partial**: coordinates (onto the ground without a height), the spawn, every saved player, across dimensions (Places tab, Ctrl+G); `/up`, `/ascend`, `/descend`, `/thru` missing |
+| Go to coordinates, to the spawn, to a player | WorldEdit `/jumpto`, `/up`, `/ascend`, `/descend`, `/thru` | **Have**: coordinates (onto the ground without a height), the spawn, every saved player, across dimensions (Places tab, Ctrl+G); floor up and down (E, Q), onto the cursor block (J), through a wall (Shift+J) by the game's collision shapes |
 | Bookmarks of places | MCEdit Unified | **Have**: per world, named, in any dimension (Ctrl+D) |
 | Map of the loaded area (top-down), click to fly | (Cubit idea board) | **Have**: the loaded land drawn from above with the game's textures, zoom 64 to 1,024 blocks, under the Nether's roof, click to go (Shift+M) |
 | Biome shown under the cursor and as an overlay | WorldEdit `/biomeinfo` | **Have**: under the cursor and where the camera is, every version 1.13 on; the map's biome layer with a legend and hover |
@@ -58,8 +58,8 @@ Sources, read in full on 2026-12-08:
 | Smooth terrain | WorldEdit `//smooth` | **Have** |
 | Stack copies in a direction | WorldEdit `//stack` | **Have** |
 | Move region contents | WorldEdit `//move` | **Have**: one operation with block data and entities, air moved or not, what is left behind chosen, the selection follows |
-| Walls, faces (outline), hollow | WorldEdit `//walls`, `//faces`, `//hollow` | **Partial**: walls and faces of a box, any thickness; `//hollow` (hollowing what is built) missing, as it needs to know which blocks are solid |
-| Overlay the surface, naturalize, green, snow, thaw | WorldEdit `//overlay`, `//naturalize`, `/green`, `/snow`, `/thaw` | **Partial**: overlay with layers, only on chosen surface blocks; the others missing |
+| Walls, faces (outline), hollow | WorldEdit `//walls`, `//faces`, `//hollow` | **Have**: walls and faces of a box, any thickness; hollow (Shift+H) |
+| Overlay the surface, naturalize, green, snow, thaw | WorldEdit `//overlay`, `//naturalize`, `/green`, `/snow`, `/thaw` | **Partial**: overlay with layers, only on chosen surface blocks; naturalize (Shift+N); snow by the brush; green and thaw missing |
 | Lines and curves between points | WorldEdit `//line`, `//curve` | **Partial**: lines through any number of points, WorldEdit's steps, any thickness; curves missing |
 | Forest and flora, Minecraft features and structures | WorldEdit `//forest`, `//flora`, `//feature`, `//structure` | **Missing** |
 | Regenerate a region from the seed | WorldEdit `//regen` | **Missing** |
@@ -124,12 +124,12 @@ Sources, read in full on 2026-12-08:
 Cubit's base is strong where the two references are weak: exact writing with a check, backups, game-lock safety, staged undo across sessions, and a fast real 3D view. Against WorldEdit's breadth, the clear gaps are, in the order that would help users most:
 
 1. Structure files: `.schematic` and `.mcstructure` (`.schem`, `.nbt`, `.litematic` and the library done).
-2. Region operations: hollow, naturalize, curves (walls, faces, overlay, move, line and selection amounts done).
+2. Region operations: curves, green, thaw (walls, faces, overlay, move, line, hollow, naturalize and selection amounts done).
 3. Shapes: done.
-4. Navigation: `/up`, `/ascend`, `/descend`, `/thru` (go to, spawn, players, bookmarks, map, chunk grid, chunk info and cut-away done).
+4. Navigation: done.
 5. Biomes: `//generatebiome` (show, set, replace, brush and the map layer done).
-6. World data: entities, block entities (settings, game rules, players with items, the respawn point and Raw data done).
+6. World data: editing entities and block entities in place (settings, game rules, players with items, the respawn point and Raw data done).
 7. Chunks: prune (delete done).
 8. Brushes: features and forests, the tree and flood-fill tools, a state cycler (raise, lower, erode, dilate, morph, gravity, snow, splatter, extinguish, heightmap and stamping the copy done).
 9. Restore a selection from a backup (whole backups done).
-10. Bedrock, conversion between versions, scripting.
+10. Bedrock: `.mcstructure`, forms before 1.2.13 (worlds, blocks, biomes, entities, block entities, players, World data and chunks done). Converting a whole world between versions or editions; scripting.

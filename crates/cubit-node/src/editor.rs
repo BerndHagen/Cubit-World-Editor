@@ -625,6 +625,8 @@ pub struct ClipboardFit {
     pub converted: u32,
     /// Of those, tamed animals, given to the player `setPetOwner` named.
     pub tamed: u32,
+    /// Block entities converted from the other edition.
+    pub converted_blocks: u32,
     /// `java` or `bedrock`: the edition the copy was made in, and this world's.
     pub from_edition: String,
     pub to_edition: String,
@@ -703,9 +705,14 @@ pub(crate) fn clipboard_for(
     Some((fitted, translation))
 }
 
-/// Whether the clipboard holds entities of the other edition than a world's.
+/// Whether the clipboard holds entities or block entities of the other
+/// edition than a world's.
 pub(crate) fn needs_converting(clip: &Clipboard, bedrock: bool) -> bool {
     clip.entities().iter().any(|e| (e.get_str("id") == Some(cubit_bedrock::BEDROCK_ENTITY)) != bedrock)
+        || clip
+            .block_entity_list()
+            .iter()
+            .any(|(_, c)| (c.get_str("id") == Some(cubit_bedrock::BEDROCK_BLOCK_ENTITY)) != bedrock)
 }
 
 fn info(c: &Clipboard) -> ClipboardInfo {
@@ -1617,6 +1624,7 @@ impl Editor {
             data_lost: t.data_lost.into_iter().map(|(what, n)| LostData { what, count: to_f64(n) }).collect(),
             converted: u32::try_from(t.converted).unwrap_or(u32::MAX),
             tamed: u32::try_from(t.tamed).unwrap_or(u32::MAX),
+            converted_blocks: u32::try_from(t.converted_blocks).unwrap_or(u32::MAX),
             from_edition: if (self.bedrock) == other_edition { "java" } else { "bedrock" }.to_owned(),
             to_edition: if self.bedrock { "bedrock" } else { "java" }.to_owned(),
         })

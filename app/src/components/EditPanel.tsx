@@ -300,6 +300,11 @@ function FitNotes({ fit, worldVersion, players, petOwner, onPetOwner }: { fit: C
           {formatCount(fit.converted)} {fit.converted === 1 ? 'entity becomes' : 'entities become'} {edition(fit.toEdition)}'s: its type, where it stands and faces, its name, tags and health, its look and age (a coat, wool, markings, a young one), its saddle, chest and what it carries, a villager's profession, level and trades, what it wears and holds, an item's stack, and riders on their mounts.
         </p>
       )}
+      {fit.convertedBlocks > 0 && (
+        <p className="edit-hint edit-fit">
+          {formatCount(fit.convertedBlocks)} {fit.convertedBlocks === 1 ? 'block keeps' : 'blocks keep'} what {fit.convertedBlocks === 1 ? 'it holds' : 'they hold'} in {edition(fit.toEdition)}'s form: chests and other containers with their items, signs, banners, lecterns, jukeboxes, campfires, pots, spawners, beacons and names.
+        </p>
+      )}
       {fit.tamed > 0 && (
         <div className="edit-fit-owner">
           <label className="edit-meta" htmlFor="edit-pet-owner">

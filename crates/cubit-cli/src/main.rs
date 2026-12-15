@@ -70,7 +70,8 @@ Usage:
                                 'text', {a: 1}, [I; 1, 2].
   cubit structure <file> [<out-file>]
                                 Show what a structure file holds (.schem,
-                                .nbt, .litematic or .mcstructure); with an
+                                .nbt, .litematic, .mcstructure or .schematic,
+                                MCEdit's before 1.13, read only); with an
                                 out-file, save it in the format that file's
                                 name ends in, converted between the editions
   cubit verify [--all] <world-folder>

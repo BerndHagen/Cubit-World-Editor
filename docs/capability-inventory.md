@@ -81,7 +81,7 @@ Sources, read in full on 2026-12-08:
 | Entities and block data come with the copy | WorldEdit `-e`, `-b` | **Have** |
 | Paste into a world of another version | Amulet: across versions and editions | **Partial**: blocks translated between Java versions 1.13 to 26.3 (renames, changed properties; blocks a version lacks are named and left out); block entities, entities and the items in them brought into the target's form, step by step as the game's DataFixer does, checked against the game's own upgrade (going down, what the older form cannot hold is named and left out); no Bedrock |
 | Revolve a copy around an axis | WorldEdit `//revolve` | **Missing** |
-| Save and load structure files: `.schem` (Sponge), `.schematic` (MCEdit), `.nbt` (game structures), `.litematic`, `.mcstructure` (Bedrock) | WorldEdit `/schematic`; Amulet "various structure formats" | **Partial**: `.schem` (Sponge 1 to 3), `.nbt`, `.litematic` and `.mcstructure` (Bedrock, versions 1 and 2) read and written, in the app and the command line, converted between the editions with what they hold (2026-12-15, `tools/gate/bedrock-structures.mjs`: the Bedrock server loads Cubit's files made from Java and from its own, the Java server places Cubit's `.nbt` of Bedrock's; structures a Bedrock world keeps listed and exported by `cubit structures`); `.schematic` refused with a reason. Not yet checked in WorldEdit or Litematica themselves |
+| Save and load structure files: `.schem` (Sponge), `.schematic` (MCEdit), `.nbt` (game structures), `.litematic`, `.mcstructure` (Bedrock) | WorldEdit `/schematic`; Amulet "various structure formats" | **Partial**: `.schem` (Sponge 1 to 3), `.nbt`, `.litematic` and `.mcstructure` (Bedrock, versions 1 and 2) read and written, in the app and the command line, converted between the editions with what they hold (2026-12-15, `tools/gate/bedrock-structures.mjs`: the Bedrock server loads Cubit's files made from Java and from its own, the Java server places Cubit's `.nbt` of Bedrock's; structures a Bedrock world keeps listed and exported by `cubit structures`); MCEdit's `.schematic` from before 1.13 read and brought into 1.13.2's form as the game upgrades a 1.12 chunk (2026-12-15, `tools/gate/legacy.mjs`: every block, block entity and entity the same as the game's own upgrade). Not yet checked in WorldEdit or Litematica themselves |
 | A library of saved copies | WorldEdit `/schematic list` | **Have**: the schematic library (Ctrl+O) lists a folder's `.schem`, `.nbt` and `.litematic` files four folders deep, each as a picture drawn in the open world's version with its size; search, keys, double-click to paste; pictures kept between sessions. Opens on Litematica's or WorldEdit's folder when one exists |
 
 ## Tools and brushes
@@ -123,7 +123,7 @@ Sources, read in full on 2026-12-08:
 
 Cubit's base is strong where the two references are weak: exact writing with a check, backups, game-lock safety, staged undo across sessions, and a fast real 3D view. Against WorldEdit's breadth, the clear gaps are, in the order that would help users most:
 
-1. Structure files: `.schematic` (`.schem`, `.nbt`, `.litematic`, `.mcstructure` and the library done).
+1. Structure files: done (`.schem`, `.nbt`, `.litematic`, `.mcstructure`, `.schematic` read, and the library).
 2. Region operations: curves, green, thaw (walls, faces, overlay, move, line, hollow, naturalize and selection amounts done).
 3. Shapes: done.
 4. Navigation: done.

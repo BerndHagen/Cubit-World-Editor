@@ -33,6 +33,10 @@ pub struct Clipboard {
     /// The box's lowest corner in the world it was copied from.
     origin: [i32; 3],
     data_version: i32,
+    /// Read from a file of before the flattening (an MCEdit schematic) and
+    /// brought into 1.13.2's form: its data version says the form, not where
+    /// it was made.
+    legacy: bool,
 }
 
 impl Clipboard {
@@ -45,7 +49,19 @@ impl Clipboard {
         origin: [i32; 3],
         data_version: i32,
     ) -> Self {
-        Self { size, palette, indices, block_entities, entities, origin, data_version }
+        Self { size, palette, indices, block_entities, entities, origin, data_version, legacy: false }
+    }
+
+    /// The same, marked as made before the flattening ([`Clipboard::legacy`]).
+    pub(crate) fn made_before_flattening(mut self) -> Self {
+        self.legacy = true;
+        self
+    }
+
+    /// Whether it was made before 1.13 (an MCEdit schematic) and brought
+    /// into 1.13.2's form when read.
+    pub fn legacy(&self) -> bool {
+        self.legacy
     }
 
     /// Entities copied with the blocks.
@@ -480,6 +496,7 @@ impl Clipboard {
             entities,
             origin: self.origin,
             data_version: target,
+            legacy: self.legacy,
         };
         (clip, translation)
     }

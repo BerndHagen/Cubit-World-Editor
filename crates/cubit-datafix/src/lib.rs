@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 
 use cubit_nbt::{Compound, List, Tag, TagKind};
 
+pub mod legacy;
 mod steps;
 mod text;
 

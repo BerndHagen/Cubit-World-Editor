@@ -184,6 +184,7 @@ export interface NativeClipboardFit {
   converted: number;
   tamed: number;
   convertedBlocks: number;
+  legacy: boolean;
   fromEdition: string;
   toEdition: string;
 }
@@ -390,7 +391,7 @@ export interface Native {
   openEditor(world: string): Promise<NativeEditor>;
   /** What the clipboard, shared by every world of the session, holds. */
   clipboard(): NativeClipboardInfo | null;
-  /** Opens a structure file (.schem, .nbt, .litematic, .mcstructure) as the clipboard. */
+  /** Opens a structure file (.schem, .nbt, .litematic, .mcstructure, .schematic) as the clipboard. */
   importStructure(path: string): Promise<NativeClipboardInfo>;
   /** Saves the clipboard as a structure file, in the format its extension names. */
   exportStructure(path: string): Promise<void>;

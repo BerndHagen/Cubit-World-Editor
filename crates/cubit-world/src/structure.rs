@@ -19,9 +19,12 @@
 //!   Written from any copy: Java block entities and entities converted to
 //!   Bedrock's ([`Clipboard::for_world`]).
 //!
+//! - **MCEdit schematic** (`.schematic`), as MCEdit and WorldEdit wrote it
+//!   before 1.13, with numeric block ids: read only, flattened into 1.13.2's
+//!   form as the game flattens a 1.12 chunk ([`cubit_datafix::legacy`]).
+//!
 //! A copy holding Bedrock data saved in one of the Java formats has it
-//! converted to Java 26.3's first. MCEdit's own `.schematic` (numeric block
-//! ids, before 1.13) is recognised and refused with a reason.
+//! converted to Java 26.3's first.
 //!
 //! Positions of entities and block entities are relative to the box's lowest
 //! corner in every format; a clipboard read from a file has its origin at
@@ -275,9 +278,7 @@ pub fn read(bytes: &[u8]) -> Result<Clipboard> {
         return read_structure(root);
     }
     if root.contains_key("Materials") && root.contains_key("Blocks") {
-        return Err(bad(
-            "it is an MCEdit schematic from before 1.13, with numeric block ids; Cubit reads schematics from 1.13 on",
-        ));
+        return read_schematic(root);
     }
     if root.contains_key("Palette") && root.contains_key("BlockData") {
         return read_sponge(root);
@@ -802,6 +803,108 @@ fn write_litematica(clip: &Clipboard, name: &str) -> Result<NamedTag> {
     Ok(NamedTag::new(Tag::Compound(root)))
 }
 
+// --- MCEdit schematic ------------------------------------------------------
+
+fn bytes<'a>(c: &'a Compound, key: &str) -> Option<&'a [i8]> {
+    match c.get(key)? {
+        Tag::ByteArray(b) => Some(b),
+        _ => None,
+    }
+}
+
+/// An MCEdit schematic: numeric ids (`Blocks`, the high bits in `AddBlocks`
+/// two to a byte, the low nibble for even positions as WorldEdit reads it)
+/// and `Data`, positions y then z then x; block entities from the box's
+/// corner; entities where WorldEdit wrote them, from `WEOrigin` where it
+/// says one, else from the box's corner as MCEdit wrote them.
+fn read_schematic(root: &Compound) -> Result<Clipboard> {
+    match root.get_str("Materials") {
+        Some("Alpha") => {}
+        Some(other) => {
+            return Err(bad(format!(
+                "it is an MCEdit schematic of {other:?} blocks; Cubit reads those of Java Edition (Alpha)"
+            )));
+        }
+        None => return Err(bad("it has no Materials")),
+    }
+    let size = size_of([int(root, "Width")?, int(root, "Height")?, int(root, "Length")?])?;
+    let volume = volume(size);
+    let blocks = bytes(root, "Blocks").ok_or_else(|| bad("it has no Blocks"))?;
+    let data = bytes(root, "Data").ok_or_else(|| bad("it has no Data"))?;
+    if blocks.len() != volume || data.len() != volume {
+        return Err(bad("its Blocks and Data do not hold one entry per position"));
+    }
+    let add = bytes(root, "AddBlocks").unwrap_or(&[]);
+    #[allow(clippy::cast_sign_loss)] // Bytes read as unsigned, as the game stores them.
+    let ids: Vec<u16> = (0..volume)
+        .map(|i| {
+            let high = add.get(i >> 1).map_or(0, |&a| if i & 1 == 0 { a as u8 & 0x0F } else { a as u8 >> 4 });
+            (u16::from(high) << 8 | u16::from(blocks[i] as u8)) << 4 | u16::from(data[i] as u8 & 15)
+        })
+        .collect();
+    let mut block_entities: Vec<([i32; 3], Compound)> = root
+        .get_list("TileEntities")
+        .map(List::items)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Tag::as_compound)
+        .filter_map(|c| {
+            let p =
+                [c.get_i64("x")?, c.get_i64("y")?, c.get_i64("z")?].map(|v| i32::try_from(v).unwrap_or(-1));
+            local_index(p, size).map(|_| (p, c.clone()))
+        })
+        .collect();
+    let mut report = cubit_datafix::Report::default();
+    let states = cubit_datafix::legacy::flatten_blocks(
+        cubit_datafix::legacy::LegacyBox { size, ids: &ids, block_entities: &mut block_entities },
+        &mut report,
+    );
+    for (p, c) in &mut block_entities {
+        let at = local_index(*p, size).and_then(|i| states.get(i));
+        cubit_datafix::legacy::block_entity(c, at.map(String::as_str), &mut report);
+        for (k, v) in ["x", "y", "z"].into_iter().zip(*p) {
+            c.insert(k, Tag::Int(v));
+        }
+    }
+    // WorldEdit wrote entities where they stood in the world; its box began at WEOrigin.
+    let origin =
+        ["WEOriginX", "WEOriginY", "WEOriginZ"].map(|k| root.get_i64(k).and_then(|v| i32::try_from(v).ok()));
+    let by = match origin {
+        [Some(x), Some(y), Some(z)] => [-x, -y, -z],
+        _ => [0, 0, 0],
+    };
+    let entities = root
+        .get_list("Entities")
+        .map(List::items)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Tag::as_compound)
+        .map(|e| {
+            let mut e = moved_entity(e, by);
+            cubit_datafix::legacy::entity(&mut e, &mut report);
+            e
+        })
+        .collect();
+    let mut palette: Vec<BlockState> = Vec::new();
+    let mut seen: HashMap<&str, u16> = HashMap::new();
+    let mut indices = Vec::with_capacity(volume);
+    for s in &states {
+        let i = match seen.get(s.as_str()) {
+            Some(&i) => i,
+            None => {
+                palette.push(parse_state(s)?);
+                let i = u16::try_from(palette.len() - 1)
+                    .map_err(|_| bad("it has more than 65 535 kinds of block"))?;
+                seen.insert(s, i);
+                i
+            }
+        };
+        indices.push(i);
+    }
+    Ok(finish(size, palette, indices, block_entities, entities, cubit_datafix::legacy::FLATTENED)
+        .made_before_flattening())
+}
+
 // --- Bedrock structure -----------------------------------------------------
 
 fn bedrock_error(e: cubit_bedrock::Error) -> Error {
@@ -1122,7 +1225,9 @@ mod tests {
         let mut mcedit = Compound::new();
         mcedit.insert("Materials", Tag::String("Alpha".into()));
         mcedit.insert("Blocks", Tag::ByteArray(vec![1]));
-        assert!(read(&named(mcedit)).unwrap_err().to_string().contains("numeric block ids"));
+        assert!(read(&named(mcedit.clone())).unwrap_err().to_string().contains("it has no Width"));
+        mcedit.insert("Materials", Tag::String("Pocket".into()));
+        assert!(read(&named(mcedit)).unwrap_err().to_string().contains("of \"Pocket\" blocks"));
         assert!(read(&named(Compound::new())).unwrap_err().to_string().contains("is not a Sponge schematic"));
         assert!(read(b"not nbt at all").is_err());
         // A structure block outside its size.
@@ -1172,8 +1277,63 @@ mod tests {
         assert_eq!(Format::for_name("House.SCHEM"), Some(Format::Sponge));
         assert_eq!(Format::for_name("a.nbt"), Some(Format::Structure));
         assert_eq!(Format::for_name("b.litematic"), Some(Format::Litematica));
-        assert_eq!(Format::for_name("c.schematic"), None);
+        assert_eq!(Format::for_name("c.schematic"), None, "read, never written");
         assert_eq!(Format::for_name("d.McStructure"), Some(Format::Bedrock));
+    }
+
+    /// An MCEdit schematic as WorldEdit 6 wrote one: 2 x 2 x 1 at 100 64 -20,
+    /// stone and a chest with a sword below, a red wool block and air above,
+    /// a pig named Bob standing in the world at 100.5 65 -19.5.
+    #[test]
+    fn an_mcedit_schematic_opens_flattened_into_1_13() {
+        let mut root = Compound::new();
+        for (k, v) in [("Width", 2), ("Height", 2), ("Length", 1)] {
+            root.insert(k, Tag::Short(v));
+        }
+        root.insert("Materials", Tag::String("Alpha".into()));
+        // y then z then x: stone, chest (facing south, meta 3); red wool, air.
+        root.insert("Blocks", Tag::ByteArray(vec![1, 54, 35, 0]));
+        root.insert("Data", Tag::ByteArray(vec![0, 3, 14, 0]));
+        let chest = cubit_nbt::snbt::parse(r#"{id: "minecraft:chest", x: 1, y: 0, z: 0, Items: [{Slot: 0b, id: "minecraft:diamond_sword", Damage: 7s, Count: 1b}]}"#).unwrap();
+        root.insert("TileEntities", list(vec![chest]));
+        let pig = cubit_nbt::snbt::parse(r#"{id: "Pig", Pos: [100.5d, 65.0d, -19.5d], CustomName: "Bob"}"#)
+            .unwrap();
+        root.insert("Entities", list(vec![pig]));
+        for (k, v) in [
+            ("WEOriginX", 100),
+            ("WEOriginY", 64),
+            ("WEOriginZ", -20),
+            ("WEOffsetX", 0),
+            ("WEOffsetY", 0),
+            ("WEOffsetZ", 0),
+        ] {
+            root.insert(k, Tag::Int(v));
+        }
+        let doc = NamedTag { name: "Schematic".into(), tag: Tag::Compound(root) };
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        gz.write_all(&cubit_nbt::to_vec(&doc, Flavor::Java).unwrap()).unwrap();
+        let clip = read(&gz.finish().unwrap()).unwrap();
+        assert_eq!((clip.data_version(), clip.legacy()), (cubit_datafix::legacy::FLATTENED, true));
+        let at = |p: [i32; 3]| clip.block(p).map(ToString::to_string).unwrap_or_default();
+        assert_eq!(at([0, 0, 0]), "minecraft:stone");
+        assert!(at([1, 0, 0]).starts_with("minecraft:chest[facing=south"), "{}", at([1, 0, 0]));
+        assert_eq!(at([0, 1, 0]), "minecraft:red_wool");
+        assert_eq!(at([1, 1, 0]), "minecraft:air");
+        let [(p, chest)] = clip.block_entity_list() else { panic!() };
+        let chest = cubit_nbt::snbt::to_snbt(&Tag::Compound(chest.clone()));
+        assert_eq!(*p, [1, 0, 0]);
+        assert!(
+            chest.contains(r#"{Slot: 0b, id: "minecraft:diamond_sword", Count: 1b, tag: {Damage: 7}}"#),
+            "{chest}"
+        );
+        let [pig] = clip.entities() else { panic!() };
+        let pig = cubit_nbt::snbt::to_snbt(&Tag::Compound(pig.clone()));
+        assert!(
+            pig.contains(r#"id: "minecraft:pig""#)
+                && pig.contains("Pos: [0.5d, 1.0d, 0.5d]")
+                && pig.contains(r#"CustomName: "{\"text\":\"Bob\"}""#),
+            "{pig}"
+        );
     }
 
     /// Saved by the Bedrock game (see `cubit_bedrock::structure`'s tests).

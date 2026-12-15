@@ -268,7 +268,9 @@ function FitNotes({ fit, worldVersion, players, petOwner, onPetOwner }: { fit: C
   const otherEdition = fit.fromEdition !== fit.toEdition;
   const made = otherEdition
     ? `a ${edition(fit.fromEdition)} world`
-    : fit.fromName
+    : fit.legacy
+      ? 'a version before 1.13 (an MCEdit schematic, brought into 1.13\'s form as the game brings old worlds)'
+      : fit.fromName
       ? `Minecraft ${fit.fromName}`
       : `another game version (data version ${fit.fromVersion})`;
   const here = otherEdition ? `this world is ${edition(fit.toEdition)}${worldVersion ? ` ${worldVersion}` : ''}` : worldVersion ? `this world is ${worldVersion}` : `this world is data version ${fit.toVersion}`;

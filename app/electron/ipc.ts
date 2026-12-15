@@ -993,7 +993,11 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       title: 'Open a structure file',
       ...(structureFolder ? { defaultPath: structureFolder } : {}),
       properties: ['openFile'],
-      filters: [{ name: 'Structure files', extensions: [...STRUCTURE_EXTENSIONS] }, ...STRUCTURE_FORMATS.map(({ name, extensions }) => ({ name, extensions }))],
+      filters: [
+        { name: 'Structure files', extensions: [...STRUCTURE_EXTENSIONS] },
+        ...STRUCTURE_FORMATS.map(({ name, extensions }) => ({ name, extensions })),
+        { name: 'MCEdit schematic, before 1.13', extensions: ['schematic'] },
+      ],
     });
     const file = r.canceled ? undefined : r.filePaths[0];
     if (!file) return null;
@@ -1005,7 +1009,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:import-dropped', async (_e, value) => {
     const file = path.resolve(requireString(value, 'file'));
     const ext = path.extname(file).slice(1).toLowerCase();
-    if (!(STRUCTURE_EXTENSIONS as readonly string[]).includes(ext)) throw new Error(`${path.basename(file)} is not a structure file: Cubit opens .schem, .nbt, .litematic and .mcstructure files`);
+    if (!(STRUCTURE_EXTENSIONS as readonly string[]).includes(ext)) throw new Error(`${path.basename(file)} is not a structure file: Cubit opens .schem, .nbt, .litematic, .mcstructure and .schematic files`);
     structureFolder = path.dirname(file);
     return clipboardInfo(await native.importStructure(file));
   });
@@ -1155,7 +1159,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:clipboard', () => clipboardInfo(native.clipboard()));
   handle('editor:clipboard-fit', (): ClipboardFit | null => {
     const f = editor?.clipboardFit();
-    return f ? { fromVersion: f.fromVersion, toVersion: f.toVersion, fromName: f.fromName ?? null, changed: f.changed, unknown: f.unknown, dataChanged: f.dataChanged, dataLost: f.dataLost, converted: f.converted, tamed: f.tamed, convertedBlocks: f.convertedBlocks, fromEdition: f.fromEdition === 'bedrock' ? 'bedrock' : 'java', toEdition: f.toEdition === 'bedrock' ? 'bedrock' : 'java' } : null;
+    return f ? { fromVersion: f.fromVersion, toVersion: f.toVersion, fromName: f.fromName ?? null, changed: f.changed, unknown: f.unknown, dataChanged: f.dataChanged, dataLost: f.dataLost, converted: f.converted, tamed: f.tamed, convertedBlocks: f.convertedBlocks, legacy: f.legacy, fromEdition: f.fromEdition === 'bedrock' ? 'bedrock' : 'java', toEdition: f.toEdition === 'bedrock' ? 'bedrock' : 'java' } : null;
   });
   handle('editor:set-pet-owner', (_event, player: unknown) => {
     if (player !== null && typeof player !== 'string') throw new Error('the owner is a player or null');

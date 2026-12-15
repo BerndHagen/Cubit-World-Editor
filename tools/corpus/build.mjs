@@ -31,6 +31,10 @@ const corpus = path.resolve(
 
 /** Worlds in the corpus: the last release of each major version, releases that changed how data is stored, and format variants. */
 const WORLDS = [
+  // Before the flattening, with numeric block ids: Cubit does not open the
+  // world (no verify), the gates use its server to make legacy data the game
+  // upgrades itself (tools/gate/legacy.mjs).
+  { id: '1.12.2', version: '1.12.2', legacy: true },
   { id: '1.13.2', version: '1.13.2' },
   { id: '1.14.4', version: '1.14.4' },
   { id: '1.15.2', version: '1.15.2' },
@@ -281,7 +285,7 @@ function verify(worlds) {
   if (build.status !== 0) throw new Error('could not build cubit');
   const cubit = path.join(repo, 'target', 'release', process.platform === 'win32' ? 'cubit.exe' : 'cubit');
   let failed = 0;
-  for (const world of worlds) {
+  for (const world of worlds.filter((w) => !w.legacy)) {
     const folder = path.join(corpus, 'worlds', world.id);
     if (!existsSync(folder)) {
       log(`${world.id}: missing`);
@@ -304,5 +308,6 @@ if (!verifyOnly) {
   for (const world of selected) await generate(world);
 }
 const failed = verify(selected);
-log(failed === 0 ? `all ${selected.length} worlds verified exactly` : `${failed} of ${selected.length} worlds failed`);
+const checked = selected.filter((w) => !w.legacy).length;
+log(failed === 0 ? `all ${checked} worlds verified exactly` : `${failed} of ${checked} worlds failed`);
 process.exit(failed === 0 ? 0 : 1);

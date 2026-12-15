@@ -17,6 +17,7 @@ const FORMAT_LABEL: Record<StructureEntry['format'], string> = {
   nbt: 'Structure block file',
   litematic: 'Litematica schematic',
   mcstructure: 'Bedrock structure',
+  schematic: 'MCEdit schematic (before 1.13)',
 };
 
 type Picture =
@@ -288,7 +289,7 @@ export function StructureLibrary({ draw, onImport, onBrowse, onClose }: Props) {
         ) : listing.files.length === 0 ? (
           <div className="structures-empty">
             <h3>No schematics in this folder</h3>
-            <p>Cubit looks for .schem, .nbt, .litematic and .mcstructure files here and in the folders inside it.</p>
+            <p>Cubit looks for .schem, .nbt, .litematic, .mcstructure and .schematic files here and in the folders inside it.</p>
           </div>
         ) : files.length === 0 ? (
           <div className="structures-empty">

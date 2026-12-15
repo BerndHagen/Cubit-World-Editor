@@ -45,7 +45,7 @@ Cubit is in early development and has no release yet; build it from source as de
 - **Selections** by box (typed corners or drag handles), lasso and magic wand, with expand, contract and shift
 - **Fill and replace** with weighted patterns and masks, from a palette of every block of the world's version in the game's inventory order, with a hotbar
 - **Copy, cut and paste** with turning and mirroring, block entities and entities included, shown see-through before it is placed
-- **Structure files**: open and save `.schem` (Sponge, WorldEdit), `.nbt` (structure blocks), `.litematic` (Litematica) and `.mcstructure` (Bedrock), and paste copies made in other game versions or the other edition, translated into the world's: blocks, block entity data, entities and the items in them
+- **Structure files**: open and save `.schem` (Sponge, WorldEdit), `.nbt` (structure blocks), `.litematic` (Litematica) and `.mcstructure` (Bedrock), open MCEdit's `.schematic` from before 1.13, and paste copies made in other game versions or the other edition, translated into the world's: blocks, block entity data, entities and the items in them
 - **Shapes and lines**, stacking, smoothing, hollow and naturalize, and a ruler
 - **Terrain brushes**: erode, dilate, morph, raise, lower, gravity, snow, splatter and heightmap
 - **Biomes**: set, replace and paint them, and see them on the map
@@ -68,7 +68,7 @@ Cubit is in early development and has no release yet; build it from source as de
 
 The [detailed notes](docs/what-works.md) describe how each part reads, writes and checks worlds, and how it was verified.
 
-**Not yet supported:** Bedrock worlds in the forms before 1.2.13, MCEdit's `.schematic` files from before 1.13, Java worlds from before 1.13, and chunks compressed by mods with their own algorithm.
+**Not yet supported:** Bedrock worlds in the forms before 1.2.13, Java worlds from before 1.13 (their schematics open), and chunks compressed by mods with their own algorithm.
 
 ## Screenshots
 

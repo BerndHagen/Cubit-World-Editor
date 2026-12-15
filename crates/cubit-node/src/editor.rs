@@ -613,6 +613,9 @@ pub struct ClipboardFit {
     pub to_version: i32,
     /// The release of `from_version`, such as `1.16.5`, when Cubit knows it exactly.
     pub from_name: Option<String>,
+    /// Made before 1.13 (an MCEdit schematic): `from_version` is the 1.13.2
+    /// form it was brought into when read.
+    pub legacy: bool,
     /// Kinds of block that change form (renamed, or properties fitted).
     pub changed: u32,
     /// Blocks the world's version lacks; the paste leaves those positions as they are.
@@ -750,7 +753,7 @@ impl Task for ImportTask {
     }
 }
 
-/// Opens a structure file (`.schem`, `.nbt`, `.litematic` or `.mcstructure`) as the
+/// Opens a structure file (`.schem`, `.nbt`, `.litematic`, `.mcstructure` or `.schematic`) as the
 /// clipboard, for pasting into any open world.
 #[napi]
 pub fn import_structure(path: String) -> AsyncTask<ImportTask> {
@@ -1607,6 +1610,7 @@ impl Editor {
             from_version: from,
             to_version: self.version,
             from_name: cubit_registry::version_name(from).map(str::to_owned),
+            legacy: clip.legacy(),
             changed: u32::try_from(t.changed).unwrap_or(u32::MAX),
             unknown: t
                 .unknown

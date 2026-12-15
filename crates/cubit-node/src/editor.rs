@@ -2135,6 +2135,68 @@ pub struct EntityPlaceView {
     pub rotation: Vec<f64>,
 }
 
+/// A living entity's health and the most it has.
+#[napi(object)]
+#[derive(Debug)]
+pub struct HealthView {
+    pub value: f64,
+    pub max: f64,
+}
+
+/// One of a spawner's numbers.
+#[napi(object)]
+#[derive(Debug)]
+pub struct SpawnerValueView {
+    /// As both games name it: `Delay`, `MinSpawnDelay` and so on.
+    pub key: String,
+    pub value: f64,
+}
+
+/// A spawner's mob (as Java names it where Java has it) and numbers.
+#[napi(object)]
+#[derive(Debug)]
+pub struct SpawnerView {
+    pub mob: Option<String>,
+    pub values: Vec<SpawnerValueView>,
+}
+
+/// A Java stack as the editor shows it, in `container` (`container` or
+/// `equipment`) at `slot` (a number or an equipment slot's name).
+fn java_stack_info(
+    container: &str,
+    slot: String,
+    stack: &cubit_nbt::Compound,
+    dv: i32,
+) -> crate::ItemStackInfo {
+    crate::ItemStackInfo {
+        container: container.into(),
+        slot,
+        id: stack.get_str("id").unwrap_or("").to_owned(),
+        count: stack
+            .get_i64("count")
+            .or_else(|| stack.get_i64("Count"))
+            .map_or(1.0, |n| to_f64(n.unsigned_abs())),
+        extra: stack
+            .get_compound("components")
+            .or_else(|| stack.get_compound("tag"))
+            .map(|e| e.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect())
+            .unwrap_or_default(),
+        details: (&cubit_world::item_data::read_details(stack, dv)).into(),
+    }
+}
+
+/// A spawner's numbers as its record keeps them.
+fn spawner_values(c: &cubit_nbt::Compound) -> Vec<SpawnerValueView> {
+    use cubit_world::objects::spawner::{SpawnerKey, value};
+    SpawnerKey::ALL
+        .into_iter()
+        .filter_map(|k| {
+            value(c, k)
+                .map(|v| SpawnerValueView { key: k.name().to_owned(), value: to_f64(v.unsigned_abs()) })
+        })
+        .collect()
+}
+
 /// One object's data as its editor shows it: the fields Cubit edits by
 /// kind, and every tag as a tree.
 #[napi(object)]
@@ -2156,6 +2218,12 @@ pub struct ObjectView {
     pub sign_back: Option<SignSideView>,
     pub sign_waxed: Option<bool>,
     pub entity: Option<EntityPlaceView>,
+    /// A living entity's health.
+    pub health: Option<HealthView>,
+    /// The slots of what a living entity wears and holds that the editor
+    /// offers, by name; their stacks are in `items`, as container `equipment`.
+    pub equipment: Option<Vec<String>>,
+    pub spawner: Option<SpawnerView>,
     pub raw: crate::RawNodeInfo,
     /// Every tag in the game's notation.
     pub snbt: String,
@@ -2196,7 +2264,7 @@ impl Task for ObjectTask {
 
     fn compute(&mut self) -> Result<Self::Output> {
         use cubit_nbt::Tag;
-        use cubit_world::objects::{SIGN_SIDES_FORM, container_slots, is_sign};
+        use cubit_world::objects::{SIGN_SIDES_FORM, container_slots, equipment, is_sign};
         let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some((c, dv)) = stage.object(self.dimension, self.key, self.near).map_err(error)? else {
             return Ok(None);
@@ -2219,29 +2287,32 @@ impl Task for ObjectTask {
             None => (None, false),
         };
         let slots = container_slots(&id);
-        let items = c
+        let mut items: Vec<crate::ItemStackInfo> = c
             .get_list("Items")
-            .map(|l| {
-                l.iter()
-                    .filter_map(Tag::as_compound)
-                    .map(|stack| crate::ItemStackInfo {
-                        container: "container".into(),
-                        slot: stack.get_i64("Slot").unwrap_or(0).to_string(),
-                        id: stack.get_str("id").unwrap_or("").to_owned(),
-                        count: stack
-                            .get_i64("count")
-                            .or_else(|| stack.get_i64("Count"))
-                            .map_or(1.0, |n| to_f64(n.unsigned_abs())),
-                        extra: stack
-                            .get_compound("components")
-                            .or_else(|| stack.get_compound("tag"))
-                            .map(|e| e.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect())
-                            .unwrap_or_default(),
-                        details: (&cubit_world::item_data::read_details(stack, dv)).into(),
-                    })
-                    .collect()
+            .into_iter()
+            .flat_map(cubit_nbt::List::iter)
+            .filter_map(Tag::as_compound)
+            .map(|stack| {
+                java_stack_info("container", stack.get_i64("Slot").unwrap_or(0).to_string(), stack, dv)
             })
-            .unwrap_or_default();
+            .collect();
+        let world_version = stage.world_version();
+        let is_entity = matches!(self.key, cubit_world::objects::ObjectKey::Entity(_));
+        let living = is_entity && equipment::wears(&id, world_version);
+        let gear = living.then(|| equipment::slots(&c, &id, dv));
+        for (g, stack) in gear.iter().flatten() {
+            if let Some(stack) = stack {
+                items.push(java_stack_info("equipment", g.name().to_owned(), stack, dv));
+            }
+        }
+        let health = living.then(|| equipment::health(&c)).flatten().map(|h| HealthView {
+            value: f64::from(h),
+            max: f64::from(equipment::max_health(&c, &id, world_version).unwrap_or(equipment::MOST_HEALTH)),
+        });
+        let spawner = cubit_world::objects::spawner::is_spawner(&c).then(|| SpawnerView {
+            mob: cubit_world::objects::spawner::java_mob(&c).map(str::to_owned),
+            values: spawner_values(&c),
+        });
         let sign = is_sign(&id);
         let entity = matches!(self.key, cubit_world::objects::ObjectKey::Entity(_)).then(|| {
             let nums = |k: &str| -> Vec<f64> {
@@ -2273,6 +2344,9 @@ impl Task for ObjectTask {
             sign_back: (sign && dv >= SIGN_SIDES_FORM).then(|| sign_side(&c, true, dv)),
             sign_waxed: (sign && dv >= SIGN_SIDES_FORM).then(|| c.get_i64("is_waxed").unwrap_or(0) != 0),
             entity,
+            health,
+            equipment: gear.map(|g| g.into_iter().map(|(g, _)| g.name().to_owned()).collect()),
+            spawner,
             raw: crate::raw_node_info(cubit_world::raw_data::raw_tree(&root)),
             snbt: cubit_nbt::snbt::to_snbt(&root),
             bedrock: false,
@@ -2322,6 +2396,8 @@ fn bedrock_view(
         })
     };
     let sign = bedrock::is_sign(record);
+    let entity = matches!(key, cubit_world::objects::ObjectKey::Entity(_));
+    let gear = if entity { bedrock::gear(record) } else { Vec::new() };
     let root = Tag::Compound(record.clone());
     ObjectView {
         key: key_spec(key),
@@ -2332,9 +2408,11 @@ fn bedrock_view(
         slots: bedrock::container(record).map(|(_, n, _)| u32::from(n)),
         items: bedrock::stacks(record)
             .into_iter()
-            .map(|s| crate::ItemStackInfo {
-                container: "container".into(),
-                slot: s.slot.to_string(),
+            .map(|s| ("container", s.slot.to_string(), s))
+            .chain(gear.iter().filter_map(|(g, s)| s.clone().map(|s| ("equipment", g.name().to_owned(), s))))
+            .map(|(container, slot, s)| crate::ItemStackInfo {
+                container: container.into(),
+                slot,
                 id: s.id,
                 count: to_f64(s.count.unsigned_abs()),
                 extra: s.extra,
@@ -2347,8 +2425,14 @@ fn bedrock_view(
         sign_front: if sign { side(false) } else { None },
         sign_back: if sign { side(true) } else { None },
         sign_waxed: sign.then(|| record.get_i64("IsWaxed").unwrap_or(0) != 0),
-        entity: matches!(key, cubit_world::objects::ObjectKey::Entity(_))
-            .then(|| EntityPlaceView { position: nums("Pos"), rotation: nums("Rotation") }),
+        entity: entity.then(|| EntityPlaceView { position: nums("Pos"), rotation: nums("Rotation") }),
+        health: if entity { bedrock::health(record) } else { None }
+            .map(|(value, max)| HealthView { value: f64::from(value), max: f64::from(max) }),
+        equipment: (!gear.is_empty()).then(|| gear.iter().map(|(g, _)| g.name().to_owned()).collect()),
+        spawner: cubit_world::objects::spawner::is_spawner(record).then(|| SpawnerView {
+            mob: cubit_world::objects::spawner::bedrock_mob(record),
+            values: spawner_values(record),
+        }),
         raw: crate::raw_node_info(cubit_world::raw_data::raw_tree(&root)),
         snbt: cubit_nbt::snbt::to_snbt(&root),
         bedrock: true,
@@ -2384,13 +2468,31 @@ pub struct ObjectEditSpec {
     pub path: Option<Vec<String>>,
     pub raw_key: Option<String>,
     pub value: Option<String>,
+    /// For a slot of what an entity wears and holds, in place of `slot`:
+    /// `head`, `chest`, `legs`, `feet`, `body`, `mainhand`, `offhand`.
+    pub gear: Option<String>,
+    /// For `spawner_value`: `Delay`, `MinSpawnDelay`, `MaxSpawnDelay`,
+    /// `SpawnCount`, `MaxNearbyEntities`, `RequiredPlayerRange` or `SpawnRange`.
+    pub spawner_key: Option<String>,
 }
 
-#[allow(clippy::cast_possible_truncation)] // Angles are kept as floats by the game.
+#[allow(clippy::cast_possible_truncation)] // Angles and health are kept as floats by the game.
 fn object_edit(e: &ObjectEditSpec) -> Result<cubit_world::objects::ObjectEdit> {
     use cubit_world::objects::ObjectEdit;
     use cubit_world::raw_data::RawEdit;
-    let slot = || e.slot.and_then(|s| u8::try_from(s).ok()).ok_or_else(|| error("the change names a slot"));
+    let slot = || -> Result<cubit_world::objects::Slot> {
+        use cubit_world::objects::{Gear, Slot};
+        match &e.gear {
+            Some(g) => {
+                Gear::from_name(g).map(Slot::Equipment).ok_or_else(|| error(format!("{g} is not a slot")))
+            }
+            None => e
+                .slot
+                .and_then(|s| u8::try_from(s).ok())
+                .map(Slot::Container)
+                .ok_or_else(|| error("the change names a slot")),
+        }
+    };
     let count = || {
         e.count.and_then(|c| u8::try_from(c).ok()).ok_or_else(|| error("the change names a count up to 99"))
     };
@@ -2456,6 +2558,18 @@ fn object_edit(e: &ObjectEditSpec) -> Result<cubit_world::objects::ObjectEdit> {
             value: value()?,
         }]),
         "raw_remove" => ObjectEdit::Raw(vec![RawEdit::Remove { file: String::new(), path: path()? }]),
+        "health" => ObjectEdit::Health(nums(1)?[0] as f32),
+        "spawner_mob" => ObjectEdit::SpawnerMob(e.id.clone().ok_or_else(|| error("the change names a mob"))?),
+        "spawner_value" => {
+            let name = e.spawner_key.clone().unwrap_or_default();
+            let key = cubit_world::objects::SpawnerKey::from_name(&name)
+                .ok_or_else(|| error(format!("{name} is not a spawner's number")))?;
+            let v = nums(1)?[0];
+            if v.fract() != 0.0 || !(0.0..=f64::from(i16::MAX)).contains(&v) {
+                return Err(error(format!("{} is a whole number from 0 to 32767", key.name())));
+            }
+            ObjectEdit::SpawnerValue { key, value: v as i16 }
+        }
         other => return Err(error(format!("{other} is not a change to an object"))),
     })
 }

@@ -27,7 +27,8 @@ use cubit_bedrock::block_entities::{SIGN_COLOURS, UNDYED};
 use cubit_bedrock::players::{Container, empty_stack, put_sorted, read_stack};
 use cubit_nbt::{Compound, List, Tag, TagKind};
 
-use super::{DYES, ObjectEdit};
+use super::equipment::{Gear, check_health};
+use super::{DYES, ObjectEdit, Slot, spawner};
 use crate::Result;
 use crate::bedrock_data::{new_stack, plain, set_stack_count, set_stack_details, shown_stack};
 use crate::item_data::{ItemDetails, TextLine};
@@ -148,17 +149,27 @@ pub(super) fn apply_one(wrapper: &mut Compound, e: &ObjectEdit, dv: i32, world_v
                 put_sorted(record, "CustomName", Tag::String(text.as_str().into()));
             }
         }
-        ObjectEdit::SetItem { slot, id, count } => {
+        ObjectEdit::SetItem { slot: Slot::Container(slot), id, count } => {
             let (list, all) = slot_of(record, *slot)?;
             let mut stack = new_stack(id, *count)?;
             put_sorted(&mut stack, "Slot", slot_tag(*slot));
             put_stack(record, list, all, *slot, stack)?;
         }
-        ObjectEdit::ItemCount { slot, count } => with_stack(record, *slot, |s| set_stack_count(s, *count))?,
-        ObjectEdit::ItemDetails { slot, details } => {
-            with_stack(record, *slot, |s| set_stack_details(s, details))?
+        ObjectEdit::SetItem { slot: Slot::Equipment(g), id, count } => {
+            put_gear(record, *g, Some(new_stack(id, *count)?))?;
         }
-        ObjectEdit::RemoveItem { slot } => {
+        ObjectEdit::ItemCount { slot, count } => with_slot(record, *slot, |s| set_stack_count(s, *count))?,
+        ObjectEdit::ItemDetails { slot, details } => {
+            with_slot(record, *slot, |s| set_stack_details(s, details))?
+        }
+        ObjectEdit::RemoveItem { slot: Slot::Equipment(g) } => {
+            with_slot(record, Slot::Equipment(*g), |_| Ok(()))?;
+            put_gear(record, *g, None)?;
+        }
+        ObjectEdit::Health(h) => set_health(record, *h)?,
+        ObjectEdit::SpawnerMob(mob) => spawner::set_bedrock_mob(record, mob)?,
+        ObjectEdit::SpawnerValue { key, value } => spawner::set_value(record, *key, *value)?,
+        ObjectEdit::RemoveItem { slot: Slot::Container(slot) } => {
             let (list, all) = slot_of(record, *slot)?;
             with_stack(record, *slot, |_| Ok(()))?;
             if all {
@@ -229,6 +240,129 @@ pub(super) fn apply_one(wrapper: &mut Compound, e: &ObjectEdit, dv: i32, world_v
 }
 
 /// One line of a sign as Bedrock keeps it: plain text, no line break.
+/// Where Bedrock keeps a slot of what an entity wears and holds: `Armor`
+/// (head, chest, legs, feet), `Mainhand` and `Offhand`. A horse's armour
+/// is in its chest's slot 1, and the game empties `Armor`'s fifth slot
+/// without it: no body slot.
+fn gear_place(gear: Gear) -> Option<(&'static str, usize)> {
+    Some(match gear {
+        Gear::Head => ("Armor", 0),
+        Gear::Chest => ("Armor", 1),
+        Gear::Legs => ("Armor", 2),
+        Gear::Feet => ("Armor", 3),
+        Gear::Mainhand => ("Mainhand", 0),
+        Gear::Offhand => ("Offhand", 0),
+        Gear::Body => return None,
+    })
+}
+
+/// Whether the record wears and holds things: a living entity's, with
+/// health and the lists of its equipment.
+pub fn wears(record: &Compound) -> bool {
+    health_entry(record).is_some()
+        && record.get_list("Armor").is_some()
+        && record.get_list("Mainhand").is_some()
+}
+
+/// The slots the editor offers, with what each holds.
+pub fn gear(record: &Compound) -> Vec<(Gear, Option<ShownStack>)> {
+    if !wears(record) {
+        return Vec::new();
+    }
+    Gear::ALL
+        .into_iter()
+        .filter_map(|g| {
+            let (list, i) = gear_place(g)?;
+            let shown = record
+                .get_list(list)
+                .and_then(|l| l.iter().nth(i))
+                .and_then(Tag::as_compound)
+                .and_then(read_stack)
+                .map(|s| {
+                    let (id, count, extra, details) = shown_stack(s);
+                    ShownStack { slot: 0, id, count, extra, details }
+                });
+            Some((g, shown))
+        })
+        .collect()
+}
+
+fn put_gear(record: &mut Compound, gear: Gear, stack: Option<Compound>) -> Result<()> {
+    if !wears(record) {
+        return Err(data_error("it wears and holds nothing"));
+    }
+    let (list, i) = gear_place(gear).ok_or_else(|| {
+        data_error("Bedrock keeps a horse's armour in its chest's slot 1: change it under Raw data")
+    })?;
+    let Some(Tag::List(l)) = record.get_mut(list) else { return Err(data_error(format!("no {list}"))) };
+    let mut item = l.get_mut(i).ok_or_else(|| data_error(format!("{list} has no slot {i}")))?;
+    // An empty slot as the game keeps one: an empty compound.
+    item.set(Tag::Compound(stack.unwrap_or_default())).map_err(|e| data_error(e.to_string()))?;
+    Ok(())
+}
+
+/// The health attribute's entry.
+fn health_entry(record: &Compound) -> Option<&Compound> {
+    record
+        .get_list("Attributes")?
+        .iter()
+        .filter_map(Tag::as_compound)
+        .find(|a| a.get_str("Name") == Some("minecraft:health"))
+}
+
+fn float(c: &Compound, key: &str) -> Option<f32> {
+    match c.get(key)? {
+        Tag::Float(f) => Some(*f),
+        t => t.as_i64().map(|n| n as f32),
+    }
+}
+
+/// Its health and the most it has: the health attribute's `Current`
+/// (its `Base` where it keeps none, as a new one does) and `Max` (else
+/// `DefaultMax`).
+pub fn health(record: &Compound) -> Option<(f32, f32)> {
+    let a = health_entry(record)?;
+    let now = float(a, "Current").or_else(|| float(a, "Base"))?;
+    let most = float(a, "Max").or_else(|| float(a, "DefaultMax")).unwrap_or(super::equipment::MOST_HEALTH);
+    Some((now, most))
+}
+
+fn set_health(record: &mut Compound, value: f32) -> Result<()> {
+    let (_, most) = health(record).ok_or_else(|| data_error("it has no health"))?;
+    check_health(value, most)?;
+    let Some(Tag::List(list)) = record.get_mut("Attributes") else { unreachable!("read above") };
+    let i = list
+        .iter()
+        .position(|a| a.as_compound().and_then(|a| a.get_str("Name")) == Some("minecraft:health"))
+        .ok_or_else(|| data_error("it has no health"))?;
+    let mut item = list.get_mut(i).ok_or_else(|| data_error("the health went away"))?;
+    let a = item.as_compound_mut().ok_or_else(|| data_error("the health is not a compound"))?;
+    put_sorted(a, "Current", Tag::Float(value));
+    Ok(())
+}
+
+/// Runs `change` on the stack in a slot; an empty slot is an error.
+fn with_slot(
+    record: &mut Compound,
+    slot: Slot,
+    change: impl FnOnce(&mut Compound) -> Result<()>,
+) -> Result<()> {
+    match slot {
+        Slot::Container(n) => with_stack(record, n, change),
+        Slot::Equipment(g) => {
+            let (list, i) = gear_place(g).ok_or_else(|| data_error("Bedrock keeps no body slot"))?;
+            let gone = || data_error(format!("the {} slot is empty", g.name()));
+            let Some(Tag::List(l)) = record.get_mut(list) else { return Err(gone()) };
+            let mut item = l.get_mut(i).ok_or_else(gone)?;
+            let s = item.as_compound_mut().ok_or_else(gone)?;
+            if read_stack(s).is_none() {
+                return Err(gone());
+            }
+            change(s)
+        }
+    }
+}
+
 fn line_text(line: &TextLine, i: usize) -> Result<String> {
     plain(line, &format!("line {}", i + 1))
 }
@@ -364,8 +498,12 @@ mod tests {
         apply_edits(
             &mut chest,
             &[
-                ObjectEdit::SetItem { slot: 4, id: "minecraft:ender_pearl".into(), count: 12 },
-                ObjectEdit::SetItem { slot: 1, id: "minecraft:stone".into(), count: 3 },
+                ObjectEdit::SetItem {
+                    slot: Slot::Container(4),
+                    id: "minecraft:ender_pearl".into(),
+                    count: 12,
+                },
+                ObjectEdit::SetItem { slot: Slot::Container(1), id: "minecraft:stone".into(), count: 3 },
                 ObjectEdit::Name(Some(TextLine::plain("Armory"))),
             ],
             0,
@@ -376,7 +514,7 @@ mod tests {
         let slots: Vec<_> = stacks(r).iter().map(|s| (s.slot, s.id.clone(), s.count)).collect();
         assert_eq!(slots, [(1, "minecraft:stone".into(), 3), (4, "minecraft:ender_pearl".into(), 12)]);
         assert_eq!(r.get_str("CustomName"), Some("Armory"));
-        apply_edits(&mut chest, &[ObjectEdit::RemoveItem { slot: 1 }], 0, 0).unwrap();
+        apply_edits(&mut chest, &[ObjectEdit::RemoveItem { slot: Slot::Container(1) }], 0, 0).unwrap();
         assert_eq!(record(&chest).get_list("Items").unwrap().len(), 1, "a block keeps the filled slots");
 
         let empty: String = (0..27)
@@ -389,15 +527,16 @@ mod tests {
         assert_eq!(filled(record(&cart)), 0, "27 empty stacks are no stacks");
         apply_edits(
             &mut cart,
-            &[ObjectEdit::SetItem { slot: 2, id: "minecraft:diamond".into(), count: 5 }],
+            &[ObjectEdit::SetItem { slot: Slot::Container(2), id: "minecraft:diamond".into(), count: 5 }],
             0,
             0,
         )
         .unwrap();
-        apply_edits(&mut cart, &[ObjectEdit::ItemCount { slot: 2, count: 7 }], 0, 0).unwrap();
+        apply_edits(&mut cart, &[ObjectEdit::ItemCount { slot: Slot::Container(2), count: 7 }], 0, 0)
+            .unwrap();
         assert_eq!(record(&cart).get_list("ChestItems").unwrap().len(), 27);
         assert_eq!(stacks(record(&cart))[0].count, 7);
-        apply_edits(&mut cart, &[ObjectEdit::RemoveItem { slot: 2 }], 0, 0).unwrap();
+        apply_edits(&mut cart, &[ObjectEdit::RemoveItem { slot: Slot::Container(2) }], 0, 0).unwrap();
         assert_eq!(
             (record(&cart).get_list("ChestItems").unwrap().len(), filled(record(&cart))),
             (27, 0),
@@ -406,8 +545,8 @@ mod tests {
         // Refused, the object as it was: a slot past the cart, an empty slot, a styled name.
         let before = cart.clone();
         for bad in [
-            ObjectEdit::SetItem { slot: 27, id: "minecraft:stone".into(), count: 1 },
-            ObjectEdit::ItemCount { slot: 3, count: 1 },
+            ObjectEdit::SetItem { slot: Slot::Container(27), id: "minecraft:stone".into(), count: 1 },
+            ObjectEdit::ItemCount { slot: Slot::Container(3), count: 1 },
             ObjectEdit::Name(Some(TextLine {
                 text: "Red".into(),
                 color: Some("red".into()),

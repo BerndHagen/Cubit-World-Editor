@@ -189,12 +189,15 @@ export interface NativeObjectView {
   name?: NativeTextLine | null;
   nameRich: boolean;
   slots?: number | null;
-  items: { slot: string; id: string; count: number; extra: string[]; details: NativeItemDetails }[];
+  items: { container: string; slot: string; id: string; count: number; extra: string[]; details: NativeItemDetails }[];
   lootTable?: string | null;
   signFront?: NativeSignSide | null;
   signBack?: NativeSignSide | null;
   signWaxed?: boolean | null;
   entity?: { position: number[]; rotation: number[] } | null;
+  health?: { value: number; max: number } | null;
+  equipment?: string[] | null;
+  spawner?: { mob?: string | null; values: { key: string; value: number }[] } | null;
   raw: NativeRawNode;
   snbt: string;
   bedrock: boolean;
@@ -215,6 +218,8 @@ export interface NativeObjectEditSpec {
   path?: string[];
   rawKey?: string;
   value?: string;
+  gear?: string;
+  spawnerKey?: string;
 }
 
 export interface NativeObjectOperation {
@@ -458,6 +463,10 @@ export interface Native {
   itemTable(dataVersion: number): { id: string; maxStack: number; maxDamage: number; name: string }[];
   /** The items Cubit puts in a Bedrock player's slots, by the Java item each is where Java has it. */
   bedrockItemTable(): { id: string; maxStack: number; maxDamage: number; name: string }[];
+  /** The entity types a spawner makes in a world at this data version. */
+  mobTable(dataVersion: number): { id: string; name: string; living: boolean }[];
+  /** The entity types Bedrock's game makes, by the Java type each is where Java has it. */
+  bedrockMobTable(): { id: string; name: string; living: boolean }[];
   rawFiles(folder: string): { file: string; bytes: number }[];
   readRaw(folder: string, file: string): Promise<NativeRawNode>;
   parseSnbt(text: string): { kind?: string | null; text?: string | null; error?: string | null };

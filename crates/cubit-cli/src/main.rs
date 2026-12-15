@@ -194,12 +194,20 @@ Usage:
                                 <line4> | color front|back <dye> | glow
                                 front|back on|off | wax on|off; Bedrock
                                 worlds too, chest minecarts and boats'
-                                items through entity
+                                items through entity; mob <id> | spawner
+                                <Delay|MinSpawnDelay|MaxSpawnDelay|
+                                SpawnCount|MaxNearbyEntities|
+                                RequiredPlayerRange|SpawnRange> <n> for a
+                                spawner
       entity <uuid> <x> <y> <z> <change> [nether|end]
                                 change the entity, looked for near x y z:
                                 name <text> | noname | move <x> <y> <z> |
-                                face <yaw> <pitch>, or a container's slots
-                                as object does
+                                face <yaw> <pitch> | health <n>, what it
+                                wears and holds as slots head, chest, legs,
+                                feet, body, mainhand, offhand with item,
+                                count, take, stackname, lore, enchantments,
+                                damage, or a container's slots as object
+                                does
       remove-entities <x1> <y1> <z1> <x2> <y2> <z2> [drops] [things]
             [nomobs] [named] [pets] [villagers] [only <id,...>] [nether|end]
                                 remove the box's mobs, sparing named ones,
@@ -2172,7 +2180,8 @@ fn enchantment_levels(list: &str) -> Result<Vec<(String, u8)>> {
 fn parse_object_edit<'a>(words: &'a [&'a str]) -> Result<(cubit_world::objects::ObjectEdit, &'a [&'a str])> {
     use cubit_world::item_data::{DetailsEdit, TextLine};
     use cubit_world::objects::ObjectEdit;
-    let details = |slot: u8, d: DetailsEdit| ObjectEdit::ItemDetails { slot, details: d };
+    let details =
+        |slot: cubit_world::objects::Slot, d: DetailsEdit| ObjectEdit::ItemDetails { slot, details: d };
     let side = |w: &str| match w {
         "front" => Ok(false),
         "back" => Ok(true),
@@ -2184,34 +2193,61 @@ fn parse_object_edit<'a>(words: &'a [&'a str]) -> Result<(cubit_world::objects::
         other => Err(format!("{other:?} is not on or off")),
     };
     let small = |w: &str| w.parse::<u8>().map_err(|_| format!("{w:?} is not a small whole number"));
+    // A container's slot by number, or what an entity wears and holds by name.
+    let slot = |w: &str| -> std::result::Result<cubit_world::objects::Slot, String> {
+        use cubit_world::objects::{Gear, Slot};
+        match w.parse::<u8>() {
+            Ok(n) => Ok(Slot::Container(n)),
+            Err(_) => Gear::from_name(w).map(Slot::Equipment).ok_or_else(|| {
+                format!(
+                    "{w:?} is not a slot: a number, or head, chest, legs, feet, body, mainhand or offhand"
+                )
+            }),
+        }
+    };
     Ok(match words {
         ["name", text, rest @ ..] => (ObjectEdit::Name(Some(TextLine::plain(*text))), rest),
         ["noname", rest @ ..] => (ObjectEdit::Name(None), rest),
-        ["item", slot, id, count, rest @ ..] => {
+        ["item", slot_word, id, count, rest @ ..] => {
             let id = if id.contains(':') { (*id).to_owned() } else { format!("minecraft:{id}") };
-            (ObjectEdit::SetItem { slot: small(slot)?, id, count: small(count)? }, rest)
+            (ObjectEdit::SetItem { slot: slot(slot_word)?, id, count: small(count)? }, rest)
         }
-        ["count", slot, n, rest @ ..] => (ObjectEdit::ItemCount { slot: small(slot)?, count: small(n)? }, rest),
-        ["take", slot, rest @ ..] => (ObjectEdit::RemoveItem { slot: small(slot)? }, rest),
-        ["stackname", slot, text, rest @ ..] => {
+        ["count", w, n, rest @ ..] => (ObjectEdit::ItemCount { slot: slot(w)?, count: small(n)? }, rest),
+        ["take", w, rest @ ..] => (ObjectEdit::RemoveItem { slot: slot(w)? }, rest),
+        ["health", n, rest @ ..] => {
+            let h: f32 = n.parse().map_err(|_| format!("{n:?} is not an amount of health"))?;
+            (ObjectEdit::Health(h), rest)
+        }
+        ["mob", id, rest @ ..] => {
+            let id = if id.contains(':') { (*id).to_owned() } else { format!("minecraft:{id}") };
+            (ObjectEdit::SpawnerMob(id), rest)
+        }
+        ["spawner", key, n, rest @ ..] => {
+            let key = cubit_world::objects::SpawnerKey::from_name(key).ok_or_else(|| {
+                format!("{key:?} is not Delay, MinSpawnDelay, MaxSpawnDelay, SpawnCount, MaxNearbyEntities, RequiredPlayerRange or SpawnRange")
+            })?;
+            let value: i16 = n.parse().map_err(|_| format!("{n:?} is not a number from 0 to 32767"))?;
+            (ObjectEdit::SpawnerValue { key, value }, rest)
+        }
+        ["stackname", w, text, rest @ ..] => {
             let d = DetailsEdit { name: Some(Some(TextLine::plain(*text))), ..DetailsEdit::default() };
-            (details(small(slot)?, d), rest)
+            (details(slot(w)?, d), rest)
         }
-        ["lore", slot, n, rest @ ..] => {
+        ["lore", w, n, rest @ ..] => {
             let n: usize = n.parse().map_err(|_| format!("{n} is not a number of lore lines"))?;
             if rest.len() < n {
                 return Err(format!("lore gives {n} lines, and only {} follow", rest.len()).into());
             }
             let lines = rest[..n].iter().map(|l| TextLine::plain(*l)).collect();
-            (details(small(slot)?, DetailsEdit { lore: Some(lines), ..DetailsEdit::default() }), &rest[n..])
+            (details(slot(w)?, DetailsEdit { lore: Some(lines), ..DetailsEdit::default() }), &rest[n..])
         }
-        ["enchantments", slot, list, rest @ ..] => {
+        ["enchantments", w, list, rest @ ..] => {
             let d = DetailsEdit { enchantments: Some(enchantment_levels(list)?), ..DetailsEdit::default() };
-            (details(small(slot)?, d), rest)
+            (details(slot(w)?, d), rest)
         }
-        ["damage", slot, n, rest @ ..] => {
+        ["damage", w, n, rest @ ..] => {
             let n: u32 = n.parse().map_err(|_| format!("{n} is not an amount of damage"))?;
-            (details(small(slot)?, DetailsEdit { damage: Some(n), ..DetailsEdit::default() }), rest)
+            (details(slot(w)?, DetailsEdit { damage: Some(n), ..DetailsEdit::default() }), rest)
         }
         ["sign", s, a, b, c, d, rest @ ..] => {
             let lines = [a, b, c, d].iter().map(|l| TextLine::plain(**l)).collect();
@@ -2229,7 +2265,7 @@ fn parse_object_edit<'a>(words: &'a [&'a str]) -> Result<(cubit_world::objects::
             let (Ok(a), Ok(b)) = (yaw.parse::<f32>(), pitch.parse::<f32>()) else { return Err("face needs yaw and pitch".into()) };
             (ObjectEdit::Rotation([a, b]), rest)
         }
-        _ => return Err("the change is name, noname, item, count, take, stackname, lore, enchantments, damage, sign, color, glow, wax, move or face; see cubit help".into()),
+        _ => return Err("the change is name, noname, item, count, take, stackname, lore, enchantments, damage, health, mob, spawner, sign, color, glow, wax, move or face; see cubit help".into()),
     })
 }
 

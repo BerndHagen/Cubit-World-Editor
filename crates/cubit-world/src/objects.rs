@@ -8,6 +8,8 @@
 //! works on one object's compound.
 
 pub mod bedrock;
+pub mod equipment;
+pub mod spawner;
 
 use std::collections::BTreeMap;
 
@@ -51,19 +53,45 @@ pub struct ObjectInfo {
     pub riders: usize,
 }
 
+pub use equipment::Gear;
+pub use spawner::SpawnerKey;
+
+/// A slot of an object: a container's, by number, or one of what a living
+/// entity wears and holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Slot {
+    Container(u8),
+    Equipment(Gear),
+}
+
+impl std::fmt::Display for Slot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Slot::Container(n) => write!(f, "slot {n}"),
+            Slot::Equipment(g) => write!(f, "the {} slot", g.name()),
+        }
+    }
+}
+
 /// A change to one object's data.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ObjectEdit {
     /// Its custom name; `None` takes it away.
     Name(Option<TextLine>),
-    /// A new stack of `count` of `id` in a container's slot; what was there goes.
-    SetItem { slot: u8, id: String, count: u8 },
+    /// A new stack of `count` of `id` in a slot; what was there goes.
+    SetItem { slot: Slot, id: String, count: u8 },
     /// How many the stack in a slot holds.
-    ItemCount { slot: u8, count: u8 },
+    ItemCount { slot: Slot, count: u8 },
     /// The name, lore, enchantments, wear of the stack in a slot.
-    ItemDetails { slot: u8, details: DetailsEdit },
+    ItemDetails { slot: Slot, details: DetailsEdit },
     /// Takes the stack out of a slot.
-    RemoveItem { slot: u8 },
+    RemoveItem { slot: Slot },
+    /// A living entity's health: more than 0, at most its most.
+    Health(f32),
+    /// The mob a spawner makes, as Java names it.
+    SpawnerMob(String),
+    /// One of a spawner's numbers.
+    SpawnerValue { key: SpawnerKey, value: i16 },
     /// A sign side's four lines (the back from 1.20 on).
     SignLines { back: bool, lines: Vec<TextLine> },
     /// A sign side's dye colour, as the game names dyes: `black`, `light_blue`.
@@ -400,6 +428,8 @@ pub fn apply_edits(
             apply_one(&mut next, e, data_version, world_version)?;
         }
     }
+    // A spawner's delays are judged together, as one change may set both.
+    spawner::check(bedrock_record(&next).unwrap_or(&next))?;
     *data = next;
     Ok(())
 }
@@ -419,37 +449,17 @@ fn apply_one(c: &mut Compound, e: &ObjectEdit, dv: i32, world_version: i32) -> R
             }
         }
         ObjectEdit::SetItem { slot, id: item, count } => {
-            let slots = slots_of(&id)?;
-            check_slot(*slot, slots)?;
-            let most = cubit_registry::item(world_version, item)
-                .map(|i| i.max_stack)
-                .ok_or_else(|| data_error(format!("{item} is not an item of this world's version")))?;
-            if *count == 0 || *count > most {
-                return Err(data_error(format!("a stack of {item} holds 1 to {most}, not {count}")));
+            let stack = new_stack(item, *count, dv, world_version)?;
+            match slot {
+                Slot::Container(n) => put_in_container(c, *n, stack)?,
+                Slot::Equipment(g) => {
+                    wears_check(&id, world_version)?;
+                    equipment::put(c, *g, dv, Some(stack))?;
+                }
             }
-            let mut stack = Compound::new();
-            stack.insert("Slot", Tag::Byte(i8::try_from(*slot).unwrap_or(0)));
-            stack.insert("id", Tag::String(item.as_str().into()));
-            if dv >= COUNT_FORM {
-                stack.insert("count", Tag::Int(i32::from(*count)));
-            } else {
-                stack.insert(
-                    "Count",
-                    Tag::Byte(i8::try_from(*count).map_err(|_| data_error("a count beyond a byte"))?),
-                );
-            }
-            let list = items_mut(c)?;
-            let slot_of = |t: &Tag| t.as_compound().and_then(|s| s.get_i64("Slot"));
-            list.retain(|t| slot_of(t) != Some(i64::from(*slot)));
-            // In slot order, as the game keeps the list.
-            let at = list
-                .iter()
-                .position(|t| slot_of(t).is_some_and(|s| s > i64::from(*slot)))
-                .unwrap_or(list.len());
-            list.insert(at, Tag::Compound(stack)).map_err(|e| data_error(e.to_string()))?;
         }
         ObjectEdit::ItemCount { slot, count } => {
-            with_stack(c, *slot, |stack| {
+            with_slot(c, *slot, dv, world_version, |stack| {
                 let item = stack.get_str("id").unwrap_or("").to_owned();
                 let most = cubit_registry::item(world_version, &item).map_or(64, |i| i.max_stack);
                 if *count == 0 || *count > most {
@@ -470,9 +480,11 @@ fn apply_one(c: &mut Compound, e: &ObjectEdit, dv: i32, world_version: i32) -> R
             if details.is_empty() {
                 return Err(data_error("the item change changes nothing"));
             }
-            with_stack(c, *slot, |stack| crate::item_data::apply_details(stack, details, dv, world_version))?;
+            with_slot(c, *slot, dv, world_version, |stack| {
+                crate::item_data::apply_details(stack, details, dv, world_version)
+            })?;
         }
-        ObjectEdit::RemoveItem { slot } => {
+        ObjectEdit::RemoveItem { slot: Slot::Container(slot) } => {
             let list = items_mut(c)?;
             let before = list.len();
             list.retain(|t| t.as_compound().and_then(|s| s.get_i64("Slot")) != Some(i64::from(*slot)));
@@ -480,6 +492,16 @@ fn apply_one(c: &mut Compound, e: &ObjectEdit, dv: i32, world_version: i32) -> R
                 return Err(data_error(format!("slot {slot} is empty")));
             }
         }
+        ObjectEdit::RemoveItem { slot: Slot::Equipment(g) } => {
+            wears_check(&id, world_version)?;
+            if !equipment::holds(c, *g, dv) {
+                return Err(data_error(format!("the {} slot is empty", g.name())));
+            }
+            equipment::put(c, *g, dv, None)?;
+        }
+        ObjectEdit::Health(h) => equipment::set_health(c, *h, world_version)?,
+        ObjectEdit::SpawnerMob(mob) => spawner::set_java_mob(c, mob, dv, world_version)?,
+        ObjectEdit::SpawnerValue { key, value } => spawner::set_value(c, *key, *value)?,
         ObjectEdit::SignLines { back, lines } => {
             sign_check(&id, *back, dv)?;
             if lines.len() != 4 {
@@ -609,6 +631,73 @@ pub(crate) const DYES: [&str; 16] = [
     "red",
     "black",
 ];
+
+/// A new stack of `count` of `item`, in the form of `dv`, without a slot.
+fn new_stack(item: &str, count: u8, dv: i32, world_version: i32) -> Result<Compound> {
+    let most = cubit_registry::item(world_version, item)
+        .map(|i| i.max_stack)
+        .ok_or_else(|| data_error(format!("{item} is not an item of this world's version")))?;
+    if count == 0 || count > most {
+        return Err(data_error(format!("a stack of {item} holds 1 to {most}, not {count}")));
+    }
+    let mut stack = Compound::new();
+    stack.insert("id", Tag::String(item.into()));
+    if dv >= COUNT_FORM {
+        stack.insert("count", Tag::Int(i32::from(count)));
+    } else {
+        stack.insert(
+            "Count",
+            Tag::Byte(i8::try_from(count).map_err(|_| data_error("a count beyond a byte"))?),
+        );
+    }
+    Ok(stack)
+}
+
+/// Puts `stack` in a container's slot, replacing what was there, the list
+/// kept in slot order as the game keeps it.
+fn put_in_container(c: &mut Compound, slot: u8, stack: Compound) -> Result<()> {
+    let id = c.get_str("id").unwrap_or("").to_owned();
+    check_slot(slot, slots_of(&id)?)?;
+    let mut stack = stack;
+    // The slot first, as the game writes a container's stack.
+    let mut with_slot = Compound::new();
+    with_slot.insert("Slot", Tag::Byte(i8::try_from(slot).unwrap_or(0)));
+    for (k, v) in stack.iter() {
+        with_slot.insert(k.to_string_lossy().as_ref(), v.clone());
+    }
+    stack = with_slot;
+    let list = items_mut(c)?;
+    let slot_of = |t: &Tag| t.as_compound().and_then(|s| s.get_i64("Slot"));
+    list.retain(|t| slot_of(t) != Some(i64::from(slot)));
+    let at = list.iter().position(|t| slot_of(t).is_some_and(|s| s > i64::from(slot))).unwrap_or(list.len());
+    list.insert(at, Tag::Compound(stack)).map_err(|e| data_error(e.to_string()))?;
+    Ok(())
+}
+
+fn wears_check(id: &str, world_version: i32) -> Result<()> {
+    if equipment::wears(id, world_version) {
+        Ok(())
+    } else {
+        Err(data_error(format!("{id} wears and holds nothing")))
+    }
+}
+
+/// Runs `change` on the stack in a slot; an empty slot is an error.
+fn with_slot(
+    c: &mut Compound,
+    slot: Slot,
+    dv: i32,
+    world_version: i32,
+    change: impl FnOnce(&mut Compound) -> Result<()>,
+) -> Result<()> {
+    match slot {
+        Slot::Container(n) => with_stack(c, n, change),
+        Slot::Equipment(g) => {
+            wears_check(c.get_str("id").unwrap_or(""), world_version)?;
+            equipment::with_stack(c, g, dv, change)
+        }
+    }
+}
 
 fn slots_of(id: &str) -> Result<u8> {
     container_slots(id).ok_or_else(|| data_error(format!("{id} holds no items Cubit edits as slots")))
@@ -812,9 +901,9 @@ mod tests {
         apply_edits(
             &mut chest,
             &[
-                ObjectEdit::SetItem { slot: 2, id: "minecraft:diamond".into(), count: 12 },
-                ObjectEdit::ItemCount { slot: 0, count: 64 },
-                ObjectEdit::RemoveItem { slot: 5 },
+                ObjectEdit::SetItem { slot: Slot::Container(2), id: "minecraft:diamond".into(), count: 12 },
+                ObjectEdit::ItemCount { slot: Slot::Container(0), count: 64 },
+                ObjectEdit::RemoveItem { slot: Slot::Container(5) },
                 ObjectEdit::Name(Some(TextLine::plain("Armory"))),
             ],
             4671,
@@ -836,7 +925,7 @@ mod tests {
         apply_edits(
             &mut old,
             &[
-                ObjectEdit::SetItem { slot: 26, id: "minecraft:apple".into(), count: 2 },
+                ObjectEdit::SetItem { slot: Slot::Container(26), id: "minecraft:apple".into(), count: 2 },
                 ObjectEdit::Name(Some(TextLine::plain("B"))),
             ],
             3700,
@@ -851,9 +940,9 @@ mod tests {
         // Refused, and nothing changed: a slot past the chest, a stack too big, an empty slot.
         let before = chest.clone();
         for bad in [
-            ObjectEdit::SetItem { slot: 27, id: "minecraft:stone".into(), count: 1 },
-            ObjectEdit::SetItem { slot: 1, id: "minecraft:ender_pearl".into(), count: 64 },
-            ObjectEdit::ItemCount { slot: 9, count: 1 },
+            ObjectEdit::SetItem { slot: Slot::Container(27), id: "minecraft:stone".into(), count: 1 },
+            ObjectEdit::SetItem { slot: Slot::Container(1), id: "minecraft:ender_pearl".into(), count: 64 },
+            ObjectEdit::ItemCount { slot: Slot::Container(9), count: 1 },
         ] {
             assert!(apply_edits(&mut chest, &[ObjectEdit::Name(None), bad], 4671, 4671).is_err());
             assert_eq!(chest, before);

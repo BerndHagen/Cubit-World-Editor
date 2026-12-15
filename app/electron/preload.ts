@@ -48,6 +48,7 @@ const api: CubitApi = {
     playerData: (folder, file) => invoke('world:player-data', folder, file),
     itemIcons: (folder, ids) => invoke('world:item-icons', folder, ids),
     items: (table) => invoke('world:items', table),
+    mobs: (table) => invoke('world:mobs', table),
     enchantments: (table) => invoke('world:enchantments', table),
     rawFiles: (folder) => invoke('world:raw-files', folder),
     rawRead: (folder, file) => invoke('world:raw-read', folder, file),

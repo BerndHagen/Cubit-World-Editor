@@ -10,11 +10,16 @@
 // 2. Cubit names the chest "Armory", puts 12 diamonds in slot 4 and takes
 //    the stone out; writes "Hello", "from", "Cubit" on the sign's front in
 //    red (and from 1.20 "Back" on its back, and wax); moves cubit_move 20
-//    blocks east into another chunk and names it "Moved"; then removes the
+//    blocks east into another chunk and names it "Moved", gives it a
+//    diamond helmet, an iron sword in its main hand and 7.5 health; makes a
+//    spawner at P spawn skeletons, next in 100 ticks, every 150 to 300,
+//    2 at a time, with a player within 20 blocks; then removes the
 //    area's entities with the defaults, which take mobs but spare named
 //    ones, pets, villagers and things.
-// 3. The server finds each change, cubit_plain gone and the others there,
-//    and warns of nothing.
+// 3. The server finds each change (the equipment in `equipment` from
+//    1.21.5, in `ArmorItems` and `HandItems` before; the spawner's skeleton
+//    as its one potential), cubit_plain gone and the others there, and
+//    warns of nothing. Both runs keep it night, so no zombie burns.
 //
 // With --negative the changes are discarded: the edits' checks fail (what
 // the game built is not judged then, as it holds either way).
@@ -38,12 +43,14 @@ const atLeast = (version, than) => {
 
 const C = [-248, 101, -10];
 const S = [-246, 101, -10];
+const P = [-244, 101, -10];
 const MOBS = { cubit_plain: -244.5, cubit_named: -242.5, cubit_pet: -240.5, cubit_villager: -238.5, cubit_stand: -236.5, cubit_move: -234.5 };
 const AREA = ['-250', '100', '-12', '-226', '110', '3'];
 
 await runGates(versions, async (version) => {
   const { dir, world, java, env } = prepare(out, 'objects', version, 25621);
   const sides = atLeast(version, '1.20');
+  const equipment = atLeast(version, '1.21.5');
   const step = (args) => {
     const r = cubit(['stage', world, ...args], env);
     console.log(`  ${args[0]}: ${r.out.split(/\r?\n/).filter(Boolean).pop() ?? ''}`);
@@ -59,8 +66,11 @@ await runGates(versions, async (version) => {
   const built = await runServer(dir, java, [
     ...area,
     'say LOADED',
+    'time set 18000',
+    'gamerule doDaylightCycle false',
     `setblock ${C.join(' ')} minecraft:chest{Items:[${items}]}`,
     `setblock ${S.join(' ')} minecraft:oak_sign`,
+    `setblock ${P.join(' ')} minecraft:spawner`,
     mob('zombie', 'cubit_plain'),
     mob('zombie', 'cubit_named', `,${name}`),
     mob('wolf', 'cubit_pet', ',Owner:[I;1,2,3,4]'),
@@ -89,6 +99,15 @@ await runGates(versions, async (version) => {
     ...(sides ? [['object', ...S.map(String), 'sign', 'back', 'Back', '', '', ''], ['object', ...S.map(String), 'wax', 'on']] : []),
     ['entity', uuid, String(Math.floor(MOBS.cubit_move)), '101', '-7', 'move', String(MOBS.cubit_move + 20), '101', '-6.5'],
     ['entity', uuid, String(Math.floor(MOBS.cubit_move + 20)), '101', '-7', 'name', 'Moved'],
+    ['entity', uuid, String(Math.floor(MOBS.cubit_move + 20)), '101', '-7', 'item', 'head', 'diamond_helmet', '1'],
+    ['entity', uuid, String(Math.floor(MOBS.cubit_move + 20)), '101', '-7', 'item', 'mainhand', 'iron_sword', '1'],
+    ['entity', uuid, String(Math.floor(MOBS.cubit_move + 20)), '101', '-7', 'health', '7.5'],
+    ['object', ...P.map(String), 'mob', 'skeleton'],
+    ['object', ...P.map(String), 'spawner', 'Delay', '100'],
+    ['object', ...P.map(String), 'spawner', 'MinSpawnDelay', '150'],
+    ['object', ...P.map(String), 'spawner', 'MaxSpawnDelay', '300'],
+    ['object', ...P.map(String), 'spawner', 'SpawnCount', '2'],
+    ['object', ...P.map(String), 'spawner', 'RequiredPlayerRange', '20'],
     ['remove-entities', ...AREA],
   ];
   for (const e of edits) if (!step(e).ok) return false;
@@ -98,11 +117,16 @@ await runGates(versions, async (version) => {
   // 3. The game judges.
   const at = (p) => p.join(' ');
   const said = (word, cmd) => [word, `${cmd} run say ${word}`];
+  const moved = '@e[tag=cubit_move,limit=1]';
   const expected = [
     blockIs('CHEST', C, 'chest'),
     said('DIAMONDS-IN-4', `execute if data block ${at(C)} Items[{Slot:4b,id:"minecraft:diamond"}]`),
     said('STONE-TAKEN', `execute unless data block ${at(C)} Items[{Slot:0b}]`),
     said('MOVED', `execute if entity @e[tag=cubit_move,x=${MOBS.cubit_move + 20},y=101,z=-6.5,distance=..0.6,name=Moved]`),
+    // Before 1.21.5 a list's item is matched by a filter, and its place by something being at its index.
+    said('HELMET', equipment ? `execute if data entity ${moved} equipment.head{id:"minecraft:diamond_helmet"}` : `execute if data entity ${moved} ArmorItems[{id:"minecraft:diamond_helmet"}] if data entity ${moved} ArmorItems[3].id unless data entity ${moved} ArmorItems[0].id`),
+    said('SWORD', equipment ? `execute if data entity ${moved} equipment.mainhand{id:"minecraft:iron_sword"}` : `execute if data entity ${moved} HandItems[{id:"minecraft:iron_sword"}] if data entity ${moved} HandItems[0].id unless data entity ${moved} HandItems[1].id`),
+    said('HEALTH', 'execute if entity @e[tag=cubit_move,nbt={Health:7.5f}]'),
     said('PLAIN-GONE', 'execute unless entity @e[tag=cubit_plain]'),
     said('NAMED-STAYS', 'execute if entity @e[tag=cubit_named]'),
     said('PET-STAYS', 'execute if entity @e[tag=cubit_pet]'),
@@ -112,13 +136,18 @@ await runGates(versions, async (version) => {
   // What the game built answers under --negative too: there only Cubit's edits are judged.
   const fromGame = new Set(['CHEST', 'NAMED-STAYS', 'PET-STAYS', 'VILLAGER-STAYS', 'STAND-STAYS']);
   const checked = negative ? expected.filter(([w]) => !fromGame.has(w)) : expected;
-  const judged = await runServer(dir, java, [...area, 'say LOADED', '', '', ...checked.map((e) => e[1]), `data get block ${at(C)} CustomName`, `data get block ${at(S)}`]);
+  const judged = await runServer(dir, java, [...area, 'say LOADED', 'time set 18000', 'gamerule doDaylightCycle false', '', ...checked.map((e) => e[1]), `data get block ${at(C)} CustomName`, `data get block ${at(P)}`, `data get block ${at(S)}`]);
   // The name and the sign's text, as the game prints them back.
   const chestLine = judged.split(/\r?\n/).find((l) => / has the following block data: /.test(l) && /Armory/.test(l)) ?? '';
   const signLine = judged.split(/\r?\n/).reverse().find((l) => /has the following block data/.test(l)) ?? '';
   const signOk = /Hello/.test(signLine) && /Cubit/.test(signLine) && /red/.test(signLine) && (!sides || (/Back/.test(signLine) && /is_waxed: 1b/.test(signLine)));
-  console.log(`  chest name ${chestLine ? 'read back' : 'MISSING'}; sign ${signOk ? 'reads as written' : `MISSING: ${signLine.slice(0, 300)}`}`);
-  const ok = report({ expected: checked, log: judged, negative, extraOk: Boolean(chestLine) && signOk });
+  // The spawner as the game read it: the skeleton its mob and its one potential, the numbers as written.
+  const spawnerLine = judged.split(/\r?\n/).find((l) => l.includes(`${P.join(', ')} has the following block data`)) ?? '';
+  // Every id but the block entity's own: the spawned mob's, in SpawnData and each potential.
+  const mobs = [...spawnerLine.matchAll(/id: "(minecraft:[a-z_]+)"/g)].map((m) => m[1]).filter((m) => m !== 'minecraft:mob_spawner');
+  const spawnerOk = mobs.length >= 2 && mobs.every((m) => m === 'minecraft:skeleton') && ['Delay: 100s', 'MinSpawnDelay: 150s', 'MaxSpawnDelay: 300s', 'SpawnCount: 2s', 'RequiredPlayerRange: 20s'].every((t) => spawnerLine.includes(t));
+  console.log(`  chest name ${chestLine ? 'read back' : 'MISSING'}; sign ${signOk ? 'reads as written' : `MISSING: ${signLine.slice(0, 300)}`}; spawner ${spawnerOk ? 'spawns skeletons as written' : `MISSING: ${spawnerLine.slice(0, 400)}`}`);
+  const ok = report({ expected: checked, log: judged, negative, extraOk: Boolean(chestLine) && signOk && spawnerOk });
   console.log(`  verify after the game saved: ${verify(world)}`);
   return ok;
 });

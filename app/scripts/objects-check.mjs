@@ -57,6 +57,9 @@ const BOX = { from: [-64, -64, -64], to: [64, 120, 64] };
 const BEDROCK_BOX = { from: [-500, -64, -200], to: [-400, 120, -60] };
 /** A mineshaft's chest minecart of the Bedrock world, as the Objects tab places it. */
 const CART = '-465.5 -13.9 -92.0';
+/** The Java world's dungeon spawner of zombies, and a Bedrock one of the game's world. */
+const SPAWNER = '20 -1 50';
+const BEDROCK_SPAWNER = '-476 -15 -81';
 const CHEST = '18 -1 48';
 
 const harness = await launchApp({ saves });
@@ -69,7 +72,7 @@ const pressed = () => page.locator('.world-view-tools [aria-pressed="true"]').fi
 const badge = (re, timeout = 120000) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), re.source, { timeout }).then(() => true, () => false);
 const title = () => page.locator('.object-panel .edit-title').innerText().catch(() => '');
 /** Whether a slot draws its item's picture (not the name it shows until the picture comes), within 60 s. */
-const drawn = (slot) => page.getByRole('button', { name: new RegExp(`^Slot ${slot}: `) }).locator('.block-icon:not(.empty)').waitFor({ timeout: 60000 }).then(() => true, () => false);
+const drawn = (slot) => page.getByRole('button', { name: new RegExp(`^${slot}: `) }).locator('.block-icon:not(.empty)').waitFor({ timeout: 60000 }).then(() => true, () => false);
 
 const openWorld = async (folder) => {
   await page.locator(`[data-world="${folder.replace(/\\/g, '\\\\')}"]`).first().click();
@@ -94,6 +97,24 @@ const selectBox = async ({ from, to }) => {
       }
     }
   }
+};
+/** Makes the spawner at `where` (as the Objects tab places it) spawn skeletons, the next in 100 ticks, as change number `n`. */
+const spawnerTo = async (where, n) => {
+  await objectsTab(/in the selection/);
+  await page.locator('.history-content [role="row"]', { hasText: where }).locator('.objects-pick').click();
+  await page.waitForFunction(() => document.querySelector('.object-panel .edit-title')?.textContent === 'Mob Spawner', null, { timeout: 20000 }).catch(() => {});
+  const mob = page.locator('.object-panel').getByRole('combobox', { name: 'Mob' });
+  await page.waitForFunction(() => !document.querySelector('.object-panel select[aria-label="Mob"]')?.hasAttribute('disabled'), null, { timeout: 20000 }).catch(() => {});
+  const was = await mob.inputValue();
+  await mob.selectOption('minecraft:skeleton');
+  const delay = page.getByRole('textbox', { name: 'Next spawn', exact: true });
+  await delay.fill('100');
+  await delay.press('Enter');
+  await page.screenshot({ path: path.join(out, `spawner-${n}.png`) });
+  await page.getByRole('button', { name: /^Apply/ }).click();
+  const staged = await badge(new RegExp(`${n} unsaved changes`));
+  await page.waitForFunction(() => (document.querySelector('.object-panel select[aria-label="Mob"]')?.value ?? '') === 'minecraft:skeleton', null, { timeout: 20000 }).catch(() => {});
+  check(`The spawner at ${where} turns from ${was.replace('minecraft:', '')} to skeletons, the next in 100 ticks, read back`, staged && (await mob.inputValue()) === 'minecraft:skeleton' && (await delay.inputValue()) === '100', `${was} -> ${await mob.inputValue()}, ${await delay.inputValue()}`);
 };
 const objectsTab = async (re) => {
   await page.getByRole('tab', { name: 'Objects' }).click();
@@ -147,7 +168,7 @@ try {
   const step = await text('.history-content');
   const readBack = await page.getByRole('button', { name: /^Slot 4: Ender Pearl, 12$/ }).count();
   const named = await page.getByRole('textbox', { name: 'Name of the chest', exact: true }).inputValue();
-  check('The pearls in slot 4 are drawn as the game draws them', await drawn(4));
+  check('The pearls in slot 4 are drawn as the game draws them', await drawn('Slot 4'));
   check('Applied, the chest is one step, read back named with 12 ender pearls in slot 4', waiting === 1 && one && /Edit chest at 18 -1 48/.test(step) && readBack === 1 && named === 'Armory', `${step.slice(0, 120)}; waiting ${waiting}, read back ${readBack}, named ${named}`);
 
   // ----- A pig, picked in the view by its box
@@ -168,6 +189,26 @@ try {
   const two = await badge(/2 unsaved changes/);
   await page.waitForFunction(() => /Pig "Porky"/.test(document.querySelector('.object-panel .edit-title')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
   check('Ctrl+Enter applies the name, read back in the title', two && (await title()) === 'Pig "Porky"', await title());
+
+  // Its health and what it wears, as one more step.
+  const healthField = page.getByRole('textbox', { name: 'Health', exact: true });
+  const pigHealth = await healthField.inputValue();
+  await healthField.fill('5');
+  await healthField.press('Enter');
+  await page.getByRole('button', { name: 'Head: empty' }).dblclick();
+  const headPicker = page.getByRole('dialog', { name: 'Put an item in Head' });
+  await headPicker.waitFor({ timeout: 20000 });
+  await headPicker.getByRole('textbox', { name: 'Find an item' }).fill('diamond helmet');
+  await headPicker.locator('[data-item="minecraft:diamond_helmet"]').click();
+  await headPicker.getByRole('button', { name: 'Put in' }).click();
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+Enter');
+  const geared = await badge(/3 unsaved changes/);
+  await page.waitForFunction(() => /^Head: Diamond Helmet/.test(document.querySelector('.object-gear [aria-label^="Head:"]')?.getAttribute('aria-label') ?? ''), null, { timeout: 20000 }).catch(() => {});
+  const head = await page.locator('.object-gear [aria-label^="Head:"]').getAttribute('aria-label');
+  const slotsOffered = await page.locator('.object-gear .world-data-slot').evaluateAll((b) => b.map((x) => (x.getAttribute('aria-label') ?? '').split(':')[0]));
+  check('The pig shows its health of 10 and six slots it wears and holds; 5 health and a diamond helmet apply as one step and read back', pigHealth === '10' && JSON.stringify(slotsOffered) === JSON.stringify(['Head', 'Chest', 'Legs', 'Feet', 'Main hand', 'Off hand']) && geared && head === 'Head: Diamond Helmet' && (await healthField.inputValue()) === '5', `${pigHealth}; ${slotsOffered.join(', ')}; ${head}; ${await healthField.inputValue()}`);
+  await drawn('Head');
   await page.screenshot({ path: path.join(out, '3-pig.png') });
 
   // ----- Removing with the defaults spares the named one
@@ -181,15 +222,21 @@ try {
   check('Counting finds 2 pigs, the named one spared', counts === 'Pig 2' && (await remove.innerText()) === 'Remove 2', `${counts}; ${await remove.innerText()}`);
   await page.screenshot({ path: path.join(out, '4-remove.png') });
   await remove.click();
-  const three = await badge(/3 unsaved changes/);
+  const four = await badge(/4 unsaved changes/);
   await page.getByRole('tab', { name: 'History' }).click();
-  check('Removing is one step, named for what it removes', three && /Remove 2 entities/.test(await text('.history-content')), await text('.history-content'));
+  check('Removing is one step, named for what it removes', four && /Remove 2 entities/.test(await text('.history-content')), await text('.history-content'));
+
+  // ----- The dungeon's spawner: skeletons, sooner.
+  await spawnerTo(SPAWNER, 5);
 
   await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('Control+s');
   check('Saved', await badge(/No unsaved changes/, 180000));
   const after = await objectsTab(/5 block entities and 1 entity in the selection/);
   check('The Objects tab, read again, holds Porky alone of the pigs', after.ok && /Porky/.test(await text('.history-content')), after.status);
+  await page.locator('.history-content [role="row"]', { hasText: 'Porky' }).locator('.objects-pick').click();
+  await page.waitForFunction(() => /Pig "Porky"/.test(document.querySelector('.object-panel .edit-title')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+  check('Read from the saved world, Porky has 5 health and the diamond helmet', (await page.getByRole('textbox', { name: 'Health', exact: true }).inputValue()) === '5' && (await page.locator('.object-gear [aria-label^="Head:"]').getAttribute('aria-label')) === 'Head: Diamond Helmet');
 
   // ----- Bedrock
   await page.getByRole('button', { name: 'Library' }).first().click();
@@ -219,7 +266,7 @@ try {
   const cartStaged = await badge(/1 unsaved change/);
   await page.waitForFunction(() => /27 slots, 1 used/.test(document.querySelector('.object-panel')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
   check('Applied, the minecart reads back with 12 ender pearls in slot 4', cartStaged && (await page.getByRole('button', { name: /^Slot 4: Ender Pearl, 12$/ }).count()) === 1, await text('.object-panel .object-slots'));
-  check('In Bedrock too, the pearls are drawn with the Java game\'s picture', await drawn(4));
+  check('In Bedrock too, the pearls are drawn with the Java game\'s picture', await drawn('Slot 4'));
   await page.screenshot({ path: path.join(out, '5-bedrock-minecart.png') });
 
   await objectsTab(/in the selection/);
@@ -229,11 +276,15 @@ try {
   const rawTree = await text('.object-panel [aria-label="Tags"]');
   await page.locator('.object-panel').getByRole('radio', { name: 'Edit' }).click();
   await page.getByRole('textbox', { name: 'Name of the cow', exact: true }).fill('Daisy');
+  const cowHealth = page.getByRole('textbox', { name: 'Health', exact: true });
+  const cowWas = await cowHealth.inputValue();
+  await cowHealth.fill('5');
+  await cowHealth.press('Enter');
   await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('Control+Enter');
   const cowStaged = await badge(/2 unsaved changes/);
   await page.waitForFunction(() => /Cow "Daisy"/.test(document.querySelector('.object-panel .edit-title')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
-  check('A cow, its record under Raw data as the game stores it, is named Daisy', /identifier/.test(rawTree) && /minecraft:cow/.test(rawTree) && cowStaged && (await title()) === 'Cow "Daisy"', `${rawTree.slice(0, 80)}; ${await title()}`);
+  check('A cow, its record under Raw data as the game stores it, is named Daisy and given 5 of its 10 health', /identifier/.test(rawTree) && /minecraft:cow/.test(rawTree) && cowWas === '10' && cowStaged && (await title()) === 'Cow "Daisy"' && (await cowHealth.inputValue()) === '5', `${rawTree.slice(0, 80)}; ${await title()}; ${cowWas} -> ${await cowHealth.inputValue()}`);
 
   await page.locator('.object-panel').getByRole('button', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'Count', exact: true }).click();
@@ -243,6 +294,7 @@ try {
   check('Counting finds 3 cows and the spider, Daisy spared', bedrockCounts === 'Cow 3 Spider 1' && (await bedrockRemove.innerText()) === 'Remove 4', `${bedrockCounts}; ${await bedrockRemove.innerText()}`);
   await bedrockRemove.click();
   check('Removing is the third step', await badge(/3 unsaved changes/));
+  await spawnerTo(BEDROCK_SPAWNER, 4);
   await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('Control+s');
   check('The Bedrock world is saved', await badge(/No unsaved changes/, 180000));
@@ -260,12 +312,18 @@ const pigs = disk.filter((r) => r[0] === 'entity' && r[3] === 'minecraft:pig');
 // Block rows: block, x y z, kind, name, holds; entity rows: entity, UUID, x y z, kind, name.
 check('On disk: the chest is named Armory', chest?.[2] === 'minecraft:chest' && chest?.[3] === 'Armory', chest?.join(' | '));
 check('On disk: Porky alone of the pigs', pigs.length === 1 && pigs[0][4] === 'Porky', pigs.map((p) => p.join(' ')).join(' / '));
+const spawner = disk.find((r) => r[0] === 'block' && r[1] === SPAWNER);
+check('On disk: the dungeon spawner spawns skeletons', spawner?.[4] === 'spawns skeleton', spawner?.join(' | '));
 const verified = cli('verify', world).stdout.trim().split(/\r?\n/).at(-1) ?? '';
 check('The world reads and writes back byte for byte', /byte for byte/.test(verified), verified);
 const actors = cli('entities', bedrockWorld, 'all', 'records').stdout.split(/\r?\n/);
 const records = actors.filter((l) => l.startsWith('record\t'));
 const bedrockCows = listed(bedrockWorld, BEDROCK_BOX).filter((r) => r[0] === 'entity' && r[3] === 'minecraft:cow');
 check('On disk in Bedrock: the minecart holds the 12 pearls in slot 4', records.some((r) => /identifier: "minecraft:chest_minecart"/.test(r) && /\{Count: 12b, Damage: 0s, Name: "minecraft:ender_pearl", Slot: 4b, WasPickedUp: 0b\}/.test(r)), '');
+const bedrockSpawner = cli('block-entities', bedrockWorld).stdout.split(/\r?\n/).find((l) => l.split('\t')[1] === BEDROCK_SPAWNER) ?? '';
+check('On disk in Bedrock: the spawner spawns skeletons, the next in 100 ticks', /EntityIdentifier: "minecraft:skeleton"/.test(bedrockSpawner) && /Delay: 100s/.test(bedrockSpawner), bedrockSpawner.slice(0, 200));
+const daisy = records.find((r) => /identifier: "minecraft:cow"/.test(r) && /CustomName: "Daisy"/.test(r)) ?? '';
+check('On disk in Bedrock: Daisy has 5 health', /Current: 5\.0f, DefaultMax: 10\.0f, DefaultMin: 0\.0f, Name: "minecraft:health"/.test(daisy), (/\{[^{}]*minecraft:health[^{}]*\}/.exec(daisy) ?? [''])[0]);
 check('On disk in Bedrock: Daisy alone of the cows, and no spider', bedrockCows.length === 1 && bedrockCows[0][4] === 'Daisy' && !records.some((r) => /identifier: "minecraft:spider"/.test(r)), bedrockCows.map((c) => c.join(' ')).join(' / '));
 const bedrockVerified = cli('verify', bedrockWorld).stdout.trim().split(/\r?\n/).at(-1) ?? '';
 check('The Bedrock world reads and writes back byte for byte', /byte for byte/.test(bedrockVerified), bedrockVerified);

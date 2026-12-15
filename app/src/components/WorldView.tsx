@@ -36,7 +36,7 @@ import { formatBytes, formatCount, formatDate } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { BackupInfo, EnchantmentTableEntry, ItemTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { BackupInfo, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { drawnBounds } from '../view/picture';
@@ -50,7 +50,7 @@ import { PlacesPanel, type PlaceRow } from './PlacesPanel';
 import { FindPanel, type FindState } from './FindPanel';
 import { DEFAULT_REMOVE, ObjectPanel, type RemoveChoice } from './ObjectPanel';
 import { ObjectsTab } from './ObjectsTab';
-import { boxLines, editName, entityAt, nearOf, objectBox, sameKey, withEdit } from '../lib/objects';
+import { boxLines, editName, entityAt, keyText, nearOf, objectBox, sameKey, withEdit } from '../lib/objects';
 import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_WORDS, NO_PINS, pinsFor, togglePin, type Pins } from '../lib/biomes';
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
@@ -274,6 +274,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [removalCounts, setRemovalCounts] = useState<{ id: string; count: number }[] | null>(null);
   const [objectItems, setObjectItems] = useState<ItemTableEntry[] | null>(null);
   const [objectEnchantments, setObjectEnchantments] = useState<EnchantmentTableEntry[] | null>(null);
+  const [objectMobs, setObjectMobs] = useState<MobTableEntry[] | null>(null);
   const [itemSheet, setItemSheet] = useState<{ sheet: IconSheet; ids: Set<string> } | null>(null);
   const [allItemIcons, setAllItemIcons] = useState(false);
   /** Read the backups again: a save takes one. */
@@ -1386,6 +1387,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     if (tool !== 'inspect' || objectItems || !table) return;
     api.world.items(table).then(setObjectItems, () => setObjectItems([]));
     api.world.enchantments(table).then(setObjectEnchantments, () => setObjectEnchantments([]));
+    api.world.mobs(table).then(setObjectMobs, () => setObjectMobs([]));
   }, [tool, world.dataVersion, bedrock]);
   const wantedIcons = (() => {
     const ids = new Set<string>(pickedView?.items.map((i) => i.id) ?? []);
@@ -2435,6 +2437,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       </div>
       {tool === 'inspect' ? (
         <ObjectPanel
+          // Its own slot, side and view for each object picked.
+          key={picked ? keyText(picked.key) : 'none'}
           view={pickedView}
           loading={pickLoading}
           position={pickedPosition}
@@ -2446,6 +2450,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           items={objectItems}
           icons={itemSheet?.sheet ?? null}
           enchantments={objectEnchantments}
+          mobs={objectMobs}
           onWantAllIcons={() => setAllItemIcons(true)}
           hasSelection={!!region}
           remove={removeChoice}

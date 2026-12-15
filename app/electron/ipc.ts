@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
+import type { GearSlot, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -306,6 +306,11 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (table === 'bedrock') return native.bedrockItemTable();
     if (!Number.isInteger(table)) throw new Error('items take a data version or bedrock');
     return native.itemTable(table as number);
+  });
+  handle('world:mobs', async (_e, table): Promise<MobTableEntry[]> => {
+    if (table === 'bedrock') return native.bedrockMobTable();
+    if (!Number.isInteger(table)) throw new Error('mobs take a data version or bedrock');
+    return native.mobTable(table as number);
   });
   handle('world:raw-files', async (_e, value): Promise<RawFileEntry[]> => native.rawFiles(world(value)));
   handle('world:raw-read', async (_e, value, file): Promise<RawNode> => {
@@ -1155,7 +1160,12 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const t = l as Partial<TextLine> | null;
     return !!t && typeof t.text === 'string' && t.text.length <= 4096 && (t.color === null || t.color === undefined || (typeof t.color === 'string' && t.color.length <= 32)) && typeof t.bold === 'boolean' && typeof t.italic === 'boolean';
   };
-  const slotOk = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < 64;
+  // The page's slot names and spawner numbers, checked here as the core names them.
+  const GEAR_SLOTS: readonly GearSlot[] = ['head', 'chest', 'legs', 'feet', 'body', 'mainhand', 'offhand'];
+  const SPAWNER_KEYS: readonly SpawnerKey[] = ['Delay', 'MinSpawnDelay', 'MaxSpawnDelay', 'SpawnCount', 'MaxNearbyEntities', 'RequiredPlayerRange', 'SpawnRange'];
+  const slotOk = (n: unknown) => (Number.isInteger(n) && (n as number) >= 0 && (n as number) < 64) || GEAR_SLOTS.includes(n as GearSlot);
+  /** A slot as the core takes it: a container's number, or an equipment slot by name. */
+  const slotSpec = (n: ObjectSlot): { slot?: number; gear?: string } => (typeof n === 'number' ? { slot: n } : { gear: n });
   const countOk = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 99;
   /** A change to an object as the page sends it: each field of its kind checked; the core checks the rest against the object. */
   const objectEditOf = (value: unknown): NativeObjectEditSpec => {
@@ -1168,16 +1178,25 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
         return e.text ? { kind: 'name', text: lineSpec(e.text) } : { kind: 'name' };
       case 'set_item':
         if (!slotOk(e.slot) || !countOk(e.count) || typeof e.id !== 'string' || !ITEM_ID.test(e.id)) throw bad();
-        return { kind: e.kind, slot: e.slot, id: e.id, count: e.count };
+        return { kind: e.kind, ...slotSpec(e.slot), id: e.id, count: e.count };
       case 'item_count':
         if (!slotOk(e.slot) || !countOk(e.count)) throw bad();
-        return { kind: e.kind, slot: e.slot, count: e.count };
+        return { kind: e.kind, ...slotSpec(e.slot), count: e.count };
       case 'item_details':
         if (!slotOk(e.slot) || !detailsOk(e.details)) throw bad();
-        return { kind: e.kind, slot: e.slot, details: detailsSpec(e.details) };
+        return { kind: e.kind, ...slotSpec(e.slot), details: detailsSpec(e.details) };
       case 'remove_item':
         if (!slotOk(e.slot)) throw bad();
-        return { kind: e.kind, slot: e.slot };
+        return { kind: e.kind, ...slotSpec(e.slot) };
+      case 'health':
+        if (!Number.isFinite(e.value)) throw bad();
+        return { kind: e.kind, numbers: [e.value] };
+      case 'spawner_mob':
+        if (typeof e.id !== 'string' || !ITEM_ID.test(e.id)) throw bad();
+        return { kind: e.kind, id: e.id };
+      case 'spawner_value':
+        if (!SPAWNER_KEYS.includes(e.key) || !Number.isInteger(e.value)) throw bad();
+        return { kind: e.kind, spawnerKey: e.key, numbers: [e.value] };
       case 'sign_lines':
         if (typeof e.back !== 'boolean' || !Array.isArray(e.lines) || e.lines.length !== 4 || !e.lines.every(lineOk)) throw bad();
         return { kind: e.kind, back: e.back, lines: e.lines.map(lineSpec) };
@@ -1242,12 +1261,15 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       name: v.name ? lineOf(v.name) : null,
       nameRich: v.nameRich,
       slots: v.slots ?? null,
-      items: v.items.map((i) => ({ slot: Number(i.slot), id: i.id, count: i.count, extra: i.extra, details: detailsOf(i.details) })),
+      items: v.items.map((i) => ({ slot: i.container === 'equipment' ? (i.slot as GearSlot) : Number(i.slot), id: i.id, count: i.count, extra: i.extra, details: detailsOf(i.details) })),
       lootTable: v.lootTable ?? null,
       signFront: sideOf(v.signFront),
       signBack: sideOf(v.signBack),
       signWaxed: v.signWaxed ?? null,
       entity: v.entity ? { position: v3(v.entity.position), rotation: [v.entity.rotation[0] ?? 0, v.entity.rotation[1] ?? 0] } : null,
+      health: v.health ?? null,
+      equipment: v.equipment ? v.equipment.filter((g): g is GearSlot => GEAR_SLOTS.includes(g as GearSlot)) : null,
+      spawner: v.spawner ? { mob: v.spawner.mob ?? null, values: Object.fromEntries(v.spawner.values.map((x) => [x.key, x.value])) } : null,
       raw: rawNodeOf(v.raw),
       snbt: v.snbt,
       bedrock: v.bedrock,

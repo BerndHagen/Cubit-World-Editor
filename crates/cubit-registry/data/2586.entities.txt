@@ -1,0 +1,111 @@
+# The entity types of 1.16.5 (data version 2586), from the game's code and its English
+# language file: tools/registry/entities.mjs. "<id> <living 1/0> <most health by default, - if not living>
+# <summoned 1/0> <name>", tab separated.
+minecraft:area_effect_cloud	0	-	1	Area Effect Cloud
+minecraft:armor_stand	1	20.0	1	Armor Stand
+minecraft:arrow	0	-	1	Arrow
+minecraft:bat	1	6.0	1	Bat
+minecraft:bee	1	10.0	1	Bee
+minecraft:blaze	1	20.0	1	Blaze
+minecraft:boat	0	-	1	Boat
+minecraft:cat	1	10.0	1	Cat
+minecraft:cave_spider	1	12.0	1	Cave Spider
+minecraft:chest_minecart	0	-	1	Minecart with Chest
+minecraft:chicken	1	4.0	1	Chicken
+minecraft:cod	1	3.0	1	Cod
+minecraft:command_block_minecart	0	-	1	Minecart with Command Block
+minecraft:cow	1	10.0	1	Cow
+minecraft:creeper	1	20.0	1	Creeper
+minecraft:dolphin	1	10.0	1	Dolphin
+minecraft:donkey	1	53.0	1	Donkey
+minecraft:dragon_fireball	0	-	1	Dragon Fireball
+minecraft:drowned	1	20.0	1	Drowned
+minecraft:egg	0	-	1	Thrown Egg
+minecraft:elder_guardian	1	80.0	1	Elder Guardian
+minecraft:end_crystal	0	-	1	End Crystal
+minecraft:ender_dragon	1	200.0	1	Ender Dragon
+minecraft:ender_pearl	0	-	1	Thrown Ender Pearl
+minecraft:enderman	1	40.0	1	Enderman
+minecraft:endermite	1	8.0	1	Endermite
+minecraft:evoker	1	24.0	1	Evoker
+minecraft:evoker_fangs	0	-	1	Evoker Fangs
+minecraft:experience_bottle	0	-	1	Thrown Bottle o' Enchanting
+minecraft:experience_orb	0	-	1	Experience Orb
+minecraft:eye_of_ender	0	-	1	Eye of Ender
+minecraft:falling_block	0	-	1	Falling Block
+minecraft:fireball	0	-	1	Fireball
+minecraft:firework_rocket	0	-	1	Firework Rocket
+minecraft:fishing_bobber	0	-	0	Fishing Bobber
+minecraft:fox	1	10.0	1	Fox
+minecraft:furnace_minecart	0	-	1	Minecart with Furnace
+minecraft:ghast	1	10.0	1	Ghast
+minecraft:giant	1	100.0	1	Giant
+minecraft:guardian	1	30.0	1	Guardian
+minecraft:hoglin	1	40.0	1	Hoglin
+minecraft:hopper_minecart	0	-	1	Minecart with Hopper
+minecraft:horse	1	53.0	1	Horse
+minecraft:husk	1	20.0	1	Husk
+minecraft:illusioner	1	32.0	1	Illusioner
+minecraft:iron_golem	1	100.0	1	Iron Golem
+minecraft:item	0	-	1	Item
+minecraft:item_frame	0	-	1	Item Frame
+minecraft:leash_knot	0	-	1	Leash Knot
+minecraft:lightning_bolt	0	-	1	Lightning Bolt
+minecraft:llama	1	53.0	1	Llama
+minecraft:llama_spit	0	-	1	Llama Spit
+minecraft:magma_cube	1	20.0	1	Magma Cube
+minecraft:minecart	0	-	1	Minecart
+minecraft:mooshroom	1	10.0	1	Mooshroom
+minecraft:mule	1	53.0	1	Mule
+minecraft:ocelot	1	10.0	1	Ocelot
+minecraft:painting	0	-	1	Painting
+minecraft:panda	1	20.0	1	Panda
+minecraft:parrot	1	6.0	1	Parrot
+minecraft:phantom	1	20.0	1	Phantom
+minecraft:pig	1	10.0	1	Pig
+minecraft:piglin	1	16.0	1	Piglin
+minecraft:piglin_brute	1	50.0	1	Piglin Brute
+minecraft:pillager	1	24.0	1	Pillager
+minecraft:player	1	20.0	0	Player
+minecraft:polar_bear	1	30.0	1	Polar Bear
+minecraft:potion	0	-	1	Potion
+minecraft:pufferfish	1	3.0	1	Pufferfish
+minecraft:rabbit	1	3.0	1	Rabbit
+minecraft:ravager	1	100.0	1	Ravager
+minecraft:salmon	1	3.0	1	Salmon
+minecraft:sheep	1	8.0	1	Sheep
+minecraft:shulker	1	30.0	1	Shulker
+minecraft:shulker_bullet	0	-	1	Shulker Bullet
+minecraft:silverfish	1	8.0	1	Silverfish
+minecraft:skeleton	1	20.0	1	Skeleton
+minecraft:skeleton_horse	1	15.0	1	Skeleton Horse
+minecraft:slime	1	20.0	1	Slime
+minecraft:small_fireball	0	-	1	Small Fireball
+minecraft:snow_golem	1	4.0	1	Snow Golem
+minecraft:snowball	0	-	1	Snowball
+minecraft:spawner_minecart	0	-	1	Minecart with Spawner
+minecraft:spectral_arrow	0	-	1	Spectral Arrow
+minecraft:spider	1	16.0	1	Spider
+minecraft:squid	1	10.0	1	Squid
+minecraft:stray	1	20.0	1	Stray
+minecraft:strider	1	20.0	1	Strider
+minecraft:tnt	0	-	1	Primed TNT
+minecraft:tnt_minecart	0	-	1	Minecart with TNT
+minecraft:trader_llama	1	53.0	1	Trader Llama
+minecraft:trident	0	-	1	Trident
+minecraft:tropical_fish	1	3.0	1	Tropical Fish
+minecraft:turtle	1	30.0	1	Turtle
+minecraft:vex	1	14.0	1	Vex
+minecraft:villager	1	20.0	1	Villager
+minecraft:vindicator	1	24.0	1	Vindicator
+minecraft:wandering_trader	1	20.0	1	Wandering Trader
+minecraft:witch	1	26.0	1	Witch
+minecraft:wither	1	300.0	1	Wither
+minecraft:wither_skeleton	1	20.0	1	Wither Skeleton
+minecraft:wither_skull	0	-	1	Wither Skull
+minecraft:wolf	1	8.0	1	Wolf
+minecraft:zoglin	1	40.0	1	Zoglin
+minecraft:zombie	1	20.0	1	Zombie
+minecraft:zombie_horse	1	15.0	1	Zombie Horse
+minecraft:zombie_villager	1	20.0	1	Zombie Villager
+minecraft:zombified_piglin	1	20.0	1	Zombified Piglin

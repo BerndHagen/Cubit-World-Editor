@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 
-import type { EnchantmentTableEntry, ItemTableEntry, ObjectEdit, ObjectView, RawNode, TextLine } from '../shared/api';
+import type { EnchantmentTableEntry, GearSlot, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectSlot, ObjectView, RawNode, SpawnerKey, TextLine } from '../shared/api';
 import type { IconSheet } from '../view/icons';
 import { formatCount } from '../lib/format';
 import { DYES, draftSlots, draftValue, kindName, plainLine } from '../lib/objects';
@@ -42,6 +42,8 @@ interface Props {
   items: readonly ItemTableEntry[] | null;
   icons: IconSheet | null;
   enchantments: readonly EnchantmentTableEntry[] | null;
+  /** The mobs a spawner may make in this world; null until read. */
+  mobs: readonly MobTableEntry[] | null;
   onWantAllIcons(): void;
   /** Removing entities from the selection. */
   hasSelection: boolean;
@@ -57,12 +59,26 @@ interface Props {
 
 const short = (id: string) => id.replace(/^minecraft:/, '');
 
+/** The slots of what an entity wears and holds, as the editor names them. */
+const GEAR_NAMES: Record<GearSlot, string> = { head: 'Head', chest: 'Chest', legs: 'Legs', feet: 'Feet', body: 'Body', mainhand: 'Main hand', offhand: 'Off hand' };
+
+/** A spawner's numbers: the key, its label, its unit, and what it does. */
+const SPAWNER_FIELDS: readonly (readonly [SpawnerKey, string, string, string])[] = [
+  ['Delay', 'Next spawn', 'ticks', 'Ticks until it next spawns; 20 ticks are a second.'],
+  ['MinSpawnDelay', 'Least delay', 'ticks', 'After each spawn the next delay is drawn between the least and the most.'],
+  ['MaxSpawnDelay', 'Most delay', 'ticks', 'After each spawn the next delay is drawn between the least and the most.'],
+  ['SpawnCount', 'Each spawn', 'mobs', 'How many mobs it tries to place each time.'],
+  ['MaxNearbyEntities', 'Most near', 'mobs', 'With this many of its mob nearby it waits.'],
+  ['RequiredPlayerRange', 'Player within', 'blocks', 'It spawns only with a player this near.'],
+  ['SpawnRange', 'Spawn range', 'blocks', 'How far from it mobs are placed.'],
+];
+
 /** The inspector of the Inspect tool: the picked block entity's or entity's editor, or removing entities. */
 export function ObjectPanel(props: Props) {
   const { view, draft, onEdit } = props;
   const [tab, setTab] = useState<'edit' | 'raw'>('edit');
   const [back, setBack] = useState(false);
-  const [slot, setSlot] = useState<number | null>(null);
+  const [slot, setSlot] = useState<ObjectSlot | null>(null);
   const [picking, setPicking] = useState(false);
   const [notation, setNotation] = useState<string | null>(null);
 
@@ -162,126 +178,65 @@ export function ObjectPanel(props: Props) {
     </div>
   );
 
-  let body: React.ReactNode = null;
-  if (view.slots !== null) {
-    const { stacks, changed: slotChanges } = draftSlots(view, draft);
-    const used = stacks.size;
-    const picked = slot !== null ? stacks.get(slot) ?? null : null;
-    const original = slot !== null ? view.items.find((i) => i.slot === slot) ?? null : null;
-    const table = new Map((props.items ?? []).map((i) => [i.id, i]));
-    const max = picked ? (table.get(picked.id)?.maxStack ?? 64) : 64;
-    body = (
-      <>
-        <section className="edit-section" aria-labelledby="object-contents">
-          <div className="edit-section-head">
-            <h3 id="object-contents">Contents</h3>
-            <span className="edit-head-note">
-              {view.slots} slots, {used} used
-            </span>
-          </div>
-          {view.lootTable && <p className="edit-meta">Filled from the loot table {short(view.lootTable)} when it is first opened; until then it holds what is shown.</p>}
-          <div className="object-slots" role="group" aria-label="Contents" style={{ gridTemplateColumns: `repeat(${Math.min(view.slots, 9)}, minmax(0, 1fr))` }}>
-            {Array.from({ length: view.slots }, (_, i) => {
-              const s = stacks.get(i);
-              const look = slotChanges.get(i);
-              return (
-                <button
-                  key={i}
-                  className={`world-data-slot${s ? ' filled' : ''}${look ? ` ${look}` : ''}${slot === i ? ' selected' : ''}`}
-                  aria-label={`Slot ${i}: ${s ? `${s.details.name?.text || kindName(s.id)}${s.count > 1 ? `, ${s.count}` : ''}` : 'empty'}`}
-                  aria-pressed={slot === i}
-                  onClick={() => setSlot(slot === i ? null : i)}
-                  onDoubleClick={() => {
-                    setSlot(i);
-                    props.onWantAllIcons();
-                    setPicking(true);
-                  }}
-                >
-                  {s && (props.icons?.index.has(s.id) ? <BlockIcon id={s.id} sheet={props.icons} size={24} /> : <span className="world-data-slot-name">{kindName(s.id)}</span>)}
-                  {s && s.count > 1 && <span className="world-data-slot-count">{s.count}</span>}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-        {slot !== null && (
-          <section className="edit-section" aria-labelledby="object-slot">
-            <div className="edit-section-head">
-              <h3 id="object-slot">Slot {slot}{picked ? `: ${kindName(picked.id)}` : ''}</h3>
-              <span className="object-slot-buttons">
-                <button
-                  className="link-button"
-                  disabled={!props.items}
-                  onClick={() => {
-                    props.onWantAllIcons();
-                    setPicking(true);
-                  }}
-                >
-                  {picked ? 'Replace' : 'Put an item'}
-                </button>
-                {picked && (
-                  <button className="link-button" onClick={() => onEdit({ kind: 'remove_item', slot })}>
-                    Take out
-                  </button>
-                )}
-              </span>
-            </div>
-            {picked ? (
-              <div className="world-data-rows object-slot-rows">
-                <span className="world-data-k">Count</span>
-                <span className="world-data-inline">
-                  <NumberField label="Count" value={picked.count} min={1} max={max} onCommit={(n) => onEdit({ kind: 'item_count', slot, count: n })} />
-                  <span className="world-data-muted">{max === 1 ? 'does not stack' : `stacks to ${max}`}</span>
-                </span>
-                {original && original.id === picked.id ? (
-                  <ItemDetailsEditor
-                    key={`${slot}:${picked.id}`}
-                    id={picked.id}
-                    details={picked.details}
-                    base={original.details}
-                    maxDamage={table.get(picked.id)?.maxDamage ?? 0}
-                    itemName={kindName(picked.id)}
-                    enchantments={props.enchantments}
-                    hex={!view.bedrock && view.dataVersion >= 2566}
-                    bedrock={view.bedrock}
-                    onChange={(next) => {
-                      const c = detailsChange(original.details, next);
-                      if (c) onEdit({ kind: 'item_details', slot, details: c });
-                    }}
-                  />
-                ) : (
-                  <span className="world-data-muted world-data-span">A new stack: apply it to give it a name, lore or enchantments.</span>
-                )}
-              </div>
-            ) : (
-              <p className="edit-meta">Empty. Double-click a slot to put an item in.</p>
-            )}
-          </section>
-        )}
-        {picking && slot !== null && props.items && (
-          <ItemPicker
-            slot={`Slot ${slot}`}
-            items={props.items}
-            icons={props.icons}
-            start={picked ? { id: picked.id, count: picked.count } : undefined}
-            onCancel={() => setPicking(false)}
-            onPick={(id, count) => {
-              setPicking(false);
-              onEdit({ kind: 'set_item', slot, id, count });
-            }}
-          />
-        )}
-      </>
+  // What each slot holds with the draft, the container's and the equipment's alike.
+  const { stacks, changed: slotChanges } = draftSlots(view, draft);
+  const table = new Map((props.items ?? []).map((i) => [i.id, i]));
+  const picked = slot !== null ? stacks.get(slot) ?? null : null;
+  const original = slot !== null ? view.items.find((i) => i.slot === slot) ?? null : null;
+  const max = picked ? (table.get(picked.id)?.maxStack ?? 64) : 64;
+  const slotName = (s: ObjectSlot) => (typeof s === 'number' ? `Slot ${s}` : GEAR_NAMES[s]);
+  const openPicker = (s: ObjectSlot) => {
+    setSlot(s);
+    props.onWantAllIcons();
+    setPicking(true);
+  };
+  /** One slot's button: its item's picture (its name until the picture comes) and count. */
+  const slotButton = (s: ObjectSlot, label?: string) => {
+    const st = stacks.get(s);
+    const look = slotChanges.get(s);
+    return (
+      <button
+        key={String(s)}
+        className={`world-data-slot${st ? ' filled' : ''}${look ? ` ${look}` : ''}${slot === s ? ' selected' : ''}`}
+        aria-label={`${slotName(s)}: ${st ? `${st.details.name?.text || kindName(st.id)}${st.count > 1 ? `, ${st.count}` : ''}` : 'empty'}`}
+        aria-pressed={slot === s}
+        title={label}
+        onClick={() => setSlot(slot === s ? null : s)}
+        onDoubleClick={() => openPicker(s)}
+      >
+        {st && (props.icons?.index.has(st.id) ? <BlockIcon id={st.id} sheet={props.icons} size={24} /> : <span className="world-data-slot-name">{kindName(st.id)}</span>)}
+        {st && st.count > 1 && <span className="world-data-slot-count">{st.count}</span>}
+      </button>
     );
-  } else if (view.signFront) {
+  };
+
+  const sections: React.ReactNode[] = [];
+  if (view.slots !== null) {
+    const used = [...stacks.keys()].filter((k) => typeof k === 'number').length;
+    sections.push(
+      <section key="contents" className="edit-section" aria-labelledby="object-contents">
+        <div className="edit-section-head">
+          <h3 id="object-contents">Contents</h3>
+          <span className="edit-head-note">
+            {view.slots} slots, {used} used
+          </span>
+        </div>
+        {view.lootTable && <p className="edit-meta">Filled from the loot table {short(view.lootTable)} when it is first opened; until then it holds what is shown.</p>}
+        <div className="object-slots" role="group" aria-label="Contents" style={{ gridTemplateColumns: `repeat(${Math.min(view.slots, 9)}, minmax(0, 1fr))` }}>
+          {Array.from({ length: view.slots }, (_, i) => slotButton(i))}
+        </div>
+      </section>,
+    );
+  }
+  if (view.signFront) {
     const side = back && view.signBack ? view.signBack : view.signFront;
     const linesNow = draftValue(draft, 'sign_lines', (e) => e.back === back)?.lines ?? side.lines;
     const colour = draftValue(draft, 'sign_color', (e) => e.back === back)?.color ?? side.color;
     const glowing = draftValue(draft, 'sign_glowing', (e) => e.back === back)?.on ?? side.glowing;
     const waxed = draftValue(draft, 'sign_waxed')?.on ?? view.signWaxed;
     const setLine = (i: number, text: string) => onEdit({ kind: 'sign_lines', back, lines: linesNow.map((l, j): TextLine => (j === i ? { ...l, text } : l)) });
-    body = (
-      <section className="edit-section" aria-labelledby="object-sign">
+    sections.push(
+      <section key="sign" className="edit-section" aria-labelledby="object-sign">
         <div className="edit-section-head">
           <h3 id="object-sign">Text</h3>
         </div>
@@ -310,13 +265,58 @@ export function ObjectPanel(props: Props) {
           </label>
         )}
         {side.lines.some((l) => l.color || l.bold) && <p className="edit-meta">A styled line is kept until it is changed; a line typed here is plain.</p>}
-      </section>
+      </section>,
     );
-  } else if (view.entity) {
+  }
+  if (view.spawner) {
+    const mob = draftValue(draft, 'spawner_mob')?.id ?? view.spawner.mob ?? '';
+    const valueOf = (k: SpawnerKey) => draftValue(draft, 'spawner_value', (e) => e.key === k)?.value ?? view.spawner?.values[k];
+    const known = (props.mobs ?? []).some((m) => m.id === mob);
+    const mobs = [...(props.mobs ?? [])].sort((a, b) => Number(b.living) - Number(a.living) || a.name.localeCompare(b.name));
+    sections.push(
+      <section key="spawner" className="edit-section" aria-labelledby="object-spawner">
+        <div className="edit-section-head">
+          <h3 id="object-spawner">Spawner</h3>
+        </div>
+        <div className="edit-field-row object-field">
+          <span>Mob</span>
+          <select className="select" aria-label="Mob" value={mob} disabled={!props.mobs} onChange={(e) => onEdit({ kind: 'spawner_mob', id: e.target.value })}>
+            {!known && <option value={mob}>{mob ? kindName(mob) : 'None'}</option>}
+            <optgroup label="Mobs">
+              {mobs.filter((m) => m.living).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name || kindName(m.id)}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Other entities">
+              {mobs.filter((m) => !m.living).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name || kindName(m.id)}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </div>
+        {SPAWNER_FIELDS.map(([k, label, unit, about]) => {
+          const v = valueOf(k);
+          return v === undefined ? null : (
+            <div key={k} className="edit-field-row object-number-row" title={about}>
+              <span>{label}</span>
+              <NumberField label={label} value={v} min={k === 'SpawnCount' ? 1 : 0} max={32767} onCommit={(n) => onEdit({ kind: 'spawner_value', key: k, value: n })} />
+              <span className="edit-muted">{unit}</span>
+            </div>
+          );
+        })}
+        {(valueOf('MinSpawnDelay') ?? 0) > (valueOf('MaxSpawnDelay') ?? Infinity) && <p className="edit-error">The least delay is above the most.</p>}
+      </section>,
+    );
+  }
+  if (view.entity) {
     const pos = draftValue(draft, 'position')?.numbers ?? view.entity.position;
     const rot = draftValue(draft, 'rotation')?.numbers ?? view.entity.rotation;
-    body = (
-      <section className="edit-section" aria-labelledby="object-where">
+    sections.push(
+      <section key="where" className="edit-section" aria-labelledby="object-where">
         <div className="edit-section-head">
           <h3 id="object-where">Where</h3>
         </div>
@@ -332,12 +332,119 @@ export function ObjectPanel(props: Props) {
             <NumberField label="Looking up or down, degrees" value={Math.round(rot[1] * 10) / 10} min={-90} max={90} decimals={1} onCommit={(v) => onEdit({ kind: 'rotation', numbers: [rot[0], v] })} />
           </span>
         </div>
-        <p className="edit-meta">Its health, equipment and the rest are under Raw data for now.</p>
-      </section>
+      </section>,
     );
-  } else {
-    body = <p className="edit-meta edit-section">Cubit has no fields for this kind yet: its tags are under Raw data.</p>;
   }
+  if (view.health) {
+    const h = draftValue(draft, 'health')?.value ?? view.health.value;
+    sections.push(
+      <section key="health" className="edit-section" aria-labelledby="object-health">
+        <div className="edit-section-head">
+          <h3 id="object-health">Health</h3>
+        </div>
+        <div className="edit-field-row object-number-row" title="Half a heart is 1. More than its most, the game would lower it to that when it loads the entity.">
+          <span>Now</span>
+          <NumberField label="Health" value={Math.round(h * 10) / 10} min={0.5} max={view.health.max} decimals={1} onCommit={(v) => onEdit({ kind: 'health', value: v })} />
+          <span className="edit-muted">of {formatCount(view.health.max)}</span>
+        </div>
+      </section>,
+    );
+  }
+  if (view.equipment) {
+    sections.push(
+      <section key="equipment" className="edit-section" aria-labelledby="object-equipment">
+        <div className="edit-section-head">
+          <h3 id="object-equipment">Wears and holds</h3>
+        </div>
+        <div className="object-gear" role="group" aria-label="Wears and holds">
+          {view.equipment.map((g) => (
+            <Fragment key={g}>
+              <span className="object-gear-label">{GEAR_NAMES[g]}</span>
+              {slotButton(g, GEAR_NAMES[g])}
+            </Fragment>
+          ))}
+        </div>
+      </section>,
+    );
+  }
+  const hasSlot = (s: ObjectSlot) => (typeof s === 'number' ? view.slots !== null && s < view.slots : !!view.equipment?.includes(s));
+  if (slot !== null && hasSlot(slot)) {
+    sections.push(
+      <section key="slot" className="edit-section" aria-labelledby="object-slot">
+        <div className="edit-section-head">
+          <h3 id="object-slot">
+            {slotName(slot)}
+            {picked ? `: ${kindName(picked.id)}` : ''}
+          </h3>
+          <span className="object-slot-buttons">
+            <button className="link-button" disabled={!props.items} onClick={() => openPicker(slot)}>
+              {picked ? 'Replace' : 'Put an item'}
+            </button>
+            {picked && (
+              <button className="link-button" onClick={() => onEdit({ kind: 'remove_item', slot })}>
+                Take out
+              </button>
+            )}
+          </span>
+        </div>
+        {picked ? (
+          <div className="world-data-rows object-slot-rows">
+            <span className="world-data-k">Count</span>
+            <span className="world-data-inline">
+              <NumberField label="Count" value={picked.count} min={1} max={max} onCommit={(n) => onEdit({ kind: 'item_count', slot, count: n })} />
+              <span className="world-data-muted">{max === 1 ? 'does not stack' : `stacks to ${max}`}</span>
+            </span>
+            {original && original.id === picked.id ? (
+              <ItemDetailsEditor
+                key={`${slot}:${picked.id}`}
+                id={picked.id}
+                details={picked.details}
+                base={original.details}
+                maxDamage={table.get(picked.id)?.maxDamage ?? 0}
+                itemName={kindName(picked.id)}
+                enchantments={props.enchantments}
+                hex={!view.bedrock && view.dataVersion >= 2566}
+                bedrock={view.bedrock}
+                onChange={(next) => {
+                  const c = detailsChange(original.details, next);
+                  if (c) onEdit({ kind: 'item_details', slot, details: c });
+                }}
+              />
+            ) : (
+              <span className="world-data-muted world-data-span">A new stack: apply it to give it a name, lore or enchantments.</span>
+            )}
+          </div>
+        ) : (
+          <p className="edit-meta">Empty. Double-click a slot to put an item in.</p>
+        )}
+      </section>,
+    );
+  }
+  if (picking && slot !== null && hasSlot(slot) && props.items) {
+    sections.push(
+      <ItemPicker
+        key="picker"
+        slot={slotName(slot)}
+        items={props.items}
+        icons={props.icons}
+        start={picked ? { id: picked.id, count: picked.count } : undefined}
+        onCancel={() => setPicking(false)}
+        onPick={(id, count) => {
+          setPicking(false);
+          onEdit({ kind: 'set_item', slot, id, count });
+        }}
+      />,
+    );
+  }
+  const body: React.ReactNode =
+    sections.length > 0 ? (
+      <>
+        {sections}
+        {view.entity && <p className="edit-meta edit-section">The rest of it is under Raw data.</p>}
+      </>
+    ) : (
+      <p className="edit-meta edit-section">Cubit has no fields for this kind yet: its tags are under Raw data.</p>
+    );
 
   const raw = (
     <section className="edit-section" aria-labelledby="object-raw">

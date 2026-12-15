@@ -8,7 +8,7 @@ use cubit_nbt::Tag;
 use cubit_session::Contents;
 use cubit_world::Dimension;
 use cubit_world::item_data::TextLine;
-use cubit_world::objects::{ObjectEdit, ObjectKey, RemoveFilter, apply_edits};
+use cubit_world::objects::{ObjectEdit, ObjectKey, RemoveFilter, Slot, apply_edits};
 use cubit_world::region::Region;
 use cubit_world::stage::{Operation, Progress, Selection, Stage};
 
@@ -48,7 +48,7 @@ fn a_chest_is_listed_edited_and_undone() {
     let (mut data, dv) = stage.object(Dimension::Overworld, key, [2, 64, 0]).unwrap().unwrap();
     let edits = [
         ObjectEdit::Name(Some(TextLine::plain("Armory"))),
-        ObjectEdit::SetItem { slot: 3, id: "minecraft:emerald".into(), count: 5 },
+        ObjectEdit::SetItem { slot: Slot::Container(3), id: "minecraft:emerald".into(), count: 5 },
     ];
     apply_edits(&mut data, &edits, dv, stage.world_version()).unwrap();
     let summary = stage

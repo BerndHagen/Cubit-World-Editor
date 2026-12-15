@@ -53,6 +53,31 @@
   aspect-ratio: 1;
 }
 
+/* A number with its unit: a health's most, a spawner's ticks or blocks. */
+.object-panel .object-number-row {
+  grid-template-columns: 88px 64px minmax(0, 1fr);
+}
+
+.object-panel .object-number-row .number-field {
+  justify-self: stretch;
+}
+
+/* What an entity wears and holds: two columns of a slot's name and its slot, the slots as large as a container's. */
+.object-gear {
+  --slot: 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--slot) minmax(0, 1fr) var(--slot);
+  gap: 4px 10px;
+  align-items: center;
+}
+
+.object-gear-label {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  text-align: right;
+  white-space: nowrap;
+}
+
 .object-slot-buttons {
   display: flex;
   gap: 10px;

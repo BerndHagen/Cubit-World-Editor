@@ -694,8 +694,26 @@ export interface SignSide {
 }
 
 /** A stack in a container's slot. */
+/** A slot of what a living entity wears and holds, as the game names it in `equipment`. */
+export type GearSlot = 'head' | 'chest' | 'legs' | 'feet' | 'body' | 'mainhand' | 'offhand';
+export const GEAR_SLOTS: readonly GearSlot[] = ['head', 'chest', 'legs', 'feet', 'body', 'mainhand', 'offhand'];
+/** A slot of an object: a container's by number, or one of what an entity wears and holds. */
+export type ObjectSlot = number | GearSlot;
+
+/** A spawner's numbers, as both games name them. */
+export type SpawnerKey = 'Delay' | 'MinSpawnDelay' | 'MaxSpawnDelay' | 'SpawnCount' | 'MaxNearbyEntities' | 'RequiredPlayerRange' | 'SpawnRange';
+export const SPAWNER_KEYS: readonly SpawnerKey[] = ['Delay', 'MinSpawnDelay', 'MaxSpawnDelay', 'SpawnCount', 'MaxNearbyEntities', 'RequiredPlayerRange', 'SpawnRange'];
+
+/** An entity type a spawner can make. */
+export interface MobTableEntry {
+  id: string;
+  name: string;
+  /** A living one (a mob). */
+  living: boolean;
+}
+
 export interface SlotStack {
-  slot: number;
+  slot: ObjectSlot;
   id: string;
   count: number;
   extra: string[];
@@ -720,6 +738,12 @@ export interface ObjectView {
   signWaxed: boolean | null;
   /** An entity's feet and facing (yaw, pitch). */
   entity: { position: [number, number, number]; rotation: [number, number] } | null;
+  /** A living entity's health and the most it has. */
+  health: { value: number; max: number } | null;
+  /** The slots of what a living entity wears and holds that the editor offers; their stacks are in `items`. */
+  equipment: GearSlot[] | null;
+  /** A spawner's mob (as Java names it where Java has it) and numbers. */
+  spawner: { mob: string | null; values: Partial<Record<SpawnerKey, number>> } | null;
   raw: RawNode;
   /** Every tag in the game's notation. */
   snbt: string;
@@ -730,10 +754,13 @@ export interface ObjectView {
 /** One change to an object. */
 export type ObjectEdit =
   | { kind: 'name'; text: TextLine | null }
-  | { kind: 'set_item'; slot: number; id: string; count: number }
-  | { kind: 'item_count'; slot: number; count: number }
-  | { kind: 'item_details'; slot: number; details: DetailsChange }
-  | { kind: 'remove_item'; slot: number }
+  | { kind: 'set_item'; slot: ObjectSlot; id: string; count: number }
+  | { kind: 'item_count'; slot: ObjectSlot; count: number }
+  | { kind: 'item_details'; slot: ObjectSlot; details: DetailsChange }
+  | { kind: 'remove_item'; slot: ObjectSlot }
+  | { kind: 'health'; value: number }
+  | { kind: 'spawner_mob'; id: string }
+  | { kind: 'spawner_value'; key: SpawnerKey; value: number }
   | { kind: 'sign_lines'; back: boolean; lines: TextLine[] }
   | { kind: 'sign_color'; back: boolean; color: string }
   | { kind: 'sign_glowing'; back: boolean; on: boolean }
@@ -1087,6 +1114,8 @@ export interface CubitApi {
     playerData(folder: string, file: string): Promise<PlayerData>;
     /** The items of a Java world at this data version, or of a Bedrock world ('bedrock', as Java items where Java has them), by id: what a slot can hold and how many. */
     items(table: number | 'bedrock'): Promise<ItemTableEntry[]>;
+    /** The entity types a spawner makes in a world of this data version, or Bedrock's. */
+    mobs(table: number | 'bedrock'): Promise<MobTableEntry[]>;
     /** The world's data files, for Raw data. */
     rawFiles(folder: string): Promise<RawFileEntry[]>;
     /** Every tag of one data file. */

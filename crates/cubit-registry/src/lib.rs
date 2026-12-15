@@ -18,12 +18,14 @@ pub use cubit_chunk::ID_PALETTE;
 pub mod bedrock;
 mod collision;
 mod enchantments;
+mod entities;
 mod game_rules;
 mod items;
 pub use collision::{Collision, collision, collision_table_versions};
 pub use enchantments::{
     EnchantmentInfo, Enchantments, MAX_ENCHANTMENT_LEVEL, enchantment, enchantments_of_world,
 };
+pub use entities::{EntityInfo, entities_of_world, entity};
 pub use game_rules::{GameRules, RuleInfo, RuleKind, game_rule_table_versions, game_rules};
 pub use items::{ItemInfo, Items, item, item_table_versions, items, items_of_world};
 

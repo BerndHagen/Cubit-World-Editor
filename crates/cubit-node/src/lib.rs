@@ -1455,6 +1455,53 @@ pub fn bedrock_item_table() -> Vec<ItemTableEntry> {
         .collect()
 }
 
+/// An entity type a spawner can make, for a picker.
+#[napi(object)]
+#[derive(Debug)]
+pub struct MobTableEntry {
+    /// Such as `minecraft:zombie`: Java's id, or Bedrock's where Java has none.
+    pub id: String,
+    /// As the game names it in English.
+    pub name: String,
+    /// A living one (a mob), listed first.
+    pub living: bool,
+}
+
+/// The entity types `/summon`, and so a spawner, makes in a world at
+/// `data_version`, from the game's code.
+#[napi]
+pub fn mob_table(data_version: i32) -> Vec<MobTableEntry> {
+    cubit_registry::entities_of_world(data_version)
+        .into_iter()
+        .filter(|e| e.summoned)
+        .map(|e| MobTableEntry { id: e.id.to_owned(), name: e.name.to_owned(), living: e.living })
+        .collect()
+}
+
+/// The entity types Bedrock's game makes, by the Java type each is (its
+/// name Java's), one Java has not by its Bedrock identifier.
+#[napi]
+pub fn bedrock_mob_table() -> Vec<MobTableEntry> {
+    use cubit_registry::bedrock as table;
+    let java = table::JAVA_DATA_VERSION;
+    let mut out: Vec<MobTableEntry> = Vec::new();
+    for t in table::entity_types().iter().filter(|t| t.bedrock.is_some() && t.record.is_some()) {
+        let id = t.java.or(t.bedrock).unwrap_or_default();
+        if out.iter().any(|e| e.id == id) {
+            continue;
+        }
+        let known = t.java.and_then(|j| cubit_registry::entity(java, j));
+        out.push(MobTableEntry {
+            id: id.to_owned(),
+            name: known
+                .map_or_else(|| id.trim_start_matches("minecraft:").replace('_', " "), |k| k.name.to_owned()),
+            living: known.is_none_or(|k| k.living),
+        });
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
 /// Bedrock's enchantments as the page names them: by Java's names, each
 /// with the items the game puts it on and those it clashes with there.
 #[napi]

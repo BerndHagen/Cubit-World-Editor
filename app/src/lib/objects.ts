@@ -3,7 +3,7 @@
  * them: their outlines in the view, which one a click hits, and the
  * changes waiting to be applied to the one picked.
  */
-import type { ObjectEdit, ObjectEntry, ObjectKey, ObjectView, SlotStack, TextLine } from '../shared/api.ts';
+import type { ObjectEdit, ObjectEntry, ObjectKey, ObjectSlot, ObjectView, SlotStack, TextLine } from '../shared/api.ts';
 import { itemName } from './worldData.ts';
 import type { Vec3 } from './edit.ts';
 import table from './entitySizes.json' with { type: 'json' };
@@ -86,6 +86,8 @@ function identity(e: ObjectEdit): string {
     case 'sign_color':
     case 'sign_glowing':
       return `${e.kind}:${e.back}`;
+    case 'spawner_value':
+      return `${e.kind}:${e.key}`;
     default:
       return e.kind;
   }
@@ -112,9 +114,9 @@ export function withEdit(draft: readonly ObjectEdit[], e: ObjectEdit): ObjectEdi
 const plainDetails = { name: null, nameRich: false, lore: [], loreRich: false, enchantments: [], damage: null, maxDamage: null, unbreakable: false, other: [] };
 
 /** The container's stacks as they will be with the draft, and what each slot's change is. */
-export function draftSlots(view: ObjectView, draft: readonly ObjectEdit[]): { stacks: Map<number, SlotStack>; changed: Map<number, 'set' | 'count' | 'removed' | 'changed'> } {
-  const stacks = new Map(view.items.map((i) => [i.slot, i]));
-  const changed = new Map<number, 'set' | 'count' | 'removed' | 'changed'>();
+export function draftSlots(view: ObjectView, draft: readonly ObjectEdit[]): { stacks: Map<ObjectSlot, SlotStack>; changed: Map<ObjectSlot, 'set' | 'count' | 'removed' | 'changed'> } {
+  const stacks = new Map<ObjectSlot, SlotStack>(view.items.map((i) => [i.slot, i]));
+  const changed = new Map<ObjectSlot, 'set' | 'count' | 'removed' | 'changed'>();
   for (const e of draft) {
     if (e.kind === 'set_item') {
       stacks.set(e.slot, { slot: e.slot, id: e.id, count: e.count, extra: [], details: plainDetails });

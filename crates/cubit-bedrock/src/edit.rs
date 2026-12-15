@@ -182,10 +182,22 @@ fn water() -> NamedTag {
     bedrock_tag("minecraft:water", &[("liquid_depth", Value::Int(0))])
 }
 
+/// Still water, as the game keeps it in the second layer.
+pub(crate) fn water_tag() -> NamedTag {
+    water()
+}
+
+/// The Bedrock state a complete Java state is written as; `None` where
+/// Cubit knows no Bedrock form, or the form is a block the game has not.
+pub(crate) fn bedrock_tag_of(java: &BlockState) -> Option<NamedTag> {
+    let bedrock = table::bedrock_state(java)?;
+    table::in_game(bedrock.name).then(|| bedrock_tag(bedrock.name, &bedrock.properties))
+}
+
 /// Whether a Java state stands in water: waterlogged, or a block Java keeps
 /// in water without saying so (kelp, seagrass, a bubble column), which
 /// Bedrock keeps with water in the second layer.
-fn in_water(state: &BlockState) -> bool {
+pub(crate) fn in_water(state: &BlockState) -> bool {
     state.property("waterlogged") == Some("true")
         || matches!(
             state.name.as_str(),

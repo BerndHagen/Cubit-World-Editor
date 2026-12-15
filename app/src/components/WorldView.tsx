@@ -1952,8 +1952,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="copy" label="Copy" keys="Ctrl+C" disabled={!canCopy} onClick={() => void doCopy(false)} />
         <ToolButton icon="cut" label="Cut" keys="Ctrl+X" disabled={!canCopy} onClick={() => void doCopy(true)} />
         <ToolButton icon="paste" label="Paste" keys="Ctrl+V" pressed={!inspectsTool && mode === 'paste'} disabled={!clipboard} onClick={startPaste} />
-        <ToolButton icon="openFile" label="Schematic library" keys="Ctrl+O" detail="Your .schem (WorldEdit), .nbt (structure block) and .litematic files as pictures, from any game version" disabled={!editorReady} onClick={() => setLibraryOpen(true)} />
-        <ToolButton icon="saveFile" label="Save copy as file" keys="Ctrl+Shift+S" detail="As .schem, .nbt or .litematic" disabled={!clipboard} onClick={() => void doSaveStructure()} />
+        <ToolButton icon="openFile" label="Schematic library" keys="Ctrl+O" detail="Your .schem (WorldEdit), .nbt (structure block), .litematic and .mcstructure (Bedrock) files as pictures, from any game version" disabled={!editorReady} onClick={() => setLibraryOpen(true)} />
+        <ToolButton icon="saveFile" label="Save copy as file" keys="Ctrl+Shift+S" detail="As .schem, .nbt, .litematic or .mcstructure" disabled={!clipboard} onClick={() => void doSaveStructure()} />
         <span className="world-view-tools-sep" />
         <ToolButton icon="pencil" label="Pencil" keys="P" pressed={tool === 'pencil'} onClick={() => setTool('pencil')} />
         <ToolButton icon="brush" label="Brush" keys="U" pressed={tool === 'brush'} onClick={() => setTool('brush')} />
@@ -2243,7 +2243,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <span className="statusbar-spacer" />
         {viewing && <span>Drawn with the {viewing.assets.join(' and ')} game files</span>}
       </footer>
-      {dragging && <DropOverlay title="Drop to paste" detail="A .schem, .nbt or .litematic file opens as the copy to paste, from any game version." />}
+      {dragging && <DropOverlay title="Drop to paste" detail="A .schem, .nbt, .litematic or .mcstructure file opens as the copy to paste, from any game version or edition." />}
       {dataMounted && (
         <div className="world-view-data" hidden={!dataOpen}>
           <WorldDataPage

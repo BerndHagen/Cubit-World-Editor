@@ -15,7 +15,7 @@ import type { StructureCached, StructureEntry, StructureFolder, StructurePicture
 import { minecraftFolder, pathKey } from './library';
 import type { Settings } from './settings';
 
-export const STRUCTURE_EXTENSIONS = ['schem', 'nbt', 'litematic'] as const;
+export const STRUCTURE_EXTENSIONS = ['schem', 'nbt', 'litematic', 'mcstructure'] as const;
 /** How deep the listing looks into folders inside the library's folder. */
 const MAX_DEPTH = 4;
 /** The most files listed; a folder with more lists the first ones by name. */
@@ -116,7 +116,7 @@ export class StructureLibrary {
     const key = pathKey(resolved);
     if (!key.startsWith(root + path.sep)) throw new Error('That file is not in the schematic folder');
     const ext = path.extname(resolved).slice(1).toLowerCase();
-    if (!(STRUCTURE_EXTENSIONS as readonly string[]).includes(ext)) throw new Error('A structure file ends in .schem, .nbt or .litematic');
+    if (!(STRUCTURE_EXTENSIONS as readonly string[]).includes(ext)) throw new Error('A structure file ends in .schem, .nbt, .litematic or .mcstructure');
     return resolved;
   }
 

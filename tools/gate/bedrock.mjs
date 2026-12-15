@@ -229,7 +229,11 @@ export function scriptProbe(dir, world) {
     JSON.stringify({
       format_version: 2,
       header: { name: 'Cubit biome probe', uuid: uuid(1), version: [1, 0, 0], min_engine_version: [1, 21, 0] },
-      modules: [{ type: 'script', language: 'javascript', uuid: uuid(2), version: [1, 0, 0], entry: 'scripts/main.js' }],
+      // The data module lets the pack hold structures (structures/<namespace>/<name>.mcstructure, loaded as <namespace>:<name>).
+      modules: [
+        { type: 'script', language: 'javascript', uuid: uuid(2), version: [1, 0, 0], entry: 'scripts/main.js' },
+        { type: 'data', uuid: uuid(3), version: [1, 0, 0] },
+      ],
       dependencies: [{ module_name: '@minecraft/server', version: '2.0.0' }],
     }),
   );
@@ -562,7 +566,7 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
       const keys = {};
       const at = {};
       if (inv) for (let i = 0; i < inv.container.size; i++) { const s = inv.container.getItem(i); if (s) { held.push(s.typeId + '*' + s.amount); keys[i] = s.localizationKey; at[i] = s.typeId + '*' + s.amount; } }
-      const answer = { type: b.typeId, item: item?.typeId ?? null, name: item?.localizationKey ?? null, slots: inv ? inv.container.size : null, holds: held, keys, at, piston: b.getComponent('minecraft:piston')?.state ?? null };
+      const answer = { type: b.typeId, item: item?.typeId ?? null, name: item?.localizationKey ?? null, slots: inv ? inv.container.size : null, holds: held, keys, at, piston: b.getComponent('minecraft:piston')?.state ?? null, water: b.isWaterlogged, states: b.permutation.getAllStates() };
       try {
         const sign = b.getComponent('minecraft:sign');
         if (sign) answer.sign = { front: sign.getText(SignSide.Front) ?? '', back: sign.getText(SignSide.Back) ?? '', frontDye: sign.getTextDyeColor(SignSide.Front) ?? null, backDye: sign.getTextDyeColor(SignSide.Back) ?? null, waxed: sign.isWaxed };

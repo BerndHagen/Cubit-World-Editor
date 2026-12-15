@@ -1264,7 +1264,7 @@ impl Viewer {
         }))
     }
 
-    /// A structure file (`.schem`, `.nbt` or `.litematic`) meshed in this
+    /// A structure file (`.schem`, `.nbt`, `.litematic` or `.mcstructure`) meshed in this
     /// world's version for a picture of it, without touching the clipboard.
     #[napi]
     pub fn structure_preview(&self, path: String) -> AsyncTask<StructurePreviewTask> {

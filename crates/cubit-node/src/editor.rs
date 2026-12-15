@@ -750,7 +750,7 @@ impl Task for ImportTask {
     }
 }
 
-/// Opens a structure file (`.schem`, `.nbt` or `.litematic`) as the
+/// Opens a structure file (`.schem`, `.nbt`, `.litematic` or `.mcstructure`) as the
 /// clipboard, for pasting into any open world.
 #[napi]
 pub fn import_structure(path: String) -> AsyncTask<ImportTask> {
@@ -767,16 +767,9 @@ impl Task for ExportTask {
 
     fn compute(&mut self) -> Result<Self::Output> {
         let clip = clipboard_now().ok_or_else(|| error("nothing has been copied yet"))?;
-        // A copy from a Bedrock world carries Bedrock data as it is, which no structure file can hold.
-        let (blocks, entities) = cubit_world::stage::bedrock_data_in(&clip);
-        if blocks + entities > 0 {
-            return Err(error(format!(
-                "the copy is from a Bedrock world and holds the data of {blocks} block entities and {entities} entities, which Cubit cannot save in a structure file yet"
-            )));
-        }
         let file_name = self.0.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let format = structure::Format::for_name(&file_name)
-            .ok_or_else(|| error("the file name must end in .schem, .nbt or .litematic"))?;
+            .ok_or_else(|| error("the file name must end in .schem, .nbt, .litematic or .mcstructure"))?;
         let name =
             self.0.file_stem().map_or_else(|| "Cubit".to_owned(), |s| s.to_string_lossy().into_owned());
         let bytes = structure::write(&clip, format, &name).map_err(error)?;

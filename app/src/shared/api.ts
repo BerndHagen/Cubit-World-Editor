@@ -856,7 +856,7 @@ export interface StructureEntry {
   name: string;
   /** The folder it is in, relative to the library's folder; empty at the top. */
   folder: string;
-  format: 'schem' | 'nbt' | 'litematic';
+  format: 'schem' | 'nbt' | 'litematic' | 'mcstructure';
   bytes: number;
   /** Last changed, in milliseconds since 1970. */
   modified: number;
@@ -1065,7 +1065,7 @@ export interface CubitApi {
     clipboardFit(): Promise<ClipboardFit | null>;
     /** The player of this world whom tamed animals pasted from the other edition are given to: a Java player's UUID, a Bedrock player's file (PlayerInfo.file); null for nobody. */
     setPetOwner(player: string | null): Promise<void>;
-    /** Asks for a structure file (.schem, .nbt, .litematic) and opens it as the clipboard; null when none was chosen. */
+    /** Asks for a structure file (.schem, .nbt, .litematic, .mcstructure) and opens it as the clipboard; null when none was chosen. */
     openStructure(): Promise<ClipboardInfo | null>;
     /** Opens a file of the schematic library as the clipboard. */
     importStructure(path: string): Promise<ClipboardInfo | null>;

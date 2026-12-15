@@ -12,8 +12,16 @@
 //!   one box. Written as version 7 from 1.20.5 on, as version 5 before,
 //!   the newest each Litematica of those game versions reads.
 //!
-//! MCEdit's own `.schematic` (numeric block ids, before 1.13) is recognised
-//! and refused with a reason; Bedrock's `.mcstructure` is not read yet.
+//! - **Bedrock structure** (`.mcstructure`), as structure blocks and
+//!   `/structure` save them ([`cubit_bedrock::structure`]): read with its
+//!   blocks as Java 26.3 states and its block entities and entities carried
+//!   as Bedrock keeps them, as a copy from a Bedrock world holds them.
+//!   Written from any copy: Java block entities and entities converted to
+//!   Bedrock's ([`Clipboard::for_world`]).
+//!
+//! A copy holding Bedrock data saved in one of the Java formats has it
+//! converted to Java 26.3's first. MCEdit's own `.schematic` (numeric block
+//! ids, before 1.13) is recognised and refused with a reason.
 //!
 //! Positions of entities and block entities are relative to the box's lowest
 //! corner in every format; a clipboard read from a file has its origin at
@@ -39,6 +47,7 @@ pub enum Format {
     Sponge,
     Structure,
     Litematica,
+    Bedrock,
 }
 
 impl Format {
@@ -51,6 +60,8 @@ impl Format {
             Some(Self::Structure)
         } else if lower.ends_with(".litematic") {
             Some(Self::Litematica)
+        } else if lower.ends_with(".mcstructure") {
+            Some(Self::Bedrock)
         } else {
             None
         }
@@ -241,6 +252,9 @@ fn finish(
 
 /// Reads a structure file in any of the formats above, gzipped or not.
 pub fn read(bytes: &[u8]) -> Result<Clipboard> {
+    if cubit_bedrock::structure::is_structure(bytes) {
+        return read_bedrock(bytes);
+    }
     let mut raw = Vec::new();
     let data = if bytes.starts_with(&[0x1F, 0x8B]) {
         GzDecoder::new(bytes).read_to_end(&mut raw).map_err(|e| bad(format!("it does not unpack: {e}")))?;
@@ -268,7 +282,7 @@ pub fn read(bytes: &[u8]) -> Result<Clipboard> {
     if root.contains_key("Palette") && root.contains_key("BlockData") {
         return read_sponge(root);
     }
-    Err(bad("it is not a Sponge schematic, a game structure or a Litematica file"))
+    Err(bad("it is not a Sponge schematic, a game structure, a Litematica file or a Bedrock structure"))
 }
 
 // --- Sponge schematic -------------------------------------------------------
@@ -788,13 +802,133 @@ fn write_litematica(clip: &Clipboard, name: &str) -> Result<NamedTag> {
     Ok(NamedTag::new(Tag::Compound(root)))
 }
 
-/// The copy as a structure file of `format`, gzipped as every format is.
-/// `name` titles a Litematica file and its region.
+// --- Bedrock structure -----------------------------------------------------
+
+fn bedrock_error(e: cubit_bedrock::Error) -> Error {
+    match e {
+        cubit_bedrock::Error::Corrupt { reason, .. } => bad(reason),
+        other => bad(other.to_string()),
+    }
+}
+
+/// A Bedrock structure as a copy from a Bedrock world holds it: Java 26.3
+/// states, block entities and entities carried as Bedrock data.
+fn read_bedrock(bytes: &[u8]) -> Result<Clipboard> {
+    let s = cubit_bedrock::structure::read(bytes).map_err(bedrock_error)?;
+    let size = s.size;
+    let mut palette: Vec<BlockState> = Vec::new();
+    let mut seen: HashMap<BlockState, u16> = HashMap::new();
+    let mut indices = vec![NOTHING; volume(size)];
+    for x in 0..size[0] {
+        for y in 0..size[1] {
+            for z in 0..size[2] {
+                let Some(state) = &s.blocks[cubit_bedrock::structure::Structure::index(size, [x, y, z])]
+                else {
+                    continue;
+                };
+                let p = *seen.entry(state.clone()).or_insert_with(|| {
+                    palette.push(state.clone());
+                    u16::try_from(palette.len() - 1).unwrap_or(NOTHING)
+                });
+                let local = [x, y, z].map(|v| i32::try_from(v).unwrap_or(0));
+                if let Some(at) = local_index(local, size) {
+                    indices[at] = p;
+                }
+            }
+        }
+    }
+    if palette.len() >= usize::from(NOTHING) {
+        return Err(bad("it has more than 65 534 kinds of block"));
+    }
+    let block_entities = s
+        .block_entities
+        .into_iter()
+        .map(|(p, record)| {
+            let mut w = Compound::new();
+            w.insert("id", Tag::String(cubit_bedrock::BEDROCK_BLOCK_ENTITY.into()));
+            for (k, v) in ["x", "y", "z"].into_iter().zip(p) {
+                w.insert(k, Tag::Int(v));
+            }
+            w.insert("bedrock", Tag::Compound(record));
+            (p, w)
+        })
+        .collect();
+    let entities = cubit_bedrock::structure::read_entities(&s.entities);
+    Ok(Clipboard::new(
+        size,
+        palette,
+        indices,
+        block_entities,
+        entities,
+        [0, 0, 0],
+        cubit_bedrock::JAVA_DOCUMENT_VERSION,
+    ))
+}
+
+/// The copy as a Bedrock structure: converted for Bedrock first where it
+/// holds Java data, saved with the place it was copied from as its origin.
+fn write_bedrock(clip: &Clipboard) -> Result<Vec<u8>> {
+    let (clip, _) = clip.for_world(cubit_bedrock::JAVA_DOCUMENT_VERSION, true, None);
+    let size = clip.size();
+    let mut blocks = vec![None; volume(size)];
+    for x in 0..size[0] {
+        for y in 0..size[1] {
+            for z in 0..size[2] {
+                let local = [x, y, z].map(|v| i32::try_from(v).unwrap_or(0));
+                blocks[cubit_bedrock::structure::Structure::index(size, [x, y, z])] =
+                    clip.block(local).cloned();
+            }
+        }
+    }
+    let block_entities = clip
+        .block_entity_list()
+        .iter()
+        .filter(|(_, c)| c.get_str("id") == Some(cubit_bedrock::BEDROCK_BLOCK_ENTITY))
+        .filter_map(|(p, c)| Some((*p, c.get_compound("bedrock")?.clone())))
+        .collect();
+    let origin = clip.origin();
+    #[allow(clippy::cast_precision_loss)] // Block positions, well within a float's whole numbers.
+    let o = origin.map(|v| v as f32);
+    let entities = cubit_bedrock::structure::entity_records(clip.entities())
+        .into_iter()
+        .map(|mut e| {
+            let pos: Option<Vec<f32>> = e.get_list("Pos").map(|l| {
+                l.iter().filter_map(|t| if let Tag::Float(f) = t { Some(*f) } else { None }).collect()
+            });
+            if let Some(p) = pos.filter(|p| p.len() == 3) {
+                let rel: Vec<Tag> = (0..3).map(|i| Tag::Float(p[i] - o[i])).collect();
+                e.insert(
+                    "Pos",
+                    Tag::List(List::from_items(rel).unwrap_or(List::empty(cubit_nbt::TagKind::Float))),
+                );
+            }
+            e
+        })
+        .collect();
+    let s = cubit_bedrock::structure::Structure { size, origin, blocks, block_entities, entities };
+    cubit_bedrock::structure::write(&s).map_err(bedrock_error)
+}
+
+/// The copy as a structure file of `format`, gzipped as every format but
+/// Bedrock's is. `name` titles a Litematica file and its region. A copy
+/// holding Bedrock data has it converted to Java first for the Java formats.
 pub fn write(clip: &Clipboard, format: Format, name: &str) -> Result<Vec<u8>> {
+    if format == Format::Bedrock {
+        return write_bedrock(clip);
+    }
+    let (blocks, entities) = crate::stage::bedrock_data_in(clip);
+    let converted;
+    let clip = if blocks + entities > 0 {
+        converted = clip.for_world(cubit_bedrock::JAVA_DOCUMENT_VERSION, false, None).0;
+        &converted
+    } else {
+        clip
+    };
     let doc = match format {
         Format::Sponge => write_sponge(clip)?,
         Format::Structure => write_structure(clip)?,
         Format::Litematica => write_litematica(clip, name)?,
+        Format::Bedrock => unreachable!("written above"),
     };
     let bytes = cubit_nbt::to_vec(&doc, Flavor::Java).map_err(|e| bad(format!("it does not write: {e}")))?;
     let mut gz = GzEncoder::new(Vec::new(), Compression::default());
@@ -1039,5 +1173,110 @@ mod tests {
         assert_eq!(Format::for_name("a.nbt"), Some(Format::Structure));
         assert_eq!(Format::for_name("b.litematic"), Some(Format::Litematica));
         assert_eq!(Format::for_name("c.schematic"), None);
+        assert_eq!(Format::for_name("d.McStructure"), Some(Format::Bedrock));
+    }
+
+    /// Saved by the Bedrock game (see `cubit_bedrock::structure`'s tests).
+    const BEDROCK_GAME: &[u8] = include_bytes!("../../cubit-bedrock/tests/data/game-1.26.70.mcstructure");
+
+    #[test]
+    fn a_bedrock_structure_opens_as_a_copy_from_a_bedrock_world() {
+        let clip = read(BEDROCK_GAME).unwrap();
+        assert_eq!((clip.size(), clip.data_version()), ([4, 3, 5], cubit_bedrock::JAVA_DOCUMENT_VERSION));
+        assert_eq!(clip.block([0, 0, 0]).map(ToString::to_string).as_deref(), Some("minecraft:stone"));
+        assert!(clip.block([2, 0, 2]).unwrap().to_string().contains("waterlogged=true"));
+        assert_eq!(clip.block([0, 1, 3]), None, "the structure void");
+        assert_eq!(
+            crate::stage::bedrock_data_in(&clip),
+            (1, 1),
+            "the chest and the sheep carried as Bedrock keeps them"
+        );
+        let [(at, chest)] = clip.block_entity_list() else { panic!() };
+        assert_eq!(*at, [1, 0, 0]);
+        assert!(
+            cubit_nbt::snbt::to_snbt(&Tag::Compound(chest.clone()))
+                .contains(r#"Name: "minecraft:diamond", Slot: 4b"#)
+        );
+        let (name, pos) = &clip.entity_positions()[0];
+        assert_eq!((name.as_str(), pos[0], pos[2]), ("cubit:bedrock_entity", 1.5, 2.5));
+    }
+
+    #[test]
+    fn opened_and_saved_again_a_bedrock_structure_holds_the_same() {
+        let once = write(&read(BEDROCK_GAME).unwrap(), Format::Bedrock, "x").unwrap();
+        let (a, b) = (
+            cubit_bedrock::structure::read(BEDROCK_GAME).unwrap(),
+            cubit_bedrock::structure::read(&once).unwrap(),
+        );
+        assert_eq!((a.size, a.blocks, a.block_entities), (b.size, b.blocks, b.block_entities));
+        let [x, y] =
+            [&a.entities[0], &b.entities[0]].map(|e| cubit_nbt::snbt::to_snbt(&Tag::Compound(e.clone())));
+        assert_eq!(x, y, "the sheep, where it was and as it was");
+        assert_eq!(b.origin, [0, 0, 0], "a file opened has its corner at 0 0 0");
+        // Twice through the copy changes nothing more.
+        assert_eq!(write(&read(&once).unwrap(), Format::Bedrock, "x").unwrap(), once);
+    }
+
+    #[test]
+    fn a_bedrock_structure_saved_for_java_converts_what_it_holds() {
+        let bytes = write(&read(BEDROCK_GAME).unwrap(), Format::Sponge, "x").unwrap();
+        let clip = read(&bytes).unwrap();
+        assert_eq!(crate::stage::bedrock_data_in(&clip), (0, 0));
+        let [(_, chest)] = clip.block_entity_list() else { panic!() };
+        let chest = cubit_nbt::snbt::to_snbt(&Tag::Compound(chest.clone()));
+        assert!(
+            chest.contains(r#"id: "minecraft:chest""#)
+                && chest.contains(r#"{id: "minecraft:diamond", count: 5, Slot: 4b}"#),
+            "{chest}"
+        );
+        assert_eq!(clip.entities()[0].get_str("id"), Some("minecraft:sheep"));
+    }
+
+    #[test]
+    fn a_java_copy_saved_for_bedrock_converts_what_it_holds() {
+        let palette = vec![
+            state("minecraft:stone"),
+            state("minecraft:chest[facing=east,type=single,waterlogged=true]"),
+        ];
+        let mut item = Compound::new();
+        item.insert("id", Tag::String("minecraft:diamond".into()));
+        item.insert("count", Tag::Int(3));
+        item.insert("Slot", Tag::Byte(2));
+        let mut chest = Compound::new();
+        chest.insert("id", Tag::String("minecraft:chest".into()));
+        chest.insert("Items", list(vec![Tag::Compound(item)]));
+        let mut pig = Compound::new();
+        pig.insert("id", Tag::String("minecraft:pig".into()));
+        pig.insert("Pos", double_list([101.5, 65.0, -19.5]));
+        pig.insert("UUID", Tag::IntArray(vec![1, 2, 3, 4]));
+        let clip = Clipboard::new(
+            [2, 1, 1],
+            palette,
+            vec![0, 1],
+            vec![([1, 0, 0], chest)],
+            vec![pig],
+            [100, 64, -20],
+            cubit_bedrock::JAVA_DOCUMENT_VERSION,
+        );
+        let s = cubit_bedrock::structure::read(&write(&clip, Format::Bedrock, "x").unwrap()).unwrap();
+        assert_eq!(s.origin, [100, 64, -20], "saved with where it was copied from");
+        let chest = s.blocks[cubit_bedrock::structure::Structure::index([2, 1, 1], [1, 0, 0])]
+            .as_ref()
+            .unwrap()
+            .to_string();
+        assert!(
+            chest.starts_with("minecraft:chest[facing=east") && chest.contains("waterlogged=true"),
+            "{chest}"
+        );
+        let [(_, record)] = s.block_entities.as_slice() else { panic!() };
+        let record = cubit_nbt::snbt::to_snbt(&Tag::Compound(record.clone()));
+        assert!(
+            record.contains(r#"id: "Chest""#) && record.contains(r#"Name: "minecraft:diamond", Slot: 2b"#),
+            "{record}"
+        );
+        let [pig] = s.entities.as_slice() else { panic!() };
+        assert_eq!(pig.get_str("identifier"), Some("minecraft:pig"));
+        let pos = cubit_nbt::snbt::to_snbt(pig.get("Pos").unwrap());
+        assert!(pos.starts_with("[1.5f, ") && pos.ends_with(", 0.5f]"), "{pos}");
     }
 }

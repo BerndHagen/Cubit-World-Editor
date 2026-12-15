@@ -982,6 +982,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     { name: 'Sponge schematic, for WorldEdit', label: 'Sponge schematic', extensions: ['schem'] },
     { name: 'Structure block file', label: 'Structure block file', extensions: ['nbt'] },
     { name: 'Litematica schematic', label: 'Litematica schematic', extensions: ['litematic'] },
+    { name: 'Bedrock structure', label: 'Bedrock structure', extensions: ['mcstructure'] },
   ];
   // Automated checks drive the page through DevTools and cannot answer a
   // native file dialog; they name the files in these variables instead.
@@ -1004,7 +1005,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:import-dropped', async (_e, value) => {
     const file = path.resolve(requireString(value, 'file'));
     const ext = path.extname(file).slice(1).toLowerCase();
-    if (!(STRUCTURE_EXTENSIONS as readonly string[]).includes(ext)) throw new Error(`${path.basename(file)} is not a structure file: Cubit opens .schem, .nbt and .litematic files`);
+    if (!(STRUCTURE_EXTENSIONS as readonly string[]).includes(ext)) throw new Error(`${path.basename(file)} is not a structure file: Cubit opens .schem, .nbt, .litematic and .mcstructure files`);
     structureFolder = path.dirname(file);
     return clipboardInfo(await native.importStructure(file));
   });
@@ -1023,7 +1024,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (r.canceled || !r.filePath) return null;
     const ext = path.extname(r.filePath).slice(1).toLowerCase();
     const format = STRUCTURE_FORMATS.find((f) => f.extensions.includes(ext));
-    if (!format) throw new Error('The file name must end in .schem, .nbt or .litematic');
+    if (!format) throw new Error('The file name must end in .schem, .nbt, .litematic or .mcstructure');
     await native.exportStructure(r.filePath);
     structureFolder = path.dirname(r.filePath);
     return { file: path.basename(r.filePath), format: format.label };

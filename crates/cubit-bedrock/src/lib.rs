@@ -21,6 +21,7 @@ pub mod looks;
 pub mod players;
 pub mod states;
 pub mod storage;
+pub mod structure;
 pub mod sub_chunk;
 pub mod verify;
 pub mod world;

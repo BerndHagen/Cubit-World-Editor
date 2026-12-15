@@ -8,7 +8,9 @@
 // again, nothing. Between the cells stands a chest with diamonds: the panel
 // says one block keeps what it holds. The paste is applied and saved, and
 // Cubit's command line reads from disk the wolf and the horse tamed, both
-// the host's, and the chest in Bedrock's form with its diamonds.
+// the host's, and the chest in Bedrock's form with its diamonds. The Java
+// copy is also saved as a Bedrock structure (Ctrl+Shift+S, .mcstructure),
+// and the file holds the chest's diamonds and both animals as Bedrock's.
 //
 //   node scripts/convert-check.mjs [output folder]
 //
@@ -74,7 +76,9 @@ async function typeFields(page, values) {
 }
 const panel = async (page) => (await page.locator('.edit-panel').innerText()).replace(/\s+/g, ' ');
 
-const harness = await launchApp({ saves, stallSeconds: 240 });
+const savedStructure = path.join(out, 'cells.mcstructure');
+rmSync(savedStructure, { force: true });
+const harness = await launchApp({ saves, stallSeconds: 240, env: { CUBIT_TEST_SAVE_FILE: savedStructure } });
 try {
   const { page, consoleErrors } = harness;
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
@@ -93,6 +97,13 @@ try {
   await page.keyboard.press('Control+c');
   const copied = await page.waitForFunction(() => /Copied/.test(document.querySelector('.history-notice')?.textContent ?? ''), null, { timeout: 30000 }).then(() => true, () => false);
   check('The Java world\'s cells are copied with their entities', copied && /2 entit/.test(await page.locator('.history-notice').innerText()), await page.locator('.history-notice').innerText().catch(() => ''));
+
+  // Saved as a Bedrock structure from the Java world.
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+Shift+S');
+  await page.waitForFunction(() => /Saved cells\.mcstructure/.test(document.querySelector('.history-notice')?.textContent ?? ''), null, { timeout: 30000 }).catch(() => {});
+  const savedNotice = await page.locator('.history-notice').innerText().catch(() => '');
+  check('Ctrl+Shift+S saves the Java copy as a Bedrock structure', /Saved cells\.mcstructure \(Bedrock structure\)/.test(savedNotice), savedNotice);
 
   // Paste into the Bedrock game's world: in chunks the game generated (x -464 to -433, z -144 to -97), high up.
   await page.getByRole('button', { name: 'Library' }).first().click();
@@ -156,6 +167,8 @@ check('On disk: the horse saddled', /Saddled: 1b/.test(record('CubitHorse')) && 
 // The box's lowest corner (100 199 100) pasted at -460 150 -140: the chest at -456 151 -138.
 const chest = spawnSync(cubit, ['block-entities', bedrockWorld], { encoding: 'utf8', maxBuffer: 1 << 28 }).stdout.split(/\r?\n/).find((l) => l.split('\t')[1] === '-456 151 -138') ?? '';
 check('On disk: the chest in Bedrock\'s form with its diamonds in their slot', /id: "Chest"/.test(chest) && /\{Count: 5b, Damage: 0s, Name: "minecraft:diamond", Slot: 4b/.test(chest), chest.slice(0, 300));
+const fileInfo = spawnSync(cubit, ['structure', savedStructure], { encoding: 'utf8' }).stdout;
+check('The saved .mcstructure holds the cells with the chest and both animals', /Size\s+10 x 5 x 5/.test(fileInfo) && /Block data\s+1/.test(fileInfo) && /Entities\s+2/.test(fileInfo), fileInfo.replace(/\s+/g, ' '));
 rmSync(saves, { recursive: true, force: true });
 
 const failed = results.filter((r) => !r.ok).length;

@@ -68,8 +68,11 @@ Usage:
                                 Inventory/0/count; - adds at a list's end.
                                 Values in the game's notation: 5b, 1.5f,
                                 'text', {a: 1}, [I; 1, 2].
-  cubit structure <file>        Show what a structure file holds (.schem,
-                                .nbt or .litematic)
+  cubit structure <file> [<out-file>]
+                                Show what a structure file holds (.schem,
+                                .nbt, .litematic or .mcstructure); with an
+                                out-file, save it in the format that file's
+                                name ends in, converted between the editions
   cubit verify [--all] <world-folder>
                                 Check that every chunk and data file reads and
                                 writes back byte for byte. Never changes the world.
@@ -95,6 +98,12 @@ Usage:
                                 List the block entities of a Bedrock world,
                                 one a line separated by tabs: the dimension,
                                 x y z, and the whole record
+  cubit structures <world-folder> [<export-folder>]
+                                List the structures a Bedrock world keeps
+                                (saved to disk by /structure or a structure
+                                block): name, size, blocks, block entities
+                                and entities; with a folder, write each there
+                                as a .mcstructure file
   cubit block-at <world-folder> -
                                 The same for every line 'x y z [nether|end]'
                                 of standard input, one line each, separated by
@@ -132,7 +141,8 @@ Usage:
       export <x1> <y1> <z1> <x2> <y2> <z2> <file> [nether|end]
                                 save the box as a structure file: .schem
                                 (Sponge, for WorldEdit), .nbt (the game's
-                                structure blocks) or .litematic (Litematica)
+                                structure blocks), .litematic (Litematica)
+                                or .mcstructure (Bedrock)
       import <file> <x> <y> <z> [turn] [mirror] [noair] [nether|end]
                                 paste a structure file with its lowest corner
                                 at x y z; blocks are translated to the world's
@@ -225,6 +235,9 @@ fn main() -> ExitCode {
         ["block-at", world, x, y, z, rest @ ..] if rest.len() <= 1 => {
             bedrock_block_at(Path::new(world), [x, y, z], rest.first().copied())
         }
+        ["structures", world, rest @ ..] if rest.len() <= 1 => {
+            bedrock_structures(Path::new(world), rest.first().map(Path::new))
+        }
         ["block-entities", world, rest @ ..] if rest.len() <= 1 => {
             bedrock_block_entities(Path::new(world), rest.first().copied())
         }
@@ -243,6 +256,7 @@ fn main() -> ExitCode {
             biome_at(Path::new(world), rest)
         }
         ["structure", file] => structure_info(Path::new(file)),
+        ["structure", file, out] => structure_convert(Path::new(file), Path::new(out)),
         ["verify", world] => verify(Path::new(world), MAX_LISTED),
         ["verify", "--all", world] => verify(Path::new(world), usize::MAX),
         ["set-block", world, "-"] if cubit_bedrock::is_bedrock_world(Path::new(world)) => {
@@ -408,6 +422,37 @@ fn bedrock_players(folder: &Path, key: Option<&str>) -> Result<bool> {
     }
     // The whole record, last: for gates that compare what else it keeps.
     println!("record\t{}", cubit_nbt::snbt::to_snbt(&p.nbt.tag));
+    Ok(true)
+}
+
+/// `cubit structures`: the structures a Bedrock world keeps, one a line,
+/// written as files into `export` where given.
+fn bedrock_structures(folder: &Path, export: Option<&Path>) -> Result<bool> {
+    let world = open_bedrock(folder)?;
+    let saved = world.saved_structures()?;
+    if let Some(dir) = export {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    for (name, bytes) in &saved {
+        if let Some(dir) = export {
+            // A name such as mystructure:house, as the game's Export names the file.
+            let file = dir.join(format!("{}.mcstructure", name.rsplit(':').next().unwrap_or(name)));
+            std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        match cubit_bedrock::structure::read(bytes) {
+            Ok(s) => {
+                let blocks = s.blocks.iter().filter(|b| b.is_some()).count();
+                let [x, y, z] = s.size;
+                println!(
+                    "{name}\t{x} x {y} x {z}\t{blocks} blocks\t{} block entities\t{} entities",
+                    s.block_entities.len(),
+                    s.entities.len()
+                );
+            }
+            Err(e) => println!("{name}\tdoes not read: {e}"),
+        }
+    }
+    eprintln!("{} structures", saved.len());
     Ok(true)
 }
 
@@ -1819,6 +1864,26 @@ fn whole_numbers<const N: usize>(texts: &[&str]) -> Result<[i32; N]> {
     Ok(v)
 }
 
+/// `cubit structure <file> <out-file>`: the file saved again in the format
+/// `out` names.
+fn structure_convert(file: &Path, out: &Path) -> Result<bool> {
+    let format = out
+        .file_name()
+        .and_then(|n| structure::Format::for_name(&n.to_string_lossy()))
+        .ok_or("the out-file's name must end in .schem, .nbt, .litematic or .mcstructure")?;
+    let clipboard = structure::read(&std::fs::read(file)?)?;
+    let name = out.file_stem().map_or_else(|| "Cubit".to_owned(), |s| s.to_string_lossy().into_owned());
+    std::fs::write(out, structure::write(&clipboard, format, &name)?)?;
+    let [x, y, z] = clipboard.size();
+    println!(
+        "Saved {x}x{y}x{z} with {} block data and {} entities to {}.",
+        clipboard.block_entity_count(),
+        clipboard.entity_count(),
+        out.display()
+    );
+    Ok(true)
+}
+
 fn structure_info(file: &Path) -> Result<bool> {
     let clip = structure::read(&std::fs::read(file)?)?;
     let [x, y, z] = clip.size();
@@ -1841,7 +1906,7 @@ fn export(stage: &Stage, corners: [&&str; 6], file: &Path, dimension: Option<&&s
     let format = file
         .file_name()
         .and_then(|n| structure::Format::for_name(&n.to_string_lossy()))
-        .ok_or("the file name must end in .schem, .nbt or .litematic")?;
+        .ok_or("the file name must end in .schem, .nbt, .litematic or .mcstructure")?;
     let v: [i32; 6] = whole_numbers(&corners.map(|c| *c))?;
     let selection = Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
     let clipboard =

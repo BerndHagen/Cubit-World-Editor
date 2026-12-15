@@ -83,3 +83,42 @@ fn chunks_of_two_regions_are_deleted_from_both() {
     paths.sort();
     assert_eq!(paths, [("region/r.-1.0.mca".to_owned(), false), ("region/r.0.0.mca".to_owned(), false)]);
 }
+
+fn prune(a: [i32; 3], b: [i32; 3], min_inhabited: Option<i64>) -> Operation {
+    Operation::prune("Prune", Dimension::Overworld, Region::Box(Selection::between(a, b)), min_inhabited)
+        .unwrap()
+}
+
+#[test]
+fn pruning_deletes_every_chunk_outside_what_it_keeps() {
+    let dir = TempDir::new("prune");
+    let world = world(&dir.0);
+    let stage_dir = dir.0.join("stage");
+    let mut stage = Stage::open(&stage_dir, &world).unwrap();
+
+    // Keeping a box in chunk 0, 0: chunk -1, 0 goes, wherever it is.
+    let summary = stage.apply(&prune([2, 60, 2], [4, 70, 4], None)).unwrap();
+    assert_eq!((summary.deleted, summary.kept), (1, 0));
+    assert_eq!(staged_in(&stage_dir, Dimension::Overworld, -1, 0).unwrap(), Some(Staged::Gone));
+    assert_eq!(staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap(), None, "the kept chunk stands");
+    let paths: Vec<_> =
+        stage.changes().unwrap().into_iter().map(|c| (c.path, c.contents.is_some())).collect();
+    assert_eq!(paths, [("region/r.-1.0.mca".to_owned(), false)]);
+    // Pruning again finds nothing more to delete: the deleted chunk is gone already.
+    assert_eq!(stage.preview(&prune([2, 60, 2], [4, 70, 4], None)).unwrap().deleted, 0);
+    stage.undo().unwrap();
+    assert_eq!(staged_in(&stage_dir, Dimension::Overworld, -1, 0).unwrap(), None, "undone, it stands");
+}
+
+#[test]
+fn pruning_keeps_chunks_players_spent_long_enough_in() {
+    let dir = TempDir::new("prune-inhabited");
+    let world = world(&dir.0);
+    let stage = Stage::open(&dir.0.join("stage"), &world).unwrap();
+    // Every chunk has spent at least no time inhabited: none goes.
+    let all = stage.preview(&prune([2, 60, 2], [4, 70, 4], Some(0))).unwrap();
+    assert_eq!((all.deleted, all.kept), (0, 1));
+    // No chunk was inhabited this long: the one outside goes.
+    let none = stage.preview(&prune([2, 60, 2], [4, 70, 4], Some(i64::MAX))).unwrap();
+    assert_eq!((none.deleted, none.kept), (1, 0));
+}

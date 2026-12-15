@@ -652,14 +652,16 @@ export interface OverlayOperation {
 }
 
 /** A region moved `by` blocks with its block data and entities, what it leaves set to `leave` (air when empty). */
-/** Hollowing (a shell `thickness` thick stays, the inside becomes `pattern`, air when empty), naturalizing, or deleting every chunk a region reaches. */
+/** Hollowing (a shell `thickness` thick stays, the inside becomes `pattern`, air when empty), naturalizing, deleting every chunk a region reaches, or pruning: every chunk of the dimension it does not reach. */
 export interface TerrainOperation {
   name: string;
   dimension: Dimension;
   region: RegionSpec;
-  kind: 'hollow' | 'naturalize' | 'delete';
+  kind: 'hollow' | 'naturalize' | 'delete' | 'prune';
   thickness: number;
   pattern: PatternEntry[];
+  /** For pruning: chunks players spent at least this many minutes in are kept too. */
+  inhabitedMinutes?: number;
 }
 
 /** The terrain brushes, as WorldEdit's of these names. */
@@ -807,7 +809,25 @@ export interface EditSummary {
   biomes: number;
   /** Chunks deleted, for the game to make anew. */
   deleted: number;
+  /** Chunks a prune left because players spent long enough in them. */
+  kept: number;
   millis: number;
+}
+
+/** A block a search found, with its state. */
+export interface FoundBlock {
+  x: number;
+  y: number;
+  z: number;
+  block: string;
+}
+
+/** What a search for blocks found: the nearest (up to 10,000), nearest first; how many in all; the chunks looked through. */
+export interface FindResult {
+  found: FoundBlock[];
+  total: number;
+  chunks: number;
+  cancelled: boolean;
 }
 
 /** What applying, undoing or redoing did; `summary` is null when there was nothing to undo or redo, or when it was cancelled. */
@@ -1033,6 +1053,8 @@ export interface CubitApi {
     discard(): Promise<void>;
     /** Copies a box of the staged world into the clipboard. */
     copy(dimension: Dimension, region: RegionSpec): Promise<CopyResult>;
+    /** Finds the blocks of a dimension any of `blocks` matches, in the staged world, within `region` when given; the nearest to `near` first. */
+    find(dimension: Dimension, blocks: string[], region: RegionSpec | null, near: [number, number, number]): Promise<FindResult>;
     /** Copies a region into the clipboard and clears it (air, entities removed), as one operation. */
     cut(dimension: Dimension, region: RegionSpec): Promise<CopyResult>;
     /** Selects with the magic wand: the blocks joined to `at` that are the same block, or with `exact` the same state. */

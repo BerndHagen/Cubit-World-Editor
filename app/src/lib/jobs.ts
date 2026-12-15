@@ -5,7 +5,7 @@
 import type { EditProgress, EditSummary, SaveStep } from '../shared/api';
 import { formatCount } from './format.ts';
 
-export type JobKind = 'preview' | 'apply' | 'undo' | 'redo' | 'save' | 'discard' | 'copy' | 'cut' | 'select';
+export type JobKind = 'preview' | 'apply' | 'undo' | 'redo' | 'save' | 'discard' | 'copy' | 'cut' | 'select' | 'find';
 
 export type JobOutcome = 'done' | 'cancelled' | 'failed';
 
@@ -44,6 +44,7 @@ const RUNNING: Record<JobKind, string> = {
   copy: 'Copying',
   cut: 'Cutting',
   select: 'Selecting',
+  find: 'Searching',
 };
 
 const KIND: Record<JobKind, string> = {
@@ -56,9 +57,10 @@ const KIND: Record<JobKind, string> = {
   copy: 'Copy',
   cut: 'Cut',
   select: 'Select',
+  find: 'Find',
 };
 
-export const cancellable = (kind: JobKind) => kind === 'preview' || kind === 'apply' || kind === 'copy' || kind === 'cut' || kind === 'select';
+export const cancellable = (kind: JobKind) => kind === 'preview' || kind === 'apply' || kind === 'copy' || kind === 'cut' || kind === 'select' || kind === 'find';
 
 export const kindLabel = (kind: JobKind) => KIND[kind];
 
@@ -123,5 +125,6 @@ export function progressText(job: Job): string {
     return `Step ${step.index} of 4: ${step.text(formatCount(job.done), formatCount(job.total), job.total === 1)}`;
   }
   if (job.kind === 'select') return job.done > 0 ? `${formatCount(job.done)} ${job.done === 1 ? 'block' : 'blocks'} found` : '';
+  if (job.kind === 'find') return job.total > 0 ? `${formatCount(job.done)} of ${formatCount(job.total)} region files` : '';
   return job.total > 0 ? `${formatCount(job.done)} of ${formatCount(job.total)} ${job.total === 1 ? 'chunk' : 'chunks'}` : '';
 }

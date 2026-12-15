@@ -139,6 +139,10 @@ Usage:
                                 clockwise, mirrored none, north_south or
                                 east_west; noair leaves what is there where
                                 the copy has air
+      find <block>[,<block>...] [nether|end]
+                                find blocks as the world stands with the
+                                staged edits: how many, and the nearest to
+                                0 0 0, each with its state
       export <x1> <y1> <z1> <x2> <y2> <z2> <file> [nether|end]
                                 save the box as a structure file: .schem
                                 (Sponge, for WorldEdit), .nbt (the game's
@@ -171,6 +175,10 @@ Usage:
                                 delete every chunk the area reaches, top to
                                 bottom, with its entities and points of
                                 interest: the game makes them anew
+      prune <x1> <z1> <x2> <z2> [inhabited <minutes>] [nether|end]
+                                delete every chunk of the dimension outside
+                                the area; with inhabited, keep those players
+                                spent at least that many minutes in
       brush erode|dilate|raise|lower|gravity <x> <y> <z> <radius> [nether|end]
       brush morph <x> <y> <z> <radius> <erode faces> <erode passes>
             <dilate faces> <dilate passes> [nether|end]
@@ -1270,8 +1278,13 @@ fn print_summary(verb: &str, s: &Summary) {
         1 => " and 1 entity".to_owned(),
         n => format!(" and {n} entities"),
     };
-    if s.deleted > 0 {
-        println!("{verb}: {} - {} chunks deleted{ungenerated} ({} ms).", s.name, s.deleted, s.millis);
+    let kept = if s.kept > 0 {
+        format!(", {} kept as players spent long enough in them", s.kept)
+    } else {
+        String::new()
+    };
+    if s.deleted > 0 || s.kept > 0 {
+        println!("{verb}: {} - {} chunks deleted{kept}{ungenerated} ({} ms).", s.name, s.deleted, s.millis);
     } else {
         println!(
             "{verb}: {} - {} blocks{entities}{biomes} in {} chunks{ungenerated} ({} ms).",
@@ -1283,6 +1296,9 @@ fn print_summary(verb: &str, s: &Summary) {
         println!("  Removes block data: {}.", list.join(", "));
     }
 }
+
+/// How many found blocks `cubit stage ... find` lists.
+const FOUND_SHOWN: usize = 50;
 
 fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
     let dir = Stage::location_for(world)?;
@@ -1303,6 +1319,34 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let op = parse_paste(&stage, rest)?;
             print_summary("Would change", &stage.preview(&op)?);
         }
+        ["find", blocks, rest @ ..] if rest.len() <= 1 => {
+            let states: Vec<cubit_chunk::BlockState> = blocks
+                .split(',')
+                .map(str::trim)
+                .filter(|b| !b.is_empty())
+                .map(|b| b.parse().map_err(|_| format!("{b:?} is not a block")))
+                .collect::<std::result::Result<_, _>>()?;
+            let found = stage.find(
+                parse_dimension(rest.first())?,
+                &cubit_world::stage::Mask::new(states),
+                None,
+                [0, 0, 0],
+                &cubit_world::stage::Progress::new(),
+            )?;
+            for ([x, y, z], state) in found.positions.iter().take(FOUND_SHOWN) {
+                println!("{x} {y} {z}\t{state}");
+            }
+            println!(
+                "{} found in {} chunks{}",
+                found.total,
+                found.chunks,
+                if found.total > FOUND_SHOWN as u64 {
+                    format!("; the {FOUND_SHOWN} nearest to 0 0 0 shown")
+                } else {
+                    String::new()
+                }
+            );
+        }
         ["export", x1, y1, z1, x2, y2, z2, file, rest @ ..] if rest.len() <= 1 => {
             export(&stage, [x1, y1, z1, x2, y2, z2], Path::new(file), rest.first())?;
         }
@@ -1312,7 +1356,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
         [
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
-            | "biome" | "hollow" | "naturalize" | "delete-chunks"),
+            | "biome" | "hollow" | "naturalize" | "delete-chunks" | "prune"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -1329,7 +1373,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         [
             "preview",
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
-            | "biome" | "hollow" | "naturalize" | "delete-chunks"),
+            | "biome" | "hollow" | "naturalize" | "delete-chunks" | "prune"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -1788,6 +1832,22 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
             let v: [i32; 4] = whole_numbers(args)?;
             let region = Region::Box(Selection::between([v[0], 0, v[1]], [v[2], 0, v[3]]));
             Operation::delete_chunks("Delete chunks", dimension_in(&args[4..])?, region)
+                .ok_or_else(|| "the area holds no chunks".into())
+        }
+        "prune" => {
+            let v: [i32; 4] = whole_numbers(args)?;
+            let region = Region::Box(Selection::between([v[0], 0, v[1]], [v[2], 0, v[3]]));
+            let (min_inhabited, rest) = match &args[4..] {
+                ["inhabited", minutes, rest @ ..] => {
+                    let m: i64 = minutes
+                        .parse()
+                        .map_err(|_| format!("{minutes:?} is not a whole number of minutes"))?;
+                    // The game counts 20 ticks a second.
+                    (Some(m.saturating_mul(1200)), rest)
+                }
+                rest => (None, rest),
+            };
+            Operation::prune("Prune chunks", dimension_in(rest)?, region, min_inhabited)
                 .ok_or_else(|| "the area holds no chunks".into())
         }
         "naturalize" => {

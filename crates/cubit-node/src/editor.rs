@@ -384,12 +384,15 @@ pub struct TerrainOperation {
     pub name: String,
     pub dimension: String,
     pub region: RegionSpec,
-    /// `hollow`, `naturalize` or `delete` (every chunk the region reaches).
+    /// `hollow`, `naturalize`, `delete` (every chunk the region reaches) or
+    /// `prune` (every chunk of the dimension it does not reach).
     pub kind: String,
     /// For hollowing: how thick a shell stays, 1 to 32.
     pub thickness: u32,
     /// For hollowing: what the inside becomes; air when empty.
     pub pattern: Vec<PatternEntry>,
+    /// For pruning: chunks players spent at least this many minutes in are kept too.
+    pub inhabited_minutes: Option<u32>,
 }
 
 /// What an operation changed, or would change.
@@ -411,6 +414,8 @@ pub struct EditSummary {
     pub biomes: f64,
     /// Chunks deleted, for the game to make anew.
     pub deleted: f64,
+    /// Chunks a prune left because players spent long enough in them.
+    pub kept: f64,
     pub millis: f64,
 }
 
@@ -511,6 +516,7 @@ impl From<&Summary> for EditSummary {
                 .collect(),
             biomes: to_f64(s.biomes),
             deleted: to_f64(s.deleted),
+            kept: to_f64(s.kept),
             millis: to_f64(s.millis),
         }
     }
@@ -1254,6 +1260,68 @@ impl Task for SaveTask {
     }
 }
 
+/// A block a search found.
+#[napi(object)]
+#[derive(Debug)]
+pub struct FoundBlock {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    /// Its state, such as `minecraft:chest[facing=north,type=single,waterlogged=false]`.
+    pub block: String,
+}
+
+/// What a search for blocks found: the nearest (up to 10,000), nearest
+/// first, how many in all, and the chunks looked through.
+#[napi(object)]
+#[derive(Debug)]
+pub struct FindResult {
+    pub found: Vec<FoundBlock>,
+    pub total: f64,
+    pub chunks: f64,
+    pub cancelled: bool,
+}
+
+#[derive(Debug)]
+pub struct FindTask {
+    stage: Arc<Mutex<Stage>>,
+    running: Running,
+    dimension: Dimension,
+    mask: Mask,
+    within: Option<Region>,
+    near: [i32; 3],
+}
+
+impl Task for FindTask {
+    type Output = FindResult;
+    type JsValue = FindResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_guard, progress) = RunningGuard::start(&self.running);
+        match stage.find(self.dimension, &self.mask, self.within.as_ref(), self.near, &progress) {
+            Ok(f) => Ok(FindResult {
+                found: f
+                    .positions
+                    .into_iter()
+                    .map(|([x, y, z], s)| FoundBlock { x, y, z, block: s.to_string() })
+                    .collect(),
+                total: to_f64(f.total),
+                chunks: to_f64(f.chunks),
+                cancelled: false,
+            }),
+            Err(cubit_world::Error::Cancelled) => {
+                Ok(FindResult { found: Vec::new(), total: 0.0, chunks: 0.0, cancelled: true })
+            }
+            Err(e) => Err(error(e)),
+        }
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
 impl Editor {
     fn copy_task(&self, dimension_name: String, spec: &RegionSpec, cut: bool) -> Result<AsyncTask<CopyTask>> {
         Ok(AsyncTask::new(CopyTask {
@@ -1391,7 +1459,14 @@ impl Editor {
             }
             "naturalize" => Operation::naturalize(op.name.clone(), dimension, region),
             "delete" => Operation::delete_chunks(op.name.clone(), dimension, region),
-            other => return Err(error(format!("{other:?} is not hollow, naturalize or delete"))),
+            // The game counts 20 ticks a second.
+            "prune" => Operation::prune(
+                op.name.clone(),
+                dimension,
+                region,
+                op.inhabited_minutes.map(|m| i64::from(m) * 1200),
+            ),
+            other => return Err(error(format!("{other:?} is not hollow, naturalize, delete or prune"))),
         };
         made.ok_or_else(|| error("the region holds no blocks"))
     }
@@ -1677,6 +1752,35 @@ impl Editor {
         };
         *lock(&self.pet_owner) = owner;
         Ok(())
+    }
+
+    /// Finds the blocks of a dimension any of `blocks` matches (each a
+    /// block, with the properties that must match), in the staged world,
+    /// within `region` where given; the nearest to `near` first.
+    #[napi]
+    pub fn find(
+        &self,
+        dimension_name: String,
+        blocks: Vec<String>,
+        region: Option<RegionSpec>,
+        near: Vec<i32>,
+    ) -> Result<AsyncTask<FindTask>> {
+        if blocks.is_empty() {
+            return Err(error("name a block to find"));
+        }
+        let mask = masks(Some(&blocks))?.unwrap_or_else(|| Mask::new(Vec::new()));
+        let near = match near.as_slice() {
+            [x, y, z] => [*x, *y, *z],
+            _ => return Err(error("where to look from is three numbers")),
+        };
+        Ok(AsyncTask::new(FindTask {
+            stage: self.stage.clone(),
+            running: self.running.clone(),
+            dimension: dimension(&dimension_name)?,
+            mask,
+            within: region.as_ref().map(|r| self::region(r, &self.wand)).transpose()?,
+            near,
+        }))
     }
 
     /// Copies a region of the staged world into the clipboard.

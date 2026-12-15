@@ -98,6 +98,22 @@ impl Region {
         self.chunk_test(p[0].div_euclid(16), p[2].div_euclid(16)).contains(p)
     }
 
+    /// Whether the region reaches a chunk: its bounds cover the chunk's
+    /// columns and, for a polygon, one of them is inside. Other shapes reach
+    /// every chunk their bounds cover, so a caller keeping what the region
+    /// reaches keeps a little more, never less.
+    pub fn reaches_chunk(&self, cx: i32, cz: i32) -> bool {
+        let Some(b) = self.bounds() else { return false };
+        let covers = (b.min[0].div_euclid(16)..=b.max[0].div_euclid(16)).contains(&cx)
+            && (b.min[2].div_euclid(16)..=b.max[2].div_euclid(16)).contains(&cz);
+        covers
+            && match self.chunk_test(cx, cz) {
+                ChunkTest::Nothing => false,
+                ChunkTest::Columns { columns, .. } => columns.iter().any(|&c| c),
+                _ => true,
+            }
+    }
+
     /// A test for the blocks of one chunk.
     pub fn chunk_test(&self, cx: i32, cz: i32) -> ChunkTest {
         match self {

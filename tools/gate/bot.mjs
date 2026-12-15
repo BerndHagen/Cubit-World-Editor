@@ -7,7 +7,8 @@
 // none: 404). Login is the same from 1.13 to 26.x but for the hello packet.
 // The configuration phase (1.20.2 on) and play keep-alives use the packet
 // ids of the version's own report (`--reports`, packets.json, 1.21 on);
-// 1.20.6 predates that report and is given here.
+// 1.20.6 predates that report and is given here, as are the play
+// keep-alives of 1.16.5, so the bot can stay longer than 30 seconds.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -61,8 +62,15 @@ export function protocolOf(version) {
 /** 1.20.5 and 1.20.6: no packets report; ids from the protocol of 766. */
 const IDS_766 = {
   configuration: { clientbound: { finish_configuration: 3, keep_alive: 4, ping: 5, select_known_packs: 14 }, serverbound: { finish_configuration: 3, keep_alive: 4, pong: 5, select_known_packs: 7 } },
-  play: { clientbound: {}, serverbound: {} },
+  play: { clientbound: { keep_alive: 0x26 }, serverbound: { keep_alive: 0x18 } },
 };
+
+/**
+ * Play keep-alives of versions before 1.20.2, which has no configuration
+ * phase or packets report, by protocol: without an answer the server drops
+ * the player after 30 seconds. 754 is 1.16.5.
+ */
+const PLAY_KEEP_ALIVE = { 754: { clientbound: 0x1f, serverbound: 0x10 } };
 
 /**
  * The packet ids the bot needs, by phase and direction, from the version's
@@ -177,8 +185,12 @@ export function joinServer({ port, protocol, ids, name = 'Cubit', log = () => {}
         }
         return;
       }
-      // Before 1.20.2 there is no table: the bot stays well within the server's keep-alive time, answering nothing.
-      if (!ids) return;
+      // Before 1.20.2 there is no table: keep-alives where the protocol is known, else nothing, which a stay under 30 seconds needs not.
+      if (!ids) {
+        const k = PLAY_KEEP_ALIVE[protocol];
+        if (k && id === k.clientbound) send(k.serverbound, data);
+        return;
+      }
       const table = ids[state === 'configuration' ? 'configuration' : 'play'];
       const cb = table.clientbound;
       const sb = table.serverbound;

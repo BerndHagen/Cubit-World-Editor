@@ -846,10 +846,20 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   };
   const terrainOf = (value: unknown): NativeTerrainOperation => {
     const v = value as Partial<TerrainOperation> | null;
-    if (!v || typeof v.name !== 'string' || v.name.length > 200 || (v.kind !== 'hollow' && v.kind !== 'naturalize' && v.kind !== 'delete') || !Number.isInteger(v.thickness) || (v.thickness as number) < 1 || (v.thickness as number) > 32) {
-      throw new Error('Hollowing, naturalizing or deleting chunks needs a name, the kind and a shell 1 to 32 thick');
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || (v.kind !== 'hollow' && v.kind !== 'naturalize' && v.kind !== 'delete' && v.kind !== 'prune') || !Number.isInteger(v.thickness) || (v.thickness as number) < 1 || (v.thickness as number) > 32) {
+      throw new Error('Hollowing, naturalizing, deleting or pruning chunks needs a name, the kind and a shell 1 to 32 thick');
     }
-    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), kind: v.kind, thickness: v.thickness as number, pattern: patternOf(v.pattern, true) };
+    const minutes = v.inhabitedMinutes;
+    if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > 100000)) throw new Error('Chunks played in are kept for 1 to 100,000 minutes');
+    return {
+      name: v.name,
+      dimension: dimensionOf(v.dimension),
+      region: regionOf(v.region),
+      kind: v.kind,
+      thickness: v.thickness as number,
+      pattern: patternOf(v.pattern, true),
+      ...(minutes !== undefined ? { inhabitedMinutes: minutes } : {}),
+    };
   };
   /** A terrain brush stroke as the page sends it: each number in its range; the core checks the rest. */
   const brushOf = (value: unknown): NativeBrushOperation => {
@@ -1057,6 +1067,14 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     }
     return { name: v.name, dimension: v.dimension, at, quarters: v.quarters as number, mirror: v.mirror as NativePasteOperation['mirror'], includeAir: v.includeAir };
   };
+  handle('editor:find', async (event, dimension, blocks, region, near) => {
+    const e = requireEditor();
+    if (!Array.isArray(blocks) || blocks.length === 0 || blocks.length > 64 || !blocks.every((b) => typeof b === 'string' && b.length > 0 && b.length < 512)) {
+      throw new Error('Name one to 64 blocks to find');
+    }
+    if (!Array.isArray(near) || near.length !== 3 || !near.every((v) => Number.isInteger(v))) throw new Error('Where to look from is three whole numbers');
+    return withProgress(event, e, e.find(dimensionOf(dimension), blocks, region == null ? undefined : regionOf(region), near));
+  });
   handle('editor:copy', async (event, dimension, region) => {
     const e = requireEditor();
     return copied(await trackedCopy(event, e, e.copy(dimensionOf(dimension), regionOf(region))), e);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
-import { boxSize, columnsToRedraw, maskProblem, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
+import { boxSize, columnsToRedraw, maskItems, maskProblem, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
 import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, strokeLines, strokeRegion, terrainStroke, TERRAIN_ACTIONS, tipAt, tipLines, tipName, type BrushSettings, type HeightmapPicture } from '../lib/brush';
 import { boxHint, growingBox, lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
@@ -16,6 +16,7 @@ import {
   movedRegion,
   chunksBox,
   deleteChunksOperation,
+  pruneOperation,
   hollowOperation,
   moveOperation,
   naturalizeOperation,
@@ -46,6 +47,7 @@ import { PICTURE_BACKGROUND, PICTURE_HEIGHT, PICTURE_WIDTH, StructureLibrary } f
 import { EditPanel, editProblem } from './EditPanel';
 import { ActivityPanel, type ActivityTab } from './ActivityPanel';
 import { PlacesPanel, type PlaceRow } from './PlacesPanel';
+import { FindPanel, type FindState } from './FindPanel';
 import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_WORDS, NO_PINS, pinsFor, togglePin, type Pins } from '../lib/biomes';
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
@@ -89,6 +91,10 @@ const MARKER_COLOR = [0.96, 0.44, 0.86, 1];
 const PLAYER_MARKER_COLOR = [0.36, 0.86, 0.94, 1];
 /** Where the players come back after dying: the game's respawn anchor glow. */
 const RESPAWN_MARKER_COLOR = [0.98, 0.78, 0.3, 1];
+/** Blocks a search found: green, apart from the spawn's pink, the players' cyan and the respawn points' amber. */
+const FOUND_MARKER_COLOR = [0.55, 0.92, 0.36, 1];
+/** How many of a search's blocks, the nearest, the view marks: each is a few lines, and more would crowd the view. */
+const FOUND_MARKED = 300;
 /** How many chunks around the camera's the grid shows. */
 const GRID_RADIUS = 2;
 /** How wide the map can show the land, in blocks. */
@@ -239,6 +245,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [ground, setGround] = useState('');
   const [smoothPasses, setSmoothPasses] = useState(2);
   const [hollowThickness, setHollowThickness] = useState(1);
+  const [deleteOutside, setDeleteOutside] = useState(false);
+  const [pruneMinutes, setPruneMinutes] = useState(0);
   const [hollowInside, setHollowInside] = useState('');
   const [stackCount, setStackCount] = useState(1);
   const [stackDirection, setStackDirection] = useState<StackDirection>('up');
@@ -273,6 +281,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const biomeCentre = useRef<{ x: number; z: number } | null>(null);
   const [biomeAsk, setBiomeAsk] = useState(0);
   const goToRef = useRef<HTMLInputElement | null>(null);
+  const findRef = useRef<HTMLInputElement | null>(null);
+  const [find, setFind] = useState<FindState>({ text: '', scope: 'dimension', result: null });
   const mapCanvas = useRef<HTMLCanvasElement | null>(null);
   const mapMarker = useRef<HTMLSpanElement | null>(null);
   /** What the frame loop needs to draw the map: open, how wide, the cut. */
@@ -704,11 +714,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     c.setLines('playerMarker', playerMarks.length > 0 ? playerMarks.flatMap((p) => markerLines(p.block)) : null, PLAYER_MARKER_COLOR);
     const respawnMarks = marking?.respawns.filter((p) => p.dimension === dimension) ?? [];
     c.setLines('respawnMarker', respawnMarks.length > 0 ? respawnMarks.flatMap((p) => markerLines(p.block)) : null, RESPAWN_MARKER_COLOR);
+    const found = find.result && find.result.dimension === dimension ? find.result.found.slice(0, FOUND_MARKED) : [];
+    c.setLines('foundMarker', found.length > 0 ? found.flatMap((b) => markerLines([b.x, b.y, b.z])) : null, FOUND_MARKER_COLOR);
     c.setCut(cut.on ? cut.y : null);
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, dimension]);
+  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, dimension, find.result]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -741,7 +753,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   useEffect(() => {
     setPreview(null);
     setEditNote(null);
-  }, [mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness]);
+  }, [mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -785,7 +797,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         if (r.cancelled) setEditNote('Cancelled; nothing changed.');
         else {
           after?.(r);
-          if (kind === 'apply' && r.summary && r.summary.blocks === 0 && r.summary.entities === 0) setEditNote(unchanged);
+          if (kind === 'apply' && r.summary && r.summary.blocks === 0 && r.summary.entities === 0 && r.summary.deleted === 0 && r.summary.biomes === 0) setEditNote(unchanged);
           else if (kind === 'apply' && r.summary && r.summary.removed.length > 0) setEditNote(`Removed ${removedText(r.summary.removed)}, with what they held. Undo brings them back.`);
         }
       } catch (e) {
@@ -801,6 +813,23 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
 
   const ready = editorReady && dimension !== null && !busy;
+  /** Why a search cannot run now; null when it can. */
+  const findProblem: string | null = !find.text.trim()
+      ? 'Name a block to find, such as diamond_ore.'
+      : (maskProblem(find.text) ?? (find.scope === 'selection' && !region ? 'Select a box or a lasso to search in it.' : null));
+  const doFind = async () => {
+    if (!dimension || !stats || !ready || findProblem) return;
+    const blocks = maskItems(find.text);
+    const label = blocks.map((b) => b.replace(/^minecraft:/, '')).join(', ');
+    const scope = find.scope;
+    const near: Vec3 = [Math.floor(stats.camera.x), Math.floor(stats.camera.y), Math.floor(stats.camera.z)];
+    try {
+      const r = await track('find', `Find ${label}`, () => api.editor.find(dimension, blocks, scope === 'selection' ? region : null, near), (r) => ({ cancelled: r.cancelled }));
+      if (r) setFind((f) => ({ ...f, result: { ...r, blocks: label, scope, dimension } }));
+    } catch (e) {
+      setNotice({ text: (e as Error).message, error: true });
+    }
+  };
   const placingProblem = (): string | null => {
     if (tool === 'shape') {
       if (!shapeAt) return 'Click a block to place the shape against it.';
@@ -852,7 +881,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return { name: op.name, preview: () => api.editor.previewOverlay(op), apply: () => api.editor.overlay(op) };
     }
     if (mode === 'hollow' || mode === 'naturalize' || mode === 'delete') {
-      const op = mode === 'hollow' ? hollowOperation(dimension, region, hollowThickness, hollowInside) : mode === 'delete' ? deleteChunksOperation(dimension, region) : naturalizeOperation(dimension, region);
+      const op =
+        mode === 'hollow'
+          ? hollowOperation(dimension, region, hollowThickness, hollowInside)
+          : mode === 'delete'
+            ? deleteOutside
+              ? pruneOperation(dimension, region, bedrock ? 0 : pruneMinutes)
+              : deleteChunksOperation(dimension, region)
+            : naturalizeOperation(dimension, region);
       return { name: op.name, preview: () => api.editor.previewTerrain(op), apply: () => api.editor.terrain(op) };
     }
     if (mode === 'move') {
@@ -1244,6 +1280,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       setActivityTab('places');
       // Once the tab is drawn.
       requestAnimationFrame(() => goToRef.current?.focus());
+    } else if (ctrl && key === 'f') {
+      setActivityTab('find');
+      requestAnimationFrame(() => findRef.current?.focus());
     } else if (ctrl && key === 'd') bookmarkHere();
     else if (handleBox && !e.shiftKey && (target === canvas.current || target === document.body) && keyDirection(e.key, yawRef.current)) {
       // Arrows move the box a block; with Ctrl its face that way grows, with Alt it shrinks.
@@ -1902,7 +1941,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           </select>
         </label>
         {bedrock && (
-          <span className="badge" title={`Cubit reads and writes Bedrock worlds exactly and draws their blocks with the Java ${viewing?.assets[0] ?? ''} game files. Not saved to them yet: the data of blocks and entities from Java worlds.`}>
+          <span className="badge" title={`Cubit reads and writes Bedrock worlds exactly and draws their blocks with the Java ${viewing?.assets[0] ?? ''} game files; what is pasted from Java worlds is converted to Bedrock's.`}>
             Bedrock {world.version ?? ''}
           </span>
         )}
@@ -1944,7 +1983,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="overlay" label="Overlay" keys="T" detail="Lays blocks on top of the ground in the selection." pressed={!inspectsTool && mode === 'overlay'} onClick={() => chooseMode('overlay')} />
         <ToolButton icon="hollow" label="Hollow" keys="Shift+H" detail="Empties what the solid blocks in the selection enclose, keeping a shell." pressed={!inspectsTool && mode === 'hollow'} onClick={() => chooseMode('hollow')} />
         <ToolButton icon="naturalize" label="Naturalize" keys="Shift+N" detail="Makes the grass, dirt and stone of the selection as the ground is: grass, three of dirt, stone." pressed={!inspectsTool && mode === 'naturalize'} onClick={() => chooseMode('naturalize')} />
-        <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />
+        <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, or every chunk outside it, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />
         <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
         <ToolButton icon="move" label="Move" keys="V" detail="Moves the selection's blocks, block data and entities." pressed={!inspectsTool && mode === 'move'} onClick={() => chooseMode('move')} />
@@ -2083,6 +2122,24 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         tab={activityTab}
         onTab={setActivityTab}
         placesCount={`${bookmarks.length} ${bookmarks.length === 1 ? 'bookmark' : 'bookmarks'}`}
+        findCount={find.result && !find.result.cancelled ? `${formatCount(find.result.total)} found` : ''}
+        find={
+          <FindPanel
+            state={find}
+            onText={(text) => setFind((f) => ({ ...f, text }))}
+            onScope={(scope) => setFind((f) => ({ ...f, scope }))}
+            onFind={() => void doFind()}
+            onClear={() => setFind((f) => ({ ...f, result: null }))}
+            onGo={(x, y, z) => {
+              const look = lookoutFor([x, y, z]);
+              control.current?.goTo(look.position, look.yaw, look.pitch);
+            }}
+            here={stats ? [stats.camera.x, stats.camera.y, stats.camera.z] : null}
+            problem={findProblem}
+            ready={ready}
+            fieldRef={findRef}
+          />
+        }
         places={
           <PlacesPanel
             here={stats && dimension ? { dimension, position: [stats.camera.x, stats.camera.y, stats.camera.z], yaw: stats.camera.yaw } : null}
@@ -2128,6 +2185,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         smoothPasses={smoothPasses}
         hollowThickness={hollowThickness}
         onHollowThickness={setHollowThickness}
+        deleteOutside={deleteOutside}
+        onDeleteOutside={setDeleteOutside}
+        pruneMinutes={pruneMinutes}
+        onPruneMinutes={setPruneMinutes}
+        bedrock={bedrock}
         hollowInside={hollowInside}
         onHollowInside={setHollowInside}
         onSmoothPasses={setSmoothPasses}

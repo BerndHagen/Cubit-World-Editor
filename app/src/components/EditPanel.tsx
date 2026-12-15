@@ -74,6 +74,14 @@ interface Props {
   onSmoothPasses(n: number): void;
   hollowThickness: number;
   onHollowThickness(n: number): void;
+  /** Delete chunks: those the selection reaches, or every chunk of the dimension outside it (pruning). */
+  deleteOutside: boolean;
+  onDeleteOutside(outside: boolean): void;
+  /** Pruning: chunks players spent at least this many minutes in are kept too; 0 for none. */
+  pruneMinutes: number;
+  onPruneMinutes(minutes: number): void;
+  /** A Bedrock world: it keeps no time players spent in a chunk. */
+  bedrock: boolean;
   /** What hollowing fills the inside with; empty for air. */
   hollowInside: string;
   onHollowInside(text: string): void;
@@ -744,14 +752,40 @@ export function EditPanel(props: Props) {
     </section>
   );
 
+  const chunkRange = bounds && `${formatCount(chunkCount(bounds))} ${chunkCount(bounds) === 1 ? 'chunk' : 'chunks'}, from chunk ${Math.floor(bounds.min[0] / 16)} ${Math.floor(bounds.min[2] / 16)} to ${Math.floor(bounds.max[0] / 16)} ${Math.floor(bounds.max[2] / 16)}`;
   const deleteSection = bounds && (
     <section className="edit-section" aria-labelledby="edit-delete">
       <div className="edit-section-head">
         <h3 id="edit-delete">Chunks</h3>
       </div>
-      <p className="edit-meta">
-        {formatCount(chunkCount(bounds))} {chunkCount(bounds) === 1 ? 'chunk' : 'chunks'}, from chunk {Math.floor(bounds.min[0] / 16)} {Math.floor(bounds.min[2] / 16)} to {Math.floor(bounds.max[0] / 16)} {Math.floor(bounds.max[2] / 16)}, whole, from the bottom of the world to the top: the amber box.
-      </p>
+      <Choice
+        label="Chunks to delete"
+        className="edit-wide"
+        value={props.deleteOutside ? 'outside' : 'reached'}
+        onChange={(v) => props.onDeleteOutside(v === 'outside')}
+        options={[
+          ['reached', 'In the selection', 'The chunks the selection reaches'],
+          ['outside', 'Outside it', 'Every chunk of this dimension the selection does not reach: pruning the world down to what is kept'],
+        ]}
+      />
+      {props.deleteOutside ? (
+        <>
+          <p className="edit-meta">Every chunk of this dimension but these {chunkRange}, the amber box, which stay.</p>
+          <div className="edit-field-row" title="What the game counts as a chunk's inhabited time: all players' time in it together.">
+            <span>Played in</span>
+            <NumberField label="Keep chunks played in for at least, in minutes" value={props.bedrock ? 0 : props.pruneMinutes} min={0} max={100000} readOnly={props.bedrock} onCommit={props.onPruneMinutes} />
+          </div>
+          <p className="edit-meta">
+            {props.bedrock
+              ? 'Bedrock worlds do not keep how long players spent in a chunk.'
+              : props.pruneMinutes > 0
+                ? `Chunks players spent at least ${formatCount(props.pruneMinutes)} ${props.pruneMinutes === 1 ? 'minute' : 'minutes'} in stay too.`
+                : 'Minutes: chunks players spent at least this long in stay too; 0 keeps none for it.'}
+          </p>
+        </>
+      ) : (
+        <p className="edit-meta">{chunkRange}, whole, from the bottom of the world to the top: the amber box.</p>
+      )}
       <p className="edit-meta">The game makes them anew from the world's seed when a player comes near. Their builds, entities and points of interest go with them; saving backs the world up first.</p>
     </section>
   );
@@ -1225,6 +1259,7 @@ export function EditPanel(props: Props) {
           ) : preview && !painting && mode === 'delete' && !placing && !ruler ? (
             <span>
               Would delete <strong>{formatCount(preview.deleted)}</strong> {preview.deleted === 1 ? 'chunk' : 'chunks'}
+              {preview.kept > 0 && <>; {formatCount(preview.kept)} kept as players spent long enough in them</>}
               {preview.ungenerated > 0 && <>; {formatCount(preview.ungenerated)} not generated are left alone</>}.
             </span>
           ) : preview && !painting ? (

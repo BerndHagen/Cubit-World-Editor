@@ -6,8 +6,8 @@ import { HistoryTable } from './HistoryPanel';
 import { JobsTable } from './JobsPanel';
 import './HistoryPanel.css';
 
-export type ActivityTab = 'history' | 'jobs' | 'places';
-const TABS: readonly ActivityTab[] = ['history', 'jobs', 'places'];
+export type ActivityTab = 'history' | 'jobs' | 'places' | 'find';
+const TABS: readonly ActivityTab[] = ['history', 'jobs', 'places', 'find'];
 
 interface Props {
   history: HistoryEntry[];
@@ -20,11 +20,14 @@ interface Props {
   /** The Places tab's content, and what its head says. */
   places: ReactNode;
   placesCount: string;
+  /** The Find tab's content, and what its head says. */
+  find: ReactNode;
+  findCount: string;
 }
 
 /** The panel under the view: the staged operations, and the jobs that ran or run. */
-export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: setTab, places, placesCount }: Props) {
-  const tabs = useRef<Record<ActivityTab, HTMLButtonElement | null>>({ history: null, jobs: null, places: null });
+export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: setTab, places, placesCount, find, findCount }: Props) {
+  const tabs = useRef<Record<ActivityTab, HTMLButtonElement | null>>({ history: null, jobs: null, places: null, find: null });
   const applied = history.filter((h) => h.applied).length;
   const running = jobs.filter((j) => j.outcome === null).length;
   const select = (next: ActivityTab) => {
@@ -65,10 +68,15 @@ export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: set
           <button {...tabProps('places')} title="Go to coordinates, the spawn, players and bookmarks; what the camera's chunk holds.  Ctrl+G">
             Places
           </button>
+          <button {...tabProps('find')} title="Find blocks in the world by name and state, nearest first, each marked in the view.  Ctrl+F">
+            Find
+          </button>
         </div>
         <span className="history-count">
           {tab === 'places' ? (
             placesCount
+          ) : tab === 'find' ? (
+            findCount
           ) : tab === 'history' ? (
             <>
               {applied === 0 ? 'Nothing staged' : `${applied} staged`}
@@ -89,7 +97,7 @@ export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: set
         )}
       </div>
       <div className="history-content" role="tabpanel" id={`activity-panel-${tab}`} aria-labelledby={`activity-tab-${tab}`}>
-        {tab === 'history' ? <HistoryTable history={history} /> : tab === 'jobs' ? <JobsTable jobs={jobs} onCancel={onCancel} /> : places}
+        {tab === 'history' ? <HistoryTable history={history} /> : tab === 'jobs' ? <JobsTable jobs={jobs} onCancel={onCancel} /> : tab === 'places' ? places : find}
       </div>
     </section>
   );

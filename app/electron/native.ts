@@ -5,7 +5,7 @@
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { ChunkInfo, Dimension, EditOperation, EditSummary, HistoryEntry } from '../src/shared/api';
+import type { ChunkInfo, Dimension, EditOperation, EditSummary, FindResult, HistoryEntry } from '../src/shared/api';
 
 export interface NativeWorldInfo {
   folder: string;
@@ -235,9 +235,10 @@ export interface NativeTerrainOperation {
   name: string;
   dimension: Dimension;
   region: NativeRegion;
-  kind: 'hollow' | 'naturalize' | 'delete';
+  kind: 'hollow' | 'naturalize' | 'delete' | 'prune';
   thickness: number;
   pattern: { block: string; weight: number }[];
+  inhabitedMinutes?: number;
 }
 
 export interface NativeBrushOperation {
@@ -300,6 +301,7 @@ export interface NativeEditor {
   previewPaste(op: NativePasteOperation): Promise<NativeEditResult>;
   paste(op: NativePasteOperation): Promise<NativeEditResult>;
   copy(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
+  find(dimension: Dimension, blocks: string[], region: NativeRegion | null | undefined, near: number[]): Promise<FindResult>;
   cut(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
   selectWand(dimension: Dimension, at: number[], exact: boolean): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null; outlineStep: number; cancelled: boolean }>;
   previewSmooth(op: NativeSmoothOperation): Promise<NativeEditResult>;

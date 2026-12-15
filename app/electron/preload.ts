@@ -83,6 +83,7 @@ const api: CubitApi = {
     discard: () => invoke('editor:discard'),
     cancel: () => invoke('editor:cancel'),
     copy: (dimension, region) => invoke('editor:copy', dimension, region),
+    find: (dimension, blocks, region, near) => invoke('editor:find', dimension, blocks, region, near),
     cut: (dimension, region) => invoke('editor:cut', dimension, region),
     selectWand: (dimension, at, exact) => invoke('editor:select-wand', dimension, at, exact),
     lassoOutline: (points, minY, maxY) => invoke('editor:lasso-outline', points, minY, maxY),

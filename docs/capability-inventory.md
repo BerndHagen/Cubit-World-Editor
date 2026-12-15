@@ -104,7 +104,7 @@ Sources, read in full on 2026-12-08:
 | Capability | Reference | Cubit |
 |---|---|---|
 | Set and replace biomes in a region | WorldEdit `//setbiome`, `//replacebiome`, `//generatebiome` | **Partial**: set and replace on any selection, 1.13 to 26.3 (each version's own biome list; whole columns where the game reads by column), checked by each game; `//generatebiome` missing |
-| Delete chunks so the game regenerates them; prune chunks outside an area | Amulet delete chunks; WorldEdit `/delchunks` | **Partial**: delete done; prune missing |
+| Delete chunks so the game regenerates them; prune chunks outside an area | Amulet delete chunks; WorldEdit `/delchunks` | **Have** (prune 2026-12-15): delete the chunks a selection reaches, or every chunk of the dimension outside it, keeping those players spent at least a given time in (Java's `InhabitedTime`; Bedrock keeps none), checked by each game (`tools/gate/chunks.mjs`, `prune.mjs`, `bedrock-delete.mjs`) |
 | List, remove and edit entities | WorldEdit `/remove`, `/butcher`; Amulet: not supported | **Missing** |
 | Edit block entity data: chest contents, sign text, spawners | MCEdit Unified | **Missing** |
 | NBT editor for any tag | MCEdit Unified | **Have** for the world's data files (Raw data); chunk and block entity data missing |
@@ -115,7 +115,7 @@ Sources, read in full on 2026-12-08:
 |---|---|---|
 | Undo, redo, kept across sessions, cancellable jobs | WorldEdit `/undo`, `/redo` | **Have** (staged until saved) |
 | Search for a block in the palette by name or tag | WorldEdit `/searchitem` | **Have** |
-| Find a block in the world | (MCEdit Unified) | **Missing** |
+| Find a block in the world | (MCEdit Unified) | **Have** (2026-12-15): blocks by name and state in a dimension or the selection, unsaved edits included, counted, the nearest listed and marked in the view, Go to each (`cubit stage ... find`) |
 | Scripts or plugins | WorldEdit CraftScripts; Amulet Python operations | **Missing** |
 | Command line | (neither) | **Have** (`cubit stage`, `set-block`, `verify`) |
 
@@ -129,7 +129,7 @@ Cubit's base is strong where the two references are weak: exact writing with a c
 4. Navigation: done.
 5. Biomes: `//generatebiome` (show, set, replace, brush and the map layer done).
 6. World data: editing entities and block entities in place (settings, game rules, players with items, the respawn point and Raw data done).
-7. Chunks: prune (delete done).
+7. Chunks: done (delete and prune).
 8. Brushes: features and forests, the tree and flood-fill tools, a state cycler (raise, lower, erode, dilate, morph, gravity, snow, splatter, extinguish, heightmap and stamping the copy done).
 9. Restore a selection from a backup (whole backups done).
 10. Bedrock: forms before 1.2.13 (worlds, blocks, biomes, entities, block entities, players, World data and chunks done). Converting a whole world between versions or editions; scripting.

@@ -144,11 +144,24 @@ impl Mask {
         Self { states }
     }
 
-    fn matches(&self, block: &BlockState) -> bool {
+    pub fn matches(&self, block: &BlockState) -> bool {
         self.states.iter().any(|m| {
             m.name == block.name && m.properties.iter().all(|(k, v)| block.property(k) == Some(v.as_str()))
         })
     }
+}
+
+/// The most positions a search lists: the nearest to where it looks from.
+pub const FIND_MAX: usize = 10_000;
+
+/// What a search for blocks found: the nearest positions (up to
+/// [`FIND_MAX`]) with the state there, nearest first; how many there are in
+/// all; and how many chunks were looked through.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub positions: Vec<([i32; 3], BlockState)>,
+    pub total: u64,
+    pub chunks: u64,
 }
 
 /// Follows a long operation from another thread and can stop it.
@@ -331,6 +344,11 @@ pub enum Edit {
     /// entities and points of interest, for the game to make anew from the
     /// world's seed when a player comes near.
     DeleteChunks,
+    /// Every chunk of the dimension the region does not reach deleted, as
+    /// [`Edit::DeleteChunks`] deletes one; with `min_inhabited`, chunks
+    /// players spent at least that many ticks in are kept too (the game's
+    /// `InhabitedTime`, which Bedrock worlds do not keep).
+    Prune { min_inhabited: Option<i64> },
 }
 
 /// The blocks naturalizing remakes.
@@ -410,6 +428,25 @@ impl Operation {
     pub fn delete_chunks(name: impl Into<String>, dimension: Dimension, region: Region) -> Option<Self> {
         let selection = region.bounds()?;
         Some(Self { name: name.into(), dimension, selection, region, edit: Edit::DeleteChunks })
+    }
+
+    /// Deletes every chunk of the dimension the region does not reach, and
+    /// that players spent fewer than `min_inhabited` ticks in where given;
+    /// `None` for a region without blocks (pruning keeps at least it).
+    pub fn prune(
+        name: impl Into<String>,
+        dimension: Dimension,
+        keep: Region,
+        min_inhabited: Option<i64>,
+    ) -> Option<Self> {
+        let selection = keep.bounds()?;
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region: keep,
+            edit: Edit::Prune { min_inhabited },
+        })
     }
 
     /// Remakes the grass, dirt and stone of each column of a region as the
@@ -610,6 +647,8 @@ pub struct Summary {
     pub biomes: u64,
     /// Chunks deleted, for the game to make anew.
     pub deleted: u64,
+    /// Chunks a prune left because players spent long enough in them.
+    pub kept: u64,
     pub millis: u64,
 }
 
@@ -1517,6 +1556,11 @@ impl Stage {
             summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             return Ok(summary);
         }
+        if let Edit::Prune { min_inhabited } = op.edit {
+            self.prune(op, min_inhabited, writer, &regions, &staged_regions, progress, &mut summary)?;
+            summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            return Ok(summary);
+        }
         let sel = op.selection;
         // A paste turns each state of the copy once.
         let pasted: Option<Pasted<'_>> = match &op.edit {
@@ -1539,7 +1583,8 @@ impl Stage {
             | Edit::Biome { .. }
             | Edit::Hollow { .. }
             | Edit::Naturalize
-            | Edit::DeleteChunks => None,
+            | Edit::DeleteChunks
+            | Edit::Prune { .. } => None,
         };
         // A biome edit: what its chunks store for the biome, and which biomes it replaces.
         let biome_edit = match &op.edit {
@@ -1699,7 +1744,8 @@ impl Stage {
                                 | Edit::Terrain(_)
                                 | Edit::Overlay { .. }
                                 | Edit::Naturalize
-                                | Edit::DeleteChunks,
+                                | Edit::DeleteChunks
+                                | Edit::Prune { .. },
                                 _,
                             ) => {}
                             (Edit::Hollow { pattern, .. }, _) => {
@@ -2280,6 +2326,150 @@ impl Stage {
         Ok(())
     }
 
+    /// Deletes every chunk of a dimension the operation's region does not
+    /// reach (and, with `min_inhabited`, that players spent fewer ticks in),
+    /// region file by region file: each file is read once, its chunks
+    /// marked gone, then let go, keeping only its digest, so a whole
+    /// world's prune holds a few region files at a time.
+    #[allow(clippy::too_many_arguments)]
+    fn prune(
+        &self,
+        op: &Operation,
+        min_inhabited: Option<i64>,
+        writer: Option<&OpWriter>,
+        regions: &RegionCache,
+        staged_regions: &BTreeMap<String, Digest>,
+        progress: &Progress,
+        summary: &mut Summary,
+    ) -> Result<()> {
+        if min_inhabited.is_some() && self.bedrock.is_some() {
+            return Err(stage_error("Bedrock worlds do not keep how long players spent in a chunk"));
+        }
+        let folder = self.layout.region_folder(op.dimension);
+        let by_region = regions.chunk_positions(self.layout.root(), &folder, op.dimension)?;
+        progress.begin(by_region.len());
+        let counted = parallel(&by_region, progress, true, |(path, chunks)| {
+            let (mut deleted, mut kept) = (0u64, 0u64);
+            for &(cx, cz) in chunks {
+                if op.region.reaches_chunk(cx, cz) || self.is_gone(Area::blocks(op.dimension), cx, cz) {
+                    continue;
+                }
+                if let Some(min) = min_inhabited {
+                    let Some(chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else { continue };
+                    if chunk.inhabited_ticks().unwrap_or(0) >= min {
+                        kept += 1;
+                        continue;
+                    }
+                }
+                if let Some(writer) = writer {
+                    self.stage_gone(writer, (Area::blocks(op.dimension), cx, cz), regions, staged_regions)?;
+                    if self.world_version >= ENTITY_FILES {
+                        self.stage_gone(
+                            writer,
+                            (Area::entities(op.dimension), cx, cz),
+                            regions,
+                            staged_regions,
+                        )?;
+                    }
+                }
+                deleted += 1;
+            }
+            regions.release(path);
+            if self.world_version >= ENTITY_FILES && self.bedrock.is_none() {
+                let entities = path.replacen(&folder, &self.area_folder(Area::entities(op.dimension)), 1);
+                regions.release(&entities);
+            }
+            Ok((deleted, kept))
+        })?;
+        for (deleted, kept) in counted {
+            summary.deleted += deleted;
+            summary.chunks += deleted;
+            summary.kept += kept;
+        }
+        Ok(())
+    }
+
+    /// Finds the blocks of a dimension the mask matches, as the world is
+    /// with its staged edits, within `within` where given: every chunk is
+    /// looked through region file by region file (each read once, then let
+    /// go), a section only where its palette holds a match. Lists the
+    /// [`FIND_MAX`] nearest to `near`, nearest first, and counts them all.
+    /// Cancelling ends it with [`Error::Cancelled`].
+    pub fn find(
+        &self,
+        dimension: Dimension,
+        mask: &Mask,
+        within: Option<&Region>,
+        near: [i32; 3],
+        progress: &Progress,
+    ) -> Result<Found> {
+        use std::collections::BinaryHeap;
+        let regions = self.cache()?;
+        let folder = self.layout.region_folder(dimension);
+        let by_region = regions.chunk_positions(self.layout.root(), &folder, dimension)?;
+        progress.begin(by_region.len());
+        let distance = |p: [i32; 3]| -> i64 { (0..3).map(|i| i64::from(p[i] - near[i]).pow(2)).sum() };
+        let parts = parallel(&by_region, progress, true, |(path, chunks)| {
+            // The nearest found here, the farthest on top so it goes first.
+            let mut nearest: BinaryHeap<(i64, [i32; 3], u16)> = BinaryHeap::new();
+            let mut states: Vec<BlockState> = Vec::new();
+            let (mut total, mut searched) = (0u64, 0u64);
+            for &(cx, cz) in chunks {
+                if within.is_some_and(|r| !r.reaches_chunk(cx, cz)) {
+                    continue;
+                }
+                let Some(chunk) = self.current_chunk(dimension, cx, cz, &regions)? else { continue };
+                searched += 1;
+                let test = within.map(|r| r.chunk_test(cx, cz));
+                for section in chunk.sections() {
+                    let Some(blocks) = &section.blocks else { continue };
+                    let hits: Vec<bool> = blocks.palette().iter().map(|b| mask.matches(b)).collect();
+                    if !hits.contains(&true) {
+                        continue;
+                    }
+                    for (i, &at) in blocks.indices().iter().enumerate() {
+                        if !hits[usize::from(at)] {
+                            continue;
+                        }
+                        let i = i32::try_from(i).unwrap_or(0);
+                        let p = [cx * 16 + (i & 15), section.y * 16 + (i >> 8), cz * 16 + ((i >> 4) & 15)];
+                        if test.as_ref().is_some_and(|t| !t.contains(p)) {
+                            continue;
+                        }
+                        total += 1;
+                        let d = distance(p);
+                        if nearest.len() < FIND_MAX || nearest.peek().is_some_and(|(far, ..)| d < *far) {
+                            let state = blocks.palette()[usize::from(at)].clone();
+                            let s = states.iter().position(|x| *x == state).unwrap_or_else(|| {
+                                states.push(state);
+                                states.len() - 1
+                            });
+                            nearest.push((d, p, u16::try_from(s).unwrap_or(0)));
+                            if nearest.len() > FIND_MAX {
+                                nearest.pop();
+                            }
+                        }
+                    }
+                }
+            }
+            regions.release(path);
+            let positions: Vec<(i64, [i32; 3], BlockState)> =
+                nearest.into_iter().map(|(d, p, s)| (d, p, states[usize::from(s)].clone())).collect();
+            Ok((positions, total, searched))
+        })?;
+        let mut found = Found::default();
+        let mut all: Vec<(i64, [i32; 3], BlockState)> = Vec::new();
+        for (positions, total, searched) in parts {
+            all.extend(positions);
+            found.total += total;
+            found.chunks += searched;
+        }
+        all.sort_by_key(|(d, p, _)| (*d, p[1], p[2], p[0]));
+        all.truncate(FIND_MAX);
+        found.positions = all.into_iter().map(|(_, p, s)| (p, s)).collect();
+        Ok(found)
+    }
+
     /// Marks a chunk deleted in the stage, recording its state before the
     /// operation first, with the digest of its region file.
     fn stage_gone(
@@ -2650,6 +2840,9 @@ struct OpWriter {
 /// A chunk's x and z.
 type ChunkPos = (i32, i32);
 
+/// A region file's path in the world, as the stage names it, with the chunks it holds.
+type RegionChunks = (String, Vec<ChunkPos>);
+
 /// A paste being run: the paste, its states turned, and the copied block
 /// entities by position.
 type Pasted<'a> = (&'a Paste, Vec<BlockState>, HashMap<[i32; 3], &'a Compound>);
@@ -2753,12 +2946,73 @@ impl RegionCache {
             self.digests.lock().unwrap_or_else(PoisonError::into_inner).insert(path.to_owned(), d);
             return Ok(d);
         }
+        // A region let go after its chunks were read keeps its digest.
+        if let Some(d) = self.digests.lock().unwrap_or_else(PoisonError::into_inner).get(path) {
+            return Ok(*d);
+        }
         let slot = self.region(world, path)?;
         match slot.get() {
             Some(Ok(Some((_, d)))) => Ok(*d),
             Some(Ok(None)) => Ok(absent_digest()),
             _ => Err(stage_error(format!("{path} could not be read"))),
         }
+    }
+
+    /// Lets a region file read go, keeping its digest: what has been staged
+    /// from it is checked against the file as it was read.
+    fn release(&self, path: &str) {
+        let slot = self.regions.lock().unwrap_or_else(PoisonError::into_inner).remove(path);
+        if let Some(Ok(loaded)) = slot.as_ref().and_then(|s| s.get()) {
+            let d = loaded.as_ref().map_or_else(absent_digest, |(_, d)| *d);
+            self.digests.lock().unwrap_or_else(PoisonError::into_inner).insert(path.to_owned(), d);
+        }
+    }
+
+    /// The chunks a dimension's folder holds, by region file (its path in
+    /// the world, as the stage names it): read from each file's header
+    /// alone, a chunk counted where it has sectors; a Bedrock world's from
+    /// its database.
+    fn chunk_positions(&self, world: &Path, folder: &str, dimension: Dimension) -> Result<Vec<RegionChunks>> {
+        let mut by: BTreeMap<String, Vec<ChunkPos>> = BTreeMap::new();
+        if let Some(store) = &self.bedrock {
+            for (cx, cz) in store.world.chunk_positions(bedrock_dimension(dimension)) {
+                by.entry(format!("{folder}/r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32)))
+                    .or_default()
+                    .push((cx, cz));
+            }
+            return Ok(by.into_iter().collect());
+        }
+        let dir = world.join(folder);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(Error::io(&dir, e)),
+        };
+        for entry in entries.flatten() {
+            let file = entry.path();
+            let Some((rx, rz)) = cubit_anvil::parse_region_name(&file) else { continue };
+            let mut header = [0u8; 4096];
+            let read = std::fs::File::open(&file).and_then(|mut f| {
+                use std::io::Read;
+                f.read(&mut header)
+            });
+            if read.map_err(|e| Error::io(&file, e))? < header.len() {
+                continue;
+            }
+            let chunks: Vec<(i32, i32)> = (0..1024usize)
+                .filter(|i| header[i * 4..i * 4 + 4] != [0, 0, 0, 0])
+                .map(|i| {
+                    (
+                        rx * 32 + i32::try_from(i % 32).unwrap_or(0),
+                        rz * 32 + i32::try_from(i / 32).unwrap_or(0),
+                    )
+                })
+                .collect();
+            if !chunks.is_empty() {
+                by.insert(format!("{folder}/r.{rx}.{rz}.mca"), chunks);
+            }
+        }
+        Ok(by.into_iter().collect())
     }
 }
 
@@ -3579,6 +3833,9 @@ fn record_to_nbt(r: &Record) -> Compound {
     }
     if r.summary.deleted > 0 {
         c.insert("Deleted", long(r.summary.deleted));
+        if r.summary.kept > 0 {
+            c.insert("Kept", long(r.summary.kept));
+        }
     }
     c.insert("Millis", long(r.summary.millis));
     let mut list = List::empty(TagKind::Compound);
@@ -3622,6 +3879,8 @@ fn record_from_nbt(c: &Compound) -> Option<Record> {
         biomes: long("Biomes").unwrap_or(0),
         // Absent when no chunk was deleted.
         deleted: long("Deleted").unwrap_or(0),
+        // Absent from stages written before pruning, and when a prune kept none.
+        kept: long("Kept").unwrap_or(0),
         millis: long("Millis")?,
     };
     let mut chunks = Vec::new();

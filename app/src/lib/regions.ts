@@ -219,6 +219,19 @@ export function deleteChunksOperation(dimension: Dimension, region: RegionSpec):
   return { name: 'Delete chunks', dimension, region, kind: 'delete', thickness: 1, pattern: [] };
 }
 
+/** Pruning: every chunk of the dimension the region does not reach, and with `minutes`, that players spent less time in. */
+export function pruneOperation(dimension: Dimension, region: RegionSpec, minutes: number): TerrainOperation {
+  return {
+    name: minutes > 0 ? `Prune chunks, keeping those played ${minutes} min` : 'Prune chunks',
+    dimension,
+    region,
+    kind: 'prune',
+    thickness: 1,
+    pattern: [],
+    ...(minutes > 0 ? { inhabitedMinutes: minutes } : {}),
+  };
+}
+
 /** The whole chunks a box reaches, from `bottom` to `top`: what deleting them takes. */
 export function chunksBox(box: Box, bottom: number, top: number): Box {
   const down = (v: number) => Math.floor(v / 16) * 16;

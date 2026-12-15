@@ -1,0 +1,60 @@
+/* The Find tab: the query row and status above, the found blocks below; rows and table as the Places tab's. */
+.find {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.find-query {
+  display: grid;
+  grid-template-columns: 44px minmax(160px, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 2px;
+}
+
+.find-query input {
+  height: 24px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input);
+  color: var(--text);
+  outline: none;
+}
+
+.find-query input:focus {
+  border-color: var(--accent-line);
+}
+
+.find-query .button,
+.find-query .select {
+  height: 24px;
+}
+
+.find-status {
+  margin: 0;
+  padding: 2px 12px 4px;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.find-clear {
+  margin-left: auto;
+}
+
+.find-list {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+
+.find-row {
+  grid-template-columns: minmax(120px, 1fr) 160px 96px 40px;
+}

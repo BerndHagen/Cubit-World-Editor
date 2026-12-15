@@ -151,6 +151,20 @@ impl Mask {
     }
 }
 
+/// A region copied from a backup, for [`Operation::restore`].
+#[derive(Clone, Debug)]
+pub struct BackupCopy {
+    /// The region as the backup holds it, in this world's version's form.
+    pub clipboard: Arc<Clipboard>,
+    /// What bringing it into this world's version changed or could not keep.
+    pub translation: crate::clipboard::Translation,
+    /// The chunks of the region the backup does not have: the game had not
+    /// generated them then.
+    pub absent: Vec<ChunkPos>,
+    /// The backup's game version, as its data version.
+    pub data_version: i32,
+}
+
 /// The most positions a search lists: the nearest to where it looks from.
 pub const FIND_MAX: usize = 10_000;
 
@@ -349,6 +363,15 @@ pub enum Edit {
     /// players spent at least that many ticks in are kept too (the game's
     /// `InhabitedTime`, which Bedrock worlds do not keep).
     Prune { min_inhabited: Option<i64> },
+    /// The region put back as a backup holds it ([`Stage::copy_from_backup`]):
+    /// the copy pasted where it was taken, air included, after the
+    /// region's entities are removed. Where the backup has nothing (a chunk
+    /// not generated then) the world stays as it is. An entity the world
+    /// still holds in the region keeps its UUID; one that has left gets a
+    /// new one, as the world may hold it elsewhere. The chunks in `absent`
+    /// the backup does not have (the game had not generated them): they
+    /// stay as they are, entities included.
+    Restore { paste: Paste, absent: BTreeSet<ChunkPos> },
 }
 
 /// The blocks naturalizing remakes.
@@ -447,6 +470,26 @@ impl Operation {
             region: keep,
             edit: Edit::Prune { min_inhabited },
         })
+    }
+
+    /// Puts a region back as a backup holds it: `copy` must be
+    /// [`Stage::copy_from_backup`]'s copy of exactly that region. `None` for a
+    /// region without blocks.
+    pub fn restore(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        copy: &BackupCopy,
+    ) -> Option<Self> {
+        let selection = region.bounds()?;
+        let paste = Paste {
+            clipboard: copy.clipboard.clone(),
+            transform: Transform::IDENTITY,
+            include_air: true,
+            at: vec![selection.min],
+        };
+        let absent = copy.absent.iter().copied().collect();
+        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Restore { paste, absent } })
     }
 
     /// Remakes the grass, dirt and stone of each column of a region as the
@@ -1564,7 +1607,7 @@ impl Stage {
         let sel = op.selection;
         // A paste turns each state of the copy once.
         let pasted: Option<Pasted<'_>> = match &op.edit {
-            Edit::Paste(paste) | Edit::Move { paste, .. } => {
+            Edit::Paste(paste) | Edit::Move { paste, .. } | Edit::Restore { paste, .. } => {
                 if paste.clipboard.data_version() != self.world_version {
                     return Err(stage_error(format!(
                         "the copy comes from a world of data version {}, this world is {}; Cubit pastes between worlds of one game version",
@@ -1611,7 +1654,7 @@ impl Stage {
         let air_state = BlockState::new("minecraft:air");
         // The entities a cut or a move takes away.
         let cleared: Option<&Region> = match &op.edit {
-            Edit::Cut => Some(&op.region),
+            Edit::Cut | Edit::Restore { .. } => Some(&op.region),
             Edit::Move { from, .. } => Some(from),
             _ => None,
         };
@@ -1628,10 +1671,19 @@ impl Stage {
         let entity_files = self.world_version >= ENTITY_FILES;
         // A paste's entities, placed, by the chunk their new position is in.
         let mut placed_entities: HashMap<(i32, i32), Vec<Compound>> = HashMap::new();
+        // A restore keeps the UUIDs of the entities it replaces. Bedrock
+        // saves give every placed entity an id of its own.
+        let kept_uuids = match &op.edit {
+            Edit::Restore { .. } if self.bedrock.is_none() => {
+                self.uuids_in(op.dimension, &op.region, &regions)?
+            }
+            _ => HashSet::new(),
+        };
         if let Some((paste, ..)) = &pasted {
             let clip = &paste.clipboard;
             for &at in &paste.at {
-                let placer = Placer::new(clip.entities(), paste.transform, clip.size(), clip.origin(), at);
+                let placer = Placer::new(clip.entities(), paste.transform, clip.size(), clip.origin(), at)
+                    .keeping(&kept_uuids);
                 for e in clip.entities() {
                     let placed = placer.place(e);
                     if let Some(p) = compound_position(&placed) {
@@ -1647,6 +1699,11 @@ impl Stage {
         let outcomes = parallel(&chunks, progress, true, |&(cx, cz)| {
             let test = op.region.chunk_test(cx, cz);
             if test.is_empty() && !placed_entities.contains_key(&(cx, cz)) {
+                return Ok(Outcome::Unchanged);
+            }
+            if let Edit::Restore { absent, .. } = &op.edit
+                && absent.contains(&(cx, cz))
+            {
                 return Ok(Outcome::Unchanged);
             }
             if let Some((a, b)) = moved
@@ -1717,7 +1774,10 @@ impl Stage {
                                 }
                                 blocks.push(([x, y, z], pattern.pick([x, y, z])));
                             }
-                            (Edit::Paste(_) | Edit::Move { .. }, Some((paste, states, copied))) => {
+                            (
+                                Edit::Paste(_) | Edit::Move { .. } | Edit::Restore { .. },
+                                Some((paste, states, copied)),
+                            ) => {
                                 let Some((state, source)) = pasted_block(paste, states, [x, y, z]) else {
                                     // What a move leaves behind.
                                     if let (Edit::Move { leave, .. }, Some(from)) = (&op.edit, &from_test)
@@ -1736,7 +1796,7 @@ impl Stage {
                                     }
                                 }
                             }
-                            (Edit::Paste(_) | Edit::Move { .. }, None) => {}
+                            (Edit::Paste(_) | Edit::Move { .. } | Edit::Restore { .. }, None) => {}
                             (Edit::Cut, _) => blocks.push(([x, y, z], &air_state)),
                             // Smoothing and overlays work column by column, below.
                             (
@@ -1951,7 +2011,14 @@ impl Stage {
             if clear_entities {
                 keys.extend(chunks.iter().copied());
             }
-            let keys: Vec<(i32, i32)> = keys.into_iter().filter(|k| generated.contains(k)).collect();
+            let absent = match &op.edit {
+                Edit::Restore { absent, .. } => Some(absent),
+                _ => None,
+            };
+            let keys: Vec<(i32, i32)> = keys
+                .into_iter()
+                .filter(|k| generated.contains(k) && !absent.is_some_and(|a| a.contains(k)))
+                .collect();
             let counts = parallel(&keys, progress, false, |&(cx, cz)| {
                 let adding = placed_entities.get(&(cx, cz));
                 let existing = self.current_entities(op.dimension, cx, cz, &regions)?;
@@ -2227,6 +2294,109 @@ impl Stage {
             Ok(())
         })?;
         Ok(interior(&inside, &solid, thickness))
+    }
+
+    /// Copies a region of the world as `snapshot`, one of its backups in
+    /// `backups`, holds it, brought into this world's version's form (the
+    /// game may have upgraded the world since): only the files the region
+    /// needs are taken out of the backup (a Bedrock world's whole
+    /// database), into a folder in the stage that is removed again. Fails
+    /// where the backup's version is newer than the world's or before 1.13.
+    pub fn copy_from_backup(
+        &self,
+        backups: &cubit_session::BackupStore,
+        snapshot: &cubit_session::Snapshot,
+        dimension: Dimension,
+        region: &Region,
+        progress: &Progress,
+    ) -> Result<BackupCopy> {
+        let bounds = region.bounds().ok_or_else(|| stage_error("the selection holds no blocks"))?;
+        let folders = if self.bedrock.is_some() {
+            cubit_session::WorldFolders::single(&self.world)
+        } else {
+            self.layout.folders().clone()
+        };
+        // The region files by name: a backup made before the game moved its
+        // dimension folders keeps them elsewhere, which its own layout finds.
+        let names: HashSet<String> = bounds
+            .chunks()
+            .filter(|&(cx, cz)| !region.chunk_test(cx, cz).is_empty())
+            .map(|(cx, cz)| format!("r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32)))
+            .collect();
+        let bedrock = self.bedrock.is_some();
+        let wanted = |path: &str| {
+            if bedrock {
+                return true;
+            }
+            let mut parts = path.rsplit('/');
+            let (file, parent) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+            file == "level.dat" || (names.contains(file) && (parent == "region" || parent == "entities"))
+        };
+        let work = self.dir.join("backup-copy");
+        remove_dir(&work)?;
+        let copied = (|| {
+            let root = work.join("world");
+            backups.extract(&folders, snapshot, &wanted, &root).map_err(|e| stage_error(e.to_string()))?;
+            let main = root.join(&folders.members()[0]);
+            if !main.join("level.dat").is_file() {
+                return Err(stage_error("the backup holds no level.dat"));
+            }
+            let old = Stage::open(&work.join("stage"), &main)?;
+            if old.world_version > self.world_version {
+                return Err(stage_error(format!(
+                    "the backup was made by a newer game version (data version {}) than the world's ({})",
+                    old.world_version, self.world_version
+                )));
+            }
+            let clip = old.copy_region(dimension, region, progress)?;
+            let old_regions = old.cache()?;
+            let mut absent = Vec::new();
+            for (cx, cz) in bounds.chunks() {
+                if !region.chunk_test(cx, cz).is_empty()
+                    && old.current_chunk(dimension, cx, cz, &old_regions)?.is_none()
+                {
+                    absent.push((cx, cz));
+                }
+            }
+            let data_version = old.world_version;
+            drop(old_regions);
+            old.close()?;
+            let (clipboard, translation) = clip.for_world(self.world_version, bedrock, None);
+            Ok(BackupCopy { clipboard: Arc::new(clipboard), translation, absent, data_version })
+        })();
+        remove_dir(&work)?;
+        copied
+    }
+
+    /// The UUIDs of the entities in a region as the stage has it now,
+    /// riders included.
+    fn uuids_in(
+        &self,
+        dimension: Dimension,
+        region: &Region,
+        regions: &RegionCache,
+    ) -> Result<HashSet<u128>> {
+        let Some(bounds) = region.bounds() else { return Ok(HashSet::new()) };
+        let chunks: Vec<(i32, i32)> = bounds.chunks().collect();
+        let found = parallel(&chunks, &Progress::new(), false, |&(cx, cz)| {
+            let mut out = HashSet::new();
+            if region.chunk_test(cx, cz).is_empty() {
+                return Ok(out);
+            }
+            if self.world_version >= ENTITY_FILES {
+                if let Some(entities) = self.current_entities(dimension, cx, cz, regions)? {
+                    for e in entities.entities().filter(|e| in_region(e, region)) {
+                        crate::entity::uuids_of(e.nbt(), &mut out);
+                    }
+                }
+            } else if let Some(chunk) = self.current_chunk(dimension, cx, cz, regions)? {
+                for e in chunk.entities().filter(|e| in_region(e, region)) {
+                    crate::entity::uuids_of(e.nbt(), &mut out);
+                }
+            }
+            Ok(out)
+        })?;
+        Ok(found.into_iter().flatten().collect())
     }
 
     /// The entity chunk as the stage has it now: staged, else from the
@@ -3149,7 +3319,7 @@ impl BedrockStore {
 /// convert to Java yet, or Bedrock entities not converted
 /// ([`Clipboard::for_world`] converts them).
 fn java_refusal(op: &Operation) -> Result<()> {
-    if let Edit::Paste(paste) | Edit::Move { paste, .. } = &op.edit {
+    if let Edit::Paste(paste) | Edit::Move { paste, .. } | Edit::Restore { paste, .. } = &op.edit {
         let (blocks, entities) = bedrock_data_in(&paste.clipboard);
         if blocks > 0 {
             return Err(stage_error(format!(
@@ -3190,7 +3360,7 @@ fn bedrock_refusal(op: &Operation) -> Result<()> {
                 "Bedrock has no biome {biome}: its End has one biome, minecraft:the_end, and it has no void or biomes of data packs"
             ))),
         },
-        Edit::Paste(paste) | Edit::Move { paste, .. } => {
+        Edit::Paste(paste) | Edit::Move { paste, .. } | Edit::Restore { paste, .. } => {
             let clipboard = &paste.clipboard;
             let java_entities = clipboard
                 .entities()

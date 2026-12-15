@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { formatCount } from '../lib/format';
+import { formatBytes, formatCount, formatDate, formatRelative } from '../lib/format';
 import {
   boxChunks,
   boxOf,
@@ -35,7 +35,7 @@ import {
   type BoxPart,
   type ShapeSettings,
 } from '../lib/regions';
-import type { BrushShape, ClipboardFit, ClipboardInfo, EditSummary, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind } from '../shared/api';
+import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind } from '../shared/api';
 import { petOwnerKey, playerLabel } from '../lib/worldData';
 import type { Tool } from './WorldView';
 import type { IconSheet } from '../view/icons';
@@ -82,6 +82,13 @@ interface Props {
   onPruneMinutes(minutes: number): void;
   /** A Bedrock world: it keeps no time players spent in a chunk. */
   bedrock: boolean;
+  /** Restore: the world's backups, newest first; null while they are read. */
+  backups: BackupInfo[] | null;
+  /** The backup chosen to restore from. */
+  restoreBackup: string | null;
+  onRestoreBackup(id: string): void;
+  /** What the last preview or apply of a restore said about it. */
+  restoreNotes: string[];
   /** What hollowing fills the inside with; empty for air. */
   hollowInside: string;
   onHollowInside(text: string): void;
@@ -201,7 +208,7 @@ const paletteId = (block: string) => {
 export function editProblem(mode: Mode, selected: boolean, rows: PatternRow[], mask: string, ground: string, on = '', leave = ''): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
   if (mode === 'smooth') return ground.trim() ? maskProblem(ground) : null;
-  if (mode === 'stack' || mode === 'biome' || mode === 'naturalize' || mode === 'delete') return null;
+  if (mode === 'stack' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore') return null;
   // A move's "Leave behind" and hollowing's "Fill the inside with" are blocks, empty for air.
   if (mode === 'move' || mode === 'hollow') return leave.trim() ? maskProblem(leave) : null;
   if (mode === 'overlay') return (on.trim() ? maskProblem(on) : null) ?? patternProblem(rows);
@@ -216,6 +223,7 @@ const MODE_TITLE: Record<Mode, [string, string]> = {
   hollow: ['Hollow', 'Shift H'],
   naturalize: ['Naturalize', 'Shift N'],
   delete: ['Delete chunks', 'Shift Del'],
+  restore: ['Restore', 'Shift R'],
   biome: ['Biome', 'Y'],
   stack: ['Stack', 'K'],
   move: ['Move', 'V'],
@@ -752,6 +760,47 @@ export function EditPanel(props: Props) {
     </section>
   );
 
+  const restoreSection = (
+    <section className="edit-section" aria-labelledby="edit-restore">
+      <div className="edit-section-head">
+        <h3 id="edit-restore">Backup</h3>
+      </div>
+      {props.backups === null ? (
+        <p className="edit-meta">Reading the world's backups...</p>
+      ) : props.backups.length === 0 ? (
+        <p className="edit-meta">This world has no backups yet. Cubit takes one before every save; the library's Back up now takes one at any time.</p>
+      ) : (
+        <>
+          <select
+            className="select edit-wide"
+            aria-label="Backup to restore from"
+            value={props.restoreBackup ?? ''}
+            onChange={(e) => props.onRestoreBackup(e.target.value)}
+          >
+            {props.backups.map((b) => (
+              <option key={b.id} value={b.id} title={`${b.label}, ${formatBytes(b.sizeBytes)}`}>
+                {formatDate(b.created)}, {b.label}
+              </option>
+            ))}
+          </select>
+          {(() => {
+            const b = props.backups.find((x) => x.id === props.restoreBackup);
+            return b && <p className="edit-meta">Taken {formatRelative(b.created)}, {formatBytes(b.sizeBytes)}.</p>;
+          })()}
+          <p className="edit-meta">
+            The selection as the backup holds it: its blocks, their data and the entities in it, as one step you can undo. The rest of the world stays as it is.
+            {!props.bedrock && ' Entities still in the selection keep who they are; one that has left since comes back as a new one.'}
+          </p>
+          {props.restoreNotes.map((n) => (
+            <p key={n} className="edit-meta">
+              {n}
+            </p>
+          ))}
+        </>
+      )}
+    </section>
+  );
+
   const chunkRange = bounds && `${formatCount(chunkCount(bounds))} ${chunkCount(bounds) === 1 ? 'chunk' : 'chunks'}, from chunk ${Math.floor(bounds.min[0] / 16)} ${Math.floor(bounds.min[2] / 16)} to ${Math.floor(bounds.max[0] / 16)} ${Math.floor(bounds.max[2] / 16)}`;
   const deleteSection = bounds && (
     <section className="edit-section" aria-labelledby="edit-delete">
@@ -1209,6 +1258,7 @@ export function EditPanel(props: Props) {
           {mode === 'hollow' && hollowSection}
           {mode === 'naturalize' && naturalizeSection}
           {mode === 'delete' && deleteSection}
+          {mode === 'restore' && restoreSection}
           {mode === 'biome' && biomeSection}
           {mode === 'stack' && stackSection}
           {mode === 'move' && moveSection}

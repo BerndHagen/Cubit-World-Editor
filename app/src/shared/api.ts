@@ -652,6 +652,14 @@ export interface OverlayOperation {
 }
 
 /** A region moved `by` blocks with its block data and entities, what it leaves set to `leave` (air when empty). */
+/** A region put back as one of the world's backups (`backup`, its id) holds it: blocks, their data and the entities in it. */
+export interface RestoreOperation {
+  name: string;
+  dimension: Dimension;
+  region: RegionSpec;
+  backup: string;
+}
+
 /** Hollowing (a shell `thickness` thick stays, the inside becomes `pattern`, air when empty), naturalizing, deleting every chunk a region reaches, or pruning: every chunk of the dimension it does not reach. */
 export interface TerrainOperation {
   name: string;
@@ -839,6 +847,8 @@ export interface EditResult {
   changed: { dimension: Dimension; x: number; z: number }[];
   /** The history afterwards. */
   history: HistoryEntry[];
+  /** What the user should know about what was done, as sentences: for a restore, what the backup did not have or what changed form. */
+  notes: string[];
 }
 
 /** One operation of the history. */
@@ -1074,6 +1084,11 @@ export interface CubitApi {
     previewBrush(op: BrushOperation): Promise<EditResult>;
     brush(op: BrushOperation): Promise<EditResult>;
     terrain(op: TerrainOperation): Promise<EditResult>;
+    /** The world's backups, newest first, Bedrock worlds' included: what a region can be restored from. */
+    backups(): Promise<BackupInfo[]>;
+    /** Restoring a region from a backup: what it would change, and staged. */
+    previewRestore(op: RestoreOperation): Promise<EditResult>;
+    restore(op: RestoreOperation): Promise<EditResult>;
     previewMove(op: MoveOperation): Promise<EditResult>;
     move(op: MoveOperation): Promise<EditResult>;
     /** The lowest and highest heights blocks can be at where x, z is, as the world stores them; null where the game has not generated it. */

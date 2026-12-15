@@ -16,7 +16,7 @@ Sources, read in full on 2026-12-08:
 | Convert a world to another version or edition | Amulet: converter | **Missing** |
 | Check a world reads and writes back exactly | (neither) | **Have**, Cubit's own |
 | Back up before changing; back up by hand | WorldEdit: snapshots | **Have** |
-| Restore a backup from the app; restore only a selection from a backup | WorldEdit `/restore`, `/snapshot` | **Partial**: whole backups restore in the app (asked first; the world as it was is kept as a backup by name; staged edits dropped); restoring only a selection is missing |
+| Restore a backup from the app; restore only a selection from a backup | WorldEdit `/restore`, `/snapshot` | **Have** (selection 2026-12-15): whole backups restore in the app (asked first; the world as it was is kept as a backup by name; staged edits dropped); a selection restores from any backup as an undoable operation (the Restore tool, `cubit stage ... restore`): blocks, block entity data and entities, entities still there keeping their UUIDs, chunks the backup lacks left alone, a backup of an older version brought into the world's, Bedrock worlds too; checked by each game (`tools/gate/restore.mjs`). Biomes are not restored |
 | Refuse to write while the game holds the world | (neither documents it) | **Have** |
 | Edit world settings: `level.dat` (spawn, game rules, time, weather, difficulty, game mode) | MCEdit Unified, Amulet's stated aim | **Have**: World data, Java 1.13 to 26.3 and Bedrock, each checked by the game; the seed read only |
 | Players: list, position, face, open the view there | (neither) | **Have** |
@@ -131,5 +131,5 @@ Cubit's base is strong where the two references are weak: exact writing with a c
 6. World data: editing entities and block entities in place (settings, game rules, players with items, the respawn point and Raw data done).
 7. Chunks: done (delete and prune).
 8. Brushes: features and forests, the tree and flood-fill tools, a state cycler (raise, lower, erode, dilate, morph, gravity, snow, splatter, extinguish, heightmap and stamping the copy done).
-9. Restore a selection from a backup (whole backups done).
+9. Backups: done (whole worlds and selections).
 10. Bedrock: forms before 1.2.13 (worlds, blocks, biomes, entities, block entities, players, World data and chunks done). Converting a whole world between versions or editions; scripting.

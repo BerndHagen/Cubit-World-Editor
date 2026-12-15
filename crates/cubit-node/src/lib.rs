@@ -557,8 +557,17 @@ impl From<&cubit_session::Snapshot> for BackupInfo {
     }
 }
 
-fn store() -> cubit_session::BackupStore {
+pub(crate) fn store() -> cubit_session::BackupStore {
     cubit_session::BackupStore::new(cubit_session::BackupStore::default_location())
+}
+
+/// The folders a world's backups cover: a server world's Nether and End
+/// folders too, a Bedrock world's one folder (its saves back it up).
+pub(crate) fn backup_folders(world: &std::path::Path) -> Result<cubit_session::WorldFolders> {
+    if cubit_bedrock::is_bedrock_world(world) {
+        return Ok(cubit_session::WorldFolders::single(world));
+    }
+    Ok(cubit_world::Layout::of(world).map_err(io_error)?.folders().clone())
 }
 
 /// The world's folders: a server world's Nether and End folders too.

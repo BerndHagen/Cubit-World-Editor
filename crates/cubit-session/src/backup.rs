@@ -354,17 +354,7 @@ impl BackupStore {
     /// alone. A snapshot of folders the world no longer has is refused.
     pub fn restore_changes(&self, folders: &WorldFolders, snapshot: &Snapshot) -> Result<Vec<Change>> {
         let dir = self.world_dir(&folders.main())?;
-        // The folders the snapshot covers, and the folder its paths start in, relative to the root now.
-        let (scope, prefix): (&[String], &str) = if snapshot.folders == folders.members() {
-            (folders.members(), "")
-        } else if snapshot.folders.iter().all(String::is_empty) {
-            (&folders.members()[..1], &folders.members()[0])
-        } else {
-            return Err(SessionError::corrupt(
-                &folders.main(),
-                "the backup holds folders the world is no longer kept in",
-            ));
-        };
+        let (scope, prefix) = scope_of(folders, snapshot)?;
         let mut changes = Vec::new();
         let mut kept = Vec::with_capacity(snapshot.files.len());
         for file in &snapshot.files {
@@ -388,6 +378,56 @@ impl BackupStore {
             }
         }
         Ok(changes)
+    }
+}
+
+impl BackupStore {
+    /// Copies the files of `snapshot` that `wanted` picks (given each path
+    /// relative to the world's root now, as [`BackupStore::restore_changes`]
+    /// places it) into `dest`, at the same paths: a part of the world as it
+    /// was, to read from. Each copy is checked against its digest. Returns
+    /// how many files it copied.
+    pub fn extract(
+        &self,
+        folders: &WorldFolders,
+        snapshot: &Snapshot,
+        wanted: &dyn Fn(&str) -> bool,
+        dest: &Path,
+    ) -> Result<usize> {
+        let dir = self.world_dir(&folders.main())?;
+        let (_, prefix) = scope_of(folders, snapshot)?;
+        let mut copied = 0;
+        for file in &snapshot.files {
+            let path = prefixed(prefix, &file.path);
+            if !wanted(&path) {
+                continue;
+            }
+            let object = self.object(&dir, file.digest);
+            let target = dest.join(&path);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| SessionError::io(parent, e))?;
+            }
+            fs::copy(&object, &target).map_err(|e| SessionError::io(&object, e))?;
+            if digest_file(&target).map_err(|e| SessionError::io(&target, e))? != file.digest {
+                return Err(SessionError::corrupt(&object, "the backup copy is damaged"));
+            }
+            copied += 1;
+        }
+        Ok(copied)
+    }
+}
+
+/// The folders a snapshot covers and the folder its paths start in,
+/// relative to the world's root now: a snapshot of the main folder alone,
+/// taken before Cubit saw the world's other folders, covers that folder.
+/// A snapshot of folders the world no longer has is refused.
+fn scope_of<'a>(folders: &'a WorldFolders, snapshot: &Snapshot) -> Result<(&'a [String], &'a str)> {
+    if snapshot.folders == folders.members() {
+        Ok((folders.members(), ""))
+    } else if snapshot.folders.iter().all(String::is_empty) {
+        Ok((&folders.members()[..1], &folders.members()[0]))
+    } else {
+        Err(SessionError::corrupt(&folders.main(), "the backup holds folders the world is no longer kept in"))
     }
 }
 

@@ -17,7 +17,7 @@
 //! Other positions an entity remembers, such as a villager's bed and work
 //! place, are kept as they were; the game finds new ones.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
 
 use cubit_nbt::{Compound, List, Tag, TagKind};
@@ -57,6 +57,16 @@ fn counterclockwise(d: &str) -> &'static str {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The UUIDs of an entity and of every rider on it, added to `out`.
+pub(crate) fn uuids_of(c: &Compound, out: &mut HashSet<u128>) {
+    if let Some(u) = uuid_of(c) {
+        out.insert(u);
+    }
+    for p in c.get_list("Passengers").into_iter().flat_map(List::iter).filter_map(Tag::as_compound) {
+        uuids_of(p, out);
+    }
 }
 
 /// A UUID as stored: an int array since 1.16, two longs before.
@@ -160,6 +170,18 @@ impl Placer {
             collect(e, &mut uuids);
         }
         Self { transform, size, origin, at, uuids }
+    }
+
+    /// The same, but the entities whose UUID is in `keep` keep it: a
+    /// restore puts back entities the world still holds there, replacing
+    /// them, so nothing else in the world can have their UUIDs.
+    pub(crate) fn keeping(mut self, keep: &HashSet<u128>) -> Self {
+        for (old, new) in &mut self.uuids {
+            if keep.contains(old) {
+                *new = *old;
+            }
+        }
+        self
     }
 
     /// A position in the copied box, in blocks with fractions, where it lands.
@@ -449,5 +471,18 @@ mod tests {
         let r = riders.iter().next().and_then(Tag::as_compound).unwrap();
         assert_ne!(r.get("UUID"), Some(&Tag::IntArray(vec![5, 6, 7, 8])));
         assert_eq!(doubles(r, "Pos").unwrap()[0], 5.5);
+
+        // A restore keeps the UUIDs it is told to, and what refers to them follows.
+        let keep: std::collections::HashSet<u128> = [uuid_of(&horse).unwrap()].into();
+        let placer =
+            Placer::new([&horse, &pig], Transform::IDENTITY, [1, 1, 1], [0, 0, 0], [0, 0, 0]).keeping(&keep);
+        let (h, p) = (placer.place(&horse), placer.place(&pig));
+        assert_eq!(h.get("UUID"), horse.get("UUID"), "kept");
+        assert_ne!(p.get("UUID"), pig.get("UUID"), "not kept: a new one");
+        let Some(Tag::Compound(l)) = p.get("leash") else { panic!() };
+        assert_eq!(l.get("UUID"), horse.get("UUID"), "the leash still names the horse");
+        let mut all = std::collections::HashSet::new();
+        uuids_of(&horse, &mut all);
+        assert_eq!(all.len(), 2, "the horse and its rider");
     }
 }

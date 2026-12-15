@@ -5,7 +5,7 @@
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { ChunkInfo, Dimension, EditOperation, EditSummary, FindResult, HistoryEntry } from '../src/shared/api';
+import type { BackupInfo, ChunkInfo, Dimension, EditOperation, EditSummary, FindResult, HistoryEntry } from '../src/shared/api';
 
 export interface NativeWorldInfo {
   folder: string;
@@ -156,6 +156,14 @@ export interface NativeEditResult {
   summary?: EditSummary | null;
   changed: { dimension: string; x: number; z: number }[];
   cancelled: boolean;
+  notes: string[];
+}
+
+export interface NativeRestoreOperation {
+  name: string;
+  dimension: Dimension;
+  region: NativeRegion;
+  backup: string;
 }
 
 /** An operation as the core takes it: no mask is `undefined`, as Node-API's optional fields refuse `null`. */
@@ -314,6 +322,9 @@ export interface NativeEditor {
   overlay(op: NativeOverlayOperation): Promise<NativeEditResult>;
   previewTerrain(op: NativeTerrainOperation): Promise<NativeEditResult>;
   terrain(op: NativeTerrainOperation): Promise<NativeEditResult>;
+  backups(): Promise<BackupInfo[]>;
+  previewRestore(op: NativeRestoreOperation): Promise<NativeEditResult>;
+  restore(op: NativeRestoreOperation): Promise<NativeEditResult>;
   previewBrush(op: NativeBrushOperation): Promise<NativeEditResult>;
   brush(op: NativeBrushOperation): Promise<NativeEditResult>;
   previewMove(op: NativeMoveOperation): Promise<NativeEditResult>;

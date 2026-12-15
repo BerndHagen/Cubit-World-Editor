@@ -32,11 +32,11 @@ import {
   type ShapeSettings,
 } from '../lib/regions';
 import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as resizeBox, type Face } from '../lib/handles';
-import { formatBytes, formatCount } from '../lib/format';
+import { formatBytes, formatCount, formatDate } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { BackupInfo, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { drawnBounds } from '../view/picture';
@@ -247,6 +247,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [hollowThickness, setHollowThickness] = useState(1);
   const [deleteOutside, setDeleteOutside] = useState(false);
   const [pruneMinutes, setPruneMinutes] = useState(0);
+  const [backups, setBackups] = useState<BackupInfo[] | null>(null);
+  const [restoreBackup, setRestoreBackup] = useState<string | null>(null);
+  const [restoreNotes, setRestoreNotes] = useState<string[]>([]);
+  /** Read the backups again: a save takes one. */
+  const [backupsAsk, setBackupsAsk] = useState(0);
   const [hollowInside, setHollowInside] = useState('');
   const [stackCount, setStackCount] = useState(1);
   const [stackDirection, setStackDirection] = useState<StackDirection>('up');
@@ -333,6 +338,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
    */
   const bedrock = world.edition === 'bedrock';
   const cellKind = biomeCell(world.dataVersion, dimension ?? 'overworld');
+  const restoreProblem = backups === null ? 'Reading the backups...' : backups.length === 0 ? 'This world has no backups to restore from.' : !restoreBackup ? 'Choose a backup to restore from.' : null;
   const biomeTrouble = biomeProblem(biome, biomes, world.dataVersion, biomeOnly);
 
   useEffect(() => {
@@ -753,7 +759,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   useEffect(() => {
     setPreview(null);
     setEditNote(null);
-  }, [mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness]);
+    setRestoreNotes([]);
+  }, [restoreBackup, mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -813,6 +820,23 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
 
   const ready = editorReady && dimension !== null && !busy;
+  // The backups a selection can be restored from, read when Restore is chosen and after each save.
+  useEffect(() => {
+    if (mode !== 'restore' || !editorReady) return;
+    let live = true;
+    api.editor.backups().then(
+      (list) => {
+        if (!live) return;
+        setBackups(list);
+        // The newest unless one still listed is chosen.
+        setRestoreBackup((chosen) => (list.some((b) => b.id === chosen) ? chosen : (list[0]?.id ?? null)));
+      },
+      (e) => live && setNotice({ text: `The backups could not be read: ${(e as Error).message}`, error: true }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [mode, editorReady, backupsAsk]);
   /** Why a search cannot run now; null when it can. */
   const findProblem: string | null = !find.text.trim()
       ? 'Name a block to find, such as diamond_ore.'
@@ -842,7 +866,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     ? placingProblem()
     : mode === 'paste'
       ? pasteProblem(clipboard, pasteAt)
-      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'biome' ? biomeTrouble : null));
+      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'biome' ? biomeTrouble : mode === 'restore' ? restoreProblem : null));
   const canRun = ready && problem === null;
   /** The operation the inspector describes, as the step that previews it and the one that applies it, and what follows applying it. */
   const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult>; after?(): void } | null => {
@@ -890,6 +914,17 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
               : deleteChunksOperation(dimension, region)
             : naturalizeOperation(dimension, region);
       return { name: op.name, preview: () => api.editor.previewTerrain(op), apply: () => api.editor.terrain(op) };
+    }
+    if (mode === 'restore') {
+      const chosen = backups?.find((b) => b.id === restoreBackup);
+      if (!chosen) return null;
+      const op = { name: `Restore from ${formatDate(chosen.created)}`, dimension, region, backup: chosen.id };
+      const noted = (step: () => Promise<EditResult>) => async () => {
+        const r = await step();
+        setRestoreNotes(r.notes);
+        return r;
+      };
+      return { name: op.name, preview: noted(() => api.editor.previewRestore(op)), apply: noted(() => api.editor.restore(op)) };
     }
     if (mode === 'move') {
       const op = moveOperation(dimension, region, moveBy, moveAir, moveLeave);
@@ -1195,6 +1230,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       const saved = await track('save', operations(staged), () => api.editor.save(), () => ({}));
       if (!saved) return;
       setHistory([]);
+      setBackupsAsk((n) => n + 1);
       setNotice({ text: `Saved ${operations(saved.operations)} into the world. A backup was taken first.`, error: false });
     } catch (e) {
       setNotice({ text: `Not saved: ${(e as Error).message}`, error: true });
@@ -1307,6 +1343,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'h' && e.shiftKey) chooseMode('hollow');
     else if (key === 'n' && e.shiftKey) chooseMode('naturalize');
     else if (e.key === 'Delete' && e.shiftKey) chooseMode('delete');
+    else if (key === 'r' && e.shiftKey) chooseMode('restore');
     else if (key === 'h') setTool('shape');
     else if (key === 'n') setTool('line');
     else if (key === 'f' && e.shiftKey) chooseMode('fill');
@@ -1984,6 +2021,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="hollow" label="Hollow" keys="Shift+H" detail="Empties what the solid blocks in the selection enclose, keeping a shell." pressed={!inspectsTool && mode === 'hollow'} onClick={() => chooseMode('hollow')} />
         <ToolButton icon="naturalize" label="Naturalize" keys="Shift+N" detail="Makes the grass, dirt and stone of the selection as the ground is: grass, three of dirt, stone." pressed={!inspectsTool && mode === 'naturalize'} onClick={() => chooseMode('naturalize')} />
         <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, or every chunk outside it, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />
+        <ToolButton icon="restore" label="Restore" keys="Shift+R" detail="Puts the selection back as one of the world's backups holds it: blocks, their data and entities." pressed={!inspectsTool && mode === 'restore'} onClick={() => chooseMode('restore')} />
         <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
         <ToolButton icon="move" label="Move" keys="V" detail="Moves the selection's blocks, block data and entities." pressed={!inspectsTool && mode === 'move'} onClick={() => chooseMode('move')} />
@@ -2190,6 +2228,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         pruneMinutes={pruneMinutes}
         onPruneMinutes={setPruneMinutes}
         bedrock={bedrock}
+        backups={backups}
+        restoreBackup={restoreBackup}
+        onRestoreBackup={setRestoreBackup}
+        restoreNotes={restoreNotes}
         hollowInside={hollowInside}
         onHollowInside={setHollowInside}
         onSmoothPasses={setSmoothPasses}

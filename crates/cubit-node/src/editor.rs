@@ -15,7 +15,7 @@ use cubit_world::clipboard::{Clipboard, Translation};
 use cubit_world::region::{BrushShape, Edge, Region, fitted_outline, prism_outline};
 use cubit_world::shape::{SHAPE_MAX, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{
-    ChunkKey, Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection, Stage, Summary,
+    BackupCopy, ChunkKey, Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection, Stage, Summary,
 };
 use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
@@ -377,6 +377,17 @@ pub struct MoveOperation {
     pub leave: Vec<PatternEntry>,
 }
 
+/// A region put back as one of the world's backups holds it.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct RestoreOperation {
+    pub name: String,
+    pub dimension: String,
+    pub region: RegionSpec,
+    /// The backup's id, as the world's backups list it.
+    pub backup: String,
+}
+
 /// Hollowing or naturalizing a region.
 #[napi(object)]
 #[derive(Clone, Debug)]
@@ -447,6 +458,9 @@ pub struct EditResult {
     pub changed: Vec<ChangedChunk>,
     /// Stopped by [`Editor::cancel`] before it finished; it changed nothing.
     pub cancelled: bool,
+    /// What the user should know about what was done, as sentences: for a
+    /// restore, what the backup did not have or what changed form.
+    pub notes: Vec<String>,
 }
 
 /// How far the running step has come: chunks, or for a magic wand the
@@ -892,6 +906,8 @@ pub struct Editor {
     wand: Wand,
     /// The player of this world whom tamed animals pasted from the other edition are given to.
     pet_owner: Mutex<Option<Owner>>,
+    /// The last region copied from a backup, for its restore's Preview and Apply.
+    restore_copy: Arc<Mutex<Option<RestoreCopy>>>,
 }
 
 #[derive(Debug)]
@@ -911,6 +927,7 @@ impl Task for OpenEditorTask {
             running: Running::default(),
             wand: Wand::default(),
             pet_owner: Mutex::new(None),
+            restore_copy: Arc::default(),
         })
     }
 
@@ -940,6 +957,11 @@ enum Step {
         spec: MoveSpec,
         apply: bool,
     },
+    /// A restore, built once its region is copied from the backup.
+    Restore {
+        spec: RestoreSpec,
+        apply: bool,
+    },
     Undo,
     Redo,
 }
@@ -952,6 +974,113 @@ struct StackSpec {
     count: u32,
     direction: [i32; 3],
     include_air: bool,
+}
+
+#[derive(Debug)]
+pub struct EditorBackupsTask(PathBuf);
+
+impl Task for EditorBackupsTask {
+    type Output = Vec<crate::BackupInfo>;
+    type JsValue = Vec<crate::BackupInfo>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let folders = crate::backup_folders(&self.0)?;
+        let snapshots = crate::store().snapshots(&folders).map_err(error)?;
+        Ok(snapshots.iter().rev().map(crate::BackupInfo::from).collect())
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[derive(Debug)]
+struct RestoreSpec {
+    name: String,
+    dimension: Dimension,
+    region: Region,
+    backup: String,
+}
+
+/// The last region copied from a backup: Preview and Apply read it once.
+#[derive(Debug)]
+struct RestoreCopy {
+    backup: String,
+    dimension: Dimension,
+    region: Region,
+    copy: BackupCopy,
+}
+
+impl RestoreSpec {
+    /// The restore as an operation, with what to tell about it: the region
+    /// copied from the backup, or taken from `cache` when it was the last.
+    fn operation(
+        &self,
+        stage: &Stage,
+        cache: &Mutex<Option<RestoreCopy>>,
+        progress: &Progress,
+    ) -> cubit_world::Result<(Operation, Vec<String>)> {
+        let mut cached = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hit = cached.as_ref().is_some_and(|c| {
+            c.backup == self.backup && c.dimension == self.dimension && c.region == self.region
+        });
+        if !hit {
+            let store = crate::store();
+            let folders = crate::backup_folders(stage.world())
+                .map_err(|e| cubit_world::Error::Edit { reason: e.to_string() })?;
+            let snapshot = store
+                .snapshots(&folders)
+                .map_err(|e| cubit_world::Error::Edit { reason: e.to_string() })?
+                .into_iter()
+                .find(|s| s.id == self.backup)
+                .ok_or_else(|| cubit_world::Error::Edit {
+                    reason: "that backup is not one of this world's".into(),
+                })?;
+            let copy = stage.copy_from_backup(&store, &snapshot, self.dimension, &self.region, progress)?;
+            *cached = Some(RestoreCopy {
+                backup: self.backup.clone(),
+                dimension: self.dimension,
+                region: self.region.clone(),
+                copy,
+            });
+        }
+        let copy = &cached.as_ref().expect("filled above").copy;
+        let op = Operation::restore(self.name.clone(), self.dimension, self.region.clone(), copy)
+            .ok_or_else(|| cubit_world::Error::Edit { reason: "the selection holds no blocks".into() })?;
+        Ok((op, restore_notes(copy, stage.world_version())))
+    }
+}
+
+/// What a restore should say: chunks the backup does not have, and what
+/// bringing the backup into the world's version changed or could not keep.
+fn restore_notes(copy: &BackupCopy, world_version: i32) -> Vec<String> {
+    let mut notes = Vec::new();
+    match copy.absent.len() {
+        0 => {}
+        1 => notes.push(
+            "1 chunk of the selection was not generated when the backup was made; it stays as it is.".into(),
+        ),
+        n => notes.push(format!(
+            "{n} chunks of the selection were not generated when the backup was made; they stay as they are."
+        )),
+    }
+    let t = &copy.translation;
+    if copy.data_version != world_version && (t.changed > 0 || t.data_changed > 0) {
+        notes.push(format!(
+            "The backup is from an older game version: {} kinds of block and {} block entities and entities were brought into the world's form.",
+            t.changed, t.data_changed
+        ));
+    }
+    if !t.unknown.is_empty() {
+        let list: Vec<String> =
+            t.unknown.iter().map(|(id, n)| format!("{n} {}", id.trim_start_matches("minecraft:"))).collect();
+        notes.push(format!("Not in the world's version, left as the world has them: {}.", list.join(", ")));
+    }
+    if !t.data_lost.is_empty() {
+        let list: Vec<String> = t.data_lost.iter().map(|(what, n)| format!("{n} x {what}")).collect();
+        notes.push(format!("Not carried over: {}.", list.join(", ")));
+    }
+    notes
 }
 
 #[derive(Debug)]
@@ -1011,6 +1140,7 @@ pub struct EditTask {
     stage: Arc<Mutex<Stage>>,
     step: Option<Step>,
     running: Running,
+    restore_copy: Arc<Mutex<Option<RestoreCopy>>>,
 }
 
 /// Marks a step as the one running while it lives.
@@ -1038,7 +1168,8 @@ impl Task for EditTask {
         let mut stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let step = self.step.take().ok_or_else(|| error("this edit ran already"))?;
         let (_guard, progress) = RunningGuard::start(&self.running);
-        let none = || EditResult { summary: None, changed: Vec::new(), cancelled: false };
+        let none = || EditResult { summary: None, changed: Vec::new(), cancelled: false, notes: Vec::new() };
+        let mut notes = Vec::new();
         let result = (|| -> cubit_world::Result<EditResult> {
             let step = match step {
                 Step::Stack { spec, apply } => {
@@ -1049,14 +1180,20 @@ impl Task for EditTask {
                     let op = spec.operation(&stage, &progress)?;
                     if apply { Step::Apply(op) } else { Step::Preview(op) }
                 }
+                Step::Restore { spec, apply } => {
+                    let (op, n) = spec.operation(&stage, &self.restore_copy, &progress)?;
+                    notes = n;
+                    if apply { Step::Apply(op) } else { Step::Preview(op) }
+                }
                 other => other,
             };
             Ok(match step {
-                Step::Stack { .. } | Step::Move { .. } => none(),
+                Step::Stack { .. } | Step::Move { .. } | Step::Restore { .. } => none(),
                 Step::Preview(op) => EditResult {
                     summary: Some((&stage.preview_with(&op, &progress)?).into()),
                     changed: Vec::new(),
                     cancelled: false,
+                    notes: std::mem::take(&mut notes),
                 },
                 Step::Apply(op) => {
                     let before = stage.applied();
@@ -1067,13 +1204,19 @@ impl Task for EditTask {
                     } else {
                         Vec::new()
                     };
-                    EditResult { summary: Some((&summary).into()), changed: chunks, cancelled: false }
+                    EditResult {
+                        summary: Some((&summary).into()),
+                        changed: chunks,
+                        cancelled: false,
+                        notes: std::mem::take(&mut notes),
+                    }
                 }
                 Step::Undo => match stage.undo_with(&progress)? {
                     Some(s) => EditResult {
                         summary: Some((&s).into()),
                         changed: changed(&stage.history()[stage.applied()].chunks),
                         cancelled: false,
+                        notes: Vec::new(),
                     },
                     None => none(),
                 },
@@ -1082,6 +1225,7 @@ impl Task for EditTask {
                         summary: Some((&s).into()),
                         changed: changed(&stage.history()[stage.applied() - 1].chunks),
                         cancelled: false,
+                        notes: Vec::new(),
                     },
                     None => none(),
                 },
@@ -1137,6 +1281,7 @@ impl Task for CopyTask {
                         summary: Some((&summary).into()),
                         changed: chunks,
                         cancelled: false,
+                        notes: Vec::new(),
                     });
                 }
                 // A cut stopped while clearing keeps nothing: neither the copy nor the change.
@@ -1485,6 +1630,15 @@ impl Editor {
         .ok_or_else(|| error("the region holds no blocks"))
     }
 
+    fn restore_spec(&self, op: &RestoreOperation) -> Result<RestoreSpec> {
+        Ok(RestoreSpec {
+            name: op.name.clone(),
+            dimension: dimension(&op.dimension)?,
+            region: region(&op.region, &self.wand)?,
+            backup: op.backup.clone(),
+        })
+    }
+
     fn move_spec(&self, op: &MoveOperation) -> Result<MoveSpec> {
         let leave = if op.leave.is_empty() {
             Pattern::single(BlockState::new("minecraft:air"))
@@ -1511,6 +1665,7 @@ impl Editor {
             stage: self.stage.clone(),
             step: Some(step),
             running: self.running.clone(),
+            restore_copy: self.restore_copy.clone(),
         })
     }
 }
@@ -1637,6 +1792,25 @@ impl Editor {
     #[napi]
     pub fn terrain(&self, op: TerrainOperation) -> Result<AsyncTask<EditTask>> {
         Ok(self.task(Step::Apply(self.terrain_operation(&op)?)))
+    }
+
+    /// The world's backups, newest first: what a region can be restored from.
+    #[napi]
+    pub fn backups(&self) -> AsyncTask<EditorBackupsTask> {
+        let world = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner).world().to_owned();
+        AsyncTask::new(EditorBackupsTask(world))
+    }
+
+    /// Counts what restoring a region from a backup would change.
+    #[napi]
+    pub fn preview_restore(&self, op: RestoreOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Restore { spec: self.restore_spec(&op)?, apply: false }))
+    }
+
+    /// Stages restoring a region from one of the world's backups.
+    #[napi]
+    pub fn restore(&self, op: RestoreOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Restore { spec: self.restore_spec(&op)?, apply: true }))
     }
 
     /// Counts what a move would change.

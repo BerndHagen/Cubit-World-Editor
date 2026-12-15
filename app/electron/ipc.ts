@@ -8,7 +8,7 @@ import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
 import type { WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, RestoreOperation, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
 import { EYE_HEIGHT } from '../src/lib/players';
@@ -16,7 +16,7 @@ import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { WorldPictures } from './worldPictures';
-import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeRestoreOperation, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -926,7 +926,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   const result = (r: NativeEditResult, e: NativeEditor): EditResult => {
     const changed = r.changed.map((c) => ({ dimension: c.dimension as Dimension, x: c.x, z: c.z }));
     if (viewer && changed.length) viewer.forget(changed.flatMap((c) => [c.x, c.z]));
-    return { summary: r.summary ?? null, cancelled: r.cancelled, changed, history: e.history() };
+    return { summary: r.summary ?? null, cancelled: r.cancelled, changed, history: e.history(), notes: r.notes ?? [] };
   };
   /** Waits for an editor step, sending its progress to the page while it runs. */
   const withProgress = async <T>(event: IpcMainInvokeEvent, e: NativeEditor, step: Promise<T>): Promise<T> => {
@@ -1128,6 +1128,23 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:preview-overlay', (event, op) => {
     const e = requireEditor();
     return tracked(event, e, e.previewOverlay(overlayOf(op)));
+  });
+  /** A restore as the page sends it: a name, the dimension, the region and a backup's id; the core finds the backup. */
+  const restoreOf = (value: unknown): NativeRestoreOperation => {
+    const v = value as Partial<RestoreOperation> | null;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || typeof v.backup !== 'string' || !/^[0-9A-Za-z_-]{1,64}$/.test(v.backup)) {
+      throw new Error('Restoring needs a name and one of the world\'s backups');
+    }
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), backup: v.backup };
+  };
+  handle('editor:backups', () => requireEditor().backups());
+  handle('editor:preview-restore', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewRestore(restoreOf(op)));
+  });
+  handle('editor:restore', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.restore(restoreOf(op)));
   });
   handle('editor:preview-terrain', (event, op) => {
     const e = requireEditor();

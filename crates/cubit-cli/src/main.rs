@@ -175,6 +175,11 @@ Usage:
                                 delete every chunk the area reaches, top to
                                 bottom, with its entities and points of
                                 interest: the game makes them anew
+      restore <backup> <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
+                                put the box back as the backup holds it
+                                (cubit backups lists them): blocks, their
+                                data and the entities in it; chunks the
+                                backup does not have stay as they are
       prune <x1> <z1> <x2> <z2> [inhabited <minutes>] [nether|end]
                                 delete every chunk of the dimension outside
                                 the area; with inhabited, keep those players
@@ -1354,6 +1359,14 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let op = parse_import(&stage, Path::new(file), rest)?;
             print_summary("Staged", &stage.apply(&op)?);
         }
+        ["restore", id, rest @ ..] => {
+            let op = parse_restore(&stage, world, id, rest)?;
+            print_summary("Staged", &stage.apply(&op)?);
+        }
+        ["preview", "restore", id, rest @ ..] => {
+            let op = parse_restore(&stage, world, id, rest)?;
+            print_summary("Would change", &stage.preview(&op)?);
+        }
         [
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
             | "biome" | "hollow" | "naturalize" | "delete-chunks" | "prune"),
@@ -1992,11 +2005,57 @@ fn parse_import(stage: &Stage, file: &Path, args: &[&str]) -> Result<Operation> 
     let options = PasteOptions::parse(&args[3..])?;
     let read = structure::read(&std::fs::read(file)?)?;
     let (clipboard, translation) = read.for_world(stage.world_version(), stage.is_bedrock(), None);
-    if read.data_version() != stage.world_version() {
+    print_translation(read.data_version(), stage.world_version(), &translation);
+    Ok(options.paste("Import", at, clipboard))
+}
+
+/// `backup x1 y1 z1 x2 y2 z2 [nether|end]`: the box copied from the backup,
+/// and putting it back.
+fn parse_restore(stage: &Stage, world: &Path, id: &str, args: &[&str]) -> Result<Operation> {
+    let v: [i32; 6] =
+        whole_numbers(args).map_err(|_| "restore needs the box: x1 y1 z1 x2 y2 z2; see cubit help")?;
+    if args.len() > 7 {
+        return Err("restore takes the backup, the box and a dimension; see cubit help".into());
+    }
+    let dimension = parse_dimension(args.get(6))?;
+    let store = BackupStore::new(BackupStore::default_location());
+    let snapshot = store
+        .snapshots(&backup_folders(world)?)?
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| format!("{id} is not a backup of this world; cubit backups lists them"))?;
+    let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+    let copy = stage.copy_from_backup(
+        &store,
+        &snapshot,
+        dimension,
+        &region,
+        &cubit_world::stage::Progress::new(),
+    )?;
+    print_translation(copy.data_version, stage.world_version(), &copy.translation);
+    if !copy.absent.is_empty() {
         println!(
-            "Translated from data version {} to {}: {} kinds of block changed form.",
-            read.data_version(),
-            stage.world_version(),
+            "  {} chunks of the box were not generated in the backup; they stay as they are.",
+            copy.absent.len()
+        );
+    }
+    Operation::restore(format!("Restore from {}", snapshot.label), dimension, region, &copy)
+        .ok_or_else(|| "the box holds no blocks".into())
+}
+
+/// The folders a world's backups cover: a Bedrock world's one folder.
+fn backup_folders(world: &Path) -> Result<cubit_session::WorldFolders> {
+    if cubit_bedrock::is_bedrock_world(world) {
+        return Ok(cubit_session::WorldFolders::single(world));
+    }
+    Ok(Layout::of(world)?.folders().clone())
+}
+
+/// What bringing a copy from data version `from` into `to` changed and lost.
+fn print_translation(from: i32, to: i32, translation: &cubit_world::clipboard::Translation) {
+    if from != to {
+        println!(
+            "Translated from data version {from} to {to}: {} kinds of block changed form.",
             translation.changed
         );
     }
@@ -2015,7 +2074,6 @@ fn parse_import(stage: &Stage, file: &Path, args: &[&str]) -> Result<Operation> 
         let list: Vec<String> = translation.unknown.iter().map(|(id, n)| format!("{n} {id}")).collect();
         println!("  Not in this version, left as the world has them: {}.", list.join(", "));
     }
-    Ok(options.paste("Import", at, clipboard))
 }
 
 fn report_recovery(session: &Session) {
@@ -2067,7 +2125,7 @@ fn time_label(ms: u64) -> String {
 
 fn backups(world: &Path) -> Result<bool> {
     let store = BackupStore::default_location();
-    let snapshots = BackupStore::new(&store).snapshots(Layout::of(world)?.folders())?;
+    let snapshots = BackupStore::new(&store).snapshots(&backup_folders(world)?)?;
     if snapshots.is_empty() {
         println!("No backups of {} in {}.", world.display(), store.display());
     }

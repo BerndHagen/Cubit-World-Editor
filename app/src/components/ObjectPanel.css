@@ -133,12 +133,3 @@
   font-size: var(--text-xs);
   resize: vertical;
 }
-
-/* The fields of the Edit view: a fieldset only so a read-only object disables them all; it adds no box of its own. */
-.object-panel .object-fields {
-  display: contents;
-}
-
-.object-panel .object-read-only {
-  margin: 8px 14px 0;
-}

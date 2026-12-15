@@ -203,7 +203,8 @@ export async function touch(s, chunks) {
  * cubit:names` with every biome the game has, and `scriptevent cubit:block
  * x y z` with a block: its type, its item and the item's name (where the
  * game names a bed's or a banner's colour, or a pot's plant), its slots and
- * what they hold (`at`, by slot), a piston's state, a sign's two sides
+ * what they hold (`at`, by slot, and each stack's name, lore, enchantments
+ * and damage, `details`), a piston's state, a sign's two sides
  * (text, dye, waxed) and a jukebox's record; `cubit:fill`, `cubit:sign` and
  * `cubit:record` have the game fill a container's slot, write a sign's
  * side and put a record in a jukebox; `scriptevent cubit:entities <tag>`
@@ -565,8 +566,18 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
       const held = [];
       const keys = {};
       const at = {};
-      if (inv) for (let i = 0; i < inv.container.size; i++) { const s = inv.container.getItem(i); if (s) { held.push(s.typeId + '*' + s.amount); keys[i] = s.localizationKey; at[i] = s.typeId + '*' + s.amount; } }
-      const answer = { type: b.typeId, item: item?.typeId ?? null, name: item?.localizationKey ?? null, slots: inv ? inv.container.size : null, holds: held, keys, at, piston: b.getComponent('minecraft:piston')?.state ?? null, water: b.isWaterlogged, states: b.permutation.getAllStates() };
+      // A stack's name, lore, enchantments and wear, by slot: the stack held in a variable, or its components fail.
+      const details = {};
+      if (inv) for (let i = 0; i < inv.container.size; i++) {
+        const s = inv.container.getItem(i);
+        if (!s) continue;
+        held.push(s.typeId + '*' + s.amount); keys[i] = s.localizationKey; at[i] = s.typeId + '*' + s.amount;
+        const d = { name: s.nameTag ?? null, lore: s.getLore() };
+        try { d.enchantments = s.getComponent('minecraft:enchantable')?.getEnchantments().map((x) => x.type.id + ':' + x.level) ?? []; } catch {}
+        try { d.damage = s.getComponent('minecraft:durability')?.damage ?? null; } catch {}
+        details[i] = d;
+      }
+      const answer = { type: b.typeId, item: item?.typeId ?? null, name: item?.localizationKey ?? null, slots: inv ? inv.container.size : null, holds: held, keys, at, details, piston: b.getComponent('minecraft:piston')?.state ?? null, water: b.isWaterlogged, states: b.permutation.getAllStates() };
       try {
         const sign = b.getComponent('minecraft:sign');
         if (sign) answer.sign = { front: sign.getText(SignSide.Front) ?? '', back: sign.getText(SignSide.Back) ?? '', frontDye: sign.getTextDyeColor(SignSide.Front) ?? null, backDye: sign.getTextDyeColor(SignSide.Back) ?? null, waxed: sign.isWaxed };

@@ -43,9 +43,8 @@ interface Props {
   icons: IconSheet | null;
   enchantments: readonly EnchantmentTableEntry[] | null;
   onWantAllIcons(): void;
-  /** Removing entities from the selection; `removeRefused` says why it cannot be done in this world. */
+  /** Removing entities from the selection. */
   hasSelection: boolean;
-  removeRefused: string | null;
   remove: RemoveChoice;
   onRemoveChoice(c: RemoveChoice): void;
   counts: { id: string; count: number }[] | null;
@@ -102,9 +101,7 @@ export function ObjectPanel(props: Props) {
           <div className="edit-section-head">
             <h3 id="object-remove">Remove entities</h3>
           </div>
-          {props.removeRefused ? (
-            <p className="edit-meta">{props.removeRefused}</p>
-          ) : !props.hasSelection ? (
+          {!props.hasSelection ? (
             <p className="edit-meta">Select a box or a lasso to remove the entities in it.</p>
           ) : (
             <>
@@ -148,7 +145,6 @@ export function ObjectPanel(props: Props) {
   // ----- The editor of one object
 
   const changed = draft.length > 0;
-  const readOnly = view.readOnly;
   const nameNow = draftValue(draft, 'name');
   const name = nameNow ? nameNow.text : view.name;
   const nameable = view.slots !== null || view.entity !== null || view.name !== null;
@@ -246,7 +242,8 @@ export function ObjectPanel(props: Props) {
                     maxDamage={table.get(picked.id)?.maxDamage ?? 0}
                     itemName={kindName(picked.id)}
                     enchantments={props.enchantments}
-                    hex={view.dataVersion >= 2566}
+                    hex={!view.bedrock && view.dataVersion >= 2566}
+                    bedrock={view.bedrock}
                     onChange={(next) => {
                       const c = detailsChange(original.details, next);
                       if (c) onEdit({ kind: 'item_details', slot, details: c });
@@ -338,7 +335,7 @@ export function ObjectPanel(props: Props) {
         <p className="edit-meta">Its health, equipment and the rest are under Raw data for now.</p>
       </section>
     );
-  } else if (!readOnly) {
+  } else {
     body = <p className="edit-meta edit-section">Cubit has no fields for this kind yet: its tags are under Raw data.</p>;
   }
 
@@ -346,11 +343,9 @@ export function ObjectPanel(props: Props) {
     <section className="edit-section" aria-labelledby="object-raw">
       <div className="edit-section-head">
         <h3 id="object-raw">Every tag</h3>
-        {!readOnly && (
-          <button className="link-button" onClick={() => setNotation(notation === null ? view.snbt : null)}>
-            {notation === null ? 'Edit as notation' : 'Back to the tree'}
-          </button>
-        )}
+        <button className="link-button" onClick={() => setNotation(notation === null ? view.snbt : null)}>
+          {notation === null ? 'Edit as notation' : 'Back to the tree'}
+        </button>
       </div>
       {notation === null ? (
         <div className="object-tree mono" role="tree" aria-label="Tags">
@@ -381,17 +376,14 @@ export function ObjectPanel(props: Props) {
         </button>
       </section>
       <Choice label="View" className="object-tabs" value={tab} onChange={(v) => setTab(v)} options={[['edit', 'Edit'], ['raw', 'Raw data']] as const} />
-      {readOnly && <p className="edit-meta object-read-only">{readOnly}</p>}
       {tab === 'edit' ? (
-        // A read-only object shows its fields as they are, none of them editable.
-        <fieldset className="object-fields" disabled={!!readOnly}>
+        <>
           {nameRow && <section className="edit-section">{nameRow}</section>}
           {body}
-        </fieldset>
+        </>
       ) : (
         raw
       )}
-      {!readOnly && (
       <div className="edit-actions">
         <button className="button" disabled={!changed || props.busy} onClick={props.onDiscard}>
           <Icon name="undo" size={12} />
@@ -402,7 +394,6 @@ export function ObjectPanel(props: Props) {
           <span className="edit-shortcut">Ctrl Enter</span>
         </button>
       </div>
-      )}
       {status}
     </aside>
   );

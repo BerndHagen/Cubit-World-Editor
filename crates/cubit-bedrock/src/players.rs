@@ -142,6 +142,12 @@ pub struct Item {
     /// Its `Slot` in the inventory and the ender chest; its index in
     /// `Armor`; 0 in the off hand.
     pub slot: i64,
+    pub stack: Stack,
+}
+
+/// A stack of items as stored, in a player's slots or a container's, read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stack {
     /// Such as `minecraft:diamond_sword`.
     pub id: String,
     pub count: i64,
@@ -346,12 +352,12 @@ impl Player {
         for container in [Container::Inventory, Container::Armor, Container::Offhand, Container::EnderChest] {
             let Some(list) = c.get_list(container.list()) else { continue };
             for (i, item) in list.iter().filter_map(Tag::as_compound).enumerate() {
-                let Some(id) = item.get_str("Name").filter(|n| !n.is_empty()) else { continue };
+                let Some(stack) = read_stack(item) else { continue };
                 let slot = match container {
                     Container::Inventory | Container::EnderChest => item.get_i64("Slot").unwrap_or(i as i64),
                     _ => i as i64,
                 };
-                out.push(read_item(container, slot, id, item));
+                out.push(Item { container, slot, stack });
             }
         }
         out
@@ -362,12 +368,13 @@ fn refused(e: impl std::fmt::Display) -> Error {
     Error::Refused { reason: e.to_string() }
 }
 
-fn read_item(container: Container, slot: i64, id: &str, item: &Compound) -> Item {
+/// A stack as stored, read; `None` for an empty slot (no `Name`, as the
+/// game keeps one).
+pub fn read_stack(item: &Compound) -> Option<Stack> {
+    let id = item.get_str("Name").filter(|n| !n.is_empty())?;
     let tag = item.get_compound("tag");
     let display = tag.and_then(|t| t.get_compound("display"));
-    Item {
-        container,
-        slot,
+    Some(Stack {
         id: id.to_owned(),
         count: item.get_i64("Count").unwrap_or(0),
         variant: item.get_i64("Damage").unwrap_or(0),
@@ -406,7 +413,7 @@ fn read_item(container: Container, slot: i64, id: &str, item: &Compound) -> Item
             .filter_map(Tag::as_str)
             .map(str::to_owned)
             .collect(),
-    }
+    })
 }
 
 impl World {

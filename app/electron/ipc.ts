@@ -1250,7 +1250,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       entity: v.entity ? { position: v3(v.entity.position), rotation: [v.entity.rotation[0] ?? 0, v.entity.rotation[1] ?? 0] } : null,
       raw: rawNodeOf(v.raw),
       snbt: v.snbt,
-      readOnly: v.readOnly ?? null,
+      bedrock: v.bedrock,
     };
   });
   handle('editor:preview-object', (event, op) => {

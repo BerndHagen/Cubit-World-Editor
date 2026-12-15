@@ -1,7 +1,7 @@
 // Inspect in the built app: block entities and entities edited in place, on
 // a copy of the corpus's 26.3 world (three dungeon chests with loot tables,
-// two spawners, three pigs near the spawn), and a Bedrock world shown read
-// only (the corpus's game-1.26.70, which the Bedrock game made).
+// two spawners, three pigs near the spawn), and in a Bedrock world (the
+// corpus's game-1.26.70, which the Bedrock game made).
 //
 // Java: I chooses Inspect and Shift+I the ruler. A box over the spawn area
 // is selected; the Objects tab lists its 5 block entities and 3 entities.
@@ -15,8 +15,14 @@
 // of the pigs, and every chunk writing back byte for byte.
 //
 // Bedrock: the list names the objects by their kinds (cows, chest
-// minecarts, spawners), never Cubit's wrapper; a cow picked shows its
-// record read only, with no Apply, and removing says it waits for Bedrock.
+// minecarts, spawners), never Cubit's wrapper. A mineshaft's chest minecart
+// shows its 27 slots and loot table, and is given 12 ender pearls in slot 4
+// through the item picker, from Bedrock's own items; a cow, its record
+// under Raw data as the game stores it, is named "Daisy". Removing with the
+// defaults counts 3 cows and the spider (Daisy spared) and removes them.
+// Saved; the command line finds the pearls in the minecart's record, Daisy
+// alone of the cows, no spider, and every record writing back byte for
+// byte.
 //
 //   node scripts/objects-check.mjs [output folder]
 //
@@ -48,6 +54,9 @@ const bedrockWorld = path.join(saves, 'Bedrock world');
 cpSync(path.join(corpus, 'bedrock', 'worlds', 'game-1.26.70'), bedrockWorld, { recursive: true });
 
 const BOX = { from: [-64, -64, -64], to: [64, 120, 64] };
+const BEDROCK_BOX = { from: [-500, -64, -200], to: [-400, 120, -60] };
+/** A mineshaft's chest minecart of the Bedrock world, as the Objects tab places it. */
+const CART = '-465.5 -13.9 -92.0';
 const CHEST = '18 -1 48';
 
 const harness = await launchApp({ saves });
@@ -59,6 +68,8 @@ const text = async (selector) => (await page.locator(selector).first().innerText
 const pressed = () => page.locator('.world-view-tools [aria-pressed="true"]').first().getAttribute('aria-label');
 const badge = (re, timeout = 120000) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), re.source, { timeout }).then(() => true, () => false);
 const title = () => page.locator('.object-panel .edit-title').innerText().catch(() => '');
+/** Whether a slot draws its item's picture (not the name it shows until the picture comes), within 60 s. */
+const drawn = (slot) => page.getByRole('button', { name: new RegExp(`^Slot ${slot}: `) }).locator('.block-icon:not(.empty)').waitFor({ timeout: 60000 }).then(() => true, () => false);
 
 const openWorld = async (folder) => {
   await page.locator(`[data-world="${folder.replace(/\\/g, '\\\\')}"]`).first().click();
@@ -136,6 +147,7 @@ try {
   const step = await text('.history-content');
   const readBack = await page.getByRole('button', { name: /^Slot 4: Ender Pearl, 12$/ }).count();
   const named = await page.getByRole('textbox', { name: 'Name of the chest', exact: true }).inputValue();
+  check('The pearls in slot 4 are drawn as the game draws them', await drawn(4));
   check('Applied, the chest is one step, read back named with 12 ender pearls in slot 4', waiting === 1 && one && /Edit chest at 18 -1 48/.test(step) && readBack === 1 && named === 'Armory', `${step.slice(0, 120)}; waiting ${waiting}, read back ${readBack}, named ${named}`);
 
   // ----- A pig, picked in the view by its box
@@ -179,27 +191,61 @@ try {
   const after = await objectsTab(/5 block entities and 1 entity in the selection/);
   check('The Objects tab, read again, holds Porky alone of the pigs', after.ok && /Porky/.test(await text('.history-content')), after.status);
 
-  // ----- Bedrock, read only
+  // ----- Bedrock
   await page.getByRole('button', { name: 'Library' }).first().click();
   await openWorld(bedrockWorld);
-  await selectBox({ from: [-500, -64, -200], to: [-400, 120, -60] });
+  await selectBox(BEDROCK_BOX);
   await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('i');
-  const listedBedrock = await objectsTab(/block entities and \d+ entities in the selection/);
+  const listedBedrock = await objectsTab(/block entities and 10 entities in the selection/);
   const bedrockKinds = await page.locator('.history-content .objects-pick').allInnerTexts();
   const ids = await page.locator('.history-content .objects-pick').evaluateAll((b) => b.map((x) => x.getAttribute('title') ?? ''));
   check('Bedrock objects are listed by their kinds, never as Cubit\'s wrapper', listedBedrock.ok && bedrockKinds.includes('Cow') && ids.includes('minecraft:chest_minecart') && ids.includes('minecraft:mob_spawner') && !ids.some((i) => i.startsWith('cubit:')), `${listedBedrock.status} | ${[...new Set(ids)].join(', ')}`);
+
+  await page.locator('.history-content [role="row"]', { hasText: CART }).locator('.objects-pick').click();
+  await page.waitForFunction(() => /27 slots/.test(document.querySelector('.object-panel')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+  const cartPanel = await text('.object-panel');
+  check('The chest minecart shows its 27 slots and its loot table', (await title()) === 'Chest Minecart' && /27 slots, 0 used/.test(cartPanel) && /loot table chests\/abandoned_mineshaft/.test(cartPanel), cartPanel.slice(0, 200));
+  await page.getByRole('button', { name: 'Slot 4: empty' }).dblclick();
+  const bedrockPicker = page.getByRole('dialog', { name: 'Put an item in Slot 4' });
+  await bedrockPicker.waitFor({ timeout: 20000 });
+  await bedrockPicker.getByRole('textbox', { name: 'Find an item' }).fill('ender pearl');
+  await bedrockPicker.locator('[data-item="minecraft:ender_pearl"]').click();
+  const bedrockAmount = bedrockPicker.getByRole('textbox', { name: 'Count' });
+  await bedrockAmount.fill('12');
+  await bedrockAmount.press('Enter');
+  await bedrockPicker.getByRole('button', { name: 'Put in' }).click();
+  await page.getByRole('button', { name: /^Apply/ }).click();
+  const cartStaged = await badge(/1 unsaved change/);
+  await page.waitForFunction(() => /27 slots, 1 used/.test(document.querySelector('.object-panel')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+  check('Applied, the minecart reads back with 12 ender pearls in slot 4', cartStaged && (await page.getByRole('button', { name: /^Slot 4: Ender Pearl, 12$/ }).count()) === 1, await text('.object-panel .object-slots'));
+  check('In Bedrock too, the pearls are drawn with the Java game\'s picture', await drawn(4));
+  await page.screenshot({ path: path.join(out, '5-bedrock-minecart.png') });
+
+  await objectsTab(/in the selection/);
   await page.locator('.history-content [role="row"]', { hasText: 'Cow' }).first().locator('.objects-pick').click();
   await page.waitForFunction(() => document.querySelector('.object-panel .edit-title')?.textContent === 'Cow', null, { timeout: 20000 }).catch(() => {});
-  const cowPanel = await text('.object-panel');
-  const nameDisabled = await page.getByRole('textbox', { name: 'Name of the cow', exact: true }).isDisabled().catch(() => false);
-  const applies = await page.locator('.object-panel').getByRole('button', { name: /^Apply/ }).count();
   await page.locator('.object-panel').getByRole('radio', { name: 'Raw data' }).click();
   const rawTree = await text('.object-panel [aria-label="Tags"]');
-  check('A Bedrock cow shows read only: disabled fields, no Apply, its record as the game stores it', (await title()) === 'Cow' && /shown as the game stores them/.test(cowPanel) && nameDisabled && applies === 0 && /identifier/.test(rawTree) && /minecraft:cow/.test(rawTree), `${cowPanel.slice(0, 120)}; name disabled ${nameDisabled}; ${applies} Apply; tree ${rawTree.slice(0, 80)}`);
-  await page.screenshot({ path: path.join(out, '5-bedrock-cow.png') });
+  await page.locator('.object-panel').getByRole('radio', { name: 'Edit' }).click();
+  await page.getByRole('textbox', { name: 'Name of the cow', exact: true }).fill('Daisy');
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+Enter');
+  const cowStaged = await badge(/2 unsaved changes/);
+  await page.waitForFunction(() => /Cow "Daisy"/.test(document.querySelector('.object-panel .edit-title')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+  check('A cow, its record under Raw data as the game stores it, is named Daisy', /identifier/.test(rawTree) && /minecraft:cow/.test(rawTree) && cowStaged && (await title()) === 'Cow "Daisy"', `${rawTree.slice(0, 80)}; ${await title()}`);
+
   await page.locator('.object-panel').getByRole('button', { name: 'Close' }).click();
-  check('Removing entities says it waits for Bedrock', /Removing entities by kind comes to Bedrock worlds after Java worlds/.test(await text('.object-panel')) && (await page.getByRole('button', { name: 'Count', exact: true }).count()) === 0);
+  await page.getByRole('button', { name: 'Count', exact: true }).click();
+  await page.locator('.object-panel [aria-label="Would remove"]').waitFor({ timeout: 30000 }).catch(() => {});
+  const bedrockCounts = await text('.object-panel [aria-label="Would remove"]');
+  const bedrockRemove = page.locator('.object-panel').getByRole('button', { name: /^Remove/ });
+  check('Counting finds 3 cows and the spider, Daisy spared', bedrockCounts === 'Cow 3 Spider 1' && (await bedrockRemove.innerText()) === 'Remove 4', `${bedrockCounts}; ${await bedrockRemove.innerText()}`);
+  await bedrockRemove.click();
+  check('Removing is the third step', await badge(/3 unsaved changes/));
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+s');
+  check('The Bedrock world is saved', await badge(/No unsaved changes/, 180000));
 
   check('No errors in the console', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 } catch (error) {
@@ -216,6 +262,13 @@ check('On disk: the chest is named Armory', chest?.[2] === 'minecraft:chest' && 
 check('On disk: Porky alone of the pigs', pigs.length === 1 && pigs[0][4] === 'Porky', pigs.map((p) => p.join(' ')).join(' / '));
 const verified = cli('verify', world).stdout.trim().split(/\r?\n/).at(-1) ?? '';
 check('The world reads and writes back byte for byte', /byte for byte/.test(verified), verified);
+const actors = cli('entities', bedrockWorld, 'all', 'records').stdout.split(/\r?\n/);
+const records = actors.filter((l) => l.startsWith('record\t'));
+const bedrockCows = listed(bedrockWorld, BEDROCK_BOX).filter((r) => r[0] === 'entity' && r[3] === 'minecraft:cow');
+check('On disk in Bedrock: the minecart holds the 12 pearls in slot 4', records.some((r) => /identifier: "minecraft:chest_minecart"/.test(r) && /\{Count: 12b, Damage: 0s, Name: "minecraft:ender_pearl", Slot: 4b, WasPickedUp: 0b\}/.test(r)), '');
+check('On disk in Bedrock: Daisy alone of the cows, and no spider', bedrockCows.length === 1 && bedrockCows[0][4] === 'Daisy' && !records.some((r) => /identifier: "minecraft:spider"/.test(r)), bedrockCows.map((c) => c.join(' ')).join(' / '));
+const bedrockVerified = cli('verify', bedrockWorld).stdout.trim().split(/\r?\n/).at(-1) ?? '';
+check('The Bedrock world reads and writes back byte for byte', /byte for byte/.test(bedrockVerified), bedrockVerified);
 rmSync(saves, { recursive: true, force: true });
 
 const failed = results.filter((r) => !r.ok).length;

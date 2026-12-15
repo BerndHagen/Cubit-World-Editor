@@ -445,51 +445,8 @@ fn player_data(p: &BedrockPlayer) -> PlayerData {
         .into_iter()
         .map(|i| {
             let (container, slot) = page_slot(i.container, i.slot);
-            let enchantments: Vec<(String, i32)> = i
-                .enchantments
-                .iter()
-                .map(|(n, lvl)| {
-                    let name = table::enchantment(*n)
-                        .map_or_else(|| format!("bedrock:{n}"), |e| table::java_enchantment(&e));
-                    (name, i32::from(*lvl))
-                })
-                .collect();
-            let mut extra = Vec::new();
-            if i.custom_name.is_some() || !i.lore.is_empty() {
-                extra.push("display".to_owned());
-            }
-            if !enchantments.is_empty() {
-                extra.push("ench".to_owned());
-            }
-            let known = table::item(&i.id, i.variant);
-            ItemStack {
-                container,
-                slot,
-                id: known.map_or_else(|| i.id.clone(), |k| k.shown_id().to_owned()),
-                count: i.count,
-                extra,
-                details: ItemDetails {
-                    // Bedrock draws a name and lore as given, not in italics.
-                    name: i.custom_name.map(|t| TextLine {
-                        text: t,
-                        color: None,
-                        bold: false,
-                        italic: false,
-                    }),
-                    name_rich: false,
-                    lore: i
-                        .lore
-                        .into_iter()
-                        .map(|t| TextLine { text: t, color: None, bold: false, italic: false })
-                        .collect(),
-                    lore_rich: false,
-                    enchantments,
-                    damage: i.wear.and_then(|w| i32::try_from(w).ok()).filter(|w| *w != 0),
-                    max_damage: None,
-                    unbreakable: false,
-                    other: i.other,
-                },
-            }
+            let (id, count, extra, details) = shown_stack(i.stack);
+            ItemStack { container, slot, id, count, extra, details }
         })
         .collect();
     let respawn = p.spawn().map(|([x, y, z], d)| crate::respawn::Respawn {
@@ -500,6 +457,51 @@ fn player_data(p: &BedrockPlayer) -> PlayerData {
         forced: true,
     });
     PlayerData { file: p.key.clone(), values, items, equipment_compound: true, respawn, editable: true }
+}
+
+/// A Bedrock stack as the pages show one: the Java item it is
+/// ([`table::item`]: a red bed, not a bed of colour 14), one Java has not by
+/// its Bedrock id; its count; the keys of its extra data; its name, lore,
+/// enchantments (by their Java names) and wear.
+pub(crate) fn shown_stack(i: cubit_bedrock::players::Stack) -> (String, i64, Vec<String>, ItemDetails) {
+    let enchantments: Vec<(String, i32)> = i
+        .enchantments
+        .iter()
+        .map(|(n, lvl)| {
+            let name = table::enchantment(*n)
+                .map_or_else(|| format!("bedrock:{n}"), |e| table::java_enchantment(&e));
+            (name, i32::from(*lvl))
+        })
+        .collect();
+    let mut extra = Vec::new();
+    if i.custom_name.is_some() || !i.lore.is_empty() {
+        extra.push("display".to_owned());
+    }
+    if !enchantments.is_empty() {
+        extra.push("ench".to_owned());
+    }
+    let known = table::item(&i.id, i.variant);
+    (
+        known.map_or_else(|| i.id.clone(), |k| k.shown_id().to_owned()),
+        i.count,
+        extra,
+        ItemDetails {
+            // Bedrock draws a name and lore as given, not in italics.
+            name: i.custom_name.map(|t| TextLine { text: t, color: None, bold: false, italic: false }),
+            name_rich: false,
+            lore: i
+                .lore
+                .into_iter()
+                .map(|t| TextLine { text: t, color: None, bold: false, italic: false })
+                .collect(),
+            lore_rich: false,
+            enchantments,
+            damage: i.wear.and_then(|w| i32::try_from(w).ok()).filter(|w| *w != 0),
+            max_damage: None,
+            unbreakable: false,
+            other: i.other,
+        },
+    )
 }
 
 /// The page's container and slot of a Bedrock slot.
@@ -652,10 +654,17 @@ fn set_value(p: &mut BedrockPlayer, key: &str, value: &Value) -> Result<()> {
 
 /// Puts a new stack of `count` of the item the page names `id` into a slot.
 fn set_item(p: &mut BedrockPlayer, container: Container, slot: &str, id: &str, count: u8) -> Result<()> {
+    let stack = new_stack(id, count)?;
+    let (c, n) = bedrock_slot(container, slot)?;
+    p.put_stack(c, n, Some(stack)).map_err(|e| data_error(e.to_string()))
+}
+
+/// A new stack of `count` of the item the pages name `id`, as the game
+/// stores a fresh one ([`table::Item::stack`]), without a slot.
+pub(crate) fn new_stack(id: &str, count: u8) -> Result<Compound> {
     let item = table::item_of_shown(id)
         .ok_or_else(|| data_error(format!("Bedrock {} has no {id}", table::BEDROCK_VERSION)))?;
     check_count(id, count, item.max_stack)?;
-    let (c, n) = bedrock_slot(container, slot)?;
     let mut stack = match cubit_nbt::snbt::parse(item.stack) {
         Ok(Tag::Compound(s)) => s,
         _ => return Err(data_error(format!("the table's stack of {id} does not read"))),
@@ -665,7 +674,7 @@ fn set_item(p: &mut BedrockPlayer, container: Container, slot: &str, id: &str, c
         "Count",
         Tag::Byte(i8::try_from(count).map_err(|_| data_error("a count beyond a byte"))?),
     );
-    p.put_stack(c, n, Some(stack)).map_err(|e| data_error(e.to_string()))
+    Ok(stack)
 }
 
 fn check_count(id: &str, count: u8, most: u8) -> Result<()> {
@@ -677,15 +686,10 @@ fn check_count(id: &str, count: u8, most: u8) -> Result<()> {
 
 /// The stack in a slot, to change; an empty slot is an error, so a stale
 /// page cannot change what the game has put there since.
-fn stack_mut<'p>(
-    p: &'p mut BedrockPlayer,
-    container: Container,
-    slot: &str,
-) -> Result<(&'p mut Compound, Option<&'static table::Item>)> {
+fn stack_mut<'p>(p: &'p mut BedrockPlayer, container: Container, slot: &str) -> Result<&'p mut Compound> {
     let (c, n) = bedrock_slot(container, slot)?;
     let gone = || data_error(format!("the {} slot {slot} is empty", container.name()));
-    let current = p.stack(c, n).ok_or_else(gone)?;
-    let item = table::item(current.get_str("Name").unwrap_or(""), current.get_i64("Damage").unwrap_or(0));
+    p.stack(c, n).ok_or_else(gone)?;
     let record = p.compound_mut().ok_or_else(gone)?;
     let Some(Tag::List(list)) = record.get_mut(c.list()) else { return Err(gone()) };
     let index = if c.numbered() {
@@ -695,15 +699,24 @@ fn stack_mut<'p>(
     }
     .ok_or_else(gone)?;
     let entry = list.get_mut(index).ok_or_else(gone)?;
-    let stack = match entry.into_inner() {
-        Some(cubit_nbt::Inner::Compound(s)) => s,
-        _ => return Err(gone()),
-    };
-    Ok((stack, item))
+    match entry.into_inner() {
+        Some(cubit_nbt::Inner::Compound(s)) => Ok(s),
+        _ => Err(gone()),
+    }
+}
+
+/// What the table knows of the item a stack holds.
+fn item_of_stack(stack: &Compound) -> Option<&'static table::Item> {
+    table::item(stack.get_str("Name").unwrap_or(""), stack.get_i64("Damage").unwrap_or(0))
 }
 
 fn set_count(p: &mut BedrockPlayer, container: Container, slot: &str, count: u8) -> Result<()> {
-    let (stack, item) = stack_mut(p, container, slot)?;
+    set_stack_count(stack_mut(p, container, slot)?, count)
+}
+
+/// How many a stack holds, at most the item's stack size.
+pub(crate) fn set_stack_count(stack: &mut Compound, count: u8) -> Result<()> {
+    let item = item_of_stack(stack);
     let id = stack.get_str("Name").unwrap_or("").to_owned();
     let item = item.ok_or_else(|| data_error(format!("Cubit does not know how many {id} make a stack")))?;
     check_count(item.shown_id(), count, item.max_stack)?;
@@ -729,7 +742,7 @@ fn drop_if_empty(parent: &mut Compound, key: &str) {
 }
 
 /// Plain text as Bedrock keeps a name or a lore line: one line, no style.
-fn plain(line: &TextLine, what: &str) -> Result<String> {
+pub(crate) fn plain(line: &TextLine, what: &str) -> Result<String> {
     if line.color.is_some() || line.bold {
         return Err(data_error(format!("{what}: Bedrock keeps text without colour or bold")));
     }
@@ -739,15 +752,19 @@ fn plain(line: &TextLine, what: &str) -> Result<String> {
     Ok(line.text.clone())
 }
 
-/// Changes a stack's name, lore, enchantments or wear, keeping the rest.
 fn set_details(p: &mut BedrockPlayer, container: Container, slot: &str, edit: &DetailsEdit) -> Result<()> {
+    set_stack_details(stack_mut(p, container, slot)?, edit)
+}
+
+/// Changes a stack's name, lore, enchantments or wear, keeping the rest.
+pub(crate) fn set_stack_details(stack: &mut Compound, edit: &DetailsEdit) -> Result<()> {
     if edit.is_empty() {
         return Err(data_error("the item change changes nothing"));
     }
     if edit.unbreakable.is_some() {
         return Err(data_error("Bedrock keeps no unbreakable flag Cubit sets"));
     }
-    let (stack, item) = stack_mut(p, container, slot)?;
+    let item = item_of_stack(stack);
     let id = item.map_or_else(|| stack.get_str("Name").unwrap_or("").to_owned(), |i| i.shown_id().to_owned());
     let enchantments = match &edit.enchantments {
         Some(list) => {

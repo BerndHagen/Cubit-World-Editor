@@ -7,6 +7,8 @@
 //! finds them and stages the changed data as one operation; this module
 //! works on one object's compound.
 
+pub mod bedrock;
+
 use std::collections::BTreeMap;
 
 use cubit_nbt::{Compound, List, Tag, TagKind};
@@ -197,9 +199,14 @@ impl Default for RemoveFilter {
 }
 
 impl RemoveFilter {
-    /// Whether the filter removes this entity (riders go with it).
+    /// Whether the filter removes this entity (riders go with it). A
+    /// Bedrock entity is judged by its record: its kind, `CustomName`, and
+    /// an owner or `IsTamed`. Its riders are entities of their own there,
+    /// judged each by itself, as the game's `/kill` treats them.
     pub fn removes(&self, entity: &Compound) -> bool {
-        let id = entity.get_str("id").unwrap_or("");
+        let kind = kind_of(entity, None);
+        let id = kind.as_str();
+        let entity = bedrock_record(entity).unwrap_or(entity);
         if id == "minecraft:player" {
             return false;
         }
@@ -224,10 +231,14 @@ impl RemoveFilter {
     }
 }
 
-/// A pet or a tamed mount: it has an owner, or is tame.
+/// A pet or a tamed mount: it has an owner, or is tame (Java's `Owner`,
+/// `OwnerUUID` before 1.16, `owner` since 1.21.5, `Tame`; Bedrock's
+/// `OwnerNew` other than -1, `IsTamed`).
 pub fn is_tamed(entity: &Compound) -> bool {
     ["Owner", "OwnerUUID", "owner"].iter().any(|k| entity.contains_key(k))
         || matches!(entity.get("Tame"), Some(Tag::Byte(1)))
+        || entity.get_i64("OwnerNew").is_some_and(|o| o != -1)
+        || matches!(entity.get("IsTamed"), Some(Tag::Byte(1)))
 }
 
 /// Villagers and wandering traders, which trade.
@@ -305,15 +316,14 @@ pub fn info(
     let id = kind_of(c, block);
     let entity = matches!(key, ObjectKey::Entity(_));
     if let Some(record) = bedrock_record(c) {
-        // Bedrock keeps a name as plain text; the rest is shown read-only, as stored.
-        // A block's container keeps `Items`, an entity's (a chest minecart, a donkey) `ChestItems`.
-        let items = record.get_list("Items").or_else(|| record.get_list("ChestItems")).map_or(0, List::len);
+        // An entity's container keeps its empty slots as stacks of no item: only stacks count.
+        let items = bedrock::filled(record);
         // Bedrock names a loot table by its file: loot_tables/chests/abandoned_mineshaft.json.
         let loot = record
             .get_str("LootTable")
             .map(|t| t.trim_start_matches("loot_tables/").trim_end_matches(".json").to_owned());
         let summary = match (items, loot) {
-            (_, _) if container_slots(&id).is_none() => String::new(),
+            (_, _) if bedrock::container(record).is_none() => String::new(),
             (_, Some(table)) => format!("loot table {table}"),
             (0, None) => "empty".to_owned(),
             (1, None) => "1 stack".to_owned(),
@@ -323,7 +333,7 @@ pub fn info(
             key,
             name: record.get_str("CustomName").filter(|n| !n.is_empty()).map(str::to_owned),
             summary,
-            tamed: entity && record.get_i64("OwnerNew").is_some_and(|o| o != -1),
+            tamed: entity && is_tamed(record),
             villager: entity && is_villager(&id),
             riders: if entity { record.get_list("LinksTag").map_or(0, List::len) } else { 0 },
             id,
@@ -382,8 +392,13 @@ pub fn apply_edits(
     world_version: i32,
 ) -> Result<()> {
     let mut next = data.clone();
+    let carried = bedrock_record(data).is_some();
     for e in edits {
-        apply_one(&mut next, e, data_version, world_version)?;
+        if carried {
+            bedrock::apply_one(&mut next, e, data_version, world_version)?;
+        } else {
+            apply_one(&mut next, e, data_version, world_version)?;
+        }
     }
     *data = next;
     Ok(())
@@ -576,7 +591,7 @@ fn sign_text(line: &TextLine, dv: i32) -> Tag {
 }
 
 /// The dye colours a sign takes, as the game names them.
-const DYES: [&str; 16] = [
+pub(crate) const DYES: [&str; 16] = [
     "white",
     "orange",
     "magenta",
@@ -670,7 +685,8 @@ pub fn removal_counts<'a>(
     filter: &RemoveFilter,
 ) -> BTreeMap<String, u64> {
     fn add(c: &Compound, out: &mut BTreeMap<String, u64>) {
-        *out.entry(c.get_str("id").unwrap_or("?").to_owned()).or_default() += 1;
+        // A Bedrock entity by its kind, not the wrapper the stage carries it in.
+        *out.entry(kind_of(c, None)).or_default() += 1;
         for p in c.get_list("Passengers").into_iter().flat_map(List::iter).filter_map(Tag::as_compound) {
             add(p, out);
         }
@@ -856,7 +872,9 @@ mod tests {
         );
         let spawner = c(r#"{id:"cubit:bedrock_block_entity",bedrock:{id:"MobSpawner",x:0,y:0,z:0}}"#);
         assert_eq!(kind_of(&spawner, Some("minecraft:spawner")), "minecraft:mob_spawner");
-        let chest = c(r#"{id:"cubit:bedrock_block_entity",bedrock:{id:"Chest",Items:[{Slot:0b}]}}"#);
+        let chest = c(
+            r#"{id:"cubit:bedrock_block_entity",bedrock:{id:"Chest",Items:[{Count:1b,Damage:0s,Name:"minecraft:stone",Slot:0b,WasPickedUp:0b}]}}"#,
+        );
         let i = info(ObjectKey::Block([0, 0, 0]), &chest, [0.0; 3], 4790, Some("minecraft:chest"));
         assert_eq!((i.id.as_str(), i.summary.as_str()), ("minecraft:chest", "1 stack"));
         assert_eq!(kind_of(&c(r#"{id:"minecraft:chest"}"#), None), "minecraft:chest", "Java ids as they are");
@@ -884,6 +902,17 @@ mod tests {
         for id in ["armor_stand", "item", "villager", "oak_chest_boat", "text_display"] {
             assert!(all.removes(&c(&format!(r#"{{id:"minecraft:{id}"}}"#))), "{id}");
         }
+        // Bedrock: by the record's kind, name and owner.
+        let cow = c(r#"{id:"cubit:bedrock_entity",bedrock:{identifier:"minecraft:cow",OwnerNew:-1L}}"#);
+        let daisy =
+            c(r#"{id:"cubit:bedrock_entity",bedrock:{identifier:"minecraft:cow",CustomName:"Daisy"}}"#);
+        let pet =
+            c(r#"{id:"cubit:bedrock_entity",bedrock:{identifier:"minecraft:wolf",OwnerNew:-4294967295L}}"#);
+        let trader = c(r#"{id:"cubit:bedrock_entity",bedrock:{identifier:"minecraft:villager_v2"}}"#);
+        assert_eq!(
+            removal_counts([&cow, &daisy, &pet, &trader], &f).into_iter().collect::<Vec<_>>(),
+            [("minecraft:cow".to_owned(), 1)]
+        );
         let only = RemoveFilter { kinds: Some(vec!["minecraft:skeleton".into()]), ..RemoveFilter::default() };
         assert!(!only.removes(&zombie));
         let riders = c(r#"{id:"minecraft:spider",Passengers:[{id:"minecraft:skeleton"}]}"#);

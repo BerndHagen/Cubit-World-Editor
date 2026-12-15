@@ -723,8 +723,8 @@ export interface ObjectView {
   raw: RawNode;
   /** Every tag in the game's notation. */
   snbt: string;
-  /** Why it cannot be edited, where it cannot (a Bedrock world's objects, for now). */
-  readOnly: string | null;
+  /** A Bedrock world's: names, lore and sign lines are plain text; the raw tags are its record as the game stores it. */
+  bedrock: boolean;
 }
 
 /** One change to an object. */

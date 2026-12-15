@@ -1638,19 +1638,9 @@ impl Stage {
             return Ok(summary);
         }
         if let Edit::SetObject { key, from, data } = &op.edit {
-            if self.bedrock.is_some() {
-                return Err(stage_error(
-                    "editing blocks' and entities' data in Bedrock worlds comes next; Java worlds first",
-                ));
-            }
             self.set_object(op, *key, *from, data, writer, &regions, &staged_regions, &mut summary)?;
             summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             return Ok(summary);
-        }
-        if matches!(op.edit, Edit::RemoveEntities(_)) && self.bedrock.is_some() {
-            return Err(stage_error(
-                "removing entities by kind in Bedrock worlds comes next; Java worlds first",
-            ));
         }
         if let Edit::Prune { min_inhabited } = op.edit {
             self.prune(op, min_inhabited, writer, &regions, &staged_regions, progress, &mut summary)?;

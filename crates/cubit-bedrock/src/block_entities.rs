@@ -53,7 +53,7 @@ pub const SIGN_COLOURS: [(&str, i32); 16] = [
     ("black", -14_869_215),
 ];
 /// A sign's text never dyed: Java's black, Bedrock's black without a dye.
-const UNDYED: i32 = -16_777_216;
+pub const UNDYED: i32 = -16_777_216;
 
 /// Banner patterns: Java's names and the short names both games used.
 pub const PATTERNS: [(&str, &str); 43] = [

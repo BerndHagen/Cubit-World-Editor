@@ -187,13 +187,19 @@ Usage:
                                 change the block entity at the block, one
                                 change: name <text> | noname | item <slot>
                                 <id> <count> | count <slot> <n> | take
-                                <slot> | sign front|back <line1> <line2>
-                                <line3> <line4> | color front|back <dye> |
-                                glow front|back on|off | wax on|off
+                                <slot> | stackname <slot> <text> | lore
+                                <slot> <n> <line>... | enchantments <slot>
+                                <id>=<level>,...|- | damage <slot> <n> |
+                                sign front|back <line1> <line2> <line3>
+                                <line4> | color front|back <dye> | glow
+                                front|back on|off | wax on|off; Bedrock
+                                worlds too, chest minecarts and boats'
+                                items through entity
       entity <uuid> <x> <y> <z> <change> [nether|end]
                                 change the entity, looked for near x y z:
                                 name <text> | noname | move <x> <y> <z> |
-                                face <yaw> <pitch>
+                                face <yaw> <pitch>, or a container's slots
+                                as object does
       remove-entities <x1> <y1> <z1> <x2> <y2> <z2> [drops] [things]
             [nomobs] [named] [pets] [villagers] [only <id,...>] [nether|end]
                                 remove the box's mobs, sparing named ones,
@@ -450,6 +456,7 @@ fn bedrock_players(folder: &Path, key: Option<&str>) -> Result<bool> {
     );
     for i in p.items() {
         let enchantments: Vec<String> = i
+            .stack
             .enchantments
             .iter()
             .map(|(id, lvl)| {
@@ -461,12 +468,12 @@ fn bedrock_players(folder: &Path, key: Option<&str>) -> Result<bool> {
             "item\t{}\t{}\t{}\t{}\twear {}\t{}\t{}\t{}",
             i.container.name(),
             i.slot,
-            i.id,
-            i.count,
-            i.wear.map_or_else(|| "-".to_owned(), |w| w.to_string()),
+            i.stack.id,
+            i.stack.count,
+            i.stack.wear.map_or_else(|| "-".to_owned(), |w| w.to_string()),
             enchantments.join(","),
-            i.custom_name.as_deref().unwrap_or(""),
-            i.lore.join("|")
+            i.stack.custom_name.as_deref().unwrap_or(""),
+            i.stack.lore.join("|")
         );
     }
     // The whole record, last: for gates that compare what else it keeps.
@@ -1008,13 +1015,7 @@ fn player_edits(file: &str, args: &[&str]) -> Result<Vec<cubit_world::world_data
                 &more[n..]
             }
             ["enchantments", c, slot, list, more @ ..] => {
-                let mut levels = Vec::new();
-                for entry in list.split(',').filter(|e| !e.is_empty() && *e != "-") {
-                    let (id, level) = entry.split_once('=').ok_or_else(|| format!("{entry} is not <id>=<level>"))?;
-                    let id = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
-                    let level: u8 = level.parse().map_err(|_| format!("{level} is not a level from 1 to 255"))?;
-                    levels.push((id, level));
-                }
+                let levels = enchantment_levels(list)?;
                 edits.push(details(&file, container(c)?, slot, DetailsEdit { enchantments: Some(levels), ..DetailsEdit::default() }));
                 more
             }
@@ -2155,10 +2156,23 @@ fn parse_import(stage: &Stage, file: &Path, args: &[&str]) -> Result<Operation> 
     Ok(options.paste("Import", at, clipboard))
 }
 
+/// An enchantment list of the command line, `<id>=<level>,...`, `-` for none.
+fn enchantment_levels(list: &str) -> Result<Vec<(String, u8)>> {
+    let mut levels = Vec::new();
+    for entry in list.split(',').filter(|e| !e.is_empty() && *e != "-") {
+        let (id, level) = entry.split_once('=').ok_or_else(|| format!("{entry} is not <id>=<level>"))?;
+        let id = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
+        let level: u8 = level.parse().map_err(|_| format!("{level} is not a level from 1 to 255"))?;
+        levels.push((id, level));
+    }
+    Ok(levels)
+}
+
 /// One change to an object from the command line, and the words after it.
 fn parse_object_edit<'a>(words: &'a [&'a str]) -> Result<(cubit_world::objects::ObjectEdit, &'a [&'a str])> {
-    use cubit_world::item_data::TextLine;
+    use cubit_world::item_data::{DetailsEdit, TextLine};
     use cubit_world::objects::ObjectEdit;
+    let details = |slot: u8, d: DetailsEdit| ObjectEdit::ItemDetails { slot, details: d };
     let side = |w: &str| match w {
         "front" => Ok(false),
         "back" => Ok(true),
@@ -2179,6 +2193,26 @@ fn parse_object_edit<'a>(words: &'a [&'a str]) -> Result<(cubit_world::objects::
         }
         ["count", slot, n, rest @ ..] => (ObjectEdit::ItemCount { slot: small(slot)?, count: small(n)? }, rest),
         ["take", slot, rest @ ..] => (ObjectEdit::RemoveItem { slot: small(slot)? }, rest),
+        ["stackname", slot, text, rest @ ..] => {
+            let d = DetailsEdit { name: Some(Some(TextLine::plain(*text))), ..DetailsEdit::default() };
+            (details(small(slot)?, d), rest)
+        }
+        ["lore", slot, n, rest @ ..] => {
+            let n: usize = n.parse().map_err(|_| format!("{n} is not a number of lore lines"))?;
+            if rest.len() < n {
+                return Err(format!("lore gives {n} lines, and only {} follow", rest.len()).into());
+            }
+            let lines = rest[..n].iter().map(|l| TextLine::plain(*l)).collect();
+            (details(small(slot)?, DetailsEdit { lore: Some(lines), ..DetailsEdit::default() }), &rest[n..])
+        }
+        ["enchantments", slot, list, rest @ ..] => {
+            let d = DetailsEdit { enchantments: Some(enchantment_levels(list)?), ..DetailsEdit::default() };
+            (details(small(slot)?, d), rest)
+        }
+        ["damage", slot, n, rest @ ..] => {
+            let n: u32 = n.parse().map_err(|_| format!("{n} is not an amount of damage"))?;
+            (details(small(slot)?, DetailsEdit { damage: Some(n), ..DetailsEdit::default() }), rest)
+        }
         ["sign", s, a, b, c, d, rest @ ..] => {
             let lines = [a, b, c, d].iter().map(|l| TextLine::plain(**l)).collect();
             (ObjectEdit::SignLines { back: side(s)?, lines }, rest)
@@ -2195,7 +2229,7 @@ fn parse_object_edit<'a>(words: &'a [&'a str]) -> Result<(cubit_world::objects::
             let (Ok(a), Ok(b)) = (yaw.parse::<f32>(), pitch.parse::<f32>()) else { return Err("face needs yaw and pitch".into()) };
             (ObjectEdit::Rotation([a, b]), rest)
         }
-        _ => return Err("the change is name, noname, item, count, take, sign, color, glow, wax, move or face; see cubit help".into()),
+        _ => return Err("the change is name, noname, item, count, take, stackname, lore, enchantments, damage, sign, color, glow, wax, move or face; see cubit help".into()),
     })
 }
 
@@ -2208,7 +2242,13 @@ fn object_operation(
     edits: &[cubit_world::objects::ObjectEdit],
 ) -> Result<Operation> {
     let (mut data, dv) = stage.object(dimension, key, near)?.ok_or("there is no such object there")?;
-    let id = data.get_str("id").unwrap_or("?").trim_start_matches("minecraft:").to_owned();
+    // A Bedrock block entity is named by its block, which its record does not give.
+    let block = match key {
+        cubit_world::objects::ObjectKey::Block(p) => stage.block_name(dimension, p)?,
+        cubit_world::objects::ObjectKey::Entity(_) => None,
+    };
+    let kind = cubit_world::objects::kind_of(&data, block.as_deref());
+    let id = kind.trim_start_matches("minecraft:").to_owned();
     cubit_world::objects::apply_edits(&mut data, edits, dv, stage.world_version())?;
     Ok(Operation::set_object(format!("Edit {id}"), dimension, key, near, data))
 }

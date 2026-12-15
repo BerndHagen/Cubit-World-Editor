@@ -2159,9 +2159,9 @@ pub struct ObjectView {
     pub raw: crate::RawNodeInfo,
     /// Every tag in the game's notation.
     pub snbt: String,
-    /// Why it cannot be edited, where it cannot: a Bedrock world's objects
-    /// are shown as the game stores them, read only for now.
-    pub read_only: Option<String>,
+    /// A Bedrock world's: names, lore and sign lines are plain text, the
+    /// raw tree is the record as the game stores it.
+    pub bedrock: bool,
 }
 
 #[derive(Debug)]
@@ -2275,7 +2275,7 @@ impl Task for ObjectTask {
             entity,
             raw: crate::raw_node_info(cubit_world::raw_data::raw_tree(&root)),
             snbt: cubit_nbt::snbt::to_snbt(&root),
-            read_only: None,
+            bedrock: false,
         }))
     }
 
@@ -2285,8 +2285,9 @@ impl Task for ObjectTask {
 }
 
 /// A Bedrock world's object as its editor shows it: named by its kind, its
-/// place from the stage, and every tag of the record as the game stores it;
-/// no fields to edit, as editing Bedrock objects is refused for now.
+/// place and facing from the stage's wrapper, its name, a container's
+/// stacks and a sign's sides from the record, and every tag of the record
+/// as the game stores it.
 fn bedrock_view(
     key: cubit_world::objects::ObjectKey,
     wrapper: &cubit_nbt::Compound,
@@ -2295,6 +2296,7 @@ fn bedrock_view(
     block: Option<&str>,
 ) -> ObjectView {
     use cubit_nbt::Tag;
+    use cubit_world::objects::bedrock;
     let nums = |k: &str| -> Vec<f64> {
         wrapper
             .get_list(k)
@@ -2309,31 +2311,47 @@ fn bedrock_view(
             })
             .unwrap_or_default()
     };
+    // Bedrock draws a name, a lore line or a sign's line as given: plain, not in italics.
+    let plain =
+        |text: &str| crate::TextLineSpec { text: text.to_owned(), color: None, bold: false, italic: false };
+    let side = |back: bool| {
+        bedrock::sign_side(record, back).map(|(lines, color, glowing)| SignSideView {
+            lines: lines.iter().map(|l| plain(l)).collect(),
+            color,
+            glowing,
+        })
+    };
+    let sign = bedrock::is_sign(record);
     let root = Tag::Compound(record.clone());
     ObjectView {
         key: key_spec(key),
         id: cubit_world::objects::kind_of(wrapper, block),
         data_version: dv,
-        name: record.get_str("CustomName").filter(|n| !n.is_empty()).map(|n| crate::TextLineSpec {
-            text: n.to_owned(),
-            color: None,
-            bold: false,
-            italic: false,
-        }),
+        name: record.get_str("CustomName").filter(|n| !n.is_empty()).map(plain),
         name_rich: false,
-        slots: None,
-        items: Vec::new(),
-        loot_table: None,
-        sign_front: None,
-        sign_back: None,
-        sign_waxed: None,
+        slots: bedrock::container(record).map(|(_, n, _)| u32::from(n)),
+        items: bedrock::stacks(record)
+            .into_iter()
+            .map(|s| crate::ItemStackInfo {
+                container: "container".into(),
+                slot: s.slot.to_string(),
+                id: s.id,
+                count: to_f64(s.count.unsigned_abs()),
+                extra: s.extra,
+                details: (&s.details).into(),
+            })
+            .collect(),
+        loot_table: record
+            .get_str("LootTable")
+            .map(|t| t.trim_start_matches("loot_tables/").trim_end_matches(".json").to_owned()),
+        sign_front: if sign { side(false) } else { None },
+        sign_back: if sign { side(true) } else { None },
+        sign_waxed: sign.then(|| record.get_i64("IsWaxed").unwrap_or(0) != 0),
         entity: matches!(key, cubit_world::objects::ObjectKey::Entity(_))
             .then(|| EntityPlaceView { position: nums("Pos"), rotation: nums("Rotation") }),
         raw: crate::raw_node_info(cubit_world::raw_data::raw_tree(&root)),
         snbt: cubit_nbt::snbt::to_snbt(&root),
-        read_only: Some(
-            "Bedrock objects are shown as the game stores them. Editing them comes after Java's.".to_owned(),
-        ),
+        bedrock: true,
     }
 }
 

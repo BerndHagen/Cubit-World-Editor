@@ -197,7 +197,7 @@ export interface NativeObjectView {
   entity?: { position: number[]; rotation: number[] } | null;
   raw: NativeRawNode;
   snbt: string;
-  readOnly?: string | null;
+  bedrock: boolean;
 }
 
 export interface NativeObjectEditSpec {

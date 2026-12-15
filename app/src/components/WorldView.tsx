@@ -1381,9 +1381,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   // The items of the world's version and their pictures, for a container's slots.
   useEffect(() => {
-    if (tool !== 'inspect' || objectItems || !world.dataVersion || bedrock) return;
-    api.world.items(world.dataVersion).then(setObjectItems, () => setObjectItems([]));
-    api.world.enchantments(world.dataVersion).then(setObjectEnchantments, () => setObjectEnchantments([]));
+    // A Bedrock world's items and enchantments are Bedrock's, named as Java's where Java has them.
+    const table = bedrock ? 'bedrock' : world.dataVersion;
+    if (tool !== 'inspect' || objectItems || !table) return;
+    api.world.items(table).then(setObjectItems, () => setObjectItems([]));
+    api.world.enchantments(table).then(setObjectEnchantments, () => setObjectEnchantments([]));
   }, [tool, world.dataVersion, bedrock]);
   const wantedIcons = (() => {
     const ids = new Set<string>(pickedView?.items.map((i) => i.id) ?? []);
@@ -2446,7 +2448,6 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           enchantments={objectEnchantments}
           onWantAllIcons={() => setAllItemIcons(true)}
           hasSelection={!!region}
-          removeRefused={bedrock ? 'Removing entities by kind comes to Bedrock worlds after Java worlds. Delete chunks takes entities with their chunks.' : null}
           remove={removeChoice}
           onRemoveChoice={setRemoveChoice}
           counts={removalCounts}

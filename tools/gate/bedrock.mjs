@@ -66,6 +66,65 @@ export function prepare(out, name, version) {
   return { dir, world: path.join(dir, 'worlds', 'gate') };
 }
 
+/**
+ * Switches on a world's experiments by name (`gametest`, the "Beta APIs"
+ * that GameTest's simulated players need), as the game's own world settings
+ * keep them: `experiments` in `level.dat` with each one a byte, and
+ * `experiments_ever_used` and `saved_with_toggled_experiments` set. The file
+ * is an 8-byte header (storage version, length; little-endian) and a
+ * little-endian NBT compound, read and written whole; an `experiments`
+ * compound already there is replaced. Call while the server is stopped.
+ */
+export function withExperiments(world, names) {
+  const file = path.join(world, 'level.dat');
+  const b = readFileSync(file);
+  let i = 8;
+  const read = (t) => {
+    switch (t) {
+      case 1: return [t, b.readInt8(i++)];
+      case 2: { const v = b.readInt16LE(i); i += 2; return [t, v]; }
+      case 3: { const v = b.readInt32LE(i); i += 4; return [t, v]; }
+      case 4: { const v = b.readBigInt64LE(i); i += 8; return [t, v]; }
+      case 5: { const v = b.readFloatLE(i); i += 4; return [t, v]; }
+      case 6: { const v = b.readDoubleLE(i); i += 8; return [t, v]; }
+      case 7: { const n = b.readInt32LE(i); const v = b.subarray(i + 4, i + 4 + n); i += 4 + n; return [t, v]; }
+      case 8: { const n = b.readUInt16LE(i); const v = b.subarray(i + 2, i + 2 + n); i += 2 + n; return [t, v]; }
+      case 9: { const et = b[i]; const n = b.readInt32LE(i + 1); i += 5; const items = []; for (let k = 0; k < n; k++) items.push(read(et)[1]); return [t, { et, items }]; }
+      case 10: { const entries = []; for (;;) { const tt = b[i++]; if (tt === 0) return [t, entries]; const n = b.readUInt16LE(i); const name = b.subarray(i + 2, i + 2 + n); i += 2 + n; entries.push([name, read(tt)]); } }
+      case 11: { const n = b.readInt32LE(i); const v = b.subarray(i + 4, i + 4 + 4 * n); i += 4 + 4 * n; return [t, v]; }
+      case 12: { const n = b.readInt32LE(i); const v = b.subarray(i + 4, i + 4 + 8 * n); i += 4 + 8 * n; return [t, v]; }
+      default: throw new Error(`level.dat: tag kind ${t}`);
+    }
+  };
+  const u16 = (n) => { const x = Buffer.alloc(2); x.writeUInt16LE(n); return x; };
+  const i32 = (n) => { const x = Buffer.alloc(4); x.writeInt32LE(n); return x; };
+  const write = ([t, v]) => {
+    switch (t) {
+      case 1: return Buffer.from([v & 255]);
+      case 2: { const x = Buffer.alloc(2); x.writeInt16LE(v); return x; }
+      case 3: return i32(v);
+      case 4: { const x = Buffer.alloc(8); x.writeBigInt64LE(v); return x; }
+      case 5: { const x = Buffer.alloc(4); x.writeFloatLE(v); return x; }
+      case 6: { const x = Buffer.alloc(8); x.writeDoubleLE(v); return x; }
+      case 7: return Buffer.concat([i32(v.length), v]);
+      case 8: return Buffer.concat([u16(v.length), v]);
+      case 9: return Buffer.concat([Buffer.from([v.et]), i32(v.items.length), ...v.items.map((x) => write([v.et, x]))]);
+      case 10: return Buffer.concat([...v.map(([name, tag]) => Buffer.concat([Buffer.from([tag[0]]), u16(name.length), name, write(tag)])), Buffer.from([0])]);
+      case 11: return Buffer.concat([i32(v.length / 4), v]);
+      case 12: return Buffer.concat([i32(v.length / 8), v]);
+    }
+    throw new Error(`level.dat: tag kind ${t}`);
+  };
+  if (b[i] !== 10) throw new Error('level.dat does not hold a compound');
+  const rootName = b.subarray(i + 3, i + 3 + b.readUInt16LE(i + 1));
+  i += 3 + rootName.length;
+  const [, root] = read(10);
+  const flags = ['experiments_ever_used', ...names, 'saved_with_toggled_experiments'].map((n) => [Buffer.from(n), [1, 1]]);
+  const kept = root.filter(([name]) => name.toString() !== 'experiments');
+  const body = Buffer.concat([Buffer.from([10]), u16(rootName.length), rootName, write([10, [...kept, [Buffer.from('experiments'), [10, flags]]]])]);
+  writeFileSync(file, Buffer.concat([b.subarray(0, 4), i32(body.length), body]));
+}
+
 /** Lines the server logs on its own, never an answer to a command. */
 const OWN = /AutoCompaction|Level saved|Saving|autosave|ALLOW LIST|Allow list|allowlist|=====|^\s*$/i;
 

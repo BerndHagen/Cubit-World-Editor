@@ -566,6 +566,12 @@ export type RegionSpec =
   | { kind: 'prism'; points: [number, number][]; minY: number; maxY: number }
   | { kind: 'brush'; points: [number, number, number][]; radius: number; shape: BrushShape; height?: number }
   | { kind: 'wand' }
+  /** The ellipsoid or upright cylinder that touches a box's sides. */
+  | { kind: 'inscribed'; from: [number, number, number]; to: [number, number, number]; shape: 'ellipsoid' | 'cylinder' }
+  /** The convex hull of up to 64 blocks. */
+  | { kind: 'convex'; points: [number, number, number][] }
+  /** The blocks of any of up to 64 regions, none of them a union. */
+  | { kind: 'union'; parts: RegionSpec[] }
   /** The four walls of a box, or with `faces` all six sides, `thickness` blocks deep. */
   | { kind: 'shell'; from: [number, number, number]; to: [number, number, number]; faces: boolean; thickness: number }
   /** A shape at a block: see `ShapeSpec`. */
@@ -1237,6 +1243,10 @@ export interface CubitApi {
     count(dimension: Dimension, region: RegionSpec): Promise<CountResult>;
     /** Counts each block of the copy; null without one. */
     clipboardCount(): Promise<CountResult | null>;
+    /** Why a mask's text (WorldEdit's mask language) is not a mask of the open world; null when it is. */
+    maskProblem(text: string): Promise<string | null>;
+    /** Holds every edit from now on to a mask (WorldEdit's //gmask); null frees them. Biomes, entities and whole chunks are not held to it. */
+    setGlobalMask(text: string | null): Promise<void>;
     /** Copies a region into the clipboard and clears it (air, entities removed), as one operation. */
     cut(dimension: Dimension, region: RegionSpec): Promise<CopyResult>;
     /** Selects with the magic wand: the blocks joined to `at` that are the same block, or with `exact` the same state. */

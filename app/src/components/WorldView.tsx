@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
-import { boxSize, columnsToRedraw, maskItems, maskProblem, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
+import { boxSize, columnsToRedraw, maskLabel, maskList, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
 import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, strokeLines, strokeRegion, selectionTerrainOperation, terrainStroke, TERRAIN_ACTIONS, tipAt, tipLines, tipName, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
-import { boxHint, growingBox, lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
+import { boxHint, convexAdd, growingBox, HULL_POINTS, joinedBounds, joinedRegion, lassoAdd, lassoAs, lassoLines, lassoReach, lassoUndo, outlinePoints, PARTS_MAX, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type BoxForm, type SelectionPart, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
 import {
   boxBy,
@@ -61,6 +61,7 @@ import { Hotbar } from './Hotbar';
 import { WorldDataPage, type Marks } from './WorldDataPage';
 import { lookoutFor, markerLines, petOwnerKey, spawnOf } from '../lib/worldData';
 import { Icon, type IconName } from './Icon';
+import { useMaskCheck } from './useMaskCheck';
 import './WorldView.css';
 
 const VIEW_DISTANCES = [8, 12, 16, 24, 32];
@@ -203,6 +204,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [mask, setMask] = useState('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [editorReady, setEditorReady] = useState(false);
+  const masks = useMaskCheck(editorReady);
+  /** The global mask as typed, and as the editor last took it. */
+  const [globalMask, setGlobalMask] = useState('');
+  const [globalSent, setGlobalSent] = useState('');
+  /** The global mask last sent to the editor; its answers come in the order they were sent. */
+  const globalAsked = useRef('');
   const [jobs, setJobs] = useState<Job[]>([]);
   const nextJob = useRef(1);
   /** Set while a job runs, before React has drawn it. */
@@ -249,6 +256,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   });
   // Selections other than a box: a lasso, or what the magic wand selected.
   const [shape, setShape] = useState<Shape | null>(null);
+  /** What a box selection holds of its box, and what the lasso's corners make. */
+  const [form, setForm] = useState<BoxForm>('box');
+  const [lassoMakes, setLassoMakes] = useState<'lasso' | 'convex'>('lasso');
+  /** Selections kept beside the current one: an operation works on all of them. */
+  const [parts, setParts] = useState<SelectionPart[]>([]);
   const [wandExact, setWandExact] = useState(false);
   // Painting, smoothing, stacking, measuring.
   const [brush, setBrush] = useState<BrushSettings>(DEFAULT_BRUSH);
@@ -435,20 +447,24 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   useEffect(() => {
     setCorners(null);
     setShape(null);
+    setParts([]);
     setPasteAt(null);
     setMeasure(null);
     setShapeAt(null);
     setLinePoints([]);
   }, [dimension]);
-  const bounds = selectionBounds(corners, shape);
+  // The current selection, and with the kept ones the whole an operation works on.
+  const currentBounds = selectionBounds(corners, shape);
+  const bounds = joinedBounds(parts, currentBounds);
   /** A finished box selection whose faces can be dragged, with Box select in hand. */
-  const handleBox = tool === 'select' && mode !== 'paste' && !shape && corners?.b ? bounds : null;
+  const handleBox = tool === 'select' && mode !== 'paste' && !shape && corners?.b ? currentBounds : null;
   const handleBoxRef = useRef(handleBox);
   handleBoxRef.current = handleBox;
   /** The face under the pointer, ready to drag. */
   const [grab, setGrab] = useState<Face | null>(null);
   const yawRef = useRef(0);
-  const region = selectionRegion(corners, shape);
+  const currentRegion = selectionRegion(corners, shape, form);
+  const region = joinedRegion(parts, currentRegion);
   // The core's outline of the lasso, around exactly the columns it selects;
   // `points` null past the size it outlines. The last one stays drawn until
   // the next arrives.
@@ -467,6 +483,42 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       stale = true;
     };
   }, [shape]);
+
+  // The core's outline of a convex selection or of what is inscribed in a
+  // box, and how many blocks it holds; `points` null past the size it
+  // outlines, where its box is drawn alone.
+  const formRegion = currentRegion?.kind === 'inscribed' || currentRegion?.kind === 'convex' ? currentRegion : null;
+  const formKey = formRegion ? JSON.stringify(formRegion) : '';
+  const [formOutline, setFormOutline] = useState<{ key: string; points: Vec3[] | null; blocks: number | null } | null>(null);
+  useEffect(() => {
+    if (!formRegion) {
+      setFormOutline(null);
+      return;
+    }
+    let stale = false;
+    const none = { key: formKey, points: null, blocks: null };
+    api.editor
+      .regionOutline(formRegion)
+      .then((r) => !stale && setFormOutline(r ? { key: formKey, points: outlinePoints(r.outline, OUTLINE_PAD), blocks: r.blocks } : none))
+      .catch(() => !stale && setFormOutline(none));
+    return () => {
+      stale = true;
+    };
+    // The key stands for the region.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formKey]);
+  /** The current selection's own lines; null when its box draws it. */
+  const currentLines =
+    shape?.kind === 'lasso'
+      ? // Until the first outline arrives nothing is drawn, past its size the corners' polygon.
+        lassoOutline
+        ? (lassoOutline.points ?? lassoLines(shape, OUTLINE_PAD))
+        : []
+      : shape?.kind === 'wand'
+        ? shape.outline
+        : formRegion
+          ? (formOutline?.points ?? null)
+          : null;
 
   // The camera's block and chunk, as the status bar last showed them (twice a second).
   const hereBlock = stats ? ([Math.floor(stats.camera.x), Math.floor(stats.camera.y), Math.floor(stats.camera.z)] as Vec3) : null;
@@ -698,13 +750,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const drawOverlays = () => {
     const c = control.current;
     if (!c) return;
-    // A lasso and an outlined wand selection draw their own shape; a box, or a wand selection without an outline, its box.
-    // A lasso's outline comes from the core; until the first arrives nothing is drawn, past its size the corners' polygon.
-    const lassoDrawn = shape?.kind === 'lasso' ? (lassoOutline ? (lassoOutline.points ?? lassoLines(shape, OUTLINE_PAD)) : []) : null;
-    const outlined = lassoDrawn ?? (shape?.kind === 'wand' ? shape.outline : null);
+    // Every selection but a box draws its own lines; one past the size the core outlines, its box.
+    const outlined = currentLines;
     // A box with its first corner only: that block marked at once, and the box growing from it to the cursor.
     const growing = tool === 'select' && mode !== 'paste' && !shape ? growingBox(corners, hover ? ([...hover.block] as Vec3) : null) : null;
-    c.setSelection(outlined ? null : (bounds ?? growing));
+    // What is inscribed in a box shows its box too, whose faces are dragged.
+    c.setSelection(outlined && currentRegion?.kind !== 'inscribed' ? null : (currentBounds ?? growing));
+    c.setLines('parts', parts.length > 0 ? parts.flatMap((p) => p.lines) : null, SELECTION_COLOR);
     c.setLines('corner', growing && corners ? tipLines(corners.a, brush, true) : null, HANDLE_COLOR);
     c.setLines('shape', outlined, SELECTION_COLOR);
     // While corners are placed, lines reach from the lasso to the block under the cursor.
@@ -769,7 +821,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, dimension, find.result, tool, nearby, picked, pickedView, draft]);
+  useEffect(drawOverlays, [corners, shape, form, parts, lassoOutline, formOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, dimension, find.result, tool, nearby, picked, pickedView, draft]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -803,7 +855,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setPreview(null);
     setEditNote(null);
     setRestoreNotes([]);
-  }, [terrainAction, brush, restoreBackup, mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
+  }, [terrainAction, brush, restoreBackup, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -883,11 +935,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** Why a search cannot run now; null when it can. */
   const findProblem: string | null = !find.text.trim()
       ? 'Name a block to find, such as diamond_ore.'
-      : (maskProblem(find.text) ?? (find.scope === 'selection' && !region ? 'Select a box or a lasso to search in it.' : null));
+      : (masks.check(find.text) ?? (find.scope === 'selection' && !region ? 'Select a box or a lasso to search in it.' : null));
   const doFind = async () => {
     if (!dimension || !stats || !ready || findProblem) return;
-    const blocks = maskItems(find.text);
-    const label = blocks.map((b) => b.replace(/^minecraft:/, '')).join(', ');
+    const blocks = maskList(find.text) ?? [];
+    const label = maskLabel(find.text);
     const scope = find.scope;
     const near: Vec3 = [Math.floor(stats.camera.x), Math.floor(stats.camera.y), Math.floor(stats.camera.z)];
     try {
@@ -920,16 +972,35 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const placingProblem = (): string | null => {
     if (tool === 'shape') {
       if (!shapeAt) return 'Click a block to place the shape against it.';
-      return shapeProblem(shapeSettings) ?? (mask.trim() ? maskProblem(mask) : null) ?? patternProblem(rows);
+      return shapeProblem(shapeSettings) ?? masks.check(mask) ?? patternProblem(rows);
     }
     if (linePoints.length < 2) return linePoints.length === 0 ? 'Click a block where the line starts.' : 'Click a block where the line goes.';
-    return (mask.trim() ? maskProblem(mask) : null) ?? patternProblem(rows);
+    return masks.check(mask) ?? patternProblem(rows);
   };
-  const problem = PLACING(tool)
+  // Edits wait until the editor holds them to the global mask as typed.
+  const globalText = globalMask.trim();
+  const globalTrouble = globalText ? masks.check(globalText) : null;
+  const globalProblem = globalTrouble ? `The global mask: ${globalTrouble}` : globalText !== globalSent ? 'Setting the global mask...' : null;
+  useEffect(() => {
+    if (!editorReady) {
+      globalAsked.current = '';
+      setGlobalSent('');
+      return;
+    }
+    if (globalText === globalAsked.current || (globalText && (!masks.known(globalText) || masks.check(globalText) !== null))) return;
+    globalAsked.current = globalText;
+    api.editor
+      .setGlobalMask(globalText || null)
+      .then(() => setGlobalSent(globalText))
+      .catch((e: unknown) => setNotice({ text: (e as Error).message, error: true }));
+  }, [editorReady, globalText, masks]);
+  // Biomes and whole chunks are not held to it, so they do not wait for it.
+  const unmasked = !PLACING(tool) && (mode === 'biome' || mode === 'delete');
+  const problem = (unmasked ? null : globalProblem) ?? (PLACING(tool)
     ? placingProblem()
     : mode === 'paste'
       ? pasteProblem(clipboard, pasteAt)
-      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave, fluids) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'biome' ? biomeTrouble : mode === 'restore' ? restoreProblem : null));
+      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave, fluids, masks.check) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'biome' ? biomeTrouble : mode === 'restore' ? restoreProblem : null)));
   const canRun = ready && problem === null;
   /** The operation the inspector describes, as the step that previews it and the one that applies it, and what follows applying it. */
   const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult>; after?(): void } | null => {
@@ -1003,15 +1074,23 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       // The selection follows the blocks; the wand's cannot (the core keeps its blocks), so it is cleared.
       const after = () => {
         if (!moveFollow) return;
-        const moved = movedRegion(region, by);
-        if (moved?.kind === 'box') setCorners({ a: moved.from, b: moved.to });
+        setParts((all) =>
+          all.map((p) => ({
+            region: movedRegion(p.region, by) ?? p.region,
+            bounds: movedBox(p.bounds, by),
+            lines: p.lines.map((v) => v.map((n, i) => n + by[i]!) as Vec3),
+          })),
+        );
+        const moved = currentRegion && movedRegion(currentRegion, by);
+        if (moved?.kind === 'box' || moved?.kind === 'inscribed') setCorners({ a: moved.from, b: moved.to });
+        else if (moved?.kind === 'convex') setShape(moved);
         else if (moved?.kind === 'prism') setShape({ kind: 'lasso', points: moved.points, minY: moved.minY, maxY: moved.maxY });
         else setShape(null);
       };
       return { name: op.name, preview: () => api.editor.previewMove(op), apply: () => api.editor.move(op), after };
     }
     // A box's walls or faces when the fill asks for a part of it.
-    const filled = region.kind === 'box' && part !== 'all' ? partRegion(bounds, part, partThickness) : region;
+    const filled = region.kind === 'box' && parts.length === 0 && part !== 'all' ? partRegion(bounds, part, partThickness) : region;
     const op = operation(mode === 'replace' ? 'replace' : 'fill', dimension, bounds, rows, mask, filled);
     const named = filled.kind === 'shell' ? { ...op, name: `${op.name}, ${filled.faces ? 'faces' : 'walls'}${filled.thickness > 1 ? ` ${filled.thickness} thick` : ''}` } : op;
     return { name: named.name, preview: () => api.editor.preview(named), apply: () => api.editor.apply(named) };
@@ -1031,22 +1110,22 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   /** The box grown, shrunk or shifted by an amount, from the inspector. */
   const doBoxBy = (action: AmountAction, side: AmountSide, n: number) => {
-    if (!bounds || shape) return;
-    const next = boxBy(bounds, action, side, n);
+    if (!currentBounds || shape) return;
+    const next = boxBy(currentBounds, action, side, n);
     setCorners({ a: next.min, b: next.max });
   };
   /** The box from the world's lowest height to its highest. */
   const doFullHeight = async () => {
-    if (!bounds || shape || !dimension || busy) return;
-    const x = Math.floor((bounds.min[0] + bounds.max[0]) / 2);
-    const z = Math.floor((bounds.min[2] + bounds.max[2]) / 2);
+    if (!currentBounds || shape || !dimension || busy) return;
+    const x = Math.floor((currentBounds.min[0] + currentBounds.max[0]) / 2);
+    const z = Math.floor((currentBounds.min[2] + currentBounds.max[2]) / 2);
     try {
       const range = await api.editor.heightRange(dimension, x, z);
       if (!range) {
         setEditNote('The game has not generated the chunk there, so its height is not known.');
         return;
       }
-      const next = fullHeight(bounds, range);
+      const next = fullHeight(currentBounds, range);
       setCorners({ a: next.min, b: next.max });
     } catch (e) {
       setEditError((e as Error).message);
@@ -1054,16 +1133,16 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   /** The whole chunks the box reaches, from the world's lowest height to its highest. */
   const doWholeChunks = async () => {
-    if (!bounds || shape || !dimension || busy) return;
-    const x = Math.floor((bounds.min[0] + bounds.max[0]) / 2);
-    const z = Math.floor((bounds.min[2] + bounds.max[2]) / 2);
+    if (!currentBounds || shape || !dimension || busy) return;
+    const x = Math.floor((currentBounds.min[0] + currentBounds.max[0]) / 2);
+    const z = Math.floor((currentBounds.min[2] + currentBounds.max[2]) / 2);
     try {
       const range = await api.editor.heightRange(dimension, x, z);
       if (!range) {
         setEditNote('The game has not generated the chunk there, so its height is not known.');
         return;
       }
-      const next = wholeChunks(bounds, range);
+      const next = wholeChunks(currentBounds, range);
       setCorners({ a: next.min, b: next.max });
     } catch (e) {
       setEditError((e as Error).message);
@@ -1071,13 +1150,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   /** The box shrunk to the smallest that holds the blocks named, or every block but air. */
   const doTrim = async (text: string) => {
-    if (!region || shape || !dimension || busy) return;
-    const blocks = text.trim() ? maskItems(text) : null;
-    const what = blocks ? blocks.map((b) => b.replace(/^minecraft:/, '')).join(', ') : 'every block but air';
+    if (!currentRegion || shape || !dimension || busy) return;
+    const blocks = maskList(text);
+    const what = blocks ? maskLabel(text) : 'every block but air';
     setEditError(null);
     setEditNote(null);
     try {
-      const r = await track('trim', `Trim to ${what}`, () => api.editor.trim(dimension, region, blocks), (r) => ({ cancelled: r.cancelled }));
+      const r = await track('trim', `Trim to ${what}`, () => api.editor.trim(dimension, currentRegion, blocks), (r) => ({ cancelled: r.cancelled }));
       if (!r || r.cancelled) return;
       if (!r.from || !r.to) {
         setEditNote(`The selection holds no ${blocks ? what : 'block but air'}; the box stays as it was.`);
@@ -1089,12 +1168,28 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       setEditError((e as Error).message);
     }
   };
+  /** Keeps the current selection and lets the next clicks make another beside it. */
+  const addSelection = () => {
+    if (!currentRegion || !currentBounds || currentRegion.kind === 'wand' || parts.length >= PARTS_MAX - 1) return;
+    setParts((all) => [...all, { region: currentRegion, bounds: currentBounds, lines: currentLines ?? boxLines({ min: currentBounds.min.map((v) => v - OUTLINE_PAD) as Vec3, max: currentBounds.max.map((v) => v + 1 + OUTLINE_PAD) as Vec3 }) }]);
+    setCorners(null);
+    setShape(null);
+  };
+  /** The lasso's corners as columns or as a convex hull. */
+  const chooseLassoMakes = (kind: 'lasso' | 'convex') => {
+    setLassoMakes(kind);
+    setShape((s) => lassoAs(kind, s));
+  };
   const canCopy = ready && region !== null && bounds !== null;
   /** Copies the selection, or cuts it: copies, then clears it as one operation. */
   const doCopy = async (cut: boolean) => {
     const selected = bounds;
     const copied = region;
     if (!canCopy || !dimension || !selected || !copied) return;
+    if (cut && globalProblem) {
+      setEditError(globalProblem);
+      return;
+    }
     const size = boxSize(selected).join(' x ');
     setEditError(null);
     setEditNote(null);
@@ -1201,6 +1296,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return;
     }
     const smoothing = !pencil && brush.action === 'smooth';
+    if (globalProblem && (pencil || brush.action !== 'biome')) {
+      setEditError(globalProblem);
+      clear();
+      return;
+    }
     // Once per click: a heightmap or the copy stamped at the stroke's first block.
     if (!pencil && brush.action === 'heightmap') {
       const at = points[0]!;
@@ -1251,7 +1351,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       clear();
       return;
     }
-    const why = smoothing ? (ground.trim() ? maskProblem(ground) : null) : (mask.trim() ? maskProblem(mask) : null) ?? patternProblem(rows);
+    const why = smoothing ? masks.check(ground) : (masks.check(mask) ?? patternProblem(rows));
     if (why) {
       setEditError(why);
       clear();
@@ -1304,7 +1404,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       setCorners((c) => (c && !c.b ? { a: c.a, b: block } : { a: block, b: null }));
     } else if (t === 'lasso') {
       setCorners(null);
-      setShape((s) => lassoAdd(s, block));
+      if (lassoMakes === 'convex' && shape?.kind === 'convex' && shape.points.length >= HULL_POINTS) setNotice({ text: `A convex selection has at most ${HULL_POINTS} corners.`, error: false });
+      setShape((s) => (lassoMakes === 'convex' ? convexAdd(s, block) : lassoAdd(s, block)));
     } else if (t === 'wand') {
       void doWand(hit);
     } else if (t === 'ruler') {
@@ -1486,6 +1587,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const clearSelection = () => {
     setCorners(null);
     setShape(null);
+    setParts([]);
   };
   const turn = (by: 1 | -1) => {
     const next = (((quarters + by) % 4) + 4) % 4 as Quarters;
@@ -1629,7 +1731,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 't') chooseMode('overlay');
     else if (key === 'y') chooseMode('biome');
     else if (key === 'v') chooseMode('move');
-    else if (e.key === 'Backspace' && tool === 'lasso' && shape?.kind === 'lasso') setShape(lassoUndo(shape));
+    else if (e.key === 'Backspace' && tool === 'lasso' && shape && shape.kind !== 'wand') setShape(lassoUndo(shape));
     else if (e.key === 'Backspace' && tool === 'line' && linePoints.length > 0) setLinePoints(linePoints.slice(0, -1));
     else if (e.key === 'Escape' && tool === 'line') setLinePoints([]);
     else if (e.key === 'Escape' && tool === 'shape') setShapeAt(null);
@@ -2297,7 +2399,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <span className="world-view-tools-sep" />
         <ToolButton icon="look" label="Look" keys="L" detail={LOOK_DETAIL} pressed={tool === 'look'} onClick={() => setTool('look')} />
         <ToolButton icon="box" label="Box select" keys="B" pressed={tool === 'select'} onClick={() => setTool('select')} />
-        <ToolButton icon="lasso" label="Lasso" keys="O" detail="Takes the columns inside the corners, from the lowest block clicked to the highest." pressed={tool === 'lasso'} onClick={() => setTool('lasso')} />
+        <ToolButton icon="lasso" label="Lasso" keys="O" detail="Takes the columns inside the corners, from the lowest block clicked to the highest, or the convex hull of the corners." pressed={tool === 'lasso'} onClick={() => setTool('lasso')} />
         <ToolButton icon="wand" label="Magic wand" keys="M" pressed={tool === 'wand'} onClick={() => setTool('wand')} />
         <ToolButton icon="inspect" label="Inspect" keys="I" detail="Click a chest, sign, spawner or mob to edit its data; entities show as outlined boxes." pressed={tool === 'inspect'} onClick={() => setTool('inspect')} />
         <span className="world-view-tools-sep" />
@@ -2368,7 +2470,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         )}
         {viewing && tool !== 'look' && (
           <div className={`world-view-hint${tool === 'select' && mode !== 'paste' && corners && !corners.b ? ' waiting' : ''}`} role="status">
-            {tool === 'select' && mode !== 'paste' && !shape ? boxHint(corners) : toolHint(tool, mode)}
+            {tool === 'select' && mode !== 'paste' && !shape ? boxHint(corners, form) : toolHint(tool, mode)}
           </div>
         )}
         {mapOpen && viewing && (
@@ -2566,6 +2668,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         shape={shape}
         onShape={setShape}
         onClearSelection={clearSelection}
+        form={form}
+        onForm={setForm}
+        formBlocks={formOutline?.key === formKey ? formOutline.blocks : null}
+        lassoMakes={lassoMakes}
+        onLassoMakes={chooseLassoMakes}
+        kept={parts.length}
+        onAddSelection={addSelection}
+        wholeBounds={bounds}
         wandExact={wandExact}
         onWandExact={setWandExact}
         brush={brush}
@@ -2615,6 +2725,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         moveBy={moveBy}
         onMoveBy={setMoveBy}
         moveAir={moveAir}
+        maskCheck={masks.check}
+        globalMask={globalMask}
+        onGlobalMask={setGlobalMask}
+        globalProblem={globalProblem}
         fluidAction={fluidAction}
         onFluidAction={setFluidAction}
         fluids={fluids}
@@ -2712,6 +2826,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           <span>{viewing ? `${formatCount(viewing.chunks)} chunks` : ''}</span>
         )}
         <span className="statusbar-spacer" />
+        {globalSent && (
+          <span className="world-view-global-mask" title="Every edit changes only the blocks the global mask matches. Biomes, entities and whole chunks are not held to it.">
+            Global mask <span className="mono">{globalSent}</span>
+          </span>
+        )}
         {viewing && <span>Drawn with the {viewing.assets.join(' and ')} game files</span>}
       </footer>
       {dragging && <DropOverlay title="Drop to paste" detail="A .schem, .nbt, .litematic, .mcstructure or .schematic file opens as the copy to paste, from any game version or edition." />}
@@ -2776,7 +2895,7 @@ function toolHint(tool: Tool, mode: Mode): string {
         ? 'Click a block to paste onto it; [ and ] turn the paste.'
         : 'Click a block for each corner; drag a face to resize, Ctrl+drag to move, or use the arrow keys (Ctrl grows, Alt shrinks).';
     case 'lasso':
-      return 'Click blocks for the corners of the lasso; Backspace takes the last one back, Esc clears it.';
+      return 'Click blocks for the corners; Backspace takes the last one back, Esc clears them.';
     case 'wand':
       return 'Click a block to select every block joined to it that is the same.';
     case 'pencil':

@@ -4,20 +4,22 @@ import { formatBytes, formatCount, formatDate, formatRelative } from '../lib/for
 import {
   boxChunks,
   boxOf,
+  type Box,
   boxSize,
   boxVolume,
-  maskProblem,
+  blocksProblem,
   patternProblem,
   removedText,
   shares,
   type Corners,
+  type MaskCheck,
   type Mode,
   type PatternRow,
   type Vec3,
 } from '../lib/edit';
 import { pastedSize, type MirrorChoice, type Quarters } from '../lib/paste';
 import { BRUSH_ACTIONS, SELECTION_TERRAIN, SELECTION_TERRAIN_DETAIL, HEIGHT_MAX, RADIUS_MAX, RADIUS_MIN, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
-import { measure as measured, PASSES_MAX, selectionBounds, STACK_DIRECTIONS, STACK_MAX, type Shape, type StackDirection } from '../lib/selection';
+import { measure as measured, PARTS_MAX, PASSES_MAX, selectionBounds, STACK_DIRECTIONS, STACK_MAX, type BoxForm, type Shape, type StackDirection } from '../lib/selection';
 import {
   AMOUNT_MAX,
   AMOUNT_SIDES,
@@ -57,6 +59,19 @@ interface Props {
   /** A lasso or a magic wand selection; it stands for the selection when set. */
   shape: Shape | null;
   onShape(shape: Shape | null): void;
+  /** What a box selection holds of its box. */
+  form: BoxForm;
+  onForm(form: BoxForm): void;
+  /** How many blocks an inscribed or convex selection holds; null while counted and past the size that is. */
+  formBlocks: number | null;
+  /** What the lasso's corners make: columns, or their convex hull. */
+  lassoMakes: 'lasso' | 'convex';
+  onLassoMakes(kind: 'lasso' | 'convex'): void;
+  /** How many selections are kept beside the current one, and keeping it to make another. */
+  kept: number;
+  onAddSelection(): void;
+  /** The box that holds every selection. */
+  wholeBounds: Box | null;
   onClearSelection(): void;
   wandExact: boolean;
   onWandExact(exact: boolean): void;
@@ -74,6 +89,13 @@ interface Props {
   onSmoothPasses(n: number): void;
   hollowThickness: number;
   onHollowThickness(n: number): void;
+  /** What the open world's editor says of a mask's text. */
+  maskCheck: MaskCheck;
+  /** The global mask every edit is held to (WorldEdit's //gmask); empty for none. */
+  globalMask: string;
+  onGlobalMask(text: string): void;
+  /** Why edits wait for the global mask, or null. */
+  globalProblem: string | null;
   /** Fluids: draining them to air or settling flowing ones into sources, and which. */
   fluidAction: 'drain' | 'settle';
   onFluidAction(action: 'drain' | 'settle'): void;
@@ -223,15 +245,26 @@ const paletteId = (block: string) => {
 };
 
 /** Why the operation on the selection cannot run yet, or null. Paste has its own (pasteProblem). */
-export function editProblem(mode: Mode, selected: boolean, rows: PatternRow[], mask: string, ground: string, on = '', leave = '', fluids?: FluidChoice): string | null {
+export function editProblem(
+  mode: Mode,
+  selected: boolean,
+  rows: PatternRow[],
+  mask: string,
+  ground: string,
+  on: string,
+  leave: string,
+  fluids: FluidChoice | undefined,
+  check: MaskCheck,
+): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
-  if (mode === 'smooth') return ground.trim() ? maskProblem(ground) : null;
+  if (mode === 'smooth') return check(ground);
   if (mode === 'stack' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore' || mode === 'terrain') return null;
   if (mode === 'fluids') return fluids && !fluids.water && !fluids.lava ? 'Choose water, lava or both.' : null;
   // A move's "Leave behind" and hollowing's "Fill the inside with" are blocks, empty for air.
-  if (mode === 'move' || mode === 'hollow') return leave.trim() ? maskProblem(leave) : null;
-  if (mode === 'overlay') return (on.trim() ? maskProblem(on) : null) ?? patternProblem(rows);
-  return (mode === 'replace' ? maskProblem(mask) : null) ?? patternProblem(rows);
+  if (mode === 'move' || mode === 'hollow') return leave.trim() ? blocksProblem(leave) : null;
+  if (mode === 'overlay') return check(on) ?? patternProblem(rows);
+  const masked = mode === 'replace' ? (mask.trim() ? check(mask) : 'Name the blocks to replace, such as stone or ##logs.') : null;
+  return masked ?? patternProblem(rows);
 }
 
 const MODE_TITLE: Record<Mode, [string, string]> = {
@@ -383,18 +416,15 @@ export function EditPanel(props: Props) {
   const smoothing = tool === 'brush' && brush.action === 'smooth';
   const biomeStroke = tool === 'brush' && brush.action === 'biome';
   const box = corners ? boxOf(corners) : null;
-  const bounds = selectionBounds(corners, shape);
+  const bounds = props.wholeBounds;
+  const ownBounds = selectionBounds(corners, shape);
   const clip = props.clipboard;
   const share = shares(rows);
   // A stroke has no Preview: what would stop it is said before it is drawn.
   const problem = painting
     ? biomeStroke
       ? props.biomeProblem
-      : smoothing
-      ? props.ground.trim()
-        ? maskProblem(props.ground)
-        : null
-      : ((mask.trim() ? maskProblem(mask) : null) ?? patternProblem(rows))
+      : (props.globalProblem ?? (smoothing ? props.maskCheck(props.ground) : (props.maskCheck(mask) ?? patternProblem(rows))))
     : props.problem;
   const setCorner = (which: 'min' | 'max', axis: number, v: number) => {
     if (!box) return;
@@ -417,7 +447,7 @@ export function EditPanel(props: Props) {
           : MODE_TITLE[mode];
   const [amount, setAmount] = useState(1);
   const [trimTo, setTrimTo] = useState('');
-  const trimProblem = trimTo.trim() ? maskProblem(trimTo) : null;
+  const trimProblem = props.maskCheck(trimTo);
   const [side, setSide] = useState<AmountSide>('up');
   const short = (id: string) => id.replace(/^minecraft:/, '');
 
@@ -509,14 +539,49 @@ export function EditPanel(props: Props) {
   const selectionSection = (
     <section className="edit-section" aria-labelledby="edit-selection">
       <div className="edit-section-head">
-        <h3 id="edit-selection">{shape?.kind === 'lasso' ? 'Lasso' : shape?.kind === 'wand' ? 'Magic wand' : 'Selection'}</h3>
-        {(corners || shape) && (
-          <button className="link-button edit-link" onClick={props.onClearSelection}>
-            Clear
-          </button>
+        <h3 id="edit-selection">{shape?.kind === 'lasso' ? 'Lasso' : shape?.kind === 'convex' ? 'Convex hull' : shape?.kind === 'wand' ? 'Magic wand' : 'Selection'}</h3>
+        {(corners || shape || props.kept > 0) && (
+          <span className="edit-head-links">
+            {(corners?.b || shape) && (
+              <button
+                className="link-button edit-link"
+                disabled={shape?.kind === 'wand' || props.kept >= PARTS_MAX - 1}
+                title={shape?.kind === 'wand' ? 'A magic wand selection can be the last one added, not one that is kept' : 'Keep this selection and make another: an operation then works on all of them'}
+                onClick={props.onAddSelection}
+              >
+                Add another
+              </button>
+            )}
+            <button className="link-button edit-link" onClick={props.onClearSelection}>
+              Clear
+            </button>
+          </span>
         )}
       </div>
-      {shape?.kind === 'lasso' && bounds ? (
+      {props.kept > 0 && bounds && (
+        <p className="edit-meta edit-kept">
+          {corners || shape ? `This one and ${props.kept} kept` : `${props.kept} kept; select another, or work on ${props.kept === 1 ? 'it' : 'them'}`}, within {boxSize(bounds).join(' x ')}
+        </p>
+      )}
+      {tool === 'lasso' && (
+        <Choice
+          label="What the corners make"
+          className="edit-wide"
+          value={props.lassoMakes}
+          onChange={props.onLassoMakes}
+          options={[
+            ['lasso', 'Columns', 'The columns inside the corners, from the lowest block clicked to the highest'],
+            ['convex', 'Convex hull', 'The smallest solid without hollows that holds every corner clicked'],
+          ]}
+        />
+      )}
+      {shape?.kind === 'convex' && ownBounds ? (
+        <p className="edit-meta">
+          {shape.points.length} {shape.points.length === 1 ? 'corner' : 'corners'}
+          {props.formBlocks !== null && `, ${formatCount(props.formBlocks)} ${props.formBlocks === 1 ? 'block' : 'blocks'}`}, within {boxSize(ownBounds).join(' x ')}
+          {shape.points.length < 4 && <span className="edit-note"> - click more corners</span>}
+        </p>
+      ) : shape?.kind === 'lasso' && ownBounds ? (
         <>
           <div className="edit-coords edit-coords-one" role="group" aria-label="Lasso heights">
             <span />
@@ -529,7 +594,7 @@ export function EditPanel(props: Props) {
             <span />
           </div>
           <p className="edit-meta">
-            {shape.points.length} {shape.points.length === 1 ? 'corner' : 'corners'}, within {boxSize(bounds).join(' x ')}
+            {shape.points.length} {shape.points.length === 1 ? 'corner' : 'corners'}, within {boxSize(ownBounds).join(' x ')}
             {shape.points.length < 3 && <span className="edit-note"> - click more corners</span>}
           </p>
         </>
@@ -560,9 +625,23 @@ export function EditPanel(props: Props) {
             ))}
           </div>
           <p className="edit-meta">
-            {boxSize(box).join(' x ')} = {formatCount(boxVolume(box))} blocks, {formatCount(boxChunks(box))} {boxChunks(box) === 1 ? 'chunk' : 'chunks'}
+            {boxSize(box).join(' x ')}
+            {props.form === 'box' || !corners?.b ? ` = ${formatCount(boxVolume(box))} blocks` : props.formBlocks !== null ? `, its ${props.form} ${formatCount(props.formBlocks)} blocks` : `, its ${props.form}`}, {formatCount(boxChunks(box))} {boxChunks(box) === 1 ? 'chunk' : 'chunks'}
             {!corners?.b && <span className="edit-note"> - click a block for the second corner</span>}
           </p>
+          {corners?.b && (
+            <Choice
+              label="What of the box is selected"
+              className="edit-wide edit-form"
+              value={props.form}
+              onChange={props.onForm}
+              options={[
+                ['box', 'Box', 'Every block of the box'],
+                ['ellipsoid', 'Ellipsoid', 'The ellipsoid that touches the sides of the box; a sphere in a cube'],
+                ['cylinder', 'Cylinder', 'The upright cylinder that touches the walls of the box, as high as it'],
+              ]}
+            />
+          )}
           {corners?.b && (
             <div className="edit-amount" role="group" aria-label="Change the box by an amount">
               <NumberField label="Amount" value={amount} min={1} max={AMOUNT_MAX} onCommit={setAmount} />
@@ -740,7 +819,7 @@ export function EditPanel(props: Props) {
     </section>
   );
 
-  const partSection = box && corners?.b && !shape && (
+  const partSection = box && corners?.b && !shape && props.form === 'box' && props.kept === 0 && (
     <section className="edit-section" aria-labelledby="edit-part">
       <div className="edit-section-head">
         <h3 id="edit-part">Part of the box</h3>
@@ -1398,7 +1477,7 @@ export function EditPanel(props: Props) {
       ) : (
         <>
           {selectionSection}
-          {mode === 'replace' && blocksField('edit-mask', 'Replace only', mask, props.onMask, 'stone, andesite, oak_log[axis=y]')}
+          {mode === 'replace' && blocksField('edit-mask', 'Replace only', mask, props.onMask, 'stone,andesite or ##logs !oak_log')}
           {(mode === 'fill' || mode === 'replace') && partSection}
           {mode === 'smooth' && smoothSection(props.smoothPasses, props.onSmoothPasses)}
           {mode === 'overlay' && overlaySection}
@@ -1413,6 +1492,20 @@ export function EditPanel(props: Props) {
           {mode === 'move' && moveSection}
           {(mode === 'fill' || mode === 'replace' || mode === 'overlay') && patternSection(mode === 'fill' ? 'Fill with' : mode === 'replace' ? 'Replace with' : 'Lay with')}
         </>
+      )}
+
+      {!ruler && (
+        <section className="edit-section" aria-labelledby="edit-global-mask">
+          <div className="edit-section-head">
+            <h3 id="edit-global-mask">Global mask</h3>
+          </div>
+          <label className="field" title="Every edit changes only the blocks this mask matches: WorldEdit's //gmask. Biomes, entities and whole chunks are not held to it.">
+            <input aria-labelledby="edit-global-mask" className="mono" value={props.globalMask} placeholder="none, such as =y<64 or !##logs" spellCheck={false} onChange={(e) => props.onGlobalMask(e.target.value)} />
+          </label>
+          {props.globalMask.trim() && (
+            <p className="edit-meta">{props.maskCheck(props.globalMask) ?? 'Every edit changes only the blocks it matches, as the world is before the edit.'}</p>
+          )}
+        </section>
       )}
 
       {!painting && !ruler && (
@@ -1470,7 +1563,7 @@ export function EditPanel(props: Props) {
                 </>
               ) : (
                 <>
-                  <strong>{formatCount(preview.blocks)}</strong> blocks
+                  <strong>{formatCount(preview.blocks)}</strong> {preview.blocks === 1 ? 'block' : 'blocks'}
                 </>
               )}
               {preview.entities > 0 && (

@@ -83,7 +83,7 @@ export function shares(rows: readonly PatternRow[]): number[] {
   return weights.map((w) => (total ? Math.round((100 * w) / total) : 0));
 }
 
-/** The mask as typed, `stone, oak_log[axis=y]`: commas inside brackets do not split. */
+/** A list of blocks as typed, `stone, oak_log[axis=y]`: commas inside brackets do not split. */
 export function maskItems(text: string): string[] {
   const out: string[] = [];
   let depth = 0;
@@ -101,12 +101,31 @@ export function maskItems(text: string): string[] {
   return out.map(normaliseBlock).filter((s) => s !== '');
 }
 
-export function maskProblem(text: string): string | null {
+/** Why a list of blocks (what hollowing fills with, what a move leaves) is not one; null when it is. */
+export function blocksProblem(text: string): string | null {
   const items = maskItems(text);
-  if (items.length === 0) return 'Name the blocks to replace.';
+  if (items.length === 0) return 'Name the blocks.';
   const bad = items.find((i) => !isBlock(i));
   return bad ? `"${bad}" is not a block, such as stone or oak_log[axis=y].` : null;
 }
+
+/**
+ * A mask field's text as the core takes it: one mask in WorldEdit's mask
+ * language (`stone,dirt`, `##logs !birch_log`, `>grass_block`, `=y<64`),
+ * which the core reads and checks; null when the field is empty.
+ */
+export function maskList(text: string): string[] | null {
+  const t = text.trim();
+  return t ? [t] : null;
+}
+
+/** A mask as names show it: as typed, without `minecraft:`. */
+export function maskLabel(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').replace(/minecraft:/g, '');
+}
+
+/** Why a mask's text is not a mask of the open world, as the core says; null when it is or while it is asked. */
+export type MaskCheck = (text: string) => string | null;
 
 /** What the inspector does with the selection: fill or replace with a pattern, smooth its ground, lay blocks on it, stack or move it, or paste the clipboard. */
 export type Mode = 'fill' | 'replace' | 'smooth' | 'overlay' | 'hollow' | 'naturalize' | 'fluids' | 'delete' | 'restore' | 'terrain' | 'biome' | 'stack' | 'move' | 'paste';
@@ -120,7 +139,7 @@ export function operationName(mode: FillMode, rows: readonly PatternRow[], mask:
   const p = shares(rows.filter((r) => r.block.trim() !== ''));
   const pattern =
     entries.length === 1 ? short(entries[0]!.block) : entries.map((e, i) => `${p[i]}% ${short(e.block)}`).join(', ');
-  return mode === 'fill' ? `Fill with ${pattern}` : `Replace ${maskItems(mask).map(short).join(', ')} with ${pattern}`;
+  return mode === 'fill' ? `Fill with ${pattern}` : `Replace ${maskLabel(mask)} with ${pattern}`;
 }
 
 /** A fill or replace over `box`, or over `region` within it when the selection is not a box. */
@@ -131,7 +150,7 @@ export function operation(mode: FillMode, dimension: Dimension, box: Box, rows: 
     from: box.min,
     to: box.max,
     pattern: patternEntries(rows),
-    mask: mode === 'replace' ? maskItems(mask) : null,
+    mask: mode === 'replace' ? maskList(mask) : null,
     ...(region && region.kind !== 'box' ? { region } : {}),
   };
 }

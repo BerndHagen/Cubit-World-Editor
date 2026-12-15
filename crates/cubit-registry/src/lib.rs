@@ -21,6 +21,7 @@ mod enchantments;
 mod entities;
 mod game_rules;
 mod items;
+mod tags;
 pub use collision::{Collision, collision, collision_table_versions};
 pub use enchantments::{
     EnchantmentInfo, Enchantments, MAX_ENCHANTMENT_LEVEL, enchantment, enchantments_of_world,
@@ -28,6 +29,7 @@ pub use enchantments::{
 pub use entities::{EntityInfo, entities_of_world, entity};
 pub use game_rules::{GameRules, RuleInfo, RuleKind, game_rule_table_versions, game_rules};
 pub use items::{ItemInfo, Items, item, item_table_versions, items, items_of_world};
+pub use tags::{block_tag, block_tag_names};
 
 /// Every block rename between the 1.13.2 and 26.3 registries, old name then
 /// new: `sign` and `wall_sign` (1.14), `grass_path` (1.17), `grass` (1.20.3)

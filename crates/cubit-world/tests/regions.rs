@@ -11,7 +11,8 @@ use common::{TempDir, chunk_at, world};
 use cubit_chunk::{BlockState, Chunk};
 use cubit_nbt::Flavor;
 use cubit_world::Dimension;
-use cubit_world::region::Region;
+use cubit_world::hull::Hull;
+use cubit_world::region::{Inscribed, Region};
 use cubit_world::shape::{LineStyle, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{Mask, Operation, Pattern, Progress, Selection, Stage};
 
@@ -271,4 +272,63 @@ fn biomes_are_set_by_cell_and_replaced_only_where_named() {
     assert_eq!(stage.preview(&custom).unwrap().biomes, 1);
     stage.undo().unwrap();
     assert_eq!(biome(&stage, -1, [-3, 79, 15]).as_deref(), Some("minecraft:plains"), "undone");
+}
+
+/// Every block of a region within its bounds.
+fn blocks_of(region: &Region) -> Vec<[i32; 3]> {
+    let b = region.bounds().unwrap();
+    let mut out = Vec::new();
+    for y in b.min[1]..=b.max[1] {
+        for z in b.min[2]..=b.max[2] {
+            out.extend((b.min[0]..=b.max[0]).map(|x| [x, y, z]).filter(|p| region.contains(*p)));
+        }
+    }
+    out
+}
+
+#[test]
+fn forms_inscribed_in_a_box_are_worldedits_of_that_radius() {
+    let at = [-40, 70, 13];
+    let around = |r: [i32; 3]| {
+        Selection::between(
+            [at[0] - r[0], at[1] - r[1], at[2] - r[2]],
+            [at[0] + r[0], at[1] + r[1], at[2] + r[2]],
+        )
+    };
+    for r in [[0, 0, 0], [3, 3, 3], [12, 5, 7], [1, 20, 2]] {
+        let radius = r.map(f64::from);
+        let shape = Shape { kind: ShapeKind::Ellipsoid { radius }, at, hollow: false };
+        let form = Region::Inscribed(around(r), Inscribed::Ellipsoid);
+        assert_eq!(blocks_of(&form), blocks_of(&Region::Shape(shape)), "ellipsoid {r:?}");
+        let kind = ShapeKind::Cylinder { radius: [radius[0], radius[2]], height: 2 * r[1] + 1 };
+        let shape = Shape { kind, at: [at[0], at[1] - r[1], at[2]], hollow: false };
+        let form = Region::Inscribed(around(r), Inscribed::Cylinder);
+        assert_eq!(blocks_of(&form), blocks_of(&Region::Shape(shape)), "cylinder {r:?}");
+    }
+    // A box of an even length has its centre between two blocks: the form is the same on both sides.
+    let even = Region::Inscribed(Selection::between([0, 0, 0], [5, 3, 5]), Inscribed::Ellipsoid);
+    let blocks = blocks_of(&even);
+    assert!(blocks.contains(&[0, 1, 2]) && !blocks.contains(&[0, 0, 0]));
+    assert!(blocks.iter().all(|[x, y, z]| even.contains([5 - x, 3 - y, 5 - z])));
+}
+
+#[test]
+fn several_regions_at_once_change_each_block_once() {
+    let (_dir, world, mut stage) = setup("regions-union");
+    let cube = |a: [i32; 3], b: [i32; 3]| Region::Box(Selection::between(a, b));
+    let hull = Hull::around(&[[-8, 70, 4], [-4, 70, 4], [-8, 74, 4], [-8, 70, 8]]).unwrap();
+    let union = Region::Union(vec![
+        cube([2, 70, 2], [4, 72, 4]),
+        // Two blocks of it are in the first.
+        cube([4, 72, 3], [6, 72, 4]),
+        Region::Convex(Arc::new(hull)),
+    ]);
+    assert_eq!(union.bounds(), Some(Selection { min: [-8, 70, 2], max: [6, 74, 8] }));
+    assert_eq!(fill(&mut stage, union.clone(), "minecraft:stone"), 27 + 6 - 2 + 35);
+    let (c, west) = (staged(&stage, &world, 0), staged(&stage, &world, -1));
+    assert_eq!(name(&c, [6, 72, 3]), "minecraft:stone");
+    assert_ne!(name(&c, [5, 70, 3]), "minecraft:stone", "between the parts stays");
+    assert_eq!(name(&west, [-7, 71, 5]), "minecraft:stone");
+    assert!(union.reaches_chunk(-1, 0) && union.reaches_chunk(0, 0) && !union.reaches_chunk(0, 1));
+    assert!(Region::Union(Vec::new()).bounds().is_none());
 }

@@ -64,6 +64,19 @@
   margin: 0 -6px 0 0;
 }
 
+.edit-head-links {
+  display: flex;
+  gap: 14px;
+}
+
+.edit-section > .edit-kept {
+  margin: 0 0 8px;
+}
+
+.edit-section > .edit-form {
+  margin-top: 8px;
+}
+
 .edit-coords {
   display: grid;
   grid-template-columns: 36px repeat(3, minmax(0, 1fr));

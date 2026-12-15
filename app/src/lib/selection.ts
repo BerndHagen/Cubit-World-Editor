@@ -1,13 +1,20 @@
 /**
  * Selections other than a box, and the region an operation works on: a
  * lasso (corners clicked on the ground, extruded between two heights) or
- * what the magic wand selected. The box itself is `Corners` (edit.ts).
+ * what the magic wand selected, the convex hull of clicked corners, and
+ * several selections at once. The box itself is `Corners` (edit.ts); its
+ * form says whether the selection is the box or what is inscribed in it.
  */
 import type { Dimension, RegionSpec, SmoothOperation, StackOperation } from '../shared/api';
-import { boxOf, boxSize, boxVolume, maskItems, type Box, type Corners, type Vec3 } from './edit.ts';
+import { boxOf, boxSize, boxVolume, maskList, type Box, type Corners, type Vec3 } from './edit.ts';
 import { formatCount } from './format.ts';
 
+/** What a box selection holds: the whole box, or the ellipsoid or upright cylinder that touches its sides. */
+export type BoxForm = 'box' | 'ellipsoid' | 'cylinder';
+
 export type Shape =
+  /** The convex hull of its corners. */
+  | { kind: 'convex'; points: Vec3[] }
   | { kind: 'lasso'; points: [number, number][]; minY: number; maxY: number }
   /** The blocks joined to `start` (a `state`) that are the same block, or with `exact` the same state. */
   | { kind: 'wand'; blocks: number; complete: boolean; bounds: Box; start: Vec3; state: string; exact: boolean; outline: Vec3[] | null; outlineStep: number };
@@ -20,10 +27,64 @@ export function lassoAdd(shape: Shape | null, block: Vec3): Shape {
   return { kind: 'lasso', points, minY: Math.min(shape.minY, block[1]), maxY: Math.max(shape.maxY, block[1]) };
 }
 
-/** The lasso without its last corner; null once none is left. */
+/** The most corners a convex selection has. */
+export const HULL_POINTS = 64;
+
+/** The convex selection with one more corner; the same shape when the block is one already or it is full. */
+export function convexAdd(shape: Shape | null, block: Vec3): Shape {
+  if (shape?.kind !== 'convex') return { kind: 'convex', points: [block] };
+  if (shape.points.length >= HULL_POINTS || shape.points.some((p) => p.every((v, i) => v === block[i]))) return shape;
+  return { kind: 'convex', points: [...shape.points, block] };
+}
+
+/** The lasso or convex selection without its last corner; null once none is left. */
 export function lassoUndo(shape: Shape): Shape | null {
-  if (shape.kind !== 'lasso' || shape.points.length <= 1) return null;
-  return { ...shape, points: shape.points.slice(0, -1) };
+  if (shape.kind === 'wand' || shape.points.length <= 1) return null;
+  if (shape.kind === 'lasso') return { ...shape, points: shape.points.slice(0, -1) };
+  return { kind: 'convex', points: shape.points.slice(0, -1) };
+}
+
+/**
+ * The same corners as a lasso's columns or as a convex hull: a lasso's hull
+ * has each corner at its lowest and highest height, a hull's columns reach
+ * from its lowest corner to its highest. Past the most corners a hull has,
+ * only the first are taken.
+ */
+export function lassoAs(kind: 'lasso' | 'convex', shape: Shape | null): Shape | null {
+  if (!shape || shape.kind === 'wand' || shape.kind === kind) return shape;
+  if (shape.kind === 'convex') {
+    const columns = new Map(shape.points.map((p) => [`${p[0]} ${p[2]}`, [p[0], p[2]] as [number, number]]));
+    const ys = shape.points.map((p) => p[1]);
+    return { kind: 'lasso', points: [...columns.values()], minY: Math.min(...ys), maxY: Math.max(...ys) };
+  }
+  const heights = shape.minY === shape.maxY ? [shape.minY] : [shape.minY, shape.maxY];
+  const points = shape.points.flatMap(([x, z]) => heights.map((y) => [x, y, z] as Vec3)).slice(0, HULL_POINTS);
+  return { kind: 'convex', points };
+}
+
+/** A selection kept while another is made: several are worked on at once. */
+export interface SelectionPart {
+  region: RegionSpec;
+  bounds: Box;
+  /** What draws it. */
+  lines: Vec3[];
+}
+
+/** The most selections at once. */
+export const PARTS_MAX = 64;
+
+/** The region of the kept selections and the current one together; null without any. */
+export function joinedRegion(parts: readonly SelectionPart[], current: RegionSpec | null): RegionSpec | null {
+  const all = [...parts.map((p) => p.region), ...(current ? [current] : [])];
+  return all.length > 1 ? { kind: 'union', parts: all } : (all[0] ?? null);
+}
+
+/** The box that holds the kept selections and the current one. */
+export function joinedBounds(parts: readonly SelectionPart[], current: Box | null): Box | null {
+  const all = [...parts.map((p) => p.bounds), ...(current ? [current] : [])];
+  if (all.length === 0) return null;
+  const pick = (f: (...v: number[]) => number, side: 'min' | 'max') => [0, 1, 2].map((i) => f(...all.map((b) => b[side][i]!))) as Vec3;
+  return { min: pick(Math.min, 'min'), max: pick(Math.max, 'max') };
 }
 
 /** The box that holds the selection. */
@@ -34,15 +95,21 @@ export function selectionBounds(corners: Corners | null, shape: Shape | null): B
     const zs = shape.points.map((p) => p[1]);
     return { min: [Math.min(...xs), shape.minY, Math.min(...zs)], max: [Math.max(...xs), shape.maxY, Math.max(...zs)] };
   }
+  if (shape?.kind === 'convex') {
+    const pick = (f: (...v: number[]) => number) => [0, 1, 2].map((i) => f(...shape.points.map((p) => p[i]!))) as Vec3;
+    return { min: pick(Math.min), max: pick(Math.max) };
+  }
   return corners?.b ? boxOf(corners) : null;
 }
 
 /** The region an operation on the selection works on; null without a selection. */
-export function selectionRegion(corners: Corners | null, shape: Shape | null): RegionSpec | null {
+export function selectionRegion(corners: Corners | null, shape: Shape | null, form: BoxForm = 'box'): RegionSpec | null {
   if (shape?.kind === 'wand') return { kind: 'wand' };
   if (shape?.kind === 'lasso') return { kind: 'prism', points: shape.points, minY: shape.minY, maxY: shape.maxY };
+  if (shape?.kind === 'convex') return { kind: 'convex', points: shape.points };
   if (!corners?.b) return null;
   const box = boxOf(corners);
+  if (form !== 'box') return { kind: 'inscribed', from: box.min, to: box.max, shape: form };
   return { kind: 'box', from: box.min, to: box.max };
 }
 
@@ -142,8 +209,7 @@ export const PASSES_MAX = 20;
 
 /** Smoothing: the ground of a region evened out; `ground` names the blocks that count as ground, empty for every block but air. */
 export function smoothOperation(dimension: Dimension, region: RegionSpec, iterations: number, ground: string, name = `Smooth, ${passes(iterations)}`): SmoothOperation {
-  const mask = maskItems(ground);
-  return { name, dimension, region, iterations, mask: mask.length > 0 ? mask : null };
+  return { name, dimension, region, iterations, mask: maskList(ground) };
 }
 
 /**
@@ -157,12 +223,13 @@ export function growingBox(corners: Corners | null, hover: Vec3 | null): Box | n
 }
 
 /** What the box tool's hint says: how to start, the corner set and what next, or the box chosen. */
-export function boxHint(corners: Corners | null): string {
+export function boxHint(corners: Corners | null, form: BoxForm = 'box'): string {
   if (!corners) return 'Click a block for the first corner of the box.';
   if (!corners.b) {
     const [x, y, z] = corners.a;
     return `First corner at ${x} ${y} ${z}. Now click the opposite corner; Esc starts again.`;
   }
   const box = boxOf(corners);
-  return `Selected ${boxSize(box).join(' x ')}, ${formatCount(boxVolume(box))} blocks. Choose what to do on the right; drag a face to resize, Ctrl+drag to move, or click to start a new box.`;
+  const what = form === 'box' ? `${boxSize(box).join(' x ')}, ${formatCount(boxVolume(box))} blocks` : `the ${form} in ${boxSize(box).join(' x ')}`;
+  return `Selected ${what}. Choose what to do on the right; drag a face to resize, Ctrl+drag to move, or click to start a new box.`;
 }

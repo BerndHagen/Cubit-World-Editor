@@ -12,7 +12,8 @@ use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, CommitStep, Session};
 use cubit_world::Dimension;
 use cubit_world::clipboard::{Clipboard, Translation};
-use cubit_world::region::{BrushShape, Edge, Region, fitted_outline, prism_outline};
+use cubit_world::hull::{HULL_POINTS, Hull};
+use cubit_world::region::{BrushShape, Edge, Inscribed, Region, fitted_outline, prism_outline};
 use cubit_world::shape::{LineStyle, SHAPE_MAX, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{
     BackupCopy, ChunkKey, FluidAction, Fluids, Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection,
@@ -92,6 +93,8 @@ pub struct RegionSpec {
     pub hollow: Option<bool>,
     /// A line through its points as a smooth curve, not straight segments.
     pub curved: Option<bool>,
+    /// The regions a `union` is made of; none of them a union.
+    pub parts: Option<Vec<RegionSpec>>,
 }
 
 /// What a magic wand selected.
@@ -187,12 +190,22 @@ const OUTLINE_SEGMENTS: usize = 200_000;
 /// The blocks the last magic wand selected.
 type Wand = Arc<Mutex<Option<Arc<HashSet<[i32; 3]>>>>>;
 
-fn masks(states: Option<&Vec<String>>) -> Result<Option<Mask>> {
-    match states {
-        Some(states) => Ok(Some(Mask::new(states.iter().map(|s| parse_state(s)).collect::<Result<_>>()?))),
+/// Masks in WorldEdit's mask language, for a world at `version`; a list
+/// matches where any of its masks does.
+fn masks(texts: Option<&Vec<String>>, version: i32) -> Result<Option<Mask>> {
+    match texts {
+        Some(texts) => Ok(Some(Mask::any(
+            texts
+                .iter()
+                .map(|t| Mask::parse(t, version).map_err(|e| error(e.to_string())))
+                .collect::<Result<_>>()?,
+        ))),
         None => Ok(None),
     }
 }
+
+/// The most regions selected at once.
+const UNION_PARTS: usize = 64;
 
 fn region(spec: &RegionSpec, wand: &Wand) -> Result<Region> {
     let points = || spec.points.clone().ok_or_else(|| error("this region needs points"));
@@ -259,8 +272,39 @@ fn region(spec: &RegionSpec, wand: &Wand) -> Result<Region> {
                 .ok_or_else(|| error("the line would take more than 4 million blocks"))?;
             Region::Blocks(Arc::new(blocks))
         }
+        "inscribed" => Region::Inscribed(
+            Selection::between(
+                corner(spec.from.as_deref().unwrap_or(&[]), "from")?,
+                corner(spec.to.as_deref().unwrap_or(&[]), "to")?,
+            ),
+            match spec.shape.as_deref() {
+                Some("ellipsoid") => Inscribed::Ellipsoid,
+                Some("cylinder") => Inscribed::Cylinder,
+                other => return Err(error(format!("{other:?} is not ellipsoid or cylinder"))),
+            },
+        ),
+        "convex" => {
+            let p = points()?;
+            if p.len() % 3 != 0 {
+                return Err(error("a convex selection needs x, y, z points"));
+            }
+            let hull = Hull::around(p.as_chunks::<3>().0).ok_or_else(|| {
+                error(format!(
+                    "a convex selection has 1 to {HULL_POINTS} corners, at most 4,096 blocks apart"
+                ))
+            })?;
+            Region::Convex(Arc::new(hull))
+        }
+        "union" => {
+            let parts = spec.parts.as_ref().filter(|p| !p.is_empty() && p.len() <= UNION_PARTS);
+            let parts = parts.ok_or_else(|| error(format!("a union has 1 to {UNION_PARTS} regions")))?;
+            if parts.iter().any(|p| p.kind == "union") {
+                return Err(error("a union is made of regions, not of unions"));
+            }
+            Region::Union(parts.iter().map(|p| region(p, wand)).collect::<Result<_>>()?)
+        }
         other => {
-            return Err(error(format!("{other:?} is not box, prism, brush, wand, shell, shape or line")));
+            return Err(error(format!("{other:?} is not a kind of region")));
         }
     })
 }
@@ -295,7 +339,7 @@ fn shape(spec: &RegionSpec) -> Result<Shape> {
 const OUTLINE_BLOCKS: u64 = 8_000_000;
 
 /// The outline of a shape or a line, for a view to show where it goes
-/// before it is applied: as [`lasso_outline`], with the number of blocks.
+/// before it is applied, or of an inscribed or convex selection: as [`lasso_outline`], with the number of blocks.
 /// Absent past 8 million blocks.
 #[napi(object)]
 #[derive(Clone, Debug)]
@@ -310,18 +354,21 @@ pub struct RegionOutline {
 #[napi]
 pub fn region_outline(spec: RegionSpec) -> Result<Option<RegionOutline>> {
     let set = match spec.kind.as_str() {
-        "shape" => {
-            let shape = shape(&spec)?;
+        "shape" | "inscribed" | "convex" => {
+            let shape = region(&spec, &Wand::default())?;
             let Some(b) = shape.bounds() else { return Ok(None) };
             if Selection::volume(&b) > OUTLINE_BLOCKS {
                 return Ok(None);
             }
             let mut set = HashSet::new();
-            for y in b.min[1]..=b.max[1] {
-                for z in b.min[2]..=b.max[2] {
-                    for x in b.min[0]..=b.max[0] {
-                        if shape.contains([x, y, z]) {
-                            set.insert([x, y, z]);
+            for (cx, cz) in b.chunks() {
+                let test = shape.chunk_test(cx, cz);
+                for y in b.min[1]..=b.max[1] {
+                    for z in b.min[2].max(cz * 16)..=b.max[2].min(cz * 16 + 15) {
+                        for x in b.min[0].max(cx * 16)..=b.max[0].min(cx * 16 + 15) {
+                            if test.contains([x, y, z]) {
+                                set.insert([x, y, z]);
+                            }
                         }
                     }
                 }
@@ -332,7 +379,9 @@ pub fn region_outline(spec: RegionSpec) -> Result<Option<RegionOutline>> {
             Region::Blocks(set) => Arc::unwrap_or_clone(set),
             _ => return Ok(None),
         },
-        other => return Err(error(format!("{other:?} has no outline here; only shapes and lines"))),
+        other => {
+            return Err(error(format!("{other:?} has no outline here; only shapes, lines and selections")));
+        }
     };
     let Some(bounds) = Region::Blocks(Arc::new(set.clone())).bounds() else { return Ok(None) };
     Ok(fitted_outline(&set, OUTLINE_SEGMENTS).map(|(edges, step)| RegionOutline {
@@ -569,10 +618,10 @@ fn parse_state(text: &str) -> Result<BlockState> {
     text.trim().parse::<BlockState>().map_err(|e| error(format!("{text}: {e}")))
 }
 
-fn operation(op: &EditOperation, wand: &Wand) -> Result<Operation> {
+fn operation(op: &EditOperation, wand: &Wand, version: i32) -> Result<Operation> {
     let entries =
         op.pattern.iter().map(|e| Ok((parse_state(&e.block)?, e.weight))).collect::<Result<Vec<_>>>()?;
-    let mask = masks(op.mask.as_ref())?;
+    let mask = masks(op.mask.as_ref(), version)?;
     if let Some(spec) = &op.region {
         let pattern = Pattern::weighted(entries).map_err(error)?;
         return Operation::fill_region(
@@ -929,6 +978,8 @@ pub struct Editor {
     pet_owner: Mutex<Option<Owner>>,
     /// The last region copied from a backup, for its restore's Preview and Apply.
     restore_copy: Arc<Mutex<Option<RestoreCopy>>>,
+    /// Where every edit may change blocks: WorldEdit's global mask, with its text.
+    global_mask: Mutex<Option<(Mask, String)>>,
 }
 
 #[derive(Debug)]
@@ -949,6 +1000,7 @@ impl Task for OpenEditorTask {
             wand: Wand::default(),
             pet_owner: Mutex::new(None),
             restore_copy: Arc::default(),
+            global_mask: Mutex::new(None),
         })
     }
 
@@ -1160,6 +1212,8 @@ impl StackSpec {
 pub struct EditTask {
     stage: Arc<Mutex<Stage>>,
     step: Option<Step>,
+    /// The global mask when the step was asked for, with its text.
+    global_mask: Option<(Mask, String)>,
     running: Running,
     restore_copy: Arc<Mutex<Option<RestoreCopy>>>,
 }
@@ -1191,6 +1245,9 @@ impl Task for EditTask {
         let (_guard, progress) = RunningGuard::start(&self.running);
         let none = || EditResult { summary: None, changed: Vec::new(), cancelled: false, notes: Vec::new() };
         let mut notes = Vec::new();
+        // An edit held to the global mask says so in the history.
+        let global = self.global_mask.clone();
+        let held = |op: Operation| held(op, global.as_ref());
         let result = (|| -> cubit_world::Result<EditResult> {
             let step = match step {
                 Step::Stack { spec, apply } => {
@@ -1211,14 +1268,14 @@ impl Task for EditTask {
             Ok(match step {
                 Step::Stack { .. } | Step::Move { .. } | Step::Restore { .. } => none(),
                 Step::Preview(op) => EditResult {
-                    summary: Some((&stage.preview_with(&op, &progress)?).into()),
+                    summary: Some((&stage.preview_with(&held(op), &progress)?).into()),
                     changed: Vec::new(),
                     cancelled: false,
                     notes: std::mem::take(&mut notes),
                 },
                 Step::Apply(op) => {
                     let before = stage.applied();
-                    let summary = stage.apply_with(&op, &progress)?;
+                    let summary = stage.apply_with(&held(op), &progress)?;
                     // An operation that changed nothing is not recorded.
                     let chunks = if stage.applied() > before {
                         changed(&stage.history()[stage.applied() - 1].chunks)
@@ -1271,6 +1328,19 @@ pub struct CopyTask {
     dimension: Dimension,
     region: Region,
     cut: bool,
+    /// The global mask a cut clears within, with its text.
+    global_mask: Option<(Mask, String)>,
+}
+
+/// The operation held to the global mask, its name in the history saying so.
+fn held(op: Operation, global: Option<&(Mask, String)>) -> Operation {
+    match global {
+        Some((mask, text)) => {
+            let name = format!("{}, within {text}", op.name);
+            Operation { name, ..op.with_global_mask(Some(mask.clone())) }
+        }
+        None => op,
+    }
 }
 
 impl Task for CopyTask {
@@ -1290,6 +1360,7 @@ impl Task for CopyTask {
         if self.cut {
             let air = Operation::cut_region("Cut", self.dimension, self.region.clone())
                 .ok_or_else(|| error("the region holds no blocks"))?;
+            let air = held(air, self.global_mask.as_ref());
             let before = stage.applied();
             match stage.apply_with(&air, &progress) {
                 Ok(summary) => {
@@ -1600,6 +1671,11 @@ impl Task for FindTask {
 }
 
 impl Editor {
+    /// The global mask as it is now, with its text.
+    fn held_to(&self) -> Option<(Mask, String)> {
+        self.global_mask.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
     fn copy_task(&self, dimension_name: String, spec: &RegionSpec, cut: bool) -> Result<AsyncTask<CopyTask>> {
         Ok(AsyncTask::new(CopyTask {
             stage: self.stage.clone(),
@@ -1607,6 +1683,7 @@ impl Editor {
             dimension: dimension(&dimension_name)?,
             region: region(spec, &self.wand)?,
             cut,
+            global_mask: self.held_to(),
         }))
     }
 
@@ -1617,7 +1694,7 @@ impl Editor {
             dimension(&op.dimension)?,
             region(&op.region, &self.wand)?,
             iterations,
-            masks(op.mask.as_ref())?,
+            masks(op.mask.as_ref(), self.version)?,
         )
         .ok_or_else(|| error("the region holds no blocks"))
     }
@@ -1780,7 +1857,7 @@ impl Editor {
             region(&op.region, &self.wand)?,
             Pattern::weighted(entries).map_err(error)?,
             op.layers.clamp(1, OVERLAY_MAX),
-            masks(op.mask.as_ref())?,
+            masks(op.mask.as_ref(), self.version)?,
         )
         .ok_or_else(|| error("the region holds no blocks"))
     }
@@ -1819,6 +1896,7 @@ impl Editor {
         AsyncTask::new(EditTask {
             stage: self.stage.clone(),
             step: Some(step),
+            global_mask: self.held_to(),
             running: self.running.clone(),
             restore_copy: self.restore_copy.clone(),
         })
@@ -1827,6 +1905,24 @@ impl Editor {
 
 #[napi]
 impl Editor {
+    /// Why a mask's text is not a mask of this world, or nothing when it is.
+    #[napi]
+    pub fn mask_problem(&self, text: String) -> Option<String> {
+        Mask::parse(&text, self.version).err().map(|e| e.to_string())
+    }
+
+    /// Holds every edit from now on to a mask, or with none frees them:
+    /// WorldEdit's `//gmask`. Biomes, entities and whole chunks are not held to it.
+    #[napi]
+    pub fn set_global_mask(&self, text: Option<String>) -> Result<()> {
+        let mask = match text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            Some(t) => Some((Mask::parse(t, self.version).map_err(|e| error(e.to_string()))?, t.to_owned())),
+            None => None,
+        };
+        *self.global_mask.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = mask;
+        Ok(())
+    }
+
     /// How far the step running has come; absent when none runs.
     #[napi]
     pub fn progress(&self) -> Option<EditProgress> {
@@ -1854,13 +1950,13 @@ impl Editor {
     /// Counts what an operation would change, staging nothing.
     #[napi]
     pub fn preview(&self, op: EditOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(operation(&op, &self.wand)?)))
+        Ok(self.task(Step::Preview(operation(&op, &self.wand, self.version)?)))
     }
 
     /// Stages an operation and records it in the history.
     #[napi]
     pub fn apply(&self, op: EditOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(operation(&op, &self.wand)?)))
+        Ok(self.task(Step::Apply(operation(&op, &self.wand, self.version)?)))
     }
 
     /// Counts what a terrain brush stroke would change.
@@ -2097,7 +2193,7 @@ impl Editor {
         if blocks.is_empty() {
             return Err(error("name a block to find"));
         }
-        let mask = masks(Some(&blocks))?.unwrap_or_else(|| Mask::new(Vec::new()));
+        let mask = masks(Some(&blocks), self.version)?.unwrap_or_else(|| Mask::new(Vec::new()));
         let near = match near.as_slice() {
             [x, y, z] => [*x, *y, *z],
             _ => return Err(error("where to look from is three numbers")),
@@ -2126,7 +2222,7 @@ impl Editor {
             running: self.running.clone(),
             dimension: dimension(&dimension_name)?,
             region: self::region(&region, &self.wand)?,
-            mask: masks(blocks.as_ref().filter(|b| !b.is_empty()))?,
+            mask: masks(blocks.as_ref().filter(|b| !b.is_empty()), self.version)?,
         }))
     }
 

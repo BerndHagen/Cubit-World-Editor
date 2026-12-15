@@ -43,9 +43,9 @@ Sources, read in full on 2026-12-08:
 | Expand, contract, shift, outset, inset by an amount in a direction | WorldEdit `//expand`, `//contract`, `//shift`, `//outset`, `//inset`, `//expand vert` | **Have**: an amount on one side, the four around or every side; full height from the world's own sections |
 | Polygon (columns) selection | WorldEdit `//sel poly` | **Have** (lasso) |
 | Flood selection of joined blocks of one kind | (WorldEdit tool floodfill is a fill, not a selection) | **Have** (magic wand) |
-| Sphere, ellipsoid, cylinder, convex selections | WorldEdit `//sel` selectors | **Missing** |
+| Sphere, ellipsoid, cylinder, convex selections | WorldEdit `//sel` selectors | **Have** (2026-12-15): a box selection can be the ellipsoid or upright cylinder inscribed in it (for an odd-sided box WorldEdit's of that radius, checked against its rule), and the lasso's corners their convex hull; in the app |
 | Select a chunk, or the chunks of the box | WorldEdit `//chunk` | **Have** (2026-12-15): Whole chunks takes the chunks the box reaches, from the world's lowest height to its highest |
-| Several boxes at once | Amulet construction format (several boxes) | **Missing** |
+| Several boxes at once | Amulet construction format (several boxes) | **Have** (2026-12-15): Add another keeps a selection of any kind but the magic wand's and starts the next; every operation works on all of them, each block once, and a move takes them along |
 | Trim the selection to blocks matching a mask | WorldEdit `//trim` | **Have** (2026-12-15): Trim shrinks the box to the smallest holding the blocks named, or every block but air, for any selection shape and unsaved edits; `cubit stage <world> trim <box> [blocks]` |
 | Count blocks, block distribution of the selection or clipboard | WorldEdit `//count`, `//distr`, `//size` | **Have** (2026-12-15): the Count tab counts the selection (any shape, unsaved edits included) or the copy, by block or by state, with each one's share, and finds a block from its row; `cubit stage <world> count <box> [blocks]`, `cubit structure <file> count`; the counts are the game's own (count gate) |
 
@@ -65,7 +65,7 @@ Sources, read in full on 2026-12-08:
 | Regenerate a region from the seed | WorldEdit `//regen` | **Missing** |
 | Deform or generate from an expression | WorldEdit `//deform`, `//generate` | **Missing** |
 | Fill a hole, drain a pool, settle water and lava | WorldEdit `//fill`, `//fillr`, `//drain`, `/fixwater`, `/fixlava` | **Partial** (drain and settle 2026-12-15): the Fluids mode (Shift+L) and `cubit stage <world> drain|settle <box>` drain water, lava or both to air (with water its bubble columns, kelp and seagrass, and with Dry waterlogged blocks the water blocks hold) or make every flowing block of the selection a source; checked by each Java game (`tools/gate/fluids.mjs`) and by Bedrock (`tools/gate/bedrock-stage.mjs`, the water layer of a slab included). Not built: filling a hole from a point (`//fill`, `//fillr`) |
-| Masks beyond a block list: tags, states, expressions, a global mask | WorldEdit masks, `/gmask` | **Partial**: block lists with states |
+| Masks beyond a block list: tags, states, expressions, a global mask | WorldEdit masks, `/gmask` | **Have** (2026-12-15): WorldEdit's mask language in every mask field, in Find, in Trim and on the command line: block lists with states, `##tag` as each game version holds it, `!`, `#existing`, `#solid`, `#fullcube`, `#surface`, above (`>`), below (`<`) and beside (`~`), shares (`%50`), biomes (`$`), properties (`^[...]`, `^=[...]`) and expressions of x, y and z; a global mask for every edit (`--mask` on the command line); checked by each game (`tools/gate/masks.mjs`). Not built: `#region` and `#clipboard` masks, `perlin` and the other noise functions, `queryRel` and expressions of several statements |
 
 ## Shapes
 

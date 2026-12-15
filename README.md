@@ -42,8 +42,8 @@ Cubit is in early development and has no release yet; build it from source as de
 
 **Editing**
 
-- **Selections** by box (typed corners or drag handles), lasso and magic wand, with expand, contract and shift
-- **Fill and replace** with weighted patterns and masks, from a palette of every block of the world's version in the game's inventory order, with a hotbar
+- **Selections** by box, ellipsoid or cylinder (typed corners or drag handles), lasso, convex hull and magic wand, several at once, with expand, contract and shift
+- **Fill and replace** with weighted patterns and WorldEdit's masks (tags, states, neighbours, biomes, expressions) and a global mask over every edit, from a palette of every block of the world's version in the game's inventory order, with a hotbar
 - **Copy, cut and paste** with turning and mirroring, block entities and entities included, shown see-through before it is placed
 - **Structure files**: open and save `.schem` (Sponge, WorldEdit), `.nbt` (structure blocks), `.litematic` (Litematica) and `.mcstructure` (Bedrock), open MCEdit's `.schematic` from before 1.13, and paste copies made in other game versions or the other edition, translated into the world's: blocks, block entity data, entities and the items in them
 - **Shapes, lines and curves** (hollow when thick), stacking, smoothing, hollow and naturalize, draining and settling water and lava, and a ruler

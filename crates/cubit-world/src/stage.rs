@@ -131,23 +131,119 @@ impl Pattern {
     }
 }
 
-/// Which blocks an operation may change: a block matches an entry with its
-/// name and every property the entry gives, so `oak_log` matches every log
-/// and `oak_log[axis=x]` only those lying east to west.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mask {
-    states: Vec<BlockState>,
+use crate::mask::Around;
+pub use crate::mask::Mask;
+
+/// The block at a position of a chunk, with every property: air in a
+/// section the chunk does not keep within its heights; `None` outside them
+/// or outside the chunk.
+fn block_of(chunk: &Chunk, [x, y, z]: [i32; 3]) -> Option<BlockState> {
+    if (x.div_euclid(16), z.div_euclid(16)) != chunk.position() {
+        return None;
+    }
+    let (bottom, top) = chunk_heights(chunk)?;
+    if !(bottom..=top).contains(&y) {
+        return None;
+    }
+    let air = BlockState::new("minecraft:air");
+    let block = chunk.block(local(x), y, local(z)).unwrap_or(&air);
+    Some(cubit_registry::complete(block, chunk.data_version()).into_owned())
 }
 
-impl Mask {
-    pub fn new(states: Vec<BlockState>) -> Self {
-        Self { states }
+/// The biome at a position of a chunk, by name.
+fn biome_of(chunk: &Chunk, [x, y, z]: [i32; 3]) -> Option<String> {
+    if (x.div_euclid(16), z.div_euclid(16)) != chunk.position() {
+        return None;
+    }
+    match chunk.stored_biome(local(x), y, local(z))? {
+        cubit_chunk::StoredBiome::Name(n) => Some(n.to_owned()),
+        cubit_chunk::StoredBiome::Id(id) => {
+            cubit_registry::biomes(chunk.data_version()).name_of(id).map(str::to_owned)
+        }
+    }
+}
+
+/// What a mask sees around a block of a chunk: the chunk, and when the
+/// pass only reads, the chunks around it as the stage has them.
+struct Near<'a> {
+    chunk: &'a Chunk,
+    /// Reads other chunks; `None` in a pass that stages, where another
+    /// chunk may already hold the operation's own blocks.
+    others: Option<(&'a Stage, Dimension, &'a RegionCache)>,
+    read: std::cell::RefCell<HashMap<(i32, i32), Option<Chunk>>>,
+}
+
+impl<'a> Near<'a> {
+    fn chunk(chunk: &'a Chunk) -> Self {
+        Self { chunk, others: None, read: std::cell::RefCell::default() }
     }
 
-    pub fn matches(&self, block: &BlockState) -> bool {
-        self.states.iter().any(|m| {
-            m.name == block.name && m.properties.iter().all(|(k, v)| block.property(k) == Some(v.as_str()))
+    fn reading(stage: &'a Stage, dimension: Dimension, regions: &'a RegionCache, chunk: &'a Chunk) -> Self {
+        Self { chunk, others: Some((stage, dimension, regions)), read: std::cell::RefCell::default() }
+    }
+
+    fn with<T>(&self, at: [i32; 3], f: impl Fn(&Chunk) -> Option<T>) -> Option<T> {
+        let key = (at[0].div_euclid(16), at[2].div_euclid(16));
+        if key == self.chunk.position() {
+            return f(self.chunk);
+        }
+        let (stage, dimension, regions) = self.others?;
+        let mut read = self.read.borrow_mut();
+        let chunk = read
+            .entry(key)
+            .or_insert_with(|| stage.current_chunk(dimension, key.0, key.1, regions).ok().flatten());
+        chunk.as_ref().and_then(f)
+    }
+}
+
+impl Around for Near<'_> {
+    fn block(&self, at: [i32; 3]) -> Option<BlockState> {
+        self.with(at, |c| block_of(c, at))
+    }
+    fn biome(&self, at: [i32; 3]) -> Option<String> {
+        self.with(at, |c| biome_of(c, at))
+    }
+}
+
+/// Which positions of one chunk's part of an operation's box a mask
+/// matches: y, then z, then x.
+struct MaskBits {
+    min: [i32; 3],
+    size: [i32; 3],
+    bits: Vec<u64>,
+}
+
+impl MaskBits {
+    fn index(&self, at: [i32; 3]) -> Option<usize> {
+        let d = [at[0] - self.min[0], at[1] - self.min[1], at[2] - self.min[2]];
+        (0..3).all(|i| (0..self.size[i]).contains(&d[i])).then(|| {
+            usize::try_from((d[1] * self.size[2] + d[2]) * self.size[0] + d[0]).unwrap_or(usize::MAX)
         })
+    }
+
+    fn get(&self, at: [i32; 3]) -> bool {
+        self.index(at).is_some_and(|i| self.bits.get(i / 64).is_some_and(|w| w >> (i % 64) & 1 == 1))
+    }
+}
+
+/// A mask ready for a pass that stages. One that looks into other chunks
+/// (`~`, `#surface`) is matched over the box first, before anything is
+/// staged, so each chunk sees its neighbours as they were.
+struct ReadyMask<'a> {
+    mask: &'a Mask,
+    planned: Option<HashMap<(i32, i32), MaskBits>>,
+}
+
+impl ReadyMask<'_> {
+    /// Whether the mask matches `block`, with every property, at `at` of `chunk`.
+    fn matches(&self, chunk: &Chunk, at: [i32; 3], block: &BlockState) -> bool {
+        if let Some(planned) = &self.planned {
+            return planned.get(&chunk.position()).is_some_and(|b| b.get(at));
+        }
+        if self.mask.by_state() {
+            return self.mask.matches(block);
+        }
+        self.mask.matches_at(&Near::chunk(chunk), at, block)
     }
 }
 
@@ -310,6 +406,10 @@ pub struct Operation {
     /// Which blocks of the bounds it changes: all of them for a box.
     pub region: Region,
     pub edit: Edit,
+    /// Where it may change blocks at all, whatever it does: WorldEdit's
+    /// global mask (`//gmask`). Biomes, entities and whole chunks are not
+    /// held to it.
+    pub global_mask: Option<Mask>,
 }
 
 /// How an operation changes its selection.
@@ -479,6 +579,14 @@ pub struct Paste {
 }
 
 impl Operation {
+    /// The operation held to a global mask: it changes blocks only where
+    /// the mask matches as well.
+    #[must_use]
+    pub fn with_global_mask(mut self, mask: Option<Mask>) -> Self {
+        self.global_mask = mask;
+        self
+    }
+
     pub fn fill(
         name: impl Into<String>,
         dimension: Dimension,
@@ -487,6 +595,7 @@ impl Operation {
         mask: Option<Mask>,
     ) -> Self {
         Self {
+            global_mask: None,
             name: name.into(),
             dimension,
             selection,
@@ -504,7 +613,14 @@ impl Operation {
         mask: Option<Mask>,
     ) -> Option<Self> {
         let selection = region.bounds()?;
-        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Fill { pattern, mask } })
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::Fill { pattern, mask },
+            global_mask: None,
+        })
     }
 
     /// Hollows what is solid in a region, keeping a shell `thickness` blocks
@@ -519,6 +635,7 @@ impl Operation {
         let selection = region.bounds()?;
         let thickness = thickness.clamp(1, crate::hollow::THICKNESS_MAX);
         Some(Self {
+            global_mask: None,
             name: name.into(),
             dimension,
             selection,
@@ -530,7 +647,14 @@ impl Operation {
     /// Deletes every chunk a region reaches; `None` for a region without blocks.
     pub fn delete_chunks(name: impl Into<String>, dimension: Dimension, region: Region) -> Option<Self> {
         let selection = region.bounds()?;
-        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::DeleteChunks })
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::DeleteChunks,
+            global_mask: None,
+        })
     }
 
     /// Deletes every chunk of the dimension the region does not reach, and
@@ -544,6 +668,7 @@ impl Operation {
     ) -> Option<Self> {
         let selection = keep.bounds()?;
         Some(Self {
+            global_mask: None,
             name: name.into(),
             dimension,
             selection,
@@ -569,7 +694,14 @@ impl Operation {
             at: vec![selection.min],
         };
         let absent = copy.absent.iter().copied().collect();
-        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Restore { paste, absent } })
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::Restore { paste, absent },
+            global_mask: None,
+        })
     }
 
     /// Replaces one object's data: a block entity's at its block, or an
@@ -583,6 +715,7 @@ impl Operation {
     ) -> Self {
         let selection = Selection::between(from, from);
         Self {
+            global_mask: None,
             name: name.into(),
             dimension,
             selection,
@@ -600,7 +733,14 @@ impl Operation {
         filter: crate::objects::RemoveFilter,
     ) -> Option<Self> {
         let selection = region.bounds()?;
-        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::RemoveEntities(filter) })
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::RemoveEntities(filter),
+            global_mask: None,
+        })
     }
 
     /// Drains or settles the region's water and lava; `None` for a region
@@ -612,14 +752,28 @@ impl Operation {
         fluids: Fluids,
     ) -> Option<Self> {
         let selection = region.bounds()?;
-        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Fluids(fluids) })
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::Fluids(fluids),
+            global_mask: None,
+        })
     }
 
     /// Remakes the grass, dirt and stone of each column of a region as the
     /// ground is; `None` for a region without blocks.
     pub fn naturalize(name: impl Into<String>, dimension: Dimension, region: Region) -> Option<Self> {
         let selection = region.bounds()?;
-        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Naturalize })
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::Naturalize,
+            global_mask: None,
+        })
     }
 
     /// Lays `layers` of the pattern on top of the surface of each column of a
@@ -638,6 +792,7 @@ impl Operation {
         let top = b.max[1].saturating_add(i32::try_from(layers).unwrap_or(0));
         let selection = Selection { min: b.min, max: [b.max[0], top, b.max[2]] };
         Some(Self {
+            global_mask: None,
             name: name.into(),
             dimension,
             selection,
@@ -670,6 +825,7 @@ impl Operation {
         );
         let paste = Paste { clipboard, transform: Transform::IDENTITY, include_air, at: vec![at] };
         Some(Self {
+            global_mask: None,
             name: name.into(),
             dimension,
             selection,
@@ -690,6 +846,7 @@ impl Operation {
         let selection = region.bounds()?;
         let only = only.map(|list| list.iter().map(|b| biome_name(b)).collect());
         Some(Self {
+            global_mask: None,
             name: name.into(),
             dimension,
             selection,
@@ -701,12 +858,19 @@ impl Operation {
     /// Clears the blocks of a region and the entities in it; `None` for a region without blocks.
     pub fn cut_region(name: impl Into<String>, dimension: Dimension, region: Region) -> Option<Self> {
         let selection = region.bounds()?;
-        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Cut })
+        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Cut, global_mask: None })
     }
 
     /// Clears a box: air for its blocks, and its entities removed.
     pub fn cut(name: impl Into<String>, dimension: Dimension, selection: Selection) -> Self {
-        Self { name: name.into(), dimension, selection, region: Region::Box(selection), edit: Edit::Cut }
+        Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region: Region::Box(selection),
+            edit: Edit::Cut,
+            global_mask: None,
+        }
     }
 
     /// Pastes the clipboard, transformed, with its lowest corner at `at`.
@@ -721,6 +885,7 @@ impl Operation {
         let size = clipboard.pasted_size(transform).map(|s| i32::try_from(s).unwrap_or(i32::MAX).max(1));
         let far = [at[0] + size[0] - 1, at[1] + size[1] - 1, at[2] + size[2] - 1];
         Self {
+            global_mask: None,
             name: name.into(),
             dimension,
             selection: Selection::between(at, far),
@@ -753,6 +918,7 @@ impl Operation {
         let hi = |k: usize| at.iter().map(|a| a[k] + size[k] - 1).max().unwrap_or(first[k]);
         let selection = Selection::between([lo(0), lo(1), lo(2)], [hi(0), hi(1), hi(2)]);
         Self {
+            global_mask: None,
             name: name.into(),
             dimension,
             selection,
@@ -771,7 +937,14 @@ impl Operation {
         terrain: crate::terrain::Terrain,
     ) -> Option<Self> {
         let selection = region.bounds()?;
-        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Terrain(terrain) })
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::Terrain(terrain),
+            global_mask: None,
+        })
     }
 
     /// Smooths the ground of a region; `None` for a region without blocks.
@@ -784,6 +957,7 @@ impl Operation {
     ) -> Option<Self> {
         let selection = region.bounds()?;
         Some(Self {
+            global_mask: None,
             name: name.into(),
             dimension,
             selection,
@@ -1169,6 +1343,8 @@ impl Stage {
             Some(m) => m.matches(b),
             None => !matches!(b.name.as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"),
         };
+        // A mask that looks around a block or at its position is matched at each one.
+        let around = mask.filter(|m| !m.by_state());
         let regions = self.cache()?;
         let chunks: Vec<(i32, i32)> =
             bounds.chunks().filter(|&(cx, cz)| region.reaches_chunk(cx, cz)).collect();
@@ -1179,9 +1355,20 @@ impl Stage {
             let test = region.chunk_test(cx, cz);
             let (x0, x1) = (bounds.min[0].max(cx * 16), bounds.max[0].min(cx * 16 + 15));
             let (z0, z1) = (bounds.min[2].max(cz * 16), bounds.max[2].min(cz * 16 + 15));
+            let near = Near::reading(self, dimension, &regions, &chunk);
+            let version = chunk.data_version();
             for section in chunk.sections() {
                 let Some(blocks) = &section.blocks else { continue };
-                let hits: Vec<bool> = blocks.palette().iter().map(keeps).collect();
+                let palette: Vec<BlockState> = blocks
+                    .palette()
+                    .iter()
+                    .map(|b| cubit_registry::complete(b, version).into_owned())
+                    .collect();
+                let hits: Vec<bool> = if around.is_some() {
+                    vec![true; palette.len()]
+                } else {
+                    palette.iter().map(keeps).collect()
+                };
                 if !hits.contains(&true) {
                     continue;
                 }
@@ -1192,7 +1379,11 @@ impl Stage {
                             let i = (y.rem_euclid(16) as usize) * 256
                                 + ((z - cz * 16) as usize) * 16
                                 + (x - cx * 16) as usize;
-                            if hits[usize::from(blocks.indices()[i])] && test.contains([x, y, z]) {
+                            let at = usize::from(blocks.indices()[i]);
+                            if hits[at]
+                                && test.contains([x, y, z])
+                                && around.is_none_or(|m| m.matches_at(&near, [x, y, z], &palette[at]))
+                            {
                                 found = Some(match found {
                                     Some(f) => Selection {
                                         min: [f.min[0].min(x), f.min[1].min(y), f.min[2].min(z)],
@@ -1900,6 +2091,18 @@ impl Stage {
             Edit::Hollow { thickness, .. } => Some(self.hollow_plan(op, *thickness, &regions, progress)?),
             _ => None,
         };
+        // The masks of the edit and the global one, those that look into
+        // other chunks matched over the box before anything is staged.
+        let edit_mask = match &op.edit {
+            Edit::Fill { mask: Some(m), .. } | Edit::Overlay { mask: Some(m), .. } => {
+                Some(self.ready_mask(op, m, &regions, progress)?)
+            }
+            _ => None,
+        };
+        let global_mask = match &op.global_mask {
+            Some(m) => Some(self.ready_mask(op, m, &regions, progress)?),
+            None => None,
+        };
         let air_state = BlockState::new("minecraft:air");
         // The entities a cut or a move takes away.
         let cleared: Option<&Region> = match &op.edit {
@@ -2020,11 +2223,11 @@ impl Stage {
                             continue;
                         }
                         match (&op.edit, &pasted) {
-                            (Edit::Fill { pattern, mask }, _) => {
-                                if let Some(mask) = mask {
+                            (Edit::Fill { pattern, .. }, _) => {
+                                if let Some(mask) = &edit_mask {
                                     let current = chunk.block(local(x), y, local(z)).unwrap_or(&air);
                                     let current = cubit_registry::complete(current, chunk.data_version());
-                                    if !mask.matches(&current) {
+                                    if !mask.matches(&chunk, [x, y, z], &current) {
                                         continue;
                                     }
                                 }
@@ -2132,7 +2335,7 @@ impl Stage {
                 }
                 blocks.extend(planned.blocks.iter().map(|(p, s)| (*p, s)));
             }
-            if let Edit::Overlay { pattern, layers, mask } = &op.edit {
+            if let Edit::Overlay { pattern, layers, .. } = &op.edit {
                 for z in z0..=z1 {
                     for x in x0..=x1 {
                         let surface = (sel.min[1]..=region_top).rev().find_map(|y| {
@@ -2143,8 +2346,12 @@ impl Stage {
                             (!is_air(block)).then_some((y, block))
                         });
                         let Some((h, block)) = surface else { continue };
-                        if mask.as_ref().is_some_and(|m| {
-                            !m.matches(&cubit_registry::complete(block, chunk.data_version()))
+                        if edit_mask.as_ref().is_some_and(|m| {
+                            !m.matches(
+                                &chunk,
+                                [x, h, z],
+                                &cubit_registry::complete(block, chunk.data_version()),
+                            )
                         }) {
                             continue;
                         }
@@ -2165,6 +2372,20 @@ impl Stage {
                     }
                 }
                 blocks.extend(naturalized.iter().map(|(p, s)| (*p, s)));
+            }
+            // The global mask: blocks only where it matches, and block entity data only with them.
+            if let Some(global) = &global_mask {
+                let mut held: HashSet<[i32; 3]> = HashSet::new();
+                blocks.retain(|(p, _)| {
+                    let keep = block_of(&chunk, *p).is_some_and(|b| global.matches(&chunk, *p, &b));
+                    if !keep {
+                        held.insert(*p);
+                    }
+                    keep
+                });
+                if !held.is_empty() {
+                    entities.retain(|e| !entity_position(e).is_some_and(|p| held.contains(&p)));
+                }
             }
             let before: Vec<Compound> = chunk.block_entities().map(|b| b.nbt().clone()).collect();
             let placed = place_in_chunk(&mut chunk, blocks)?;
@@ -2364,6 +2585,51 @@ impl Stage {
         decode(&nbt, cx, cz).map(Some)
     }
 
+    /// A mask made ready for an operation's pass ([`ReadyMask`]): one that
+    /// looks into other chunks is matched at every position of the
+    /// operation's box now, as the stage has them before the operation.
+    fn ready_mask<'m>(
+        &self,
+        op: &Operation,
+        mask: &'m Mask,
+        regions: &RegionCache,
+        progress: &Progress,
+    ) -> Result<ReadyMask<'m>> {
+        if mask.reach() == 0 {
+            return Ok(ReadyMask { mask, planned: None });
+        }
+        let sel = op.selection;
+        let chunks: Vec<(i32, i32)> =
+            sel.chunks().filter(|&(cx, cz)| !op.region.chunk_test(cx, cz).is_empty()).collect();
+        let planned = parallel(&chunks, progress, false, |&(cx, cz)| {
+            let Some(chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else { return Ok(None) };
+            let Some((bottom, top)) = chunk_heights(&chunk) else { return Ok(None) };
+            let min = [sel.min[0].max(cx * 16), sel.min[1].max(bottom), sel.min[2].max(cz * 16)];
+            let max = [sel.max[0].min(cx * 16 + 15), sel.max[1].min(top), sel.max[2].min(cz * 16 + 15)];
+            if (0..3).any(|i| min[i] > max[i]) {
+                return Ok(None);
+            }
+            let size = [max[0] - min[0] + 1, max[1] - min[1] + 1, max[2] - min[2] + 1];
+            let count = usize::try_from(size[0] * size[1] * size[2]).unwrap_or(0);
+            let mut bits = MaskBits { min, size, bits: vec![0u64; count.div_ceil(64)] };
+            let view = Near::reading(self, op.dimension, regions, &chunk);
+            for y in min[1]..=max[1] {
+                for z in min[2]..=max[2] {
+                    for x in min[0]..=max[0] {
+                        let at = [x, y, z];
+                        if block_of(&chunk, at).is_some_and(|b| mask.matches_at(&view, at, &b))
+                            && let Some(i) = bits.index(at)
+                        {
+                            bits.bits[i / 64] |= 1 << (i % 64);
+                        }
+                    }
+                }
+            }
+            Ok(Some(((cx, cz), bits)))
+        })?;
+        Ok(ReadyMask { mask, planned: Some(planned.into_iter().flatten().collect()) })
+    }
+
     /// Each column of a smoothing's region with ground: its height now and
     /// after smoothing. The height is the highest block in the region that
     /// is not air (and matches the mask when there is one); each pass sets
@@ -2387,6 +2653,7 @@ impl Stage {
                 return Ok(out);
             }
             let Some(chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else { return Ok(out) };
+            let view = Near::reading(self, op.dimension, regions, &chunk);
             for z in sel.min[2].max(cz * 16)..=sel.max[2].min(cz * 16 + 15) {
                 for x in sel.min[0].max(cx * 16)..=sel.max[0].min(cx * 16 + 15) {
                     let ground = (sel.min[1]..=sel.max[1]).rev().find(|&y| {
@@ -2397,7 +2664,13 @@ impl Stage {
                         if is_air(block) {
                             return false;
                         }
-                        mask.is_none_or(|m| m.matches(&cubit_registry::complete(block, chunk.data_version())))
+                        mask.is_none_or(|m| {
+                            m.matches_at(
+                                &view,
+                                [x, y, z],
+                                &cubit_registry::complete(block, chunk.data_version()),
+                            )
+                        })
                     });
                     if let Some(h) = ground {
                         out.push(((x, z), h));
@@ -3106,6 +3379,8 @@ impl Stage {
         let by_region = regions.chunk_positions(self.layout.root(), &folder, dimension)?;
         progress.begin(by_region.len());
         let distance = |p: [i32; 3]| -> i64 { (0..3).map(|i| i64::from(p[i] - near[i]).pow(2)).sum() };
+        // A mask that looks around a block or at its position is matched at each one.
+        let positional = !mask.by_state();
         let parts = parallel(&by_region, progress, true, |(path, chunks)| {
             // The nearest found here, the farthest on top so it goes first.
             let mut nearest: BinaryHeap<(i64, [i32; 3], u16)> = BinaryHeap::new();
@@ -3118,9 +3393,19 @@ impl Stage {
                 let Some(chunk) = self.current_chunk(dimension, cx, cz, &regions)? else { continue };
                 searched += 1;
                 let test = within.map(|r| r.chunk_test(cx, cz));
+                let view = Near::reading(self, dimension, &regions, &chunk);
                 for section in chunk.sections() {
                     let Some(blocks) = &section.blocks else { continue };
-                    let hits: Vec<bool> = blocks.palette().iter().map(|b| mask.matches(b)).collect();
+                    let palette: Vec<BlockState> = blocks
+                        .palette()
+                        .iter()
+                        .map(|b| cubit_registry::complete(b, chunk.data_version()).into_owned())
+                        .collect();
+                    let hits: Vec<bool> = if positional {
+                        vec![true; palette.len()]
+                    } else {
+                        palette.iter().map(|b| mask.matches(b)).collect()
+                    };
                     if !hits.contains(&true) {
                         continue;
                     }
@@ -3131,6 +3416,9 @@ impl Stage {
                         let i = i32::try_from(i).unwrap_or(0);
                         let p = [cx * 16 + (i & 15), section.y * 16 + (i >> 8), cz * 16 + ((i >> 4) & 15)];
                         if test.as_ref().is_some_and(|t| !t.contains(p)) {
+                            continue;
+                        }
+                        if positional && !mask.matches_at(&view, p, &palette[usize::from(at)]) {
                             continue;
                         }
                         total += 1;

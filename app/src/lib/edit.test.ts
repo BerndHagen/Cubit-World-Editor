@@ -7,8 +7,10 @@ import {
   boxVolume,
   columnsToRedraw,
   isBlock,
+  blocksProblem,
   maskItems,
-  maskProblem,
+  maskLabel,
+  maskList,
   operation,
   operationName,
   patternProblem,
@@ -41,10 +43,17 @@ test('patterns need a block and whole-number weights, not all zero', () => {
   assert.deepEqual(shares([{ block: 'a', weight: '6' }, { block: 'b', weight: '3' }, { block: 'c', weight: '1' }, { block: '', weight: '9' }]), [60, 30, 10, 0]);
 });
 
-test('masks split on commas outside brackets', () => {
+test('block lists split on commas outside brackets', () => {
   assert.deepEqual(maskItems('stone, oak_log[axis=y,foo=bar] ,andesite,'), ['stone', 'oak_log[axis=y,foo=bar]', 'andesite']);
-  assert.match(maskProblem(' , ')!, /Name the blocks/);
-  assert.equal(maskProblem('stone, andesite'), null);
+  assert.match(blocksProblem(' , ')!, /Name the blocks/);
+  assert.equal(blocksProblem('stone, andesite'), null);
+  assert.match(blocksProblem('##logs')!, /not a block/);
+});
+
+test('masks go to the core as typed, whole', () => {
+  assert.equal(maskList('  '), null);
+  assert.deepEqual(maskList(' ##logs !birch_log,stone '), ['##logs !birch_log,stone']);
+  assert.equal(maskLabel(' minecraft:stone,  minecraft:dirt =y < 64 '), 'stone, dirt =y < 64');
 });
 
 test('operations carry a short name, the box and only what their mode needs', () => {

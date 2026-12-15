@@ -5,7 +5,7 @@
  * operations the core runs.
  */
 import type { Dimension, EditOperation, FluidChoice, MoveOperation, OverlayOperation, RegionSpec, ShapeKind, ShapeSpec, TerrainOperation } from '../shared/api';
-import { maskItems, patternEntries, shares, type Box, type PatternRow, type Vec3 } from './edit.ts';
+import { maskItems, maskLabel, maskList, patternEntries, shares, type Box, type PatternRow, type Vec3 } from './edit.ts';
 
 // ----- The box by amounts --------------------------------------------------
 
@@ -151,21 +151,19 @@ export function shapeName(s: ShapeSettings, rows: readonly PatternRow[]): string
 }
 
 export function shapeOperation(dimension: Dimension, at: Vec3, s: ShapeSettings, rows: readonly PatternRow[], mask: string): EditOperation {
-  const m = maskItems(mask);
   return {
     name: shapeName(s, rows),
     dimension,
     from: at,
     to: at,
     pattern: patternEntries(rows),
-    mask: m.length > 0 ? m : null,
+    mask: maskList(mask),
     region: { kind: 'shape', ...shapeSpec(s, at) },
   };
 }
 
 /** A line through the points clicked, `thickness` the radius around it (0 for one block). */
 export function lineOperation(dimension: Dimension, points: readonly Vec3[], thickness: number, rows: readonly PatternRow[], mask: string, curved = false, hollow = false): EditOperation {
-  const m = maskItems(mask);
   const segments = points.length - 1;
   return {
     name: `${curved ? 'Curve' : 'Line'} of ${patternName(rows)}${segments > 1 && !curved ? `, ${segments} segments` : ''}${thickness > 0 ? `, ${thickness} thick${hollow ? ', hollow' : ''}` : ''}`,
@@ -173,7 +171,7 @@ export function lineOperation(dimension: Dimension, points: readonly Vec3[], thi
     from: points[0]!,
     to: points[points.length - 1]!,
     pattern: patternEntries(rows),
-    mask: m.length > 0 ? m : null,
+    mask: maskList(mask),
     region: { kind: 'line', points: [...points], radius: thickness, ...(curved ? { curved: true } : {}), ...(hollow && thickness > 0 ? { hollow: true } : {}) },
   };
 }
@@ -191,10 +189,10 @@ export const LAYERS_MAX = 64;
 
 /** Layers of the pattern on the surface; `on` names the surface blocks to cover, empty for any. */
 export function overlayOperation(dimension: Dimension, region: RegionSpec, rows: readonly PatternRow[], layers: number, on: string): OverlayOperation {
-  const mask = maskItems(on);
+  const mask = maskList(on);
   const what = patternName(rows);
-  const where = mask.length > 0 ? ` on ${mask.map((b) => b.replace(/^minecraft:/, '')).join(', ')}` : '';
-  return { name: `Overlay ${layers === 1 ? what : `${layers} layers of ${what}`}${where}`, dimension, region, pattern: patternEntries(rows), layers, mask: mask.length > 0 ? mask : null };
+  const where = mask ? ` on ${maskLabel(on)}` : '';
+  return { name: `Overlay ${layers === 1 ? what : `${layers} layers of ${what}`}${where}`, dimension, region, pattern: patternEntries(rows), layers, mask };
 }
 
 // ----- Hollow and naturalize -----------------------------------------------
@@ -285,7 +283,8 @@ export function moveProblem(by: Vec3): string | null {
 
 /**
  * The region a selection becomes once moved `by`, for it to follow the
- * blocks; the wand's selection is kept by the core and does not move.
+ * blocks; the wand's selection is kept by the core and does not move, and
+ * several selections move one by one.
  */
 export function movedRegion(region: RegionSpec, by: Vec3): RegionSpec | null {
   const add = (p: readonly number[]) => p.map((v, i) => v + by[i]!) as Vec3;
@@ -294,6 +293,10 @@ export function movedRegion(region: RegionSpec, by: Vec3): RegionSpec | null {
       return { ...region, from: add(region.from), to: add(region.to) };
     case 'prism':
       return { ...region, points: region.points.map(([x, z]) => [x + by[0], z + by[2]] as [number, number]), minY: region.minY + by[1], maxY: region.maxY + by[1] };
+    case 'inscribed':
+      return { ...region, from: add(region.from), to: add(region.to) };
+    case 'convex':
+      return { ...region, points: region.points.map(add) };
     default:
       return null;
   }

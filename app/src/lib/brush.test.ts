@@ -48,7 +48,7 @@ test('a cylinder reaches half its height up and down', () => {
   const op = smoothStroke('overworld', [[0, 64, 0]], { ...s, passes: 3 }, 'grass_block, dirt');
   assert.equal(op.name, 'Smooth, brush cylinder 2 x 7, 3 passes');
   assert.deepEqual(op.region, { kind: 'brush', points: [[0, 64, 0]], radius: 2, shape: 'cylinder', height: 7 });
-  assert.deepEqual(op.mask, ['grass_block', 'dirt']);
+  assert.deepEqual(op.mask, ['grass_block, dirt']);
 });
 
 test("the tip's outline encloses the blocks it covers", () => {

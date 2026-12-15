@@ -313,6 +313,7 @@ export interface NativeRegion {
   levels?: number;
   hollow?: boolean;
   curved?: boolean;
+  parts?: NativeRegion[];
 }
 
 export interface NativeOverlayOperation {
@@ -399,6 +400,10 @@ export interface NativeEditor {
   find(dimension: Dimension, blocks: string[], region: NativeRegion | null | undefined, near: number[]): Promise<FindResult>;
   count(dimension: Dimension, region: NativeRegion): Promise<CountResult>;
   trim(dimension: Dimension, region: NativeRegion, blocks: string[] | null | undefined): Promise<{ from?: number[] | null; to?: number[] | null; cancelled: boolean }>;
+  /** Why a mask's text is not a mask of this world; absent when it is. */
+  maskProblem(text: string): string | null | undefined;
+  /** Holds every edit to a mask (WorldEdit's //gmask); none frees them. */
+  setGlobalMask(text: string | undefined): void;
   cut(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
   selectWand(dimension: Dimension, at: number[], exact: boolean): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null; outlineStep: number; cancelled: boolean }>;
   previewSmooth(op: NativeSmoothOperation): Promise<NativeEditResult>;

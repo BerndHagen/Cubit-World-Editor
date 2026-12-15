@@ -736,7 +736,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       v.pattern.length === 0 ||
       v.pattern.length > 64 ||
       !v.pattern.every((e) => block(e?.block) && Number.isInteger(e?.weight) && e.weight >= 0 && e.weight <= 1_000_000) ||
-      !(v.mask === null || (Array.isArray(v.mask) && v.mask.length <= 64 && v.mask.every(block)))
+      !(v.mask === null || Array.isArray(v.mask))
     ) {
       throw new Error('That operation is not complete: it needs a dimension, two corners, a pattern and, for a replace, a mask');
     }
@@ -746,7 +746,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       from: v.from as [number, number, number],
       to: v.to as [number, number, number],
       pattern: v.pattern.map((e) => ({ block: e.block.replace(/\s+/g, ''), weight: e.weight })),
-      ...(v.mask ? { mask: v.mask.map((m) => m.replace(/\s+/g, '')) } : {}),
+      ...(v.mask ? { mask: maskOf(v.mask) ?? [] } : {}),
       ...(v.region !== undefined ? { region: regionOf(v.region) } : {}),
     };
   };
@@ -780,6 +780,19 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       }
       case 'wand':
         return { kind: 'wand' };
+      case 'inscribed':
+        if (corner(r.from) && corner(r.to) && (r.shape === 'ellipsoid' || r.shape === 'cylinder')) return { kind: 'inscribed', from: r.from as number[], to: r.to as number[], shape: r.shape };
+        break;
+      case 'convex': {
+        const points = r.points;
+        if (Array.isArray(points) && points.length >= 1 && points.length <= 64 && points.every(corner)) return { kind: 'convex', points: points.flat() };
+        break;
+      }
+      case 'union': {
+        const parts = r.parts;
+        if (Array.isArray(parts) && parts.length >= 1 && parts.length <= 64 && parts.every((p) => (p as { kind?: unknown } | null)?.kind !== 'union')) return { kind: 'union', parts: parts.map(regionOf) };
+        break;
+      }
       case 'shell':
         if (corner(r.from) && corner(r.to) && typeof r.faces === 'boolean' && Number.isInteger(r.thickness) && (r.thickness as number) >= 1 && (r.thickness as number) <= 64) {
           return { kind: 'shell', from: r.from as number[], to: r.to as number[], faces: r.faces, thickness: r.thickness as number };
@@ -804,14 +817,15 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
         break;
       }
     }
-    throw new Error('That selection is not one Cubit knows: a box, a lasso, a brush stroke, a magic wand selection, a box side, a shape or a line');
+    throw new Error('That selection is not one Cubit knows: a box, a lasso, a convex hull, a brush stroke, a magic wand selection, a box side, a shape, a line, or several of them');
   };
+  /** Masks in WorldEdit's mask language, matching where any does; the core reads and checks each. */
   const maskOf = (m: unknown): string[] | undefined => {
     if (m === null || m === undefined) return undefined;
-    if (!Array.isArray(m) || m.length > 64 || !m.every((b) => typeof b === 'string' && b.length <= 256 && BLOCK.test(b.replace(/\s+/g, '')))) {
-      throw new Error('A mask is a list of blocks');
+    if (!Array.isArray(m) || m.length > 64 || !m.every((b) => typeof b === 'string' && b.trim().length > 0 && b.length <= 1024)) {
+      throw new Error('A mask is up to 64 masks of up to 1,024 characters');
     }
-    return m.map((b: string) => b.replace(/\s+/g, ''));
+    return m.map((b: string) => b.trim());
   };
   const smoothOf = (value: unknown): NativeSmoothOperation => {
     const v = value as Partial<SmoothOperation> | null;
@@ -1081,8 +1095,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   };
   handle('editor:find', async (event, dimension, blocks, region, near) => {
     const e = requireEditor();
-    if (!Array.isArray(blocks) || blocks.length === 0 || blocks.length > 64 || !blocks.every((b) => typeof b === 'string' && b.length > 0 && b.length < 512)) {
-      throw new Error('Name one to 64 blocks to find');
+    if (!Array.isArray(blocks) || blocks.length === 0 || blocks.length > 64 || !blocks.every((b) => typeof b === 'string' && b.length > 0 && b.length <= 1024)) {
+      throw new Error('A search is one to 64 masks of up to 1,024 characters');
     }
     if (!Array.isArray(near) || near.length !== 3 || !near.every((v) => Number.isInteger(v))) throw new Error('Where to look from is three whole numbers');
     return withProgress(event, e, e.find(dimensionOf(dimension), blocks, region == null ? undefined : regionOf(region), near));
@@ -1092,9 +1106,17 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return withProgress(event, e, e.count(dimensionOf(dimension), regionOf(region)));
   });
   handle('editor:clipboard-count', () => native.clipboardCount());
+  handle('editor:mask-problem', (_event, text) => {
+    if (typeof text !== 'string' || text.length > 1024) throw new Error('A mask is up to 1,024 characters');
+    return requireEditor().maskProblem(text) ?? null;
+  });
+  handle('editor:set-global-mask', (_event, text) => {
+    if (text !== null && (typeof text !== 'string' || text.length > 1024)) throw new Error('A mask is up to 1,024 characters');
+    requireEditor().setGlobalMask(text ?? undefined);
+  });
   handle('editor:trim', async (event, dimension, region, blocks) => {
     const e = requireEditor();
-    if (blocks != null && (!Array.isArray(blocks) || blocks.length > 64 || !blocks.every((b) => typeof b === 'string' && b.length > 0 && b.length < 512))) throw new Error('Name up to 64 blocks to keep');
+    if (blocks != null && (!Array.isArray(blocks) || blocks.length > 64 || !blocks.every((b) => typeof b === 'string' && b.length > 0 && b.length <= 1024))) throw new Error('A mask is up to 64 masks of up to 1,024 characters');
     const r = await withProgress(event, e, e.trim(dimensionOf(dimension), regionOf(region), blocks?.length ? blocks : undefined));
     const v3 = (p: number[] | null | undefined): [number, number, number] | null => (p ? [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0] : null);
     return { from: v3(r.from), to: v3(r.to), cancelled: r.cancelled };

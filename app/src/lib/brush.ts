@@ -4,7 +4,7 @@
  * The pencil is the smallest brush, one block wide.
  */
 import type { BrushOperation, BrushShape, Dimension, EditOperation, RegionSpec, SmoothOperation, TerrainBrush } from '../shared/api';
-import { patternEntries, maskItems, operationName, type Box, type PatternRow, type Vec3 } from './edit.ts';
+import { patternEntries, maskList, operationName, type Box, type PatternRow, type Vec3 } from './edit.ts';
 import { passes, smoothOperation } from './selection.ts';
 
 /**
@@ -173,15 +173,15 @@ export function tipName(s: BrushSettings, pencil: boolean): string {
 /** A painting stroke: the pattern set where the tip went, only on the mask's blocks when there is one. */
 export function paintOperation(dimension: Dimension, points: readonly Vec3[], s: BrushSettings, pencil: boolean, rows: readonly PatternRow[], mask: string): EditOperation {
   const bounds = strokeBounds(points, s, pencil);
-  const masked = maskItems(mask);
-  const what = operationName(masked.length > 0 ? 'replace' : 'fill', rows, mask).replace(/^Fill with /, '');
+  const masked = maskList(mask);
+  const what = operationName(masked ? 'replace' : 'fill', rows, mask).replace(/^Fill with /, '');
   return {
     name: `${tipName(s, pencil)}: ${what}`,
     dimension,
     from: bounds.min,
     to: bounds.max,
     pattern: patternEntries(rows),
-    mask: masked.length > 0 ? masked : null,
+    mask: masked,
     region: strokeRegion(points, s, pencil),
   };
 }

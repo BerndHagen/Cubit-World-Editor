@@ -132,7 +132,17 @@ Usage:
   cubit stage <world-folder> <command>
                                 Edit in a stage: changes are kept apart from the
                                 world, can be undone and redone, and are written
-                                only by save. Commands:
+                                only by save. A <mask> is WorldEdit's mask
+                                language, quoted when it has spaces: blocks
+                                with properties (oak_log[axis=y]) separated by
+                                commas, ##tags, !, #existing #solid #fullcube
+                                #surface, >mask (above) <mask (below) ~mask
+                                (beside), %50, $biome, ^[property=value],
+                                ^=[property=value] and =expression of x y z
+                                (the rest of the text); masks separated by
+                                spaces must all match. --mask <mask> holds
+                                every edit of a command to a global mask.
+                                Commands:
       fill <x1> <y1> <z1> <x2> <y2> <z2> <pattern> [nether|end]
       replace <x1> <y1> <z1> <x2> <y2> <z2> <mask> <pattern> [nether|end]
       paste <x1> <y1> <z1> <x2> <y2> <z2> <x> <y> <z> [turn] [mirror] [noair] [nether|end]
@@ -146,10 +156,10 @@ Usage:
                                 the world stands with the staged edits, the
                                 most first, with each one's share; blocks
                                 counts each block once whatever its state
-      trim <x1> <y1> <z1> <x2> <y2> <z2> [<block>[,<block>...]] [nether|end]
+      trim <x1> <y1> <z1> <x2> <y2> <z2> [mask] [nether|end]
                                 the smallest box holding the box's blocks
-                                that are named, or every block but air
-      find <block>[,<block>...] [nether|end]
+                                the mask matches, or every block but air
+      find <mask> [nether|end]
                                 find blocks as the world stands with the
                                 staged edits: how many, and the nearest to
                                 0 0 0, each with its state
@@ -1293,7 +1303,7 @@ fn parse_dimension(text: Option<&&str>) -> Result<Dimension> {
 }
 
 /// A fill or replace from its arguments, after the command word.
-fn parse_operation(kind: &str, args: &[&str]) -> Result<Operation> {
+fn parse_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Operation> {
     let corners = |args: &[&str]| -> Result<Selection> {
         let mut v = [0i32; 6];
         for (slot, text) in v.iter_mut().zip(args) {
@@ -1314,16 +1324,13 @@ fn parse_operation(kind: &str, args: &[&str]) -> Result<Operation> {
         }
         ("replace", _) if args.len() == 8 || args.len() == 9 => {
             let (coords, rest) = args.split_at(6);
-            let mask = split_list(rest[0])
-                .into_iter()
-                .map(str::parse)
-                .collect::<std::result::Result<Vec<BlockState>, _>>()?;
+            let mask = Mask::parse(rest[0], stage.world_version()).map_err(|e| e.to_string())?;
             Ok(Operation::fill(
                 format!("Replace {} with {}", rest[0], rest[1]),
                 parse_dimension(rest.get(2))?,
                 corners(coords)?,
                 parse_pattern(rest[1])?,
-                Some(Mask::new(mask)),
+                Some(mask),
             ))
         }
         _ => Err(format!(
@@ -1371,32 +1378,41 @@ const FOUND_SHOWN: usize = 50;
 fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
     let dir = Stage::location_for(world)?;
     let mut stage = Stage::open(&dir, world)?;
+    // `--mask <mask>`: the global mask every edit of the command is held to.
+    let (args, global) = match args.iter().position(|a| *a == "--mask") {
+        Some(i) => {
+            let text = args.get(i + 1).ok_or("--mask needs a mask, such as \"=y<64\"")?;
+            let mask = Mask::parse(text, stage.world_version()).map_err(|e| e.to_string())?;
+            let rest: Vec<&str> = args[..i].iter().chain(&args[i + 2..]).copied().collect();
+            (rest, Some(mask))
+        }
+        None => (args.to_vec(), None),
+    };
+    let args = args.as_slice();
+    let global = &global;
+    let apply = |stage: &mut Stage, op: Operation| stage.apply(&op.with_global_mask(global.clone()));
+    let preview = |stage: &Stage, op: Operation| stage.preview(&op.with_global_mask(global.clone()));
     match args {
         ["fill" | "replace", ..] => {
-            let op = parse_operation(args[0], &args[1..])?;
-            print_summary("Staged", &stage.apply(&op)?);
+            let op = parse_operation(&stage, args[0], &args[1..])?;
+            print_summary("Staged", &apply(&mut stage, op)?);
         }
         ["preview", kind @ ("fill" | "replace"), rest @ ..] => {
-            print_summary("Would change", &stage.preview(&parse_operation(kind, rest)?)?);
+            print_summary("Would change", &preview(&stage, parse_operation(&stage, kind, rest)?)?);
         }
         ["paste", rest @ ..] => {
             let op = parse_paste(&stage, rest)?;
-            print_summary("Staged", &stage.apply(&op)?);
+            print_summary("Staged", &apply(&mut stage, op)?);
         }
         ["preview", "paste", rest @ ..] => {
             let op = parse_paste(&stage, rest)?;
-            print_summary("Would change", &stage.preview(&op)?);
+            print_summary("Would change", &preview(&stage, op)?);
         }
         ["find", blocks, rest @ ..] if rest.len() <= 1 => {
-            let states: Vec<cubit_chunk::BlockState> = blocks
-                .split(',')
-                .map(str::trim)
-                .filter(|b| !b.is_empty())
-                .map(|b| b.parse().map_err(|_| format!("{b:?} is not a block")))
-                .collect::<std::result::Result<_, _>>()?;
+            let mask = Mask::parse(blocks, stage.world_version()).map_err(|e| e.to_string())?;
             let found = stage.find(
                 parse_dimension(rest.first())?,
-                &cubit_world::stage::Mask::new(states),
+                &mask,
                 None,
                 [0, 0, 0],
                 &cubit_world::stage::Progress::new(),
@@ -1428,12 +1444,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let blocks = rest.iter().find(|w| !matches!(**w, "nether" | "end"));
             let dimension = parse_dimension(rest.iter().find(|w| matches!(**w, "nether" | "end")))?;
             let mask = blocks
-                .map(|b| {
-                    b.split(',')
-                        .map(|s| s.trim().parse().map_err(|_| format!("{s:?} is not a block")))
-                        .collect::<std::result::Result<Vec<cubit_chunk::BlockState>, _>>()
-                        .map(cubit_world::stage::Mask::new)
-                })
+                .map(|b| Mask::parse(b, stage.world_version()).map_err(|e| e.to_string()))
                 .transpose()?;
             let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
             match stage.trimmed(dimension, &region, mask.as_ref(), &cubit_world::stage::Progress::new())? {
@@ -1448,7 +1459,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
         ["import", file, rest @ ..] => {
             let op = parse_import(&stage, Path::new(file), rest)?;
-            print_summary("Staged", &stage.apply(&op)?);
+            print_summary("Staged", &apply(&mut stage, op)?);
         }
         ["objects", rest @ ..] => {
             let v: [i32; 6] = whole_numbers(rest).map_err(|_| "objects needs the box: x1 y1 z1 x2 y2 z2")?;
@@ -1477,7 +1488,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let dimension = parse_dimension(rest.first())?;
             let key = cubit_world::objects::ObjectKey::Block(at);
             let op = object_operation(&stage, dimension, key, at, &[edit])?;
-            print_summary("Staged", &stage.apply(&op)?);
+            print_summary("Staged", &apply(&mut stage, op)?);
         }
         ["entity", uuid, x, y, z, change @ ..] => {
             let near: [i32; 3] = whole_numbers(&[x, y, z])?;
@@ -1492,7 +1503,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
                 near,
                 &[edit],
             )?;
-            print_summary("Staged", &stage.apply(&op)?);
+            print_summary("Staged", &apply(&mut stage, op)?);
         }
         [kind @ ("remove-entities" | "preview-remove-entities"), rest @ ..] => {
             let v: [i32; 6] =
@@ -1536,18 +1547,18 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let op = Operation::remove_entities("Remove entities", dimension, region, filter)
                 .ok_or("the box holds no blocks")?;
             if kind == &"preview-remove-entities" {
-                print_summary("Would change", &stage.preview(&op)?);
+                print_summary("Would change", &preview(&stage, op)?);
             } else {
-                print_summary("Staged", &stage.apply(&op)?);
+                print_summary("Staged", &apply(&mut stage, op)?);
             }
         }
         ["restore", id, rest @ ..] => {
             let op = parse_restore(&stage, world, id, rest)?;
-            print_summary("Staged", &stage.apply(&op)?);
+            print_summary("Staged", &apply(&mut stage, op)?);
         }
         ["preview", "restore", id, rest @ ..] => {
             let op = parse_restore(&stage, world, id, rest)?;
-            print_summary("Would change", &stage.preview(&op)?);
+            print_summary("Would change", &preview(&stage, op)?);
         }
         [
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
@@ -1556,15 +1567,15 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
-            print_summary("Staged", &stage.apply(&op)?);
+            print_summary("Staged", &apply(&mut stage, op)?);
         }
         ["brush", kind, rest @ ..] => {
             let op = parse_brush(&stage, kind, rest)?;
-            print_summary("Staged", &stage.apply(&op)?);
+            print_summary("Staged", &apply(&mut stage, op)?);
         }
         ["preview", "brush", kind, rest @ ..] => {
             let op = parse_brush(&stage, kind, rest)?;
-            print_summary("Would change", &stage.preview(&op)?);
+            print_summary("Would change", &preview(&stage, op)?);
         }
         [
             "preview",
@@ -1574,11 +1585,11 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
-            print_summary("Would change", &stage.preview(&op)?);
+            print_summary("Would change", &preview(&stage, op)?);
         }
         ["preview", "import", file, rest @ ..] => {
             let op = parse_import(&stage, Path::new(file), rest)?;
-            print_summary("Would change", &stage.preview(&op)?);
+            print_summary("Would change", &preview(&stage, op)?);
         }
         ["undo"] => match stage.undo()? {
             Some(s) => print_summary("Undone", &s),
@@ -1981,11 +1992,7 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                     }
                     layers = n;
                 } else {
-                    let states = split_list(w)
-                        .into_iter()
-                        .map(str::parse)
-                        .collect::<std::result::Result<Vec<BlockState>, _>>()?;
-                    mask = Some(Mask::new(states));
+                    mask = Some(Mask::parse(w, stage.world_version()).map_err(|e| e.to_string())?);
                 }
             }
             let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));

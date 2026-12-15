@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { boxHint, growingBox, lassoAdd, lassoLines, lassoReach, lassoUndo, measure, outlinePoints, selectionBounds, selectionRegion, stackBox, stackOperation, type Shape } from './selection.ts';
+import { boxHint, convexAdd, growingBox, joinedBounds, joinedRegion, lassoAdd, lassoAs, lassoLines, lassoReach, lassoUndo, measure, outlinePoints, selectionBounds, selectionRegion, stackBox, stackOperation, type SelectionPart, type Shape } from './selection.ts';
 
 test('a lasso grows corner by corner and its heights hold every block clicked', () => {
   let s = lassoAdd(null, [0, 64, 0]);
@@ -78,4 +78,33 @@ test('the hint says what the box tool waits for next', () => {
   assert.match(boxHint(null), /first corner/);
   assert.match(boxHint({ a: [-6, -61, -62], b: null }), /^First corner at -6 -61 -62\. Now click the opposite corner/);
   assert.match(boxHint({ a: [-6, -61, -62], b: [6, -61, -48] }), /^Selected 13 x 1 x 15, 195 blocks\./);
+});
+
+test('a box selection is the box or what is inscribed in it', () => {
+  const corners = { a: [4, 70, 4] as [number, number, number], b: [0, 60, 0] as [number, number, number] };
+  assert.deepEqual(selectionRegion(corners, null, 'ellipsoid'), { kind: 'inscribed', from: [0, 60, 0], to: [4, 70, 4], shape: 'ellipsoid' });
+  assert.equal(selectionRegion(corners, null)?.kind, 'box');
+  assert.equal(selectionRegion({ ...corners, b: null }, null, 'cylinder'), null, 'one corner is no selection yet');
+});
+
+test('a convex selection takes each corner once, and its corners can be columns instead', () => {
+  let s = convexAdd(null, [0, 60, 0]);
+  s = convexAdd(s, [8, 60, 0]);
+  s = convexAdd(s, [8, 60, 0]);
+  s = convexAdd(s, [0, 72, 0]);
+  assert.deepEqual(s, { kind: 'convex', points: [[0, 60, 0], [8, 60, 0], [0, 72, 0]] });
+  assert.deepEqual(selectionBounds(null, s), { min: [0, 60, 0], max: [8, 72, 0] });
+  assert.deepEqual(lassoUndo(s), { kind: 'convex', points: [[0, 60, 0], [8, 60, 0]] });
+  const lasso = lassoAs('lasso', s);
+  assert.deepEqual(lasso, { kind: 'lasso', points: [[0, 0], [8, 0]], minY: 60, maxY: 72 });
+  assert.deepEqual(lassoAs('convex', lasso), { kind: 'convex', points: [[0, 60, 0], [0, 72, 0], [8, 60, 0], [8, 72, 0]] });
+});
+
+test('kept selections and the current one are worked on together', () => {
+  const part = (x: number): SelectionPart => ({ region: { kind: 'box', from: [x, 0, 0], to: [x + 1, 1, 1] }, bounds: { min: [x, 0, 0], max: [x + 1, 1, 1] }, lines: [] });
+  assert.equal(joinedRegion([], null), null);
+  assert.deepEqual(joinedRegion([part(3)], null), part(3).region, 'one alone stays itself');
+  assert.deepEqual(joinedRegion([part(3)], { kind: 'wand' }), { kind: 'union', parts: [part(3).region, { kind: 'wand' }] });
+  assert.deepEqual(joinedBounds([part(3), part(-9)], { min: [0, -5, 0], max: [0, 0, 0] }), { min: [-9, -5, 0], max: [4, 1, 1] });
+  assert.equal(joinedBounds([], null), null);
 });

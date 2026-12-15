@@ -79,7 +79,7 @@ test('overlays and moves name what they do', () => {
   const region = { kind: 'box' as const, from: box.min, to: box.max };
   const o = overlayOperation('overworld', region, [{ block: 'snow_block', weight: '1' }], 2, 'grass_block, dirt');
   assert.equal(o.name, 'Overlay 2 layers of snow_block on grass_block, dirt');
-  assert.deepEqual(o.mask, ['grass_block', 'dirt']);
+  assert.deepEqual(o.mask, ['grass_block, dirt']);
   const m = moveOperation('overworld', region, [0, 0, 12], true, '');
   assert.equal(m.name, 'Move by 0 0 12');
   assert.deepEqual(m.leave, []);

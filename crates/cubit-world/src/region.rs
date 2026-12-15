@@ -1,7 +1,9 @@
 //! Regions: the blocks an operation works on. A box, a polygon drawn on the
 //! ground and extruded between two heights (lasso), brush strokes (a brush,
 //! or with the smallest radius a pencil), an exact set of blocks (the magic
-//! wand, a line), a shape placed at a block, or the sides of a box.
+//! wand, a line), a shape placed at a block, the sides of a box, an ellipsoid
+//! or a cylinder inscribed in a box, the convex hull of blocks, or several of
+//! these at once.
 //!
 //! An operation visits the chunks of a region's bounds and, in each, asks a
 //! [`ChunkTest`] built once for that chunk whether a block is inside, so the
@@ -14,6 +16,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::hull::Hull;
 use crate::shape::{Shape, Shell};
 use crate::stage::Selection;
 
@@ -26,6 +29,40 @@ pub enum BrushShape {
     Cylinder { height: u32 },
     /// Within the radius along every axis.
     Cube,
+}
+
+/// What a box selection holds of its box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inscribed {
+    /// The ellipsoid that touches the box's six sides.
+    Ellipsoid,
+    /// The upright cylinder that touches its four walls, as high as the box.
+    Cylinder,
+}
+
+impl Inscribed {
+    /// Whether a block of `s` is in the form inscribed in it: its centre's
+    /// distances from the box's, each a share of half the box's length, have
+    /// squares that sum to 1 at most. For a box of 2 r + 1 blocks that is
+    /// `(x / (r + 0.5))^2 + ... <= 1`, WorldEdit's rule for its ellipsoid and
+    /// cylinder selections of radius r.
+    fn contains(self, s: &Selection, p: [i32; 3]) -> bool {
+        if !(0..3).all(|i| (s.min[i]..=s.max[i]).contains(&p[i])) {
+            return false;
+        }
+        let part = |i: usize| {
+            // Twice the offset from the box's centre, over its length.
+            let twice = 2 * i64::from(p[i]) - i64::from(s.min[i]) - i64::from(s.max[i]);
+            let size = i64::from(s.max[i]) - i64::from(s.min[i]) + 1;
+            #[allow(clippy::cast_precision_loss)] // Worlds are 60 million blocks across.
+            let share = twice as f64 / size as f64;
+            share * share
+        };
+        match self {
+            Self::Ellipsoid => part(0) + part(1) + part(2) <= 1.0,
+            Self::Cylinder => part(0) + part(2) <= 1.0,
+        }
+    }
 }
 
 /// The blocks an operation works on.
@@ -51,6 +88,12 @@ pub enum Region {
     Shape(Shape),
     /// The walls or all faces of a box.
     Shell(Shell),
+    /// An ellipsoid or a cylinder inscribed in a box.
+    Inscribed(Selection, Inscribed),
+    /// The convex hull of blocks.
+    Convex(Arc<Hull>),
+    /// The blocks of any of these.
+    Union(Vec<Region>),
 }
 
 impl Region {
@@ -90,6 +133,12 @@ impl Region {
             }
             Self::Shape(shape) => shape.bounds(),
             Self::Shell(shell) => Some(shell.selection),
+            Self::Inscribed(s, _) => Some(*s),
+            Self::Convex(hull) => Some(hull.bounds()),
+            Self::Union(parts) => parts.iter().filter_map(Self::bounds).reduce(|a, b| Selection {
+                min: [0, 1, 2].map(|i| a.min[i].min(b.min[i])),
+                max: [0, 1, 2].map(|i| a.max[i].max(b.max[i])),
+            }),
         }
     }
 
@@ -103,6 +152,9 @@ impl Region {
     /// every chunk their bounds cover, so a caller keeping what the region
     /// reaches keeps a little more, never less.
     pub fn reaches_chunk(&self, cx: i32, cz: i32) -> bool {
+        if let Self::Union(parts) = self {
+            return parts.iter().any(|p| p.reaches_chunk(cx, cz));
+        }
         let Some(b) = self.bounds() else { return false };
         let covers = (b.min[0].div_euclid(16)..=b.max[0].div_euclid(16)).contains(&cx)
             && (b.min[2].div_euclid(16)..=b.max[2].div_euclid(16)).contains(&cz);
@@ -163,6 +215,24 @@ impl Region {
             },
             Self::Shell(shell) if touches(shell.selection, cx, cz) => ChunkTest::Shell(*shell),
             Self::Shell(_) => ChunkTest::Nothing,
+            Self::Inscribed(s, form) if touches(*s, cx, cz) => ChunkTest::Inscribed(*s, *form),
+            Self::Inscribed(..) => ChunkTest::Nothing,
+            Self::Convex(hull) if touches(hull.bounds(), cx, cz) => ChunkTest::Convex(Arc::clone(hull)),
+            Self::Convex(_) => ChunkTest::Nothing,
+            Self::Union(parts) => {
+                // Only the parts that come into the chunk.
+                let mut tests: Vec<ChunkTest> = parts
+                    .iter()
+                    .filter(|p| p.bounds().is_some_and(|b| touches(b, cx, cz)))
+                    .map(|p| p.chunk_test(cx, cz))
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                match tests.len() {
+                    0 => ChunkTest::Nothing,
+                    1 => tests.remove(0),
+                    _ => ChunkTest::Any(tests),
+                }
+            }
         }
     }
 }
@@ -225,6 +295,9 @@ pub enum ChunkTest {
     Blocks(Arc<HashSet<[i32; 3]>>),
     Shape(Shape),
     Shell(Shell),
+    Inscribed(Selection, Inscribed),
+    Convex(Arc<Hull>),
+    Any(Vec<ChunkTest>),
 }
 
 impl ChunkTest {
@@ -267,6 +340,9 @@ impl ChunkTest {
             Self::Blocks(set) => set.contains(&p),
             Self::Shape(shape) => shape.contains(p),
             Self::Shell(shell) => shell.contains(p),
+            Self::Inscribed(s, form) => form.contains(s, p),
+            Self::Convex(hull) => hull.contains(p),
+            Self::Any(tests) => tests.iter().any(|t| t.contains(p)),
         }
     }
 }

@@ -280,7 +280,7 @@ try {
       return { toolbar: over('.world-view-toolbar'), tools: over('.world-view-tools'), panel: over('.edit-panel') };
     });
   const fits = [];
-  for (const [key, name] of [['h', 'shape'], ['n', 'line'], ['b', 'box'], ['t', 'overlay'], ['v', 'move'], ['Shift+F', 'fill']]) {
+  for (const [key, name] of [['h', 'shape'], ['n', 'line'], ['b', 'box'], ['t', 'overlay'], ['v', 'move'], ['Shift+G', 'terrain'], ['Shift+R', 'restore'], ['Shift+F', 'fill']]) {
     await press(key);
     fits.push({ name, ...(await fit()) });
   }

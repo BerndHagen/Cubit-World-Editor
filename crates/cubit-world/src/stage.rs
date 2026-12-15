@@ -2190,7 +2190,7 @@ impl Stage {
         let volume: u64 = (0..3).map(|a| u64::from((max[a] - min[a] + 1).unsigned_abs())).product();
         if volume > TERRAIN_MAX {
             return Err(stage_error(format!(
-                "the brush reaches {volume} blocks; at most {TERRAIN_MAX} are worked on at once"
+                "the area and the blocks around it come to {volume}; terrain actions work on at most {TERRAIN_MAX} blocks at once"
             )));
         }
         let wide = Selection { min, max };

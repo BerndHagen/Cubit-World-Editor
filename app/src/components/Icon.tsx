@@ -49,6 +49,8 @@ const paths = {
   hollow: 'M2 2h12v12H2zM5.5 5.5h5v5h-5z',
   naturalize: 'M2 7.5h12M2 10.5h12M2 13.5h12M3.5 7.5l1-3 1 3M7 7.5l1-4 1 4M10.5 7.5l1-3 1 3',
   deleteChunks: 'M2 2h12v12H2zM8 2v12M2 8h12M10 10l3 3M13 10l-3 3',
+  // Ground with a peak worn down: the terrain actions on a selection.
+  terrain: 'M1.5 13.5h13M1.5 13.5l3.5-6 2.5 3 2-4.5 4.5 7.5M8.5 4.5l1-1.5',
   // A clock turned back: the hand, and an arrow running round against it.
   restore: 'M3.5 8a4.5 4.5 0 1 0 1.3-3.2M3.5 2.5V5H6M8 5.5V8l2 1.5',
   floorUp: 'M2 7.5h12M8 14V2M5 5l3-3 3 3',

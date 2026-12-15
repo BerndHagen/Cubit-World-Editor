@@ -16,7 +16,7 @@ import {
   type Vec3,
 } from '../lib/edit';
 import { pastedSize, type MirrorChoice, type Quarters } from '../lib/paste';
-import { BRUSH_ACTIONS, HEIGHT_MAX, RADIUS_MAX, RADIUS_MIN, type BrushSettings, type HeightmapPicture } from '../lib/brush';
+import { BRUSH_ACTIONS, SELECTION_TERRAIN, SELECTION_TERRAIN_DETAIL, HEIGHT_MAX, RADIUS_MAX, RADIUS_MIN, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
 import { measure as measured, PASSES_MAX, selectionBounds, STACK_DIRECTIONS, STACK_MAX, type Shape, type StackDirection } from '../lib/selection';
 import {
   AMOUNT_MAX,
@@ -89,6 +89,9 @@ interface Props {
   onRestoreBackup(id: string): void;
   /** What the last preview or apply of a restore said about it. */
   restoreNotes: string[];
+  /** Terrain: the brush's terrain action the selection is given. */
+  terrainAction: BrushAction;
+  onTerrainAction(action: BrushAction): void;
   /** What hollowing fills the inside with; empty for air. */
   hollowInside: string;
   onHollowInside(text: string): void;
@@ -214,7 +217,7 @@ const paletteId = (block: string) => {
 export function editProblem(mode: Mode, selected: boolean, rows: PatternRow[], mask: string, ground: string, on = '', leave = ''): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
   if (mode === 'smooth') return ground.trim() ? maskProblem(ground) : null;
-  if (mode === 'stack' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore') return null;
+  if (mode === 'stack' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore' || mode === 'terrain') return null;
   // A move's "Leave behind" and hollowing's "Fill the inside with" are blocks, empty for air.
   if (mode === 'move' || mode === 'hollow') return leave.trim() ? maskProblem(leave) : null;
   if (mode === 'overlay') return (on.trim() ? maskProblem(on) : null) ?? patternProblem(rows);
@@ -230,6 +233,7 @@ const MODE_TITLE: Record<Mode, [string, string]> = {
   naturalize: ['Naturalize', 'Shift N'],
   delete: ['Delete chunks', 'Shift Del'],
   restore: ['Restore', 'Shift R'],
+  terrain: ['Terrain', 'Shift G'],
   biome: ['Biome', 'Y'],
   stack: ['Stack', 'K'],
   move: ['Move', 'V'],
@@ -1032,10 +1036,9 @@ export function EditPanel(props: Props) {
       props.onHeightmap(null);
     }
   };
-  const terrainSection: React.ReactNode =
-    pencil || brush.action === 'paint' || brush.action === 'smooth' || brush.action === 'biome'
-      ? null
-      : brush.action === 'morph'
+  /** The options of a terrain action, as the brush and the Terrain mode show them; null for one without. */
+  const terrainOptions = (action: BrushAction): React.ReactNode =>
+    action === 'morph'
         ? actionSection(
             'Morph',
             <>
@@ -1053,7 +1056,7 @@ export function EditPanel(props: Props) {
               <p className="edit-meta">Erode is 2, 1, 5, 1 and dilate 5, 1, 2, 1, as in WorldEdit.</p>
             </>,
           )
-        : brush.action === 'snow'
+        : action === 'snow'
           ? actionSection(
               'Snow',
               <label className="checkbox edit-option">
@@ -1061,7 +1064,7 @@ export function EditPanel(props: Props) {
                 Stack: snow already there grows a layer
               </label>,
             )
-          : brush.action === 'green'
+          : action === 'green'
           ? actionSection(
               'Green',
               <label className="checkbox edit-option">
@@ -1069,6 +1072,46 @@ export function EditPanel(props: Props) {
                 Coarse dirt too
               </label>,
             )
+          : null;
+  /** The Terrain mode: one of the brush's terrain actions over the whole selection, with the brush's options. */
+  const terrainModeSection = (
+    <>
+      <section className="edit-section" aria-labelledby="edit-terrain">
+        <div className="edit-section-head">
+          <h3 id="edit-terrain">Action</h3>
+        </div>
+        <select
+          className="select edit-wide"
+          aria-label="Terrain action"
+          value={props.terrainAction}
+          onChange={(e) => props.onTerrainAction(e.target.value as BrushAction)}
+        >
+          {BRUSH_ACTIONS.map(([group, actions]) => {
+            const shown = actions.filter(([k]) => SELECTION_TERRAIN.includes(k));
+            return (
+              shown.length > 0 && (
+                <optgroup key={group} label={group}>
+                  {shown.map(([k, label, detail]) => (
+                    <option key={k} value={k} title={SELECTION_TERRAIN_DETAIL[k] ?? detail}>
+                      {label}
+                    </option>
+                  ))}
+                </optgroup>
+              )
+            );
+          })}
+        </select>
+        <p className="edit-meta">{SELECTION_TERRAIN_DETAIL[props.terrainAction]}, as one step. The brush uses the same settings.</p>
+      </section>
+      {terrainOptions(props.terrainAction)}
+    </>
+  );
+
+  const terrainSection: React.ReactNode =
+    pencil || brush.action === 'paint' || brush.action === 'smooth' || brush.action === 'biome'
+      ? null
+      : brush.action === 'morph' || brush.action === 'snow' || brush.action === 'green'
+        ? terrainOptions(brush.action)
         : brush.action === 'splatter'
             ? (
                 <>
@@ -1124,7 +1167,9 @@ export function EditPanel(props: Props) {
                       </label>
                     </>,
                   )
-                : actionSection('Extinguish', <p className="edit-meta">Takes fire and soul fire out under the stroke.</p>);
+                : brush.action === 'extinguish'
+                  ? actionSection('Extinguish', <p className="edit-meta">Takes fire and soul fire out under the stroke.</p>)
+                  : null;
 
   const brushView = (
     <>
@@ -1287,6 +1332,7 @@ export function EditPanel(props: Props) {
           {mode === 'naturalize' && naturalizeSection}
           {mode === 'delete' && deleteSection}
           {mode === 'restore' && restoreSection}
+          {mode === 'terrain' && terrainModeSection}
           {mode === 'biome' && biomeSection}
           {mode === 'stack' && stackSection}
           {mode === 'move' && moveSection}

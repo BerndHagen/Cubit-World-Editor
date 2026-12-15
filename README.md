@@ -47,7 +47,7 @@ Cubit is in early development and has no release yet; build it from source as de
 - **Copy, cut and paste** with turning and mirroring, block entities and entities included, shown see-through before it is placed
 - **Structure files**: open and save `.schem` (Sponge, WorldEdit), `.nbt` (structure blocks), `.litematic` (Litematica) and `.mcstructure` (Bedrock), open MCEdit's `.schematic` from before 1.13, and paste copies made in other game versions or the other edition, translated into the world's: blocks, block entity data, entities and the items in them
 - **Shapes, lines and curves** (hollow when thick), stacking, smoothing, hollow and naturalize, and a ruler
-- **Terrain brushes**: erode, dilate, morph, raise, lower, gravity, snow, thaw, green, splatter and heightmap
+- **Terrain brushes**: erode, dilate, morph, raise, lower, gravity, snow, thaw, green, splatter and heightmap, and all but the last two on a **whole selection** at once
 - **Biomes**: set, replace and paint them, and see them on the map
 - **Delete chunks** for the game to generate them anew, or **prune** a world down to an area and the chunks players spent time in
 - **Find blocks** in the world by name and state, nearest first, marked in the view

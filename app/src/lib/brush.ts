@@ -200,26 +200,52 @@ const ACTION_NAMES: Partial<Record<BrushAction, string>> = {
 };
 
 /**
- * A terrain stroke: the brush over the region the tip went through. Erode
- * and dilate are WorldEdit's presets of morph (2, 1, 5, 1 and 5, 1, 2, 1).
+ * What a terrain action sets on top of its name and region: its kind (erode
+ * and dilate are WorldEdit's presets of morph, 2, 1, 5, 1 and 5, 1, 2, 1)
+ * and its options, with a word for the name where an option shows.
+ */
+function terrainKind(action: BrushAction, s: BrushSettings): { kind: TerrainBrush; options: Partial<BrushOperation>; note: string } {
+  if (action === 'erode') return { kind: 'morph', options: { erodeFaces: 2, erodePasses: 1, dilateFaces: 5, dilatePasses: 1 }, note: '' };
+  if (action === 'dilate') return { kind: 'morph', options: { erodeFaces: 5, erodePasses: 1, dilateFaces: 2, dilatePasses: 1 }, note: '' };
+  if (action === 'morph') return { kind: 'morph', options: { erodeFaces: s.erodeFaces, erodePasses: s.erodePasses, dilateFaces: s.dilateFaces, dilatePasses: s.dilatePasses }, note: '' };
+  if (action === 'snow') return { kind: 'snow', options: { stack: s.stack }, note: s.stack ? ', stacked' : '' };
+  if (action === 'green') return { kind: 'green', options: { coarse: s.coarse }, note: s.coarse ? ', coarse dirt too' : '' };
+  return { kind: action as TerrainBrush, options: {}, note: '' };
+}
+
+/**
+ * A terrain stroke: the brush over the region the tip went through.
  * A splatter's `seed` makes its preview and its result the same.
  */
 export function terrainStroke(dimension: Dimension, points: readonly Vec3[], s: BrushSettings, rows: readonly PatternRow[], seed: number): BrushOperation {
-  const kind: TerrainBrush = s.action === 'erode' || s.action === 'dilate' ? 'morph' : (s.action as TerrainBrush);
-  const morph =
-    s.action === 'erode'
-      ? { erodeFaces: 2, erodePasses: 1, dilateFaces: 5, dilatePasses: 1 }
-      : s.action === 'dilate'
-        ? { erodeFaces: 5, erodePasses: 1, dilateFaces: 2, dilatePasses: 1 }
-        : { erodeFaces: s.erodeFaces, erodePasses: s.erodePasses, dilateFaces: s.dilateFaces, dilatePasses: s.dilatePasses };
-  const base: BrushOperation = { name: `${ACTION_NAMES[s.action] ?? s.action}, ${tipName(s, false).replace(/^Brush, /, 'brush ')}`, dimension, region: strokeRegion(points, s, false), kind };
-  if (kind === 'morph') return { ...base, ...morph };
-  if (kind === 'snow') return { ...base, name: `${base.name}${s.stack ? ', stacked' : ''}`, stack: s.stack };
-  if (kind === 'green') return { ...base, name: `${base.name}${s.coarse ? ', coarse dirt too' : ''}`, coarse: s.coarse };
+  const { kind, options, note } = terrainKind(s.action, s);
+  const base: BrushOperation = { name: `${ACTION_NAMES[s.action] ?? s.action}, ${tipName(s, false).replace(/^Brush, /, 'brush ')}${note}`, dimension, region: strokeRegion(points, s, false), kind, ...options };
   if (kind === 'splatter') {
     return { ...base, pattern: patternEntries(rows), decay: s.decay, seed, points: points.map((p) => [...p] as Vec3), radius: s.radius };
   }
   return base;
+}
+
+/** The terrain actions that work on a whole selection: those not tied to a stroke's line (splatter) or a stamped point (heightmap). */
+export const SELECTION_TERRAIN: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green'];
+
+/** What each terrain action does to a whole selection, as the Terrain mode says it. */
+export const SELECTION_TERRAIN_DETAIL: Readonly<Partial<Record<BrushAction, string>>> = {
+  erode: "Wears away what sticks out of the selection's ground: WorldEdit's erode",
+  dilate: "Fills in what dips into the selection's ground: WorldEdit's dilate",
+  morph: 'Erodes, then dilates, with your own numbers',
+  raise: 'Lifts every block of the selection by one',
+  lower: 'Sinks every block of the selection by one',
+  gravity: 'Drops what floats in the selection onto what is below it',
+  snow: 'Lays snow on the ground of each column where the game lets it lie; still water freezes',
+  thaw: 'Melts the top snow of each column and turns its top ice to water: WorldEdit\'s thaw',
+  green: 'Turns the top dirt of each column to grass: WorldEdit\'s green',
+};
+
+/** A terrain action over a whole selection, with the brush's settings for its options. */
+export function selectionTerrainOperation(dimension: Dimension, region: RegionSpec, action: BrushAction, s: BrushSettings): BrushOperation {
+  const { kind, options, note } = terrainKind(action, s);
+  return { name: `${ACTION_NAMES[action] ?? action}, the selection${note}`, dimension, region, kind, ...options };
 }
 
 /**

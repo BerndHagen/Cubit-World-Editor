@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { boxSize, columnsToRedraw, maskItems, maskProblem, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
-import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, strokeLines, strokeRegion, terrainStroke, TERRAIN_ACTIONS, tipAt, tipLines, tipName, type BrushSettings, type HeightmapPicture } from '../lib/brush';
+import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, strokeLines, strokeRegion, selectionTerrainOperation, terrainStroke, TERRAIN_ACTIONS, tipAt, tipLines, tipName, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
 import { boxHint, growingBox, lassoAdd, lassoLines, lassoReach, lassoUndo, outlinePoints, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
 import {
@@ -250,6 +250,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [backups, setBackups] = useState<BackupInfo[] | null>(null);
   const [restoreBackup, setRestoreBackup] = useState<string | null>(null);
   const [restoreNotes, setRestoreNotes] = useState<string[]>([]);
+  const [terrainAction, setTerrainAction] = useState<BrushAction>('erode');
   /** Read the backups again: a save takes one. */
   const [backupsAsk, setBackupsAsk] = useState(0);
   const [hollowInside, setHollowInside] = useState('');
@@ -762,7 +763,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setPreview(null);
     setEditNote(null);
     setRestoreNotes([]);
-  }, [restoreBackup, mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
+  }, [terrainAction, brush, restoreBackup, mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -916,6 +917,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
               : deleteChunksOperation(dimension, region)
             : naturalizeOperation(dimension, region);
       return { name: op.name, preview: () => api.editor.previewTerrain(op), apply: () => api.editor.terrain(op) };
+    }
+    if (mode === 'terrain') {
+      const op = selectionTerrainOperation(dimension, region, terrainAction, brush);
+      return { name: op.name, preview: () => api.editor.previewBrush(op), apply: () => api.editor.brush(op) };
     }
     if (mode === 'restore') {
       const chosen = backups?.find((b) => b.id === restoreBackup);
@@ -1350,6 +1355,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'n') setTool('line');
     else if (key === 'f' && e.shiftKey) chooseMode('fill');
     else if (key === 'r' && !e.shiftKey) chooseMode('replace');
+    else if (key === 'g' && e.shiftKey) chooseMode('terrain');
     else if (key === 'g') chooseMode('smooth');
     else if (key === 'k') chooseMode('stack');
     else if (key === 't') chooseMode('overlay');
@@ -2023,6 +2029,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="hollow" label="Hollow" keys="Shift+H" detail="Empties what the solid blocks in the selection enclose, keeping a shell." pressed={!inspectsTool && mode === 'hollow'} onClick={() => chooseMode('hollow')} />
         <ToolButton icon="naturalize" label="Naturalize" keys="Shift+N" detail="Makes the grass, dirt and stone of the selection as the ground is: grass, three of dirt, stone." pressed={!inspectsTool && mode === 'naturalize'} onClick={() => chooseMode('naturalize')} />
         <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, or every chunk outside it, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />
+        <ToolButton icon="terrain" label="Terrain" keys="Shift+G" detail="Gives the whole selection one of the brush's terrain actions: erode, dilate, morph, raise, lower, gravity, snow, thaw or green." pressed={!inspectsTool && mode === 'terrain'} onClick={() => chooseMode('terrain')} />
         <ToolButton icon="restore" label="Restore" keys="Shift+R" detail="Puts the selection back as one of the world's backups holds it: blocks, their data and entities." pressed={!inspectsTool && mode === 'restore'} onClick={() => chooseMode('restore')} />
         <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
@@ -2234,6 +2241,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         restoreBackup={restoreBackup}
         onRestoreBackup={setRestoreBackup}
         restoreNotes={restoreNotes}
+        terrainAction={terrainAction}
+        onTerrainAction={setTerrainAction}
         hollowInside={hollowInside}
         onHollowInside={setHollowInside}
         onSmoothPasses={setSmoothPasses}

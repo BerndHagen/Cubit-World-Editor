@@ -162,10 +162,16 @@ export function draftValue<K extends ObjectEdit['kind']>(draft: readonly ObjectE
 /** A line of plain text. */
 export const plainLine = (text: string): TextLine => ({ text, color: null, bold: false, italic: true });
 
-/** The operation's name in the history: "Edit chest Armory at -207 65 320". */
-export function editName(view: ObjectView, position: readonly number[]): string {
+/**
+ * The operation's name in the history: "Edit chest Armory at -207 65 320",
+ * the object named as the step leaves it (a name given shows, a name taken
+ * away does not), at the place it was picked.
+ */
+export function editName(view: ObjectView, position: readonly number[], draft: readonly ObjectEdit[] = []): string {
   const where = view.key.block ? view.key.block.join(' ') : position.map((v) => Math.round(v * 10) / 10).join(' ');
-  return `Edit ${kindName(view.id).toLowerCase()}${view.name?.text ? ` ${view.name.text}` : ''} at ${where}`;
+  const renamed = draftValue(draft, 'name');
+  const name = renamed ? renamed.text?.text : view.name?.text;
+  return `Edit ${kindName(view.id).toLowerCase()}${name ? ` ${name}` : ''} at ${where}`;
 }
 
 /** The dye colours a sign takes, as the game names them. */

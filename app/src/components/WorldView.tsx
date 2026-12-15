@@ -1305,7 +1305,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   inspectRef.current = onInspect;
   const applyObject = () => {
     if (!dimension || !picked || !pickedView || draft.length === 0 || busy) return;
-    const op: ObjectOperation = { name: editName(pickedView, picked.position), dimension, key: picked.key, near: nearOf(picked.position), edits: draft };
+    const op: ObjectOperation = { name: editName(pickedView, picked.position, draft), dimension, key: picked.key, near: nearOf(picked.position), edits: draft };
     const next = pickedPosition ?? picked.position;
     void run('apply', op.name, () => api.editor.editObject(op), () => {
       setDraft([]);

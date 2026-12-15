@@ -7,7 +7,7 @@
 // is selected; the Objects tab lists its 5 block entities and 3 entities.
 // The chest at 18 -1 48, picked from the list, is named "Armory" and given
 // 12 ender pearls in slot 4 through the item picker; applied, it is one step
-// and reads back with them (the step named for the chest as it was). Go takes the camera to a pig; a click in the
+// and reads back with them (the step named for the chest as it leaves it: Armory). Go takes the camera to a pig; a click in the
 // middle of the view with Inspect picks that pig by its box, not the ground
 // behind it; it is named "Porky". Removing the box's entities with the
 // defaults counts 2 pigs (the named one spared) and removes them. Saved;
@@ -169,7 +169,7 @@ try {
   const readBack = await page.getByRole('button', { name: /^Slot 4: Ender Pearl, 12$/ }).count();
   const named = await page.getByRole('textbox', { name: 'Name of the chest', exact: true }).inputValue();
   check('The pearls in slot 4 are drawn as the game draws them', await drawn('Slot 4'));
-  check('Applied, the chest is one step, read back named with 12 ender pearls in slot 4', waiting === 1 && one && /Edit chest at 18 -1 48/.test(step) && readBack === 1 && named === 'Armory', `${step.slice(0, 120)}; waiting ${waiting}, read back ${readBack}, named ${named}`);
+  check('Applied, the chest is one step, read back named with 12 ender pearls in slot 4', waiting === 1 && one && /Edit chest Armory at 18 -1 48/.test(step) && readBack === 1 && named === 'Armory', `${step.slice(0, 120)}; waiting ${waiting}, read back ${readBack}, named ${named}`);
 
   // ----- A pig, picked in the view by its box
   await objectsTab(/in the selection/);
@@ -224,7 +224,7 @@ try {
   await remove.click();
   const four = await badge(/4 unsaved changes/);
   await page.getByRole('tab', { name: 'History' }).click();
-  check('Removing is one step, named for what it removes', four && /Remove 2 entities/.test(await text('.history-content')), await text('.history-content'));
+  check('Removing is one step, named for what it removes; the pig\'s naming step names it Porky', four && /Remove 2 entities/.test(await text('.history-content')) && /2 Edit pig Porky at -34\.8 78 -57\.3/.test(await text('.history-content')), await text('.history-content'));
 
   // ----- The dungeon's spawner: skeletons, sooner.
   await spawnerTo(SPAWNER, 5);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { draftSlots, entityAt, objectBox, rayHits, withEdit } from './objects.ts';
+import { draftSlots, editName, entityAt, objectBox, plainLine, rayHits, withEdit } from './objects.ts';
 import type { ObjectEntry, ObjectView } from '../shared/api.ts';
 
 const zombie: ObjectEntry = { key: { uuid: '00000001-0000-0000-0000-000000000001' }, id: 'minecraft:zombie', position: [10.5, 64, 10.5], name: null, summary: '', tamed: false, villager: false, riders: 0, group: 'mob' };
@@ -45,4 +45,16 @@ test('the slots show what the draft makes of them', () => {
   assert.deepEqual([...stacks.keys()].sort(), [1, 5]);
   assert.equal(stacks.get(1)?.count, 7);
   assert.deepEqual([...changed.entries()].sort(), [[0, 'removed'], [1, 'count'], [5, 'set']]);
+});
+
+test('a step is named for the object as it leaves it, at the place it was picked', () => {
+  const chest = { key: { block: [18, -1, 48] }, id: 'minecraft:chest', name: null } as unknown as ObjectView;
+  assert.equal(editName(chest, [18, -1, 48]), 'Edit chest at 18 -1 48');
+  assert.equal(editName(chest, [18, -1, 48], [{ kind: 'name', text: plainLine('Armory') }]), 'Edit chest Armory at 18 -1 48');
+  const pig = { key: { uuid: 'x' }, id: 'minecraft:pig', name: plainLine('Porky') } as unknown as ObjectView;
+  assert.equal(editName(pig, [-34.78, 78, -57.26], [{ kind: 'health', value: 5 }]), 'Edit pig Porky at -34.8 78 -57.3', 'kept');
+  assert.equal(editName(pig, [-34.78, 78, -57.26], [{ kind: 'name', text: plainLine('Bacon') }]), 'Edit pig Bacon at -34.8 78 -57.3', 'renamed');
+  assert.equal(editName(pig, [-34.78, 78, -57.26], [{ kind: 'name', text: null }]), 'Edit pig at -34.8 78 -57.3', 'name taken away');
+  // Moved: the place it was picked, where the step was taken.
+  assert.equal(editName(pig, [-34.78, 78, -57.26], [{ kind: 'position', numbers: [0, 64, 0] }]), 'Edit pig Porky at -34.8 78 -57.3');
 });

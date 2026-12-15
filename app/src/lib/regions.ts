@@ -158,17 +158,17 @@ export function shapeOperation(dimension: Dimension, at: Vec3, s: ShapeSettings,
 }
 
 /** A line through the points clicked, `thickness` the radius around it (0 for one block). */
-export function lineOperation(dimension: Dimension, points: readonly Vec3[], thickness: number, rows: readonly PatternRow[], mask: string): EditOperation {
+export function lineOperation(dimension: Dimension, points: readonly Vec3[], thickness: number, rows: readonly PatternRow[], mask: string, curved = false, hollow = false): EditOperation {
   const m = maskItems(mask);
   const segments = points.length - 1;
   return {
-    name: `Line of ${patternName(rows)}${segments > 1 ? `, ${segments} segments` : ''}${thickness > 0 ? `, ${thickness} thick` : ''}`,
+    name: `${curved ? 'Curve' : 'Line'} of ${patternName(rows)}${segments > 1 && !curved ? `, ${segments} segments` : ''}${thickness > 0 ? `, ${thickness} thick${hollow ? ', hollow' : ''}` : ''}`,
     dimension,
     from: points[0]!,
     to: points[points.length - 1]!,
     pattern: patternEntries(rows),
     mask: m.length > 0 ? m : null,
-    region: { kind: 'line', points: [...points], radius: thickness },
+    region: { kind: 'line', points: [...points], radius: thickness, ...(curved ? { curved: true } : {}), ...(hollow && thickness > 0 ? { hollow: true } : {}) },
   };
 }
 

@@ -305,6 +305,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [shapeAt, setShapeAt] = useState<Vec3 | null>(null);
   const [linePoints, setLinePoints] = useState<Vec3[]>([]);
   const [lineThickness, setLineThickness] = useState(0);
+  const [lineCurved, setLineCurved] = useState(false);
+  const [lineHollow, setLineHollow] = useState(false);
   // Pasting.
   const [clipboard, setClipboard] = useState<ClipboardInfo | null>(null);
   /** How the clipboard fits this world when it was made in another game version. */
@@ -631,7 +633,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     tool === 'shape' && shapeAt && !shapeProblem(shapeSettings)
       ? { kind: 'shape', ...shapeSpec(shapeSettings, shapeAt) }
       : tool === 'line' && linePoints.length > 0
-        ? { kind: 'line', points: linePoints, radius: lineThickness }
+        ? { kind: 'line', points: linePoints, radius: lineThickness, ...(lineCurved ? { curved: true } : {}), ...(lineHollow && lineThickness > 0 ? { hollow: true } : {}) }
         : null;
   const placedKey = placedRegion ? JSON.stringify(placedRegion) : '';
   // `key` names the region it was made for: the outline may lag a step behind, its count may not.
@@ -760,7 +762,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setPreview(null);
     setEditNote(null);
     setRestoreNotes([]);
-  }, [restoreBackup, mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness]);
+  }, [restoreBackup, mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -878,7 +880,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     }
     if (tool === 'line') {
       if (linePoints.length < 2) return null;
-      const op = lineOperation(dimension, linePoints, lineThickness, rows, mask);
+      const op = lineOperation(dimension, linePoints, lineThickness, rows, mask, lineCurved, lineHollow);
       // A line applied is done; the next one starts afresh.
       return { name: op.name, preview: () => api.editor.preview(op), apply: () => api.editor.apply(op), after: () => setLinePoints([]) };
     }
@@ -2270,6 +2272,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onLinePoints={setLinePoints}
         lineThickness={lineThickness}
         onLineThickness={setLineThickness}
+        lineCurved={lineCurved}
+        onLineCurved={setLineCurved}
+        lineHollow={lineHollow}
+        onLineHollow={setLineHollow}
         biome={biome}
         onBiome={setBiome}
         biomeOnly={biomeOnly}

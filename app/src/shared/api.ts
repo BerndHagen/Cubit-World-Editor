@@ -571,7 +571,8 @@ export type RegionSpec =
   /** A shape at a block: see `ShapeSpec`. */
   | ({ kind: 'shape' } & ShapeSpec)
   /** A line through the points, `radius` thick (0 for one block wide). */
-  | { kind: 'line'; points: [number, number, number][]; radius: number };
+  /** A line through `points`, `radius` thick; `curved` a smooth curve through them (WorldEdit's //curve), `hollow` a thick one's outside only. */
+  | { kind: 'line'; points: [number, number, number][]; radius: number; curved?: boolean; hollow?: boolean };
 
 /** A shape placed at a block: an ellipsoid centred there (three radii), or a
  * cylinder, cone (two radii, x and z) or pyramid standing on it, `levels` high
@@ -673,7 +674,7 @@ export interface TerrainOperation {
 }
 
 /** The terrain brushes, as WorldEdit's of these names. */
-export type TerrainBrush = 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'splatter' | 'heightmap';
+export type TerrainBrush = 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'splatter' | 'heightmap';
 
 /**
  * A terrain brush stroke: morph (erode and dilate are its presets), raise,
@@ -690,6 +691,8 @@ export interface BrushOperation {
   dilatePasses?: number;
   /** Snow: a layer more on snow already there. */
   stack?: boolean;
+  /** Green: coarse dirt turns to grass too. */
+  coarse?: boolean;
   /** Splatter: the blocks, how fast the chance falls off (0 to 10), the draws' seed, the stroke and the tip's radius. */
   pattern?: PatternEntry[];
   decay?: number;

@@ -13,7 +13,7 @@ import { passes, smoothOperation } from './selection.ts';
  * morph, raise, lower, gravity); cover it (snow, splatter, extinguish); or,
  * once per click, stamp a heightmap or the copy.
  */
-export type BrushAction = 'paint' | 'smooth' | 'biome' | 'erode' | 'dilate' | 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'splatter' | 'extinguish' | 'heightmap' | 'clipboard';
+export type BrushAction = 'paint' | 'smooth' | 'biome' | 'erode' | 'dilate' | 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'splatter' | 'extinguish' | 'heightmap' | 'clipboard';
 
 /** The actions in the order the panel lists them, grouped, each with a line on what it does. */
 export const BRUSH_ACTIONS: [string, [BrushAction, string, string][]][] = [
@@ -43,13 +43,15 @@ export const BRUSH_ACTIONS: [string, [BrushAction, string, string][]][] = [
     'Cover',
     [
       ['snow', 'Snow', 'A layer of snow where the game lets it lie; still water freezes'],
+      ['thaw', 'Thaw', 'The top snow melts and ice turns to water: WorldEdit\'s thaw'],
+      ['green', 'Green', 'The top dirt turns to grass: WorldEdit\'s green'],
       ['biome', 'Biome', 'Sets the biome of the cells under the tip'],
     ],
   ],
 ];
 
 /** The actions that work out a terrain brush in the core. */
-export const TERRAIN_ACTIONS: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'splatter', 'heightmap'];
+export const TERRAIN_ACTIONS: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'splatter', 'heightmap'];
 
 /** A grey picture for the heightmap brush. */
 export interface HeightmapPicture {
@@ -79,6 +81,8 @@ export interface BrushSettings {
   dilatePasses: number;
   /** Snow: a layer more on snow already there. */
   stack: boolean;
+  /** Green: coarse dirt turns to grass too. */
+  coarse: boolean;
   /** Splatter: how fast the chance falls away from the stroke, 0 (not at all) to 10. */
   decay: number;
   /** Heightmap: blocks of height for white, cutting instead of raising, never above (or below) the block clicked. */
@@ -99,6 +103,7 @@ export const DEFAULT_BRUSH: BrushSettings = {
   dilateFaces: 3,
   dilatePasses: 1,
   stack: false,
+  coarse: false,
   decay: 1,
   intensity: 5,
   erase: false,
@@ -189,6 +194,8 @@ const ACTION_NAMES: Partial<Record<BrushAction, string>> = {
   lower: 'Lower',
   gravity: 'Gravity',
   snow: 'Snow',
+  thaw: 'Thaw',
+  green: 'Green',
   splatter: 'Splatter',
 };
 
@@ -208,6 +215,7 @@ export function terrainStroke(dimension: Dimension, points: readonly Vec3[], s: 
   const base: BrushOperation = { name: `${ACTION_NAMES[s.action] ?? s.action}, ${tipName(s, false).replace(/^Brush, /, 'brush ')}`, dimension, region: strokeRegion(points, s, false), kind };
   if (kind === 'morph') return { ...base, ...morph };
   if (kind === 'snow') return { ...base, name: `${base.name}${s.stack ? ', stacked' : ''}`, stack: s.stack };
+  if (kind === 'green') return { ...base, name: `${base.name}${s.coarse ? ', coarse dirt too' : ''}`, coarse: s.coarse };
   if (kind === 'splatter') {
     return { ...base, pattern: patternEntries(rows), decay: s.decay, seed, points: points.map((p) => [...p] as Vec3), radius: s.radius };
   }

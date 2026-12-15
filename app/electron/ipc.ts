@@ -793,7 +793,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       case 'line': {
         const points = r.points;
         if (Array.isArray(points) && points.length >= 1 && points.length <= 4096 && points.every(corner) && typeof r.radius === 'number' && r.radius >= 0 && r.radius <= 16) {
-          return { kind: 'line', points: points.flat(), radius: r.radius };
+          if ((r.curved !== undefined && typeof r.curved !== 'boolean') || (r.hollow !== undefined && typeof r.hollow !== 'boolean')) break;
+          return { kind: 'line', points: points.flat(), radius: r.radius, ...(r.curved ? { curved: true } : {}), ...(r.hollow ? { hollow: true } : {}) };
         }
         break;
       }
@@ -864,7 +865,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   /** A terrain brush stroke as the page sends it: each number in its range; the core checks the rest. */
   const brushOf = (value: unknown): NativeBrushOperation => {
     const v = value as Partial<BrushOperation> | null;
-    const kinds = ['morph', 'raise', 'lower', 'gravity', 'snow', 'splatter', 'heightmap'];
+    const kinds = ['morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'splatter', 'heightmap'];
     if (!v || typeof v.name !== 'string' || v.name.length > 200 || !kinds.includes(v.kind as string)) throw new Error('A brush stroke needs a name and a kind of brush');
     const whole = (n: unknown, lo: number, hi: number): number | undefined => {
       if (n === undefined) return undefined;
@@ -885,6 +886,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     set('width', whole(v.width, 1, 4096));
     set('height', whole(v.height, 1, 4096));
     if (typeof v.stack === 'boolean') op.stack = v.stack;
+    if (typeof v.coarse === 'boolean') op.coarse = v.coarse;
     if (typeof v.erase === 'boolean') op.erase = v.erase;
     if (typeof v.flatten === 'boolean') op.flatten = v.flatten;
     if (v.radius !== undefined) {

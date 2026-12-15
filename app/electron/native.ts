@@ -228,6 +228,7 @@ export interface NativeRegion {
   radii?: number[];
   levels?: number;
   hollow?: boolean;
+  curved?: boolean;
 }
 
 export interface NativeOverlayOperation {
@@ -259,6 +260,7 @@ export interface NativeBrushOperation {
   dilateFaces?: number;
   dilatePasses?: number;
   stack?: boolean;
+  coarse?: boolean;
   pattern?: { block: string; weight: number }[];
   decay?: number;
   seed?: number;

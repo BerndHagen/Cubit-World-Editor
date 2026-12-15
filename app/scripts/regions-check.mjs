@@ -1,7 +1,8 @@
 // Drives the region operations in the built app on a fresh copy of a world:
 // the box changed by amounts and stretched to full height, a fill of its
 // walls, an overlay, a move whose selection follows, a sphere and a hollow
-// pyramid placed with the shape tool, and a line; each previewed, applied
+// pyramid placed with the shape tool, a line, and a curve thick and hollow;
+// each previewed, applied
 // and taken back. Checks that the inspectors fit the smallest window.
 //
 //   CUBIT_SAVES=<folder with world copies> node scripts/regions-check.mjs [world folder name] [output folder]
@@ -234,6 +235,39 @@ try {
   check('Apply stages the line and starts the next afresh', /^1 Line of glass /.test(lineRow) && rowBlocks(lineRow) === line && line <= lineBlocks && /No points yet/.test(await page.locator('[aria-labelledby="edit-line"]').innerText()), `${lineRow}; previewed ${line} of ${lineBlocks}`);
   await press('Control+z');
   await waitChanges(page, 0);
+
+  // Curve: three clicks, then Curved; thick, then hollow.
+  const lineCount = async () => {
+    await page.waitForTimeout(400);
+    const text = (await page.locator('[aria-label="Line points"]').innerText().catch(() => '')).replace(/\s+/g, ' ');
+    return number(/Blocks ([\d.,]+)/.exec(text)?.[1] ?? 'NaN');
+  };
+  for (const [x, y] of [[0.35, 0.6], [0.5, 0.4], [0.65, 0.6]]) {
+    await page.mouse.move(...at(x, y));
+    await waitHover();
+    await page.mouse.click(...at(x, y));
+  }
+  await page.waitForFunction(() => /Blocks/.test(document.querySelector('[aria-label="Line points"]')?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
+  const straight = await lineCount();
+  await page.getByRole('radio', { name: 'Curved' }).click();
+  const curved = await lineCount();
+  check('Curved draws another line through the same three points', curved > 1 && curved !== straight, `straight ${straight}, curved ${curved}`);
+  await setField(page, 'Thickness', 2);
+  const thick = await lineCount();
+  await page.getByRole('checkbox', { name: /^Hollow/ }).check();
+  const hollow = await lineCount();
+  check('Hollow keeps only the outside of a thick curve', thick > curved && hollow > 0 && hollow < thick, `thick ${thick}, hollow ${hollow}`);
+  await page.screenshot({ path: path.join(out, '5-curve.png') });
+  const curvePreview = count(await previewText(page));
+  await page.keyboard.press('Control+Enter');
+  await waitChanges(page, 1).catch(() => {});
+  const curveRow = await firstRow(page);
+  check('Apply stages it as a curve', /^1 Curve of glass, 2 thick, hollow /.test(curveRow) && rowBlocks(curveRow) === curvePreview, curveRow);
+  await press('Control+z');
+  await waitChanges(page, 0);
+  await page.getByRole('radio', { name: 'Straight' }).click();
+  await page.getByRole('checkbox', { name: /^Hollow/ }).uncheck();
+  await setField(page, 'Thickness', 0);
 
   // The smallest window with each new inspector.
   await resize(page, 1080, 660);

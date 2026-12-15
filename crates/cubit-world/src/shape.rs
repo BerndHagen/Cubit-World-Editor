@@ -174,39 +174,39 @@ impl Shell {
 /// The most blocks a line is made of.
 pub const LINE_MAX_BLOCKS: usize = 4_000_000;
 
-/// The blocks of a line through `points`, segment by segment, `radius`
-/// thick: WorldEdit's `//line` rule. Each segment steps one block at a time
-/// along its longest axis, the other two rounded to the nearest block; a
-/// radius above zero takes every block whose centre is within it of a
-/// block of the line. `None` past [`LINE_MAX_BLOCKS`].
-pub fn line(points: &[[i32; 3]], radius: f64) -> Option<HashSet<[i32; 3]>> {
-    let mut path: Vec<[i32; 3]> = Vec::new();
-    if let [only] = points {
-        path.push(*only);
-    }
-    for w in points.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let steps = d.iter().map(|v| v.abs()).max().unwrap_or(0);
-        if steps == 0 {
-            path.push(a);
-            continue;
-        }
-        for i in 0..=steps {
-            let t = f64::from(i) / f64::from(steps);
-            // Java's Math.round: halves up.
-            let at = |k: usize| a[k] + (f64::from(d[k]) * t + 0.5).floor() as i32;
-            path.push([at(0), at(1), at(2)]);
-        }
-        if path.len() > LINE_MAX_BLOCKS {
-            return None;
-        }
-    }
+/// How a line goes through its points, and whether a thick one is hollow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LineStyle {
+    /// A smooth curve through the points (WorldEdit's `//curve`) rather
+    /// than straight segments between them (`//line`).
+    pub curved: bool,
+    /// For a thick line, only its outside: the blocks with a side not
+    /// against another block of it (WorldEdit's `-h`).
+    pub hollow: bool,
+}
+
+/// The blocks of a line through `points`, `radius` thick, as WorldEdit's
+/// `//line` and `//curve` set them.
+///
+/// Straight, each segment steps one block at a time along its longest axis,
+/// the other two rounded to the nearest block. Curved, it is the
+/// Kochanek-Bartels spline through the points with tension, bias and
+/// continuity 0 (a Catmull-Rom spline, the ends held by repeating the end
+/// points), sampled ten times a block of its length, each sample's block
+/// the one its position falls in. The curve runs through the centres of the
+/// points' blocks: WorldEdit runs it through their corners, and as it
+/// floors each sample, a point at the top of a bend can miss its own block. A radius above zero takes every block
+/// whose centre is within it of a block of the line; hollow, then only
+/// those with one of their six sides not against another of them. `None`
+/// past [`LINE_MAX_BLOCKS`].
+pub fn line(points: &[[i32; 3]], radius: f64, style: LineStyle) -> Option<HashSet<[i32; 3]>> {
+    let path = if style.curved { curve_path(points)? } else { straight_path(points)? };
     let mut blocks: HashSet<[i32; 3]> = HashSet::new();
     if radius <= 0.0 {
         blocks.extend(path);
         return Some(blocks);
     }
+    #[allow(clippy::cast_possible_truncation)] // Radii are at most 16.
     let r = radius.ceil() as i32;
     let mut ball = Vec::new();
     for dy in -r..=r {
@@ -226,7 +226,150 @@ pub fn line(points: &[[i32; 3]], radius: f64) -> Option<HashSet<[i32; 3]>> {
             return None;
         }
     }
+    if style.hollow {
+        let sides = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+        let shell = blocks
+            .iter()
+            .filter(|p| sides.iter().any(|d| !blocks.contains(&[p[0] + d[0], p[1] + d[1], p[2] + d[2]])))
+            .copied()
+            .collect();
+        return Some(shell);
+    }
     Some(blocks)
+}
+
+/// The blocks of straight segments through the points: WorldEdit's `//line` steps.
+fn straight_path(points: &[[i32; 3]]) -> Option<Vec<[i32; 3]>> {
+    let mut path: Vec<[i32; 3]> = Vec::new();
+    if let [only] = points {
+        path.push(*only);
+    }
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let steps = d.iter().map(|v| v.abs()).max().unwrap_or(0);
+        if steps == 0 {
+            path.push(a);
+            continue;
+        }
+        for i in 0..=steps {
+            let t = f64::from(i) / f64::from(steps);
+            // Java's Math.round: halves up.
+            #[allow(clippy::cast_possible_truncation)]
+            let at = |k: usize| a[k] + (f64::from(d[k]) * t + 0.5).floor() as i32;
+            path.push([at(0), at(1), at(2)]);
+        }
+        if path.len() > LINE_MAX_BLOCKS {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+/// Samples a block of its length WorldEdit's `//curve` takes (its `quality`).
+const CURVE_QUALITY: f64 = 10.0;
+
+/// The blocks of the spline through the points, as WorldEdit's
+/// `drawSpline` visits them: from 0 to 1 in steps of one over ten times the
+/// spline's length, each position floored to its block.
+fn curve_path(points: &[[i32; 3]]) -> Option<Vec<[i32; 3]>> {
+    let spline = Spline::new(points);
+    let Some(first) = points.first() else { return Some(Vec::new()) };
+    let length = spline.arc_length();
+    if length.is_nan() || length <= 0.0 {
+        return Some(vec![*first]);
+    }
+    let step = 1.0 / length / CURVE_QUALITY;
+    let mut path: Vec<[i32; 3]> = Vec::new();
+    let mut t = 0.0;
+    while t <= 1.0 {
+        #[allow(clippy::cast_possible_truncation)]
+        let block = spline.at(t).map(|v| v.floor() as i32);
+        if path.last() != Some(&block) {
+            path.push(block);
+            if path.len() > LINE_MAX_BLOCKS {
+                return None;
+            }
+        }
+        t += step;
+    }
+    Some(path)
+}
+
+/// WorldEdit's `KochanekBartelsInterpolation` with tension, bias and
+/// continuity 0: per segment `i`, the cubic `a r³ + b r² + c r + d` from
+/// the points `i - 1` to `i + 2`, those before the first and after the last
+/// taken as the first and last.
+struct Spline {
+    /// a, b, c, d per point; the last point's is its own position.
+    coefficients: Vec<[[f64; 3]; 4]>,
+}
+
+impl Spline {
+    fn new(points: &[[i32; 3]]) -> Self {
+        let n = points.len();
+        let at = |i: isize| {
+            let i = usize::try_from(i.max(0)).unwrap_or(0).min(n.saturating_sub(1));
+            // Through the middle of each block.
+            points[i].map(|v| f64::from(v) + 0.5)
+        };
+        // The tangent factors, (1 - t)(1 ± b)(1 ± c) / 2, are all a half here.
+        let (ta, tb, tc, td) = (0.5, 0.5, 0.5, 0.5);
+        let combine = |i: isize, f: [f64; 4]| -> [f64; 3] {
+            let p = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+            [0, 1, 2].map(|k| f[0] * p[0][k] + f[1] * p[1][k] + f[2] * p[2][k] + f[3] * p[3][k])
+        };
+        let coefficients = (0..n)
+            .map(|i| {
+                let i = isize::try_from(i).unwrap_or(0);
+                [
+                    combine(i, [-ta, ta - tb - tc + 2.0, tb + tc - td - 2.0, td]),
+                    combine(i, [2.0 * ta, -2.0 * ta + 2.0 * tb + tc - 3.0, -2.0 * tb - tc + td + 3.0, -td]),
+                    combine(i, [-ta, ta - tb, tb, 0.0]),
+                    at(i),
+                ]
+            })
+            .collect();
+        Self { coefficients }
+    }
+
+    /// The segment and the position within it of `t` from 0 to 1.
+    fn segment(&self, t: f64) -> (usize, f64) {
+        let scaled = t * (self.coefficients.len().saturating_sub(1)) as f64;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let index = (scaled.floor() as usize).min(self.coefficients.len().saturating_sub(1));
+        (index, scaled - index as f64)
+    }
+
+    fn at(&self, t: f64) -> [f64; 3] {
+        let (i, r) = self.segment(t);
+        let [a, b, c, d] = self.coefficients[i];
+        [0, 1, 2].map(|k| ((a[k] * r + b[k]) * r + c[k]) * r + d[k])
+    }
+
+    /// The length of the whole spline, as WorldEdit's `arcLength(0, 1)`
+    /// measures it: each segment's speed sampled 16 times, by the trapezoid rule.
+    fn arc_length(&self) -> f64 {
+        const SUBSAMPLES: u32 = 16;
+        let segments = self.coefficients.len().saturating_sub(1);
+        let speed = |i: usize, r: f64| {
+            let [a, b, c, _] = self.coefficients[i];
+            let v = [0, 1, 2].map(|k| (a[k] * 3.0 * r + b[k] * 2.0) * r + c[k]);
+            (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+        };
+        let mut total = 0.0;
+        for i in 0..segments {
+            let bin = 1.0 / f64::from(SUBSAMPLES);
+            let mut sum = (speed(i, 0.0) + speed(i, 1.0)) / 2.0;
+            let mut r = 0.0;
+            for _ in 1..SUBSAMPLES {
+                r += bin;
+                sum += speed(i, r);
+            }
+            total += sum * bin;
+        }
+        total
+    }
 }
 
 #[cfg(test)]
@@ -392,12 +535,75 @@ mod tests {
 
     #[test]
     fn lines_step_along_the_longest_axis() {
-        let l = line(&[[0, 0, 0], [4, 2, 0]], 0.0).unwrap();
+        let l = line(&[[0, 0, 0], [4, 2, 0]], 0.0, LineStyle::default()).unwrap();
         let expected = HashSet::from([[0, 0, 0], [1, 1, 0], [2, 1, 0], [3, 2, 0], [4, 2, 0]]);
         assert_eq!(l, expected, "y rounded halves up, as Java's Math.round");
-        let thick = line(&[[0, 0, 0], [10, 0, 0]], 1.0).unwrap();
+        let thick = line(&[[0, 0, 0], [10, 0, 0]], 1.0, LineStyle::default()).unwrap();
         assert_eq!(thick.len(), 11 + 4 * 11 + 2, "a radius of one adds the four sides and the two ends");
-        let corner = line(&[[0, 0, 0], [3, 0, 0], [3, 0, 3]], 0.0).unwrap();
+        let corner = line(&[[0, 0, 0], [3, 0, 0], [3, 0, 3]], 0.0, LineStyle::default()).unwrap();
         assert_eq!(corner.len(), 7, "the corner block once");
+    }
+
+    const CURVED: LineStyle = LineStyle { curved: true, hollow: false };
+
+    #[test]
+    fn a_curve_passes_through_its_points_smoothly() {
+        // Two points: the spline runs straight along x, the end held by itself.
+        let two = line(&[[0, 0, 0], [10, 0, 0]], 0.0, CURVED).unwrap();
+        assert!(two.iter().all(|p| p[1] == 0 && p[2] == 0 && (0..=10).contains(&p[0])), "{two:?}");
+        assert!((0..10).all(|x| two.contains(&[x, 0, 0])), "no gaps");
+        // Three points: through each one's block, the middle one its highest.
+        let arc = line(&[[0, 0, 0], [8, 0, 8], [16, 0, 0]], 0.0, CURVED).unwrap();
+        assert!(arc.contains(&[0, 0, 0]) && arc.contains(&[8, 0, 8]) && arc.contains(&[16, 0, 0]), "{arc:?}");
+        assert_eq!(arc.iter().map(|p| p[2]).max(), Some(8));
+        assert!(arc.iter().filter(|p| p[2] == 8).count() <= 3, "rounded over the top, not a corner");
+        let mut path = curve_path(&[[0, 0, 0], [8, 0, 8], [16, 0, 0]]).unwrap();
+        path.dedup();
+        assert!(
+            path.windows(2).all(|w| (0..3).all(|k| (w[0][k] - w[1][k]).abs() <= 1)),
+            "each block touches the last"
+        );
+        // The same points, straight, make a corner at the middle.
+        let corner = line(&[[0, 0, 0], [8, 0, 8], [16, 0, 0]], 0.0, LineStyle::default()).unwrap();
+        assert_ne!(corner, arc);
+    }
+
+    #[test]
+    fn the_spline_is_worldedits_catmull_rom() {
+        // Tension, bias and continuity 0: the middle of a segment is
+        // (-p0 + 9 p1 + 9 p2 - p3) / 16.
+        let s = Spline::new(&[[0, 0, 0], [4, 0, 0], [8, 8, 0], [12, 8, 0]]);
+        let mid = s.at(0.5);
+        // Through block centres: every point half a block on.
+        let expect =
+            [(-0.0 + 9.0 * 4.0 + 9.0 * 8.0 - 12.0) / 16.0 + 0.5, (9.0 * 8.0 - 8.0) / 16.0 + 0.5, 0.5];
+        assert!((0..3).all(|k| (mid[k] - expect[k]).abs() < 1e-9), "{mid:?} {expect:?}");
+        assert_eq!(s.at(0.0), [0.5, 0.5, 0.5]);
+        assert_eq!(s.at(1.0), [12.5, 8.5, 0.5]);
+        // A straight run of 10 measures 10.
+        assert!((Spline::new(&[[0, 0, 0], [10, 0, 0]]).arc_length() - 10.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_hollow_thick_line_keeps_only_its_outside() {
+        let full = line(&[[0, 0, 0], [20, 0, 0]], 3.0, LineStyle::default()).unwrap();
+        let hollow = line(&[[0, 0, 0], [20, 0, 0]], 3.0, LineStyle { curved: false, hollow: true }).unwrap();
+        assert!(hollow.is_subset(&full) && hollow.len() < full.len());
+        assert!(!hollow.contains(&[10, 0, 0]), "the middle is empty");
+        assert!(
+            hollow.contains(&[10, 3, 0]) && hollow.contains(&[-3, 0, 0]),
+            "the outside and the ends stay"
+        );
+        let sides = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+        assert!(hollow.iter().all(|p| sides.iter().any(|d| !full.contains(&[
+            p[0] + d[0],
+            p[1] + d[1],
+            p[2] + d[2]
+        ]))));
+        // A line one block thin has no inside.
+        assert_eq!(
+            line(&[[0, 0, 0], [5, 0, 0]], 0.0, LineStyle { curved: false, hollow: true }).unwrap().len(),
+            6
+        );
     }
 }

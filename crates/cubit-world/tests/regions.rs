@@ -12,7 +12,7 @@ use cubit_chunk::{BlockState, Chunk};
 use cubit_nbt::Flavor;
 use cubit_world::Dimension;
 use cubit_world::region::Region;
-use cubit_world::shape::{Shape, ShapeKind, Shell, line};
+use cubit_world::shape::{LineStyle, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{Mask, Operation, Pattern, Progress, Selection, Stage};
 
 fn setup(name: &str) -> (TempDir, std::path::PathBuf, Stage) {
@@ -103,7 +103,7 @@ fn walls_faces_and_lines() {
         "minecraft:bricks",
     );
     assert_eq!(floor_and_roof, 18, "the walls are there already: the 9 inside blocks of floor and ceiling");
-    let l = line(&[[-6, 72, 1], [6, 76, 9]], 0.0).unwrap();
+    let l = line(&[[-6, 72, 1], [6, 76, 9]], 0.0, LineStyle::default()).unwrap();
     let n = l.len() as u64;
     let s = stage
         .apply(

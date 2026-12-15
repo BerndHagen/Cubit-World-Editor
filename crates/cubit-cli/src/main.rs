@@ -9,7 +9,7 @@ use cubit_session::{BackupStore, Session};
 use cubit_world::clipboard::Clipboard;
 use cubit_world::edit::set_block;
 use cubit_world::region::Region;
-use cubit_world::shape::{SHAPE_MAX, Shape, ShapeKind, Shell, line};
+use cubit_world::shape::{LineStyle, SHAPE_MAX, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection, Stage, Summary};
 use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
@@ -160,9 +160,13 @@ Usage:
                                 a shape centred on x y z (a cylinder, cone or
                                 pyramid standing on it; down for a negative
                                 height or size), with WorldEdit's blocks
-      line <pattern> <thickness> <x1> <y1> <z1> <x2> <y2> <z2> [<x> <y> <z>...] [nether|end]
+      line <pattern> <thickness> <x1> <y1> <z1> <x2> <y2> <z2> [<x> <y> <z>...] [hollow] [nether|end]
                                 a line through the points, thickness 0 for
-                                one block
+                                one block; hollow keeps a thick line's
+                                outside only
+      curve <pattern> <thickness> <x1> <y1> <z1> <x2> <y2> <z2> [<x> <y> <z>...] [hollow] [nether|end]
+                                a smooth curve through the points, as
+                                WorldEdit's //curve
       overlay <x1> <y1> <z1> <x2> <y2> <z2> <pattern> [layers] [mask] [nether|end]
                                 lay the pattern on the surface of each
                                 column, only where it is in the mask when one
@@ -188,6 +192,8 @@ Usage:
       brush morph <x> <y> <z> <radius> <erode faces> <erode passes>
             <dilate faces> <dilate passes> [nether|end]
       brush snow <x> <y> <z> <radius> [stack] [nether|end]
+      brush thaw <x> <y> <z> <radius> [nether|end]
+      brush green <x> <y> <z> <radius> [coarse] [nether|end]
       brush splatter <x> <y> <z> <radius> <decay> <seed> <pattern> [nether|end]
       brush heightmap <x> <y> <z> <size> <intensity> <picture.pgm>
             [erase] [flatten] [nether|end]
@@ -196,6 +202,14 @@ Usage:
                                 around a block; a heightmap's picture is a
                                 grey PGM laid over the square 2 x size + 1
                                 wide around the block
+      thaw <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
+                                in each column of the box, the top snow
+                                layer melts and ice turns to water, as
+                                WorldEdit's //thaw
+      green <x1> <y1> <z1> <x2> <y2> <z2> [coarse] [nether|end]
+                                in each column of the box, the top dirt (and
+                                with coarse, coarse dirt) turns to grass, as
+                                WorldEdit's //green
       naturalize <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
                                 make the grass, dirt and stone of each column
                                 as the ground is: grass, three of dirt, stone
@@ -1368,8 +1382,9 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             print_summary("Would change", &stage.preview(&op)?);
         }
         [
-            kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
-            | "biome" | "hollow" | "naturalize" | "delete-chunks" | "prune"),
+            kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
+            | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "delete-chunks"
+            | "prune"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -1385,8 +1400,9 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
         [
             "preview",
-            kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "overlay" | "move"
-            | "biome" | "hollow" | "naturalize" | "delete-chunks" | "prune"),
+            kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
+            | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "delete-chunks"
+            | "prune"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -1561,6 +1577,8 @@ fn parse_brush(stage: &Stage, kind: &str, args: &[&str]) -> Result<Operation> {
         "lower" => ("Lower", sphere, Terrain::Lower),
         "gravity" => ("Gravity", sphere, Terrain::Gravity),
         "snow" => ("Snow", sphere, Terrain::Snow { stack: rest.contains(&"stack") }),
+        "thaw" => ("Thaw", sphere, Terrain::Thaw),
+        "green" => ("Green", sphere, Terrain::Green { coarse: rest.contains(&"coarse") }),
         "splatter" => {
             let decay = small(0, "decay")?;
             if decay > 10 {
@@ -1754,22 +1772,26 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                 &args[5..],
             )
         }
-        "line" => {
+        "line" | "curve" => {
             let (Some(pattern), Some(thickness)) = (args.first(), args.get(1)) else {
-                return Err("line needs a pattern, a thickness and two points or more".into());
+                return Err(format!("{kind} needs a pattern, a thickness and two points or more").into());
             };
             let radius: f64 = thickness.parse().map_err(|_| format!("{thickness} is not a thickness"))?;
             if !(0.0..=16.0).contains(&radius) {
                 return Err("a line's thickness is 0 to 16".into());
             }
-            let (numbers, rest): (Vec<&str>, Vec<&str>) = args[2..].iter().partition(|w| !is_dimension(w));
+            let hollow = args[2..].contains(&"hollow");
+            let (numbers, rest): (Vec<&str>, Vec<&str>) =
+                args[2..].iter().filter(|w| **w != "hollow").partition(|w| !is_dimension(w));
             if numbers.len() < 6 || numbers.len() % 3 != 0 {
-                return Err("a line needs two points or more, each x y z".into());
+                return Err(format!("a {kind} needs two points or more, each x y z").into());
             }
             let points = numbers.chunks(3).map(whole_numbers::<3>).collect::<Result<Vec<[i32; 3]>>>()?;
-            let blocks = line(&points, radius).ok_or("the line would take more than 4 million blocks")?;
+            let style = LineStyle { curved: kind == "curve", hollow };
+            let blocks =
+                line(&points, radius, style).ok_or("the line would take more than 4 million blocks")?;
             Operation::fill_region(
-                format!("Line of {pattern}"),
+                format!("{} of {pattern}", if kind == "curve" { "Curve" } else { "Line" }),
                 dimension_in(&rest)?,
                 Region::Blocks(Arc::new(blocks)),
                 parse_pattern(pattern)?,
@@ -1862,6 +1884,18 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
             };
             Operation::prune("Prune chunks", dimension_in(rest)?, region, min_inhabited)
                 .ok_or_else(|| "the area holds no chunks".into())
+        }
+        "thaw" | "green" => {
+            let v: [i32; 6] = whole_numbers(args)?;
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            let (name, terrain) = if kind == "thaw" {
+                ("Thaw", cubit_world::terrain::Terrain::Thaw)
+            } else {
+                ("Green", cubit_world::terrain::Terrain::Green { coarse: args[6..].contains(&"coarse") })
+            };
+            let rest: Vec<&str> = args[6..].iter().copied().filter(|w| *w != "coarse").collect();
+            Operation::terrain(name, dimension_in(&rest)?, region, terrain)
+                .ok_or_else(|| "the box holds no blocks".into())
         }
         "naturalize" => {
             let v: [i32; 6] = whole_numbers(args)?;

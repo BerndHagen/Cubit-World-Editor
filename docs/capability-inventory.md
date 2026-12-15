@@ -59,8 +59,8 @@ Sources, read in full on 2026-12-08:
 | Stack copies in a direction | WorldEdit `//stack` | **Have** |
 | Move region contents | WorldEdit `//move` | **Have**: one operation with block data and entities, air moved or not, what is left behind chosen, the selection follows |
 | Walls, faces (outline), hollow | WorldEdit `//walls`, `//faces`, `//hollow` | **Have**: walls and faces of a box, any thickness; hollow (Shift+H) |
-| Overlay the surface, naturalize, green, snow, thaw | WorldEdit `//overlay`, `//naturalize`, `/green`, `/snow`, `/thaw` | **Partial**: overlay with layers, only on chosen surface blocks; naturalize (Shift+N); snow by the brush; green and thaw missing |
-| Lines and curves between points | WorldEdit `//line`, `//curve` | **Partial**: lines through any number of points, WorldEdit's steps, any thickness; curves missing |
+| Overlay the surface, naturalize, green, snow, thaw | WorldEdit `//overlay`, `//naturalize`, `/green`, `/snow`, `/thaw` | **Have** (green and thaw 2026-12-15): overlay with layers, only on chosen surface blocks; naturalize (Shift+N); snow, thaw and green by the brush and on the command line (`thaw`, `green [coarse]` on a box), WorldEdit's rules, a thaw taking exactly the snow a snow stroke lays; checked by each game (`tools/gate/terrain.mjs`) |
+| Lines and curves between points | WorldEdit `//line`, `//curve` | **Have** (curves 2026-12-15): lines through any number of points, WorldEdit's steps, any thickness; Curved (WorldEdit's Kochanek-Bartels spline, run through the points' block centres so it never misses a point's block); hollow thick lines and curves (`-h`); checked by each game (`tools/gate/regions.mjs`) |
 | Forest and flora, Minecraft features and structures | WorldEdit `//forest`, `//flora`, `//feature`, `//structure` | **Missing** |
 | Regenerate a region from the seed | WorldEdit `//regen` | **Missing** |
 | Deform or generate from an expression | WorldEdit `//deform`, `//generate` | **Missing** |
@@ -124,7 +124,7 @@ Sources, read in full on 2026-12-08:
 Cubit's base is strong where the two references are weak: exact writing with a check, backups, game-lock safety, staged undo across sessions, and a fast real 3D view. Against WorldEdit's breadth, the clear gaps are, in the order that would help users most:
 
 1. Structure files: done (`.schem`, `.nbt`, `.litematic`, `.mcstructure`, `.schematic` read, and the library).
-2. Region operations: curves, green, thaw (walls, faces, overlay, move, line, hollow, naturalize and selection amounts done).
+2. Region operations: done (walls, faces, overlay, move, line, curve, hollow, naturalize, green, thaw and selection amounts).
 3. Shapes: done.
 4. Navigation: done.
 5. Biomes: `//generatebiome` (show, set, replace, brush and the map layer done).

@@ -180,8 +180,13 @@ try {
   await clickBrush(4, /^4 Heightmap white\.png, raised 3, 7 wide /, 'A heightmap click');
   await stroke.selectOption('snow');
   await clickBrush(5, /^5 Snow, brush sphere 3 /, 'A snow click');
+  // Thawing the same spot melts the snow just laid.
+  await stroke.selectOption('thaw');
+  await clickBrush(6, /^6 Thaw, brush sphere 3 /, 'A thaw click on the snow');
+  await stroke.selectOption('green');
+  check('Green offers coarse dirt too, off', (await page.getByRole('checkbox', { name: 'Coarse dirt too' }).isChecked()) === false);
   await stroke.selectOption('erode');
-  await clickBrush(6, /^6 Erode, brush sphere 3 /, 'An erode click on the raised edge');
+  await clickBrush(7, /^7 Erode, brush sphere 3 /, 'An erode click on the raised edge');
   await stroke.selectOption('morph');
   check("Morph shows its four numbers, WorldEdit's defaults", (await page.getByRole('textbox', { name: 'Erode faces' }).inputValue()) === '3' && (await page.getByRole('textbox', { name: 'Dilate passes' }).inputValue()) === '1');
   await page.screenshot({ path: path.join(out, '3c-morph-panel.png') });
@@ -189,9 +194,9 @@ try {
   check('Splatter takes a pattern, as paint does', (await page.locator('#edit-pattern').count()) === 1);
   await page.getByRole('textbox', { name: 'Decay, 0 to 10' }).fill('0');
   await page.getByRole('textbox', { name: 'Decay, 0 to 10' }).press('Enter');
-  await clickBrush(7, /^7 Splatter, brush sphere 3 /, 'A splatter click');
+  await clickBrush(8, /^8 Splatter, brush sphere 3 /, 'A splatter click');
   // Taken back, so the steps below find the world as before.
-  for (const n of [6, 5, 4, 3, 2]) {
+  for (const n of [7, 6, 5, 4, 3, 2]) {
     await press('Control+z');
     await waitChanges(page, n);
   }

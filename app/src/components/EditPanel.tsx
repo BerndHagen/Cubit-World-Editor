@@ -135,6 +135,12 @@ interface Props {
   onLinePoints(points: Vec3[]): void;
   lineThickness: number;
   onLineThickness(n: number): void;
+  /** A smooth curve through the points rather than straight segments (WorldEdit's //curve). */
+  lineCurved: boolean;
+  onLineCurved(curved: boolean): void;
+  /** A thick line's outside only (WorldEdit's -h). */
+  lineHollow: boolean;
+  onLineHollow(hollow: boolean): void;
   /** The biome a biome edit or stroke sets, and the biomes it only replaces (empty for any). */
   biome: string;
   onBiome(biome: string): void;
@@ -976,6 +982,20 @@ export function EditPanel(props: Props) {
           <span>Thickness</span>
           <NumberField label="Thickness" value={props.lineThickness} min={0} max={LINE_THICKNESS_MAX} onCommit={props.onLineThickness} />
         </div>
+        <Choice
+          label="Through the points"
+          className="edit-wide"
+          value={props.lineCurved ? 'curved' : 'straight'}
+          onChange={(v) => props.onLineCurved(v === 'curved')}
+          options={[
+            ['straight', 'Straight', 'Straight from point to point: WorldEdit\'s //line'],
+            ['curved', 'Curved', 'A smooth curve through every point, in the order they were clicked: WorldEdit\'s //curve'],
+          ]}
+        />
+        <label className="checkbox edit-option" title={props.lineThickness > 0 ? 'Only the outside of the thick line: a tube' : 'A line one block thin has no inside'}>
+          <input type="checkbox" checked={props.lineHollow && props.lineThickness > 0} disabled={props.lineThickness === 0} onChange={(e) => props.onLineHollow(e.target.checked)} />
+          Hollow: only its outside
+        </label>
       </section>
       {blocksField('edit-only', 'Only change', mask, props.onMask, 'every block')}
       {patternSection('Make of')}
@@ -1041,7 +1061,15 @@ export function EditPanel(props: Props) {
                 Stack: snow already there grows a layer
               </label>,
             )
-          : brush.action === 'splatter'
+          : brush.action === 'green'
+          ? actionSection(
+              'Green',
+              <label className="checkbox edit-option">
+                <input type="checkbox" checked={brush.coarse} onChange={(e) => setBrush({ coarse: e.target.checked })} />
+                Coarse dirt too
+              </label>,
+            )
+        : brush.action === 'splatter'
             ? (
                 <>
                   {actionSection(

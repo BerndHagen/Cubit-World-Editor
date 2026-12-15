@@ -27,6 +27,16 @@
 //!   water), still water freezes to ice and a layer of snow goes on top,
 //!   where the game lets snow lie; with `stack`, snow already there grows a
 //!   layer, a seventh layer becoming a snow block.
+//! - **Thaw** (`//thaw`): in each column of the region, from the top down
+//!   past air (over the whole height of the box read, as the snow brush looks
+//!   for ground, so a thaw takes the snow a snow stroke laid), the first
+//!   block decides: a snow layer becomes air (the block
+//!   under it no longer snowy), ice or frosted ice becomes water; anything
+//!   else stops the column.
+//! - **Green** (`//green`): in each column of the region, from the top down
+//!   (over the whole height of the box read, as thaw), the first dirt (or with `coarse`, coarse dirt too) becomes a grass
+//!   block, snowy where snow lies on it as the game makes it; water, lava
+//!   or a block something cannot move through stops the column first.
 //! - **Splatter** (`/brush splatter`): each block of the region becomes the
 //!   pattern by chance, sure at the stroke's line and rarer away from it:
 //!   kept when a draw from 0 to 1 is at most `(d / r)² × decay / 5`, `d` the
@@ -66,6 +76,10 @@ pub enum Terrain {
     Gravity,
     Snow {
         stack: bool,
+    },
+    Thaw,
+    Green {
+        coarse: bool,
     },
     /// `decay` from 0 to 10, as WorldEdit's; `points` the stroke's line, `radius` its tip.
     Splatter {
@@ -259,6 +273,8 @@ pub(crate) fn plan(terrain: &Terrain, b: &mut Blocks) -> Planned {
         Terrain::Lower => shift(b, 1),
         Terrain::Gravity => gravity(b),
         Terrain::Snow { stack } => snow(b, *stack),
+        Terrain::Thaw => thaw(b),
+        Terrain::Green { coarse } => green(b, *coarse),
         Terrain::Splatter { pattern, decay, seed, points, radius } => {
             splatter(b, pattern, *decay, *seed, points, *radius)
         }
@@ -428,6 +444,88 @@ fn snow(b: &mut Blocks, stack: bool) -> Planned {
             continue;
         }
         out.blocks.push((above_at, snow_layers(1)));
+    }
+    out
+}
+
+impl Blocks {
+    /// The state at a position of the box read; `None` outside it.
+    fn state_at(&self, p: [i32; 3]) -> Option<&BlockState> {
+        self.slot(p).map(|i| &self.palette[usize::from(self.states[i])])
+    }
+}
+
+/// The state with one property set, where it has that property.
+fn with_property(state: &BlockState, key: &str, value: &str) -> Option<BlockState> {
+    state.property(key)?;
+    let mut s = state.clone();
+    for (k, v) in &mut s.properties {
+        if k == key {
+            *v = value.to_owned();
+        }
+    }
+    Some(s)
+}
+
+/// The heights a column of the region is looked through, top first: the
+/// whole height of the box read, as the snow brush looks for ground
+/// (WorldEdit's layer visitor goes down each column of a region from its
+/// highest block to its lowest, whatever the column holds), so thawing a
+/// stroke takes the snow the same stroke laid.
+fn walk_down(b: &Blocks) -> impl Iterator<Item = i32> {
+    (b.min[1]..=b.top()).rev()
+}
+
+fn thaw(b: &Blocks) -> Planned {
+    let mut out = Planned::default();
+    for ([x, z], _) in b.columns() {
+        for y in walk_down(b) {
+            let Some(here) = b.state_at([x, y, z]) else { break };
+            let k = kind_of(here, b.data_version);
+            if k.air {
+                continue;
+            }
+            match here.name.as_str() {
+                "minecraft:snow" => {
+                    out.blocks.push(([x, y, z], BlockState::new("minecraft:air")));
+                    if let Some(below) = b.state_at([x, y - 1, z])
+                        && below.property("snowy") == Some("true")
+                        && let Some(bare) = with_property(below, "snowy", "false")
+                    {
+                        out.blocks.push(([x, y - 1, z], bare));
+                    }
+                }
+                "minecraft:ice" | "minecraft:frosted_ice" => {
+                    out.blocks.push(([x, y, z], BlockState::new("minecraft:water")));
+                }
+                _ => {}
+            }
+            break;
+        }
+    }
+    out
+}
+
+fn green(b: &Blocks, coarse: bool) -> Planned {
+    let mut out = Planned::default();
+    for ([x, z], _) in b.columns() {
+        for y in walk_down(b) {
+            let Some(here) = b.state_at([x, y, z]) else { break };
+            let name = here.name.as_str();
+            if name == "minecraft:dirt" || (coarse && name == "minecraft:coarse_dirt") {
+                let snowed = b
+                    .state_at([x, y + 1, z])
+                    .is_some_and(|a| matches!(a.name.as_str(), "minecraft:snow" | "minecraft:snow_block"));
+                let mut grass = BlockState::new("minecraft:grass_block");
+                grass.properties.push(("snowy".to_owned(), snowed.to_string()));
+                out.blocks.push(([x, y, z], grass));
+                break;
+            }
+            let k = kind_of(here, b.data_version);
+            if k.liquid || k.solid {
+                break;
+            }
+        }
     }
     out
 }
@@ -645,6 +743,109 @@ mod tests {
         let n = names(&p);
         assert!(n.contains(&([0, 2, 0], "minecraft:snow[layers=4]".to_owned())), "{n:?}");
         assert!(n.contains(&([1, 2, 0], "minecraft:snow_block".to_owned())), "{n:?}");
+    }
+
+    #[test]
+    fn thaw_takes_the_top_snow_and_ice_and_stops_at_anything_else() {
+        let mut b = ground([0, 0, 0], [4, 4, 0], 1);
+        // x 0: snow on snowy grass; x 1: ice; x 2: frosted ice under air;
+        // x 3: snow under a slab, which stops it; x 4: snow on snow, only the top goes.
+        set(&mut b, [0, 1, 0], "minecraft:grass_block[snowy=true]");
+        set(&mut b, [0, 2, 0], "minecraft:snow[layers=2]");
+        set(&mut b, [1, 1, 0], "minecraft:ice");
+        set(&mut b, [2, 1, 0], "minecraft:frosted_ice[age=0]");
+        set(&mut b, [3, 2, 0], "minecraft:snow[layers=1]");
+        set(&mut b, [3, 4, 0], "minecraft:stone_slab[type=bottom,waterlogged=false]");
+        set(&mut b, [4, 2, 0], "minecraft:snow[layers=8]");
+        set(&mut b, [4, 3, 0], "minecraft:snow[layers=1]");
+        let n = names(&thaw(&b));
+        assert_eq!(
+            n,
+            [
+                ([0, 1, 0], "minecraft:grass_block[snowy=false]".to_owned()),
+                ([0, 2, 0], "minecraft:air".to_owned()),
+                ([1, 1, 0], "minecraft:water".to_owned()),
+                ([2, 1, 0], "minecraft:water".to_owned()),
+                ([4, 3, 0], "minecraft:air".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn thaw_melts_the_snow_the_snow_brush_lays_above_the_region() {
+        // The box read is one block taller than the region: snow lies there.
+        let mut b = ground([0, 0, 0], [0, 3, 0], 1);
+        let top = b.slot([0, 3, 0]).unwrap();
+        b.inside[top] = false;
+        set(&mut b, [0, 2, 0], "minecraft:stone");
+        let laid = snow(&mut b, false);
+        assert_eq!(names(&laid), [([0, 3, 0], "minecraft:snow[layers=1]".to_owned())]);
+        set(&mut b, [0, 3, 0], "minecraft:snow[layers=1]");
+        assert_eq!(
+            names(&thaw(&b)),
+            [([0, 3, 0], "minecraft:air".to_owned())],
+            "thawing the same region takes it"
+        );
+    }
+
+    #[test]
+    fn a_thaw_stroke_takes_all_the_snow_a_snow_stroke_laid() {
+        // A sphere of radius 3 over rough ground: the edge columns' ground lies below their part of it.
+        let mut b = ground([-4, 0, -4], [4, 8, 4], 0);
+        for (i, h) in [1, 2, 3, 1, 2].iter().enumerate() {
+            let x = i32::try_from(i).unwrap() - 2;
+            for z in -4..=4 {
+                for y in 1..=*h {
+                    set(&mut b, [x, y, z], "minecraft:stone");
+                }
+            }
+        }
+        for y in 0..=8 {
+            for z in -4..=4 {
+                for x in -4..=4 {
+                    let i = b.slot([x, y, z]).unwrap();
+                    b.inside[i] = (x * x + (y - 5) * (y - 5) + z * z) <= 9;
+                }
+            }
+        }
+        let laid = snow(&mut b, false);
+        assert!(laid.blocks.len() > 5);
+        for (p, s) in &laid.blocks {
+            let i = b.intern(s);
+            let slot = b.slot(*p).unwrap();
+            b.states[slot] = i;
+        }
+        let mut laid_at: Vec<_> = laid.blocks.iter().map(|(p, _)| *p).collect();
+        let mut melted_at: Vec<_> = thaw(&b).blocks.iter().map(|(p, _)| *p).collect();
+        laid_at.sort_unstable();
+        melted_at.sort_unstable();
+        assert_eq!(melted_at, laid_at, "every layer, no more");
+    }
+
+    #[test]
+    fn green_turns_the_top_dirt_to_grass_past_plants_not_through_ground_or_water() {
+        let mut b = ground([0, 0, 0], [5, 4, 0], 0);
+        for x in 0..=5 {
+            set(&mut b, [x, 1, 0], "minecraft:dirt");
+        }
+        set(&mut b, [1, 2, 0], "minecraft:short_grass"); // a plant: looked past
+        set(&mut b, [2, 2, 0], "minecraft:stone"); // ground over it: stops
+        set(&mut b, [3, 2, 0], "minecraft:water[level=0]"); // water: stops
+        set(&mut b, [4, 2, 0], "minecraft:snow[layers=1]"); // snow on it: snowy grass
+        set(&mut b, [5, 1, 0], "minecraft:coarse_dirt");
+        let n = names(&green(&b, false));
+        assert_eq!(
+            n,
+            [
+                ([0, 1, 0], "minecraft:grass_block[snowy=false]".to_owned()),
+                ([1, 1, 0], "minecraft:grass_block[snowy=false]".to_owned()),
+                ([4, 1, 0], "minecraft:grass_block[snowy=true]".to_owned()),
+            ]
+        );
+        assert!(
+            names(&green(&b, true)).contains(&([5, 1, 0], "minecraft:grass_block[snowy=false]".to_owned())),
+            "coarse dirt with coarse"
+        );
     }
 
     #[test]

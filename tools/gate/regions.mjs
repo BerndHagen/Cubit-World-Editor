@@ -1,4 +1,5 @@
-// Region gate: shapes, box walls and faces, a line, an overlay and a move,
+// Region gate: shapes, box walls and faces, a line, a curve, a hollow thick
+// line, an overlay and a move,
 // staged through `cubit stage` and saved; the game's own server then counts
 // each shape's blocks and finds the moved chest, its contents and the moved
 // armor stand where they belong.
@@ -36,6 +37,8 @@ const SHAPES = [
   ['blue_wool', [-250, 170, -12, -244, 173, -6], ['walls', '-250', '170', '-12', '-244', '173', '-6', 'blue_wool']],
   ['purple_wool', [-242, 170, -12, -236, 173, -6], ['faces', '-242', '170', '-12', '-236', '173', '-6', 'purple_wool', '2']],
   ['magenta_wool', [-251, 179, -1, -229, 187, 9], ['line', 'magenta_wool', '1', '-250', '180', '0', '-230', '186', '8']],
+  ['pink_wool', [-251, 188, -3, -229, 199, 11], ['curve', 'pink_wool', '0', '-250', '190', '0', '-240', '196', '8', '-230', '190', '0']],
+  ['light_blue_wool', [-252, 202, 0, -228, 210, 8], ['line', 'light_blue_wool', '3', '-248', '206', '4', '-232', '206', '4', 'hollow']],
   ['snow_block', [-250, 141, 0, -240, 141, 8], ['overlay', '-250', '135', '0', '-240', '145', '8', 'snow_block', '1', 'grass_block']],
 ];
 
@@ -94,6 +97,10 @@ await runGates(versions, async (version) => {
     blockIs('SNOW-ON-GRASS', [-250, 141, 0], 'snow_block'),
     blockIs('NO-SNOW-ON-LOG', [-245, 144, 4], 'snow_block', true),
     blockIs('SPHERE-CENTRE', [-238, 160, -6], 'red_wool'),
+    blockIs('CURVE-THROUGH-MIDDLE', [-240, 196, 8], 'pink_wool'),
+    blockIs('CURVE-THROUGH-END', [-230, 190, 0], 'pink_wool'),
+    blockIs('TUBE-WALL', [-240, 209, 4], 'light_blue_wool'),
+    blockIs('TUBE-EMPTY', [-240, 206, 4], 'light_blue_wool', true),
     blockIs('HOLLOW-CENTRE', [-238, 160, 6], 'orange_wool', true),
   ];
   const log = await runServer(dir, java, [...area, 'say LOADED', '', '', ...expected.map((e) => e[1]), ...countCommands]);

@@ -13,7 +13,7 @@ use cubit_session::{BackupStore, CommitStep, Session};
 use cubit_world::Dimension;
 use cubit_world::clipboard::{Clipboard, Translation};
 use cubit_world::region::{BrushShape, Edge, Region, fitted_outline, prism_outline};
-use cubit_world::shape::{SHAPE_MAX, Shape, ShapeKind, Shell, line};
+use cubit_world::shape::{LineStyle, SHAPE_MAX, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{
     BackupCopy, ChunkKey, Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection, Stage, Summary,
 };
@@ -68,7 +68,7 @@ pub struct EditOperation {
 /// `faces` all six sides, `thickness` deep), `shape` (shape `ellipsoid` with
 /// three radii, `cylinder` or `cone` with two radii and levels, `pyramid`
 /// with levels; at from; `hollow`) or `line` (points as x, y, z triples,
-/// `radius` thick, 0 for one block).
+/// `radius` thick, 0 for one block; `curved`, `hollow`).
 #[napi(object)]
 #[derive(Clone, Debug)]
 pub struct RegionSpec {
@@ -87,7 +87,10 @@ pub struct RegionSpec {
     pub radii: Option<Vec<f64>>,
     /// A cylinder's or cone's height, a pyramid's size; negative goes down.
     pub levels: Option<i32>,
+    /// A shape's or a thick line's outside only.
     pub hollow: Option<bool>,
+    /// A line through its points as a smooth curve, not straight segments.
+    pub curved: Option<bool>,
 }
 
 /// What a magic wand selected.
@@ -140,6 +143,8 @@ pub struct BrushOperation {
     pub dilate_faces: Option<u32>,
     pub dilate_passes: Option<u32>,
     pub stack: Option<bool>,
+    /// Green: coarse dirt turns to grass too.
+    pub coarse: Option<bool>,
     pub pattern: Option<Vec<PatternEntry>>,
     /// Splatter's decay, 0 to 10.
     pub decay: Option<u32>,
@@ -247,7 +252,9 @@ fn region(spec: &RegionSpec, wand: &Wand) -> Result<Region> {
             if !(0.0..=16.0).contains(&radius) {
                 return Err(error("a line's thickness is 0 to 16"));
             }
-            let blocks = line(p.as_chunks::<3>().0, radius)
+            let style =
+                LineStyle { curved: spec.curved.unwrap_or(false), hollow: spec.hollow.unwrap_or(false) };
+            let blocks = line(p.as_chunks::<3>().0, radius, style)
                 .ok_or_else(|| error("the line would take more than 4 million blocks"))?;
             Region::Blocks(Arc::new(blocks))
         }
@@ -1507,6 +1514,8 @@ impl Editor {
             "lower" => Terrain::Lower,
             "gravity" => Terrain::Gravity,
             "snow" => Terrain::Snow { stack: op.stack.unwrap_or(false) },
+            "thaw" => Terrain::Thaw,
+            "green" => Terrain::Green { coarse: op.coarse.unwrap_or(false) },
             "splatter" => {
                 let entries = op
                     .pattern

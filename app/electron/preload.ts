@@ -87,6 +87,7 @@ const api: CubitApi = {
     find: (dimension, blocks, region, near) => invoke('editor:find', dimension, blocks, region, near),
     count: (dimension, region) => invoke('editor:count', dimension, region),
     trim: (dimension, region, blocks) => invoke('editor:trim', dimension, region, blocks),
+    blockState: (dimension, at) => invoke('editor:block-state', dimension, at),
     clipboardCount: () => invoke('editor:clipboard-count'),
     maskProblem: (text) => invoke('editor:mask-problem', text),
     setGlobalMask: (text) => invoke('editor:set-global-mask', text),

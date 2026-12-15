@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 
-import type { EnchantmentTableEntry, GearSlot, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectSlot, ObjectView, RawNode, SpawnerKey, TextLine } from '../shared/api';
+import type { BlockStateView, EnchantmentTableEntry, GearSlot, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectSlot, ObjectView, RawNode, SpawnerKey, TextLine } from '../shared/api';
 import type { IconSheet } from '../view/icons';
 import { formatCount } from '../lib/format';
 import { DYES, draftSlots, draftValue, kindName, plainLine } from '../lib/objects';
@@ -30,6 +30,10 @@ export const DEFAULT_REMOVE: RemoveChoice = { mobs: true, drops: false, things: 
 interface Props {
   /** The object picked, as read; null with none picked (or while reading, with `loading`). */
   view: ObjectView | null;
+  /** The block picked, with or without data of its own, and its properties; null for an entity. */
+  state: BlockStateView | null;
+  /** Sets one of them, at once. */
+  onState(name: string, value: string): void;
   loading: boolean;
   /** Where it is, to name it. */
   position: [number, number, number] | null;
@@ -84,7 +88,7 @@ export function ObjectPanel(props: Props) {
 
   const head = (
     <div className="edit-head">
-      <h2 className="edit-title">{view ? (view.name?.text ? `${kindName(view.id)} "${view.name.text}"` : kindName(view.id)) : 'Inspect'}</h2>
+      <h2 className="edit-title">{view ? (view.name?.text ? `${kindName(view.id)} "${view.name.text}"` : kindName(view.id)) : props.state ? kindName(props.state.id) : 'Inspect'}</h2>
       <span className="kbd">I</span>
     </div>
   );
@@ -103,6 +107,52 @@ export function ObjectPanel(props: Props) {
     </div>
   );
 
+  // Each property's value among those it takes; a choice is a step of its own, undone by itself.
+  const state = props.state;
+  const stateSection = state && (
+    <section className="edit-section" aria-labelledby="object-state">
+      <div className="edit-section-head">
+        <h3 id="object-state">State</h3>
+      </div>
+      {state.properties.length === 0 ? (
+        <p className="edit-meta">This block has one state only.</p>
+      ) : (
+        <>
+          {state.properties.map((p) => (
+            <div key={p.name} className="edit-field-row object-field object-state-row">
+              <span className="mono">{p.name}</span>
+              <select className="select mono" aria-label={p.name} value={p.value} disabled={props.busy || p.values.length < 2} onChange={(e) => props.onState(p.name, e.target.value)}>
+                {p.values.map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+          <p className="edit-meta">Each choice changes this block alone, at once, and is a step in the history.</p>
+        </>
+      )}
+    </section>
+  );
+
+  if (!view && state) {
+    return (
+      <aside className="edit-panel object-panel" aria-label="Inspect">
+        {head}
+        <section className="edit-section object-where">
+          <span className="mono edit-muted">{short(state.id)}</span>
+          <span className="mono edit-muted">{props.position?.join(' ')}</span>
+          <button className="link-button" onClick={props.onClose}>
+            Close
+          </button>
+        </section>
+        {stateSection}
+        {status}
+      </aside>
+    );
+  }
+
   if (!view) {
     const c = props.remove;
     const set = (patch: Partial<RemoveChoice>) => props.onRemoveChoice({ ...c, ...patch });
@@ -111,7 +161,7 @@ export function ObjectPanel(props: Props) {
       <aside className="edit-panel object-panel" aria-label="Inspect">
         {head}
         <section className="edit-section">
-          <p className="edit-meta">{props.loading ? 'Reading it...' : 'Click a chest, sign, spawner or other block with data of its own, or a mob, to edit it. Entities show as outlined boxes while Inspect is chosen; the Objects tab under the view lists what the selection holds.'}</p>
+          <p className="edit-meta">{props.loading ? 'Reading it...' : 'Click a block to change its state and what it holds, such as a chest, sign or spawner, or a mob to edit it. Entities show as outlined boxes while Inspect is chosen; the Objects tab under the view lists what the selection holds.'}</p>
         </section>
         <section className="edit-section" aria-labelledby="object-remove">
           <div className="edit-section-head">
@@ -487,6 +537,7 @@ export function ObjectPanel(props: Props) {
         <>
           {nameRow && <section className="edit-section">{nameRow}</section>}
           {body}
+          {stateSection}
         </>
       ) : (
         raw

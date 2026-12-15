@@ -5,7 +5,7 @@
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { BackupInfo, ChunkInfo, CountResult, Dimension, EditOperation, EditSummary, FindResult, HistoryEntry } from '../src/shared/api';
+import type { BackupInfo, BlockStateView, ChunkInfo, CountResult, Dimension, EditOperation, EditSummary, FindResult, HistoryEntry } from '../src/shared/api';
 
 export interface NativeWorldInfo {
   folder: string;
@@ -400,6 +400,7 @@ export interface NativeEditor {
   find(dimension: Dimension, blocks: string[], region: NativeRegion | null | undefined, near: number[]): Promise<FindResult>;
   count(dimension: Dimension, region: NativeRegion): Promise<CountResult>;
   trim(dimension: Dimension, region: NativeRegion, blocks: string[] | null | undefined): Promise<{ from?: number[] | null; to?: number[] | null; cancelled: boolean }>;
+  blockState(dimension: Dimension, at: number[]): BlockStateView | null | undefined;
   /** Why a mask's text is not a mask of this world; absent when it is. */
   maskProblem(text: string): string | null | undefined;
   /** Holds every edit to a mask (WorldEdit's //gmask); none frees them. */

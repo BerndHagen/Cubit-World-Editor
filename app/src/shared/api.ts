@@ -605,6 +605,12 @@ export interface RegionOutline {
 export type BrushShape = 'sphere' | 'cylinder' | 'cube';
 
 /** What a magic wand selected: the blocks joined to the one clicked that are the same block. */
+/** A block and its properties: each one's value, and every value it takes. */
+export interface BlockStateView {
+  id: string;
+  properties: { name: string; value: string; values: string[] }[];
+}
+
 /** The air of a hole for the magic wand, from a block of air at its top: how far (0 to 64), how many levels down, and whether under overhangs too. */
 export interface HoleChoice {
   radius: number;
@@ -1248,6 +1254,8 @@ export interface CubitApi {
     trim(dimension: Dimension, region: RegionSpec, blocks: string[] | null): Promise<{ from: [number, number, number] | null; to: [number, number, number] | null; cancelled: boolean }>;
     /** Counts each block of a region of the staged world (`//count`, `//distr`). */
     count(dimension: Dimension, region: RegionSpec): Promise<CountResult>;
+    /** The block at a position as it is now, unsaved edits included; null where no chunk holds one. */
+    blockState(dimension: Dimension, at: [number, number, number]): Promise<BlockStateView | null>;
     /** Counts each block of the copy; null without one. */
     clipboardCount(): Promise<CountResult | null>;
     /** Why a mask's text (WorldEdit's mask language) is not a mask of the open world; null when it is. */

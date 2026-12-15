@@ -97,6 +97,23 @@ pub struct RegionSpec {
     pub parts: Option<Vec<RegionSpec>>,
 }
 
+/// One property of a block: its value, and every value it takes.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct BlockProperty {
+    pub name: String,
+    pub value: String,
+    pub values: Vec<String>,
+}
+
+/// A block and its properties, for an inspector to change them one by one.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct BlockStateView {
+    pub id: String,
+    pub properties: Vec<BlockProperty>,
+}
+
 /// The hole a magic wand selects the air of, from a block of air at its top.
 #[napi(object)]
 #[derive(Clone, Copy, Debug)]
@@ -2963,6 +2980,30 @@ impl Editor {
             dimension: dimension(&dimension_name)?,
             key: object_key(&key)?,
             near: corner(&near, "near")?,
+        }))
+    }
+
+    /// The block at a position as the stage has it now, with each property
+    /// and the values it takes; absent where no chunk holds one.
+    #[napi]
+    pub fn block_state(&self, dimension_name: String, at: Vec<i32>) -> Result<Option<BlockStateView>> {
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let found = stage.block_state(dimension(&dimension_name)?, corner(&at, "at")?).map_err(error)?;
+        Ok(found.map(|(state, version)| {
+            let info = cubit_registry::blocks(version).get(state.name.as_str());
+            let properties = state
+                .properties
+                .iter()
+                .map(|(name, value)| BlockProperty {
+                    name: name.clone(),
+                    value: value.clone(),
+                    values: info.and_then(|i| i.properties.iter().find(|(n, _)| n == name)).map_or_else(
+                        || vec![value.clone()],
+                        |(_, v)| v.iter().map(|v| (*v).to_owned()).collect(),
+                    ),
+                })
+                .collect();
+            BlockStateView { id: state.name, properties }
         }))
     }
 

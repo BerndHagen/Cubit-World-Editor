@@ -3,7 +3,7 @@
  * them: their outlines in the view, which one a click hits, and the
  * changes waiting to be applied to the one picked.
  */
-import type { ObjectEdit, ObjectEntry, ObjectKey, ObjectSlot, ObjectView, SlotStack, TextLine } from '../shared/api.ts';
+import type { BlockStateView, ObjectEdit, ObjectEntry, ObjectKey, ObjectSlot, ObjectView, SlotStack, TextLine } from '../shared/api.ts';
 import { itemName } from './worldData.ts';
 import type { Vec3 } from './edit.ts';
 import table from './entitySizes.json' with { type: 'json' };
@@ -176,3 +176,9 @@ export function editName(view: ObjectView, position: readonly number[], draft: r
 
 /** The dye colours a sign takes, as the game names them. */
 export const DYES = ['black', 'white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red'] as const;
+
+/** A block's state with one property changed, such as `minecraft:chest[facing=west,type=single,waterlogged=false]`. */
+export function stateWith(block: BlockStateView, name: string, value: string): string {
+  const properties = block.properties.map((p) => `${p.name}=${p.name === name ? value : p.value}`);
+  return properties.length > 0 ? `${block.id}[${properties.join(',')}]` : block.id;
+}

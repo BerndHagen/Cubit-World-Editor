@@ -38,7 +38,7 @@ import { formatBytes, formatCount, formatDate } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { BackupInfo, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, FluidChoice, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { BackupInfo, BlockStateView, EditOperation, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, FluidChoice, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { drawnBounds } from '../view/picture';
@@ -54,7 +54,7 @@ import { CountPanel, type CountState } from './CountPanel';
 import { byBlock as countByBlock } from '../lib/count';
 import { DEFAULT_REMOVE, ObjectPanel, type RemoveChoice } from './ObjectPanel';
 import { ObjectsTab } from './ObjectsTab';
-import { boxLines, editName, entityAt, keyText, nearOf, objectBox, sameKey, withEdit } from '../lib/objects';
+import { boxLines, editName, entityAt, keyText, nearOf, objectBox, sameKey, stateWith, withEdit } from '../lib/objects';
 import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_WORDS, NO_PINS, pinsFor, togglePin, type Pins } from '../lib/biomes';
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
@@ -1433,47 +1433,82 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const moved = [...draft].reverse().find((e) => e.kind === 'position');
     return moved && moved.kind === 'position' ? moved.numbers : picked.position;
   })();
+  /** The picked block and its properties. */
+  const [pickedState, setPickedState] = useState<BlockStateView | null>(null);
+  const pickReads = useRef(0);
   /** Reads the object picked, again after a change: null where it is not there any more. */
-  const loadPicked = (key: ObjectKey, position: [number, number, number], fromBlock = false) => {
+  const loadPicked = (key: ObjectKey, position: [number, number, number]) => {
     if (!dimension) return;
     setPickLoading(true);
-    api.editor.object(dimension, key, nearOf(position)).then(
-      (view) => {
+    const block = key.block;
+    // The state and the data arrive together, so the panel is drawn once; a later pick's answer wins.
+    const read = ++pickReads.current;
+    Promise.all([block ? api.editor.blockState(dimension, block) : null, api.editor.object(dimension, key, nearOf(position))]).then(
+      ([state, view]) => {
+        if (read !== pickReads.current) return;
         setPickLoading(false);
+        setPickedState(state);
         if (!view) {
-          setPicked(null);
           setPickedView(null);
-          setObjectNote(fromBlock ? 'That block keeps no data of its own: click a chest, sign, spawner or a mob.' : 'It is not there any more.');
+          // A block without data of its own still has its state.
+          if (block) setDraft([]);
+          else {
+            setPicked(null);
+            setObjectNote('It is not there any more.');
+          }
           return;
         }
         setPicked({ key, position: view.entity ? view.entity.position : position });
         setPickedView(view);
       },
       (e: Error) => {
+        if (read !== pickReads.current) return;
         setPickLoading(false);
         setObjectNote(e.message);
       },
     );
   };
-  const pickObject = (key: ObjectKey, position: [number, number, number], fromBlock = false) => {
+  const pickObject = (key: ObjectKey, position: [number, number, number]) => {
     if (draft.length > 0 && !sameKey(key, picked?.key)) setObjectNote('The changes to the last one were dropped: apply them first to keep them.');
     else setObjectNote(null);
     if (!sameKey(key, picked?.key)) setDraft([]);
     setPicked({ key, position });
     setPickedView(null);
-    loadPicked(key, position, fromBlock);
+    setPickedState(null);
+    loadPicked(key, position);
   };
   const closePicked = () => {
+    pickReads.current++;
+    setPickLoading(false);
     setPicked(null);
     setPickedView(null);
+    setPickedState(null);
     setDraft([]);
     setObjectNote(null);
+  };
+  /** Sets one property of the picked block: a step of its own, as each click of WorldEdit's state cycler. */
+  const setBlockProperty = (name: string, value: string) => {
+    const at = picked?.key.block;
+    if (!at || !pickedState || !dimension || !ready) return;
+    if (globalProblem) {
+      setEditError(globalProblem);
+      return;
+    }
+    const op: EditOperation = {
+      name: `Set ${name}=${value} of ${pickedState.id.replace(/^minecraft:/, '')} at ${at.join(' ')}`,
+      dimension,
+      from: at,
+      to: at,
+      pattern: [{ block: stateWith(pickedState, name, value), weight: 1 }],
+      mask: null,
+    };
+    void run('apply', op.name, () => api.editor.apply(op), undefined, 'The global mask leaves this block as it is.');
   };
   /** A click with Inspect: the nearest entity's box along the ray, or the block behind it. */
   const onInspect = (origin: Vec3, direction: readonly number[], hit: PickHit | null) => {
     const entity = entityAt(origin, direction, nearbyRef.current);
     if (entity && (!hit || entity.t < hit.distance)) return pickObject(entity.entry.key, entity.entry.position);
-    if (hit) pickObject({ block: [...hit.block] as [number, number, number] }, [...hit.block] as [number, number, number], true);
+    if (hit) pickObject({ block: [...hit.block] as [number, number, number] }, [...hit.block] as [number, number, number]);
   };
   const inspectRef = useRef(onInspect);
   inspectRef.current = onInspect;
@@ -2638,6 +2673,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           // Its own slot, side and view for each object picked.
           key={picked ? keyText(picked.key) : 'none'}
           view={pickedView}
+          state={pickedState}
+          onState={setBlockProperty}
           loading={pickLoading}
           position={pickedPosition}
           draft={draft}
@@ -2907,6 +2944,8 @@ function toolHint(tool: Tool, mode: Mode): string {
       return 'Click blocks for the corners; Backspace takes the last one back, Esc clears them.';
     case 'wand':
       return 'Click a block to select every block joined to it that is the same, or with Hole the air of a hole from the face clicked.';
+    case 'inspect':
+      return 'Click a block to change its state and what it holds, or an outlined mob or item to edit it; Esc closes it.';
     case 'pencil':
       return 'Hold the left button and draw over blocks; each stroke is one operation.';
     case 'brush':

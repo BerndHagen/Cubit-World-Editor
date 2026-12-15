@@ -1106,6 +1106,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return withProgress(event, e, e.count(dimensionOf(dimension), regionOf(region)));
   });
   handle('editor:clipboard-count', () => native.clipboardCount());
+  handle('editor:block-state', (_event, dimension, at) => {
+    if (!Array.isArray(at) || at.length !== 3 || !at.every(coordinate)) throw new Error('A block is at three whole numbers');
+    return requireEditor().blockState(dimensionOf(dimension), at as number[]) ?? null;
+  });
   handle('editor:mask-problem', (_event, text) => {
     if (typeof text !== 'string' || text.length > 1024) throw new Error('A mask is up to 1,024 characters');
     return requireEditor().maskProblem(text) ?? null;

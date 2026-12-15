@@ -3044,6 +3044,15 @@ impl Stage {
         Ok(all)
     }
 
+    /// The block at `p` as the stage has it now, with every property, and
+    /// the data version of its chunk; `None` in a chunk not there and
+    /// outside its heights.
+    pub fn block_state(&self, dimension: Dimension, p: [i32; 3]) -> Result<Option<(BlockState, i32)>> {
+        let regions = self.cache()?;
+        let chunk = self.current_chunk(dimension, p[0].div_euclid(16), p[2].div_euclid(16), &regions)?;
+        Ok(chunk.as_ref().and_then(|c| Some((block_of(c, p)?, c.data_version()))))
+    }
+
     /// The name of the block at `p` as the stage has it now, such as
     /// `minecraft:chest`; `None` in a chunk not there.
     pub fn block_name(&self, dimension: Dimension, p: [i32; 3]) -> Result<Option<String>> {

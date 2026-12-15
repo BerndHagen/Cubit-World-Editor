@@ -95,7 +95,7 @@ Sources, read in full on 2026-12-08:
 | Terrain from a heightmap image | WorldEdit `/brush heightmap` | **Have**: PNG, JPEG, WebP, BMP or GIF in the app; PGM on the command line |
 | Biome brush | WorldEdit `/brush biome` | **Have** |
 | Flood fill, tree tool, long-range build | WorldEdit `/tool floodfill`, `/tool tree`, `/tool lrbuild` | **Partial**: the magic wand and Fill do what the flood fill tool does, in two steps and previewed; the pencil reaches as far as the view. Trees missing |
-| Block info and block state cycler | WorldEdit `/tool info`, `/tool cycler` | **Partial**: hover names the state; no cycler |
+| Block info and block state cycler | WorldEdit `/tool info`, `/tool cycler` | **Have** (2026-12-15): hover names the state; Inspect shows each property of the block clicked with the values it takes, and a choice sets it as one step, what the block holds kept |
 | Ruler | (neither) | **Have** |
 | Hotbar of blocks | (game) | **Have** |
 

@@ -16,8 +16,8 @@ use cubit_world::hull::{HULL_POINTS, Hull};
 use cubit_world::region::{BrushShape, Edge, Inscribed, Region, fitted_outline, prism_outline};
 use cubit_world::shape::{LineStyle, SHAPE_MAX, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{
-    BackupCopy, ChunkKey, FluidAction, Fluids, Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection,
-    Stage, Summary,
+    BackupCopy, ChunkKey, FluidAction, Fluids, Hole, Mask, OVERLAY_MAX, Operation, Pattern, Progress,
+    Selection, Stage, Summary,
 };
 use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
@@ -95,6 +95,18 @@ pub struct RegionSpec {
     pub curved: Option<bool>,
     /// The regions a `union` is made of; none of them a union.
     pub parts: Option<Vec<RegionSpec>>,
+}
+
+/// The hole a magic wand selects the air of, from a block of air at its top.
+#[napi(object)]
+#[derive(Clone, Copy, Debug)]
+pub struct HoleSpec {
+    /// How far from the start, 0 to 64.
+    pub radius: u32,
+    /// How many levels down, the start's own the first.
+    pub depth: u32,
+    /// Every way below the start's level, not only straight down from it.
+    pub around: bool,
 }
 
 /// What a magic wand selected.
@@ -1399,6 +1411,8 @@ pub struct WandTask {
     dimension: Dimension,
     at: [i32; 3],
     exact: bool,
+    /// The air of a hole rather than the blocks joined to one.
+    hole: Option<Hole>,
 }
 
 impl Task for WandTask {
@@ -1409,22 +1423,24 @@ impl Task for WandTask {
         let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Its progress counts blocks found, with no total.
         let (_guard, progress) = RunningGuard::start(&self.running);
-        let (blocks, complete) =
-            match stage.flood_with(self.dimension, self.at, self.exact, WAND_LIMIT, &progress) {
-                Ok(found) => found,
-                Err(cubit_world::Error::Cancelled) => {
-                    return Ok(WandSelection {
-                        blocks: 0.0,
-                        complete: false,
-                        from: Vec::new(),
-                        to: Vec::new(),
-                        outline: None,
-                        outline_step: 0,
-                        cancelled: true,
-                    });
-                }
-                Err(e) => return Err(error(e)),
-            };
+        let (blocks, complete) = match match self.hole {
+            Some(hole) => stage.hole(self.dimension, self.at, hole, &progress),
+            None => stage.flood_with(self.dimension, self.at, self.exact, WAND_LIMIT, &progress),
+        } {
+            Ok(found) => found,
+            Err(cubit_world::Error::Cancelled) => {
+                return Ok(WandSelection {
+                    blocks: 0.0,
+                    complete: false,
+                    from: Vec::new(),
+                    to: Vec::new(),
+                    outline: None,
+                    outline_step: 0,
+                    cancelled: true,
+                });
+            }
+            Err(e) => return Err(error(e)),
+        };
         let set = Arc::new(blocks);
         let bounds =
             Region::Blocks(Arc::clone(&set)).bounds().ok_or_else(|| error("nothing was selected"))?;
@@ -2085,6 +2101,7 @@ impl Editor {
         dimension_name: String,
         at: Vec<i32>,
         exact: bool,
+        hole: Option<HoleSpec>,
     ) -> Result<AsyncTask<WandTask>> {
         Ok(AsyncTask::new(WandTask {
             stage: self.stage.clone(),
@@ -2093,6 +2110,7 @@ impl Editor {
             dimension: dimension(&dimension_name)?,
             at: corner(&at, "at")?,
             exact,
+            hole: hole.map(|h| Hole { radius: h.radius, depth: h.depth, around: h.around }),
         }))
     }
 

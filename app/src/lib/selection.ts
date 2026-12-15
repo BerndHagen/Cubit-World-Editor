@@ -17,7 +17,11 @@ export type Shape =
   | { kind: 'convex'; points: Vec3[] }
   | { kind: 'lasso'; points: [number, number][]; minY: number; maxY: number }
   /** The blocks joined to `start` (a `state`) that are the same block, or with `exact` the same state. */
-  | { kind: 'wand'; blocks: number; complete: boolean; bounds: Box; start: Vec3; state: string; exact: boolean; outline: Vec3[] | null; outlineStep: number };
+  | { kind: 'wand'; blocks: number; complete: boolean; bounds: Box; start: Vec3; state: string; exact: boolean; outline: Vec3[] | null; outlineStep: number; hole?: boolean };
+
+/** The magic wand's hole as it starts: a small one, filled whole. */
+export const DEFAULT_HOLE = { radius: 16, depth: 64, around: true };
+export const HOLE_RADIUS_MAX = 64;
 
 /** The lasso with one more corner, at a clicked block; its heights grow to hold the block. */
 export function lassoAdd(shape: Shape | null, block: Vec3): Shape {

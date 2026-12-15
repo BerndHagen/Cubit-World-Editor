@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { GearSlot, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
+import type { GearSlot, HoleChoice, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -1129,10 +1129,13 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const e = requireEditor();
     return copied(await trackedCopy(event, e, e.cut(dimensionOf(dimension), regionOf(region))), e);
   });
-  handle('editor:select-wand', async (event, dimension, at, exact) => {
+  handle('editor:select-wand', async (event, dimension, at, exact, hole) => {
     const e = requireEditor();
     if (!Array.isArray(at) || at.length !== 3 || !at.every(coordinate) || typeof exact !== 'boolean') throw new Error('The wand needs a block and whether to match its state exactly');
-    const r = await withProgress(event, e, e.selectWand(dimensionOf(dimension), at, exact));
+    const whole = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+    const h = hole as Partial<HoleChoice> | null | undefined;
+    if (h !== undefined && !(h && whole(h.radius, 0, 64) && whole(h.depth, 1, 4096) && typeof h.around === 'boolean')) throw new Error('A hole has a radius of 0 to 64, a depth of 1 to 4,096 and whether it goes under overhangs');
+    const r = await withProgress(event, e, e.selectWand(dimensionOf(dimension), at, exact, h && { radius: h.radius!, depth: h.depth!, around: h.around! }));
     return { blocks: r.blocks, complete: r.complete, from: r.from as [number, number, number], to: r.to as [number, number, number], outline: r.outline ?? null, outlineStep: r.outlineStep, cancelled: r.cancelled };
   });
   handle('editor:lasso-outline', (_e, points, minY, maxY) => {

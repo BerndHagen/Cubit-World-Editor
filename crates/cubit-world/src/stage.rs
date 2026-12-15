@@ -483,6 +483,20 @@ pub enum Edit {
     RemoveEntities(crate::objects::RemoveFilter),
 }
 
+/// The largest radius of a [`Hole`].
+pub const HOLE_MAX: u32 = 64;
+
+/// How far [`Stage::hole`] goes from the top of a hole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hole {
+    /// How far from the start, 0 to [`HOLE_MAX`].
+    pub radius: u32,
+    /// How many levels down, the start's own the first.
+    pub depth: u32,
+    /// Every way under the start's level, not only straight down.
+    pub around: bool,
+}
+
 /// What a fluid edit does to the region's water and lava (WorldEdit's
 /// `//drain`, `/fixwater`, `/fixlava`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1661,6 +1675,70 @@ impl Stage {
         }
         progress.done.store(count as u64, Ordering::Relaxed);
         Ok((found.into_set(count), true))
+    }
+
+    /// The air of a hole, from `start` at its top: what WorldEdit's
+    /// `//fill` fills, or with `around` its `//fillr`. Nothing above `start`
+    /// is taken, nothing more than `depth` blocks down (1 is the start's own
+    /// level) and nothing outside the ball of `radius` around it. Without
+    /// `around` the hole spreads sideways at the start's level only and
+    /// straight down from there; with it every way, under overhangs too.
+    /// The flag is false where the hole goes on past the radius.
+    pub fn hole(
+        &self,
+        dimension: Dimension,
+        start: [i32; 3],
+        hole: Hole,
+        progress: &Progress,
+    ) -> Result<(HashSet<[i32; 3]>, bool)> {
+        let r = i32::try_from(hole.radius.min(HOLE_MAX)).unwrap_or(0);
+        let lowest = start[1].saturating_sub(i32::try_from(hole.depth.clamp(1, 4096)).unwrap_or(1) - 1);
+        let ball = Selection::between(start.map(|v| v - r), start.map(|v| v + r));
+        let ball = Region::Inscribed(ball, crate::region::Inscribed::Ellipsoid);
+        let around = Selection::between([start[0] - r, 0, start[2] - r], [start[0] + r, 0, start[2] + r]);
+        let regions = self.cache()?;
+        let keys: Vec<(i32, i32)> = around.chunks().collect();
+        let read = parallel(&keys, progress, true, |&(cx, cz)| {
+            Ok(self.current_chunk(dimension, cx, cz, &regions)?.map(|c| ((cx, cz), c)))
+        })?;
+        let chunks: HashMap<(i32, i32), Chunk> = read.into_iter().flatten().collect();
+        // Air within the chunk's heights, a section it does not keep included.
+        let open = |p: [i32; 3]| {
+            chunks.get(&(p[0].div_euclid(16), p[2].div_euclid(16))).is_some_and(|c| {
+                chunk_heights(c).is_some_and(|(low, high)| (low..=high).contains(&p[1]))
+                    && c.block(local(p[0]), p[1], local(p[2])).is_none_or(is_air)
+            })
+        };
+        if !open(start) {
+            return Err(stage_error("there is no air there for a hole to start from"));
+        }
+        let (mut found, mut whole) = (HashSet::from([start]), true);
+        let mut queue = std::collections::VecDeque::from([start]);
+        while let Some(p) = queue.pop_front() {
+            for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0], [0, 1, 0]] {
+                let n = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+                if !(lowest..=start[1]).contains(&n[1]) || found.contains(&n) {
+                    continue;
+                }
+                if !hole.around && d[1] != -1 && (d[1] == 1 || p[1] != start[1]) {
+                    continue;
+                }
+                if !ball.contains(n) {
+                    // Past the chunks read, whether it goes on is not known: said as if it did.
+                    let known = chunks.contains_key(&(n[0].div_euclid(16), n[2].div_euclid(16)));
+                    whole &= known && !open(n);
+                    continue;
+                }
+                if open(n) {
+                    found.insert(n);
+                    queue.push_back(n);
+                }
+            }
+            if found.len().is_multiple_of(4096) && progress.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+        }
+        Ok((found, whole))
     }
 
     /// The staged NBT document of a chunk, when it differs from the world's;

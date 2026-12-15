@@ -10,7 +10,9 @@ use cubit_world::clipboard::Clipboard;
 use cubit_world::edit::set_block;
 use cubit_world::region::Region;
 use cubit_world::shape::{LineStyle, SHAPE_MAX, Shape, ShapeKind, Shell, line};
-use cubit_world::stage::{Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection, Stage, Summary};
+use cubit_world::stage::{
+    HOLE_MAX, Hole, Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection, Stage, Summary,
+};
 use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
 use cubit_world::{Dimension, Layout};
@@ -159,6 +161,11 @@ Usage:
       trim <x1> <y1> <z1> <x2> <y2> <z2> [mask] [nether|end]
                                 the smallest box holding the box's blocks
                                 the mask matches, or every block but air
+      fill-hole <x> <y> <z> <pattern> <radius> [depth] [around] [nether|end]
+                                fill the air of a hole from a block of air at
+                                its top, straight down (a depth of 1 without
+                                one), or with around under overhangs too and
+                                as deep as it goes, never above the start
       find <mask> [nether|end]
                                 find blocks as the world stands with the
                                 staged edits: how many, and the nearest to
@@ -1452,6 +1459,38 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
                     println!("{} {} {} {} {} {}", b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2])
                 }
                 None => println!("no block to keep"),
+            }
+        }
+        ["fill-hole", x, y, z, pattern, rest @ ..] => {
+            let start: [i32; 3] = whole_numbers(&[x, y, z])?;
+            let around = rest.contains(&"around");
+            let is_dimension = |w: &str| matches!(w, "overworld" | "nether" | "end");
+            let numbers: Vec<u32> = rest
+                .iter()
+                .filter(|w| **w != "around" && !is_dimension(w))
+                .map(|w| w.parse().map_err(|_| format!("{w} is not understood here; see cubit help")))
+                .collect::<std::result::Result<_, _>>()?;
+            let (&radius, more) = numbers.split_first().ok_or("fill-hole needs a radius")?;
+            if radius > HOLE_MAX || more.len() > 1 || more.contains(&0) {
+                return Err(
+                    format!("fill-hole takes a radius of 0 to {HOLE_MAX} and a depth of 1 or more").into()
+                );
+            }
+            let depth = more.first().copied().unwrap_or(if around { 4096 } else { 1 });
+            let dimension = parse_dimension(rest.iter().find(|w| is_dimension(w)))?;
+            let hole = Hole { radius, depth, around };
+            let (blocks, whole) = stage.hole(dimension, start, hole, &cubit_world::stage::Progress::new())?;
+            let op = Operation::fill_region(
+                format!("Fill the hole at {x} {y} {z} with {pattern}"),
+                dimension,
+                Region::Blocks(Arc::new(blocks)),
+                parse_pattern(pattern)?,
+                None,
+            )
+            .ok_or("the hole holds no air")?;
+            print_summary("Staged", &apply(&mut stage, op)?);
+            if !whole {
+                println!("  It goes on past the radius.");
             }
         }
         ["export", x1, y1, z1, x2, y2, z2, file, rest @ ..] if rest.len() <= 1 => {

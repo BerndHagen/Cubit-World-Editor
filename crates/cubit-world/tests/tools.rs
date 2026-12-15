@@ -12,7 +12,7 @@ use cubit_chunk::{BlockState, Chunk};
 use cubit_nbt::Flavor;
 use cubit_world::Dimension;
 use cubit_world::region::{BrushShape, Region};
-use cubit_world::stage::{Operation, Pattern, Progress, Selection, Stage};
+use cubit_world::stage::{Hole, Operation, Pattern, Progress, Selection, Stage};
 use cubit_world::transform::Transform;
 
 fn setup(name: &str) -> (TempDir, std::path::PathBuf, Stage) {
@@ -249,4 +249,30 @@ fn lowering_keeps_a_buried_chest_and_fills_count_the_chests_they_remove() {
     // Undo brings the column back, chest in place.
     stage.undo().unwrap();
     assert!(has_diamond(&staged(&stage, &world, 0), [8, 71, 8]));
+}
+
+#[test]
+fn a_hole_is_filled_down_or_all_around_never_above_its_start() {
+    let (_dir, _world, mut stage) = setup("tools-hole");
+    let d = Dimension::Overworld;
+    // A solid block of stone with a shaft 2 x 1 x 3 deep from its top (y 74),
+    // and a side room off its bottom, across the chunk border at x 0.
+    stage
+        .apply(&Operation::fill("Stone", d, Selection::between([-6, 68, 2], [8, 74, 10]), stone(), None))
+        .unwrap();
+    stage.apply(&Operation::cut("Shaft", d, Selection::between([0, 72, 5], [1, 74, 5]))).unwrap();
+    stage.apply(&Operation::cut("Room", d, Selection::between([-3, 72, 5], [-1, 73, 5]))).unwrap();
+    let hole =
+        |start, radius, depth, around| stage.hole(d, start, Hole { radius, depth, around }, &Progress::new());
+    let (down, whole) = hole([0, 74, 5], 10, 10, false).unwrap();
+    assert_eq!((down.len(), whole), (6, true), "the shaft alone");
+    let (around, whole) = hole([0, 74, 5], 10, 10, true).unwrap();
+    assert_eq!((around.len(), whole), (12, true), "and the room under the overhang");
+    assert!(around.contains(&[-3, 73, 5]));
+    assert_eq!(hole([0, 74, 5], 10, 2, true).unwrap().0.len(), 4 + 3, "two levels down");
+    // From inside it does not climb above where it starts.
+    assert!(hole([0, 73, 5], 10, 10, true).unwrap().0.iter().all(|p| p[1] <= 73));
+    let (near, whole) = hole([0, 74, 5], 2, 10, true).unwrap();
+    assert!(!near.contains(&[-3, 72, 5]) && !whole, "it goes on past the radius");
+    assert!(hole([4, 70, 5], 10, 10, true).is_err(), "stone is no hole");
 }

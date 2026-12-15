@@ -4,7 +4,7 @@ import { api } from '../api';
 import { boxSize, columnsToRedraw, maskLabel, maskList, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
 import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, strokeLines, strokeRegion, selectionTerrainOperation, terrainStroke, TERRAIN_ACTIONS, tipAt, tipLines, tipName, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
-import { boxHint, convexAdd, growingBox, HULL_POINTS, joinedBounds, joinedRegion, lassoAdd, lassoAs, lassoLines, lassoReach, lassoUndo, outlinePoints, PARTS_MAX, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type BoxForm, type SelectionPart, type Shape, type StackDirection } from '../lib/selection';
+import { boxHint, convexAdd, DEFAULT_HOLE, growingBox, HULL_POINTS, joinedBounds, joinedRegion, lassoAdd, lassoAs, lassoLines, lassoReach, lassoUndo, outlinePoints, PARTS_MAX, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type BoxForm, type SelectionPart, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
 import {
   boxBy,
@@ -262,6 +262,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** Selections kept beside the current one: an operation works on all of them. */
   const [parts, setParts] = useState<SelectionPart[]>([]);
   const [wandExact, setWandExact] = useState(false);
+  /** Whether the wand takes the blocks joined to one, or the air of a hole, and how far that goes. */
+  const [wandTakes, setWandTakes] = useState<'joined' | 'hole'>('joined');
+  const [hole, setHole] = useState(DEFAULT_HOLE);
   // Painting, smoothing, stacking, measuring.
   const [brush, setBrush] = useState<BrushSettings>(DEFAULT_BRUSH);
   /** The heightmap brush's picture, chosen in the panel. */
@@ -1375,18 +1378,20 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** Selects with the magic wand from a block. */
   const doWand = async (hit: PickHit) => {
     if (!ready || !dimension) return;
-    const at = [...hit.block] as Vec3;
-    const name = hit.state.replace(/^minecraft:/, '').replace(/\[.*$/, '');
+    const holed = wandTakes === 'hole';
+    // A hole starts at the air against the face clicked.
+    const at = holed ? tipAt([...hit.block] as Vec3, hit.face, 'against') : ([...hit.block] as Vec3);
+    const name = holed ? 'hole' : hit.state.replace(/^minecraft:/, '').replace(/\[.*$/, '');
     setEditError(null);
     try {
-      const r = await track('select', `${name} at ${at.join(' ')}`, () => api.editor.selectWand(dimension, at, wandExact), (r) => ({ cancelled: r.cancelled }));
+      const r = await track('select', `${name} at ${at.join(' ')}`, () => api.editor.selectWand(dimension, at, wandExact, holed ? hole : undefined), (r) => ({ cancelled: r.cancelled }));
       if (!r) return;
       if (r.cancelled) {
         setEditNote('Cancelled; the selection is as it was.');
         return;
       }
       setCorners(null);
-      setShape({ kind: 'wand', blocks: r.blocks, complete: r.complete, bounds: { min: r.from, max: r.to }, start: at, state: hit.state, exact: wandExact, outline: outlinePoints(r.outline, OUTLINE_PAD), outlineStep: r.outlineStep });
+      setShape({ kind: 'wand', blocks: r.blocks, complete: r.complete, bounds: { min: r.from, max: r.to }, start: at, state: hit.state, exact: wandExact, outline: outlinePoints(r.outline, OUTLINE_PAD), outlineStep: r.outlineStep, ...(holed ? { hole: true } : {}) });
     } catch (e) {
       setEditError((e as Error).message);
     }
@@ -2678,6 +2683,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         wholeBounds={bounds}
         wandExact={wandExact}
         onWandExact={setWandExact}
+        wandTakes={wandTakes}
+        onWandTakes={setWandTakes}
+        hole={hole}
+        onHole={setHole}
         brush={brush}
         onBrush={setBrush}
         heightmap={heightmapPicture}
@@ -2897,7 +2906,7 @@ function toolHint(tool: Tool, mode: Mode): string {
     case 'lasso':
       return 'Click blocks for the corners; Backspace takes the last one back, Esc clears them.';
     case 'wand':
-      return 'Click a block to select every block joined to it that is the same.';
+      return 'Click a block to select every block joined to it that is the same, or with Hole the air of a hole from the face clicked.';
     case 'pencil':
       return 'Hold the left button and draw over blocks; each stroke is one operation.';
     case 'brush':

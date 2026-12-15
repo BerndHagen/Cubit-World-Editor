@@ -405,7 +405,7 @@ export interface NativeEditor {
   /** Holds every edit to a mask (WorldEdit's //gmask); none frees them. */
   setGlobalMask(text: string | undefined): void;
   cut(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
-  selectWand(dimension: Dimension, at: number[], exact: boolean): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null; outlineStep: number; cancelled: boolean }>;
+  selectWand(dimension: Dimension, at: number[], exact: boolean, hole: { radius: number; depth: number; around: boolean } | undefined): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null; outlineStep: number; cancelled: boolean }>;
   previewSmooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
   smooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
   previewStack(op: NativeStackOperation): Promise<NativeEditResult>;

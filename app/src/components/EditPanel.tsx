@@ -19,7 +19,7 @@ import {
 } from '../lib/edit';
 import { pastedSize, type MirrorChoice, type Quarters } from '../lib/paste';
 import { BRUSH_ACTIONS, SELECTION_TERRAIN, SELECTION_TERRAIN_DETAIL, HEIGHT_MAX, RADIUS_MAX, RADIUS_MIN, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
-import { measure as measured, PARTS_MAX, PASSES_MAX, selectionBounds, STACK_DIRECTIONS, STACK_MAX, type BoxForm, type Shape, type StackDirection } from '../lib/selection';
+import { HOLE_RADIUS_MAX, measure as measured, PARTS_MAX, PASSES_MAX, selectionBounds, STACK_DIRECTIONS, STACK_MAX, type BoxForm, type Shape, type StackDirection } from '../lib/selection';
 import {
   AMOUNT_MAX,
   AMOUNT_SIDES,
@@ -37,7 +37,7 @@ import {
   type BoxPart,
   type ShapeSettings,
 } from '../lib/regions';
-import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, FluidChoice, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind } from '../shared/api';
+import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, FluidChoice, HoleChoice, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind } from '../shared/api';
 import { petOwnerKey, playerLabel } from '../lib/worldData';
 import type { Tool } from './WorldView';
 import type { IconSheet } from '../view/icons';
@@ -75,6 +75,11 @@ interface Props {
   onClearSelection(): void;
   wandExact: boolean;
   onWandExact(exact: boolean): void;
+  /** What the wand takes: the blocks joined to one, or the air of a hole. */
+  wandTakes: 'joined' | 'hole';
+  onWandTakes(takes: 'joined' | 'hole'): void;
+  hole: HoleChoice;
+  onHole(hole: HoleChoice): void;
   brush: BrushSettings;
   onBrush(brush: BrushSettings): void;
   /** The heightmap brush's picture; null until one is chosen. */
@@ -598,6 +603,11 @@ export function EditPanel(props: Props) {
             {shape.points.length < 3 && <span className="edit-note"> - click more corners</span>}
           </p>
         </>
+      ) : shape?.kind === 'wand' && shape.hole ? (
+        <p className="edit-meta">
+          {formatCount(shape.blocks)} {shape.blocks === 1 ? 'block' : 'blocks'} of air from {shape.start.join(' ')} down, within {boxSize(shape.bounds).join(' x ')}
+          {!shape.complete && <span className="edit-warning">. The hole goes on past the radius.</span>}
+        </p>
       ) : shape?.kind === 'wand' ? (
         <p className="edit-meta">
           {formatCount(shape.blocks)} {shape.blocks === 1 ? 'block' : 'blocks'} of {short(shape.exact ? shape.state : shape.state.replace(/\[.*$/, ''))} joined to{' '}
@@ -693,6 +703,34 @@ export function EditPanel(props: Props) {
         <p className="edit-hint">{selectionHint()}</p>
       )}
       {tool === 'wand' && (
+        <Choice
+          label="What the wand takes"
+          className="edit-wide edit-form"
+          value={props.wandTakes}
+          onChange={props.onWandTakes}
+          options={[
+            ['joined', 'Joined blocks', 'Every block joined to the one clicked that is the same'],
+            ['hole', 'Hole', "The air of a hole, from the face clicked down: what WorldEdit's //fill and //fillr fill"],
+          ]}
+        />
+      )}
+      {tool === 'wand' && props.wandTakes === 'hole' && (
+        <>
+          <div className="edit-field-row" title="How far from where it is clicked the hole may reach">
+            <span>Radius</span>
+            <NumberField label="Hole radius" value={props.hole.radius} min={0} max={HOLE_RADIUS_MAX} onCommit={(radius) => props.onHole({ ...props.hole, radius })} />
+          </div>
+          <div className="edit-field-row" title="How many levels down, the one clicked the first">
+            <span>Depth</span>
+            <NumberField label="Hole depth" value={props.hole.depth} min={1} max={4096} onCommit={(depth) => props.onHole({ ...props.hole, depth })} />
+          </div>
+          <label className="checkbox edit-option">
+            <input type="checkbox" checked={props.hole.around} onChange={(e) => props.onHole({ ...props.hole, around: e.target.checked })} />
+            Under overhangs too, not only straight down
+          </label>
+        </>
+      )}
+      {tool === 'wand' && props.wandTakes === 'joined' && (
         <label className="checkbox edit-option">
           <input type="checkbox" checked={props.wandExact} onChange={(e) => props.onWandExact(e.target.checked)} />
           Only the same state, such as the same facing

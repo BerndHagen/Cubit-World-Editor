@@ -605,6 +605,13 @@ export interface RegionOutline {
 export type BrushShape = 'sphere' | 'cylinder' | 'cube';
 
 /** What a magic wand selected: the blocks joined to the one clicked that are the same block. */
+/** The air of a hole for the magic wand, from a block of air at its top: how far (0 to 64), how many levels down, and whether under overhangs too. */
+export interface HoleChoice {
+  radius: number;
+  depth: number;
+  around: boolean;
+}
+
 export interface WandSelection {
   blocks: number;
   /** False when it stopped at 2 million blocks before every joined block. */
@@ -1250,7 +1257,7 @@ export interface CubitApi {
     /** Copies a region into the clipboard and clears it (air, entities removed), as one operation. */
     cut(dimension: Dimension, region: RegionSpec): Promise<CopyResult>;
     /** Selects with the magic wand: the blocks joined to `at` that are the same block, or with `exact` the same state. */
-    selectWand(dimension: Dimension, at: [number, number, number], exact: boolean): Promise<WandSelection>;
+    selectWand(dimension: Dimension, at: [number, number, number], exact: boolean, hole?: HoleChoice): Promise<WandSelection>;
     /** A lasso's outline around exactly the columns it selects, as a wand selection's (nine numbers an edge) with its step; null past 16 million columns. */
     lassoOutline(points: [number, number][], minY: number, maxY: number): Promise<{ outline: number[]; step: number } | null>;
     previewSmooth(op: SmoothOperation): Promise<EditResult>;

@@ -1,7 +1,9 @@
 /**
  * Cubit's mark: a grass block cut open at its front top corner, dirt under
  * the grass and stone from half way down, drawn as pixels of one colour per
- * material and side, without an outline. One drawing for every size.
+ * material and side, without an outline. In the cut stands a blue selection
+ * box, as Cubit draws one round what it selects: its edges in the air and
+ * its floor lit. One drawing for every size.
  *
  * One rule draws every side, outside or on the cut's walls: the grass
  * hangs down a jagged edge of 2 to 5 pixels from the block's top
@@ -41,12 +43,19 @@ export interface MarkFace {
   runs: MarkRun[];
 }
 
+/** The selection box in the cut: its lit floor and its edges, in view box units. */
+export interface MarkSelection {
+  floor: string;
+  edges: [[number, number], [number, number]][];
+}
+
 export interface MarkDrawing {
   /** Fills under the faces, inside the block's silhouette, not stroked: the whole block, then its stone half. */
   underlay: { points: string; fill: string }[];
   /** The block's silhouette itself. */
   hull: string;
   faces: MarkFace[];
+  selection: MarkSelection;
 }
 
 // ---- colours ------------------------------------------------------------
@@ -71,6 +80,8 @@ function hash(...n: number[]): number {
 const COLOUR = { grassTop: '#6cbd42', grassEdge: '#5ba636', dirt: '#8b5a34', stone: '#8a8d8f' } as const;
 /** Under the faces: the dirt of the cut's walls, and under the stone a grey between its sides'. */
 const UNDERLAY = { dirt: '#5a3b24', stone: '#6a6c6e' } as const;
+/** The selection box: its edges, and its floor lit at `floorOpacity`; strong enough to read at 16 px. */
+const SELECTION = { edge: '#7dbdff', edgeOpacity: 0.9, edgeWidth: 0.8, floor: '#5aa9ff', floorOpacity: 0.38 } as const;
 
 /** Light on each side: the top in full, the left a little darker, the right more, the cut's walls in shadow. */
 const LIGHT = { top: 1, floor: 0.86, left: 0.84, right: 0.68, cutLeft: 0.6, cutRight: 0.5 } as const;
@@ -156,7 +167,24 @@ function drawing(): MarkDrawing {
   const text = (ps: [number, number][]) => ps.map((p) => p.map(round).join(',')).join(' ');
   // The stone: both sides' lower halves and the cut's floor.
   const stone = ([[1, 0.5, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1], [0, 0.5, 1], [0.5, 0.5, 1], [0.5, 0.5, 0.5], [1, 0.5, 0.5]] as P3[]).map(project);
+  // The cut-out corner, x and z from 1/2 to 1, y from 1/2 to 1: its edges in the air, not those along the cut's walls.
+  const corner: [P3, P3][] = [
+    [[0.5, 1, 1], [1, 1, 1]],
+    [[1, 1, 0.5], [1, 1, 1]],
+    [[1, 0.5, 1], [1, 1, 1]],
+    [[0.5, 1, 1], [0.5, 1, 0.5]],
+    [[1, 1, 0.5], [0.5, 1, 0.5]],
+    [[0.5, 1, 1], [0.5, 0.5, 1]],
+    [[1, 1, 0.5], [1, 0.5, 0.5]],
+    [[1, 0.5, 1], [0.5, 0.5, 1]],
+    [[1, 0.5, 1], [1, 0.5, 0.5]],
+  ];
+  const at = (p: P3) => project(p).map(round) as [number, number];
   return {
+    selection: {
+      floor: text(([[0.5, 0.5, 0.5], [1, 0.5, 0.5], [1, 0.5, 1], [0.5, 0.5, 1]] as P3[]).map(project)),
+      edges: corner.map(([a, b]) => [at(a), at(b)]),
+    },
     underlay: [
       { points: text(inset(hull, 1.2)), fill: UNDERLAY.dirt },
       { points: text(inset(stone, 1.2)), fill: UNDERLAY.stone },
@@ -224,7 +252,8 @@ let svg: string | null = null;
 
 /**
  * The mark as SVG markup inside an `<svg viewBox=MARK_VIEWBOX>`: the
- * underlay, then each face's colours, each one traced path.
+ * underlay, then each face's colours, each one traced path, then the
+ * selection box.
  */
 export function markSvg(): string {
   if (svg) return svg;
@@ -237,6 +266,11 @@ export function markSvg(): string {
     for (const [fill, runs] of byColour) s += `<path d="${tracePixels(runs)}" fill="${fill}"/>`;
     s += '</g>';
   }
+  const sel = d.selection;
+  s += `<polygon points="${sel.floor}" fill="${SELECTION.floor}" opacity="${SELECTION.floorOpacity}"/>`;
+  s += `<g stroke="${SELECTION.edge}" stroke-width="${SELECTION.edgeWidth}" stroke-linecap="round" opacity="${SELECTION.edgeOpacity}">`;
+  for (const [[x1, y1], [x2, y2]] of sel.edges) s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+  s += '</g>';
   svg = s;
   return s;
 }

@@ -44,7 +44,12 @@ test('nothing is drawn past the block: every pixel and the underlay inside its s
     }
   }
   for (const u of d.underlay) for (const p of points(u.points)) assert.ok(inside(hull, p), `underlay ${p}`);
-  assert.ok(!/stroke/.test(markSvg()), 'no outline');
+  for (const p of [...points(d.selection.floor), ...d.selection.edges.flat()]) assert.ok(inside(hull, p), `selection ${p}`);
+  // The block has no outline: the only strokes are the selection box's edges.
+  const svg = markSvg();
+  const box = svg.slice(svg.lastIndexOf('<g stroke='));
+  assert.ok(!/stroke/.test(svg.slice(0, svg.lastIndexOf('<g stroke='))), 'no outline on the block');
+  assert.equal((box.match(/<line /g) ?? []).length, 9, 'the selection box: its nine edges in the air');
 });
 
 test('one rule for every side: the grass hangs 2 to 5 pixels, dirt below, stone from half way', () => {

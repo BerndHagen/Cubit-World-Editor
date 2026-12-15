@@ -133,7 +133,8 @@ console.log(`  settled at ${there?.at.join(' ')} in ${there?.dimension}`);
 const from = s.log.length;
 console.log('LEAVE NOW: leave the server; it saves and stops when you have left');
 // Told in the game too, where the person is looking.
-await s.command(`tellraw ${q} {"rawtext":[{"text":"§aCubit: done. Leave the server now."}]}`, 15000);
+// Sent, not awaited: from 1.26.71 the server prints nothing for tellraw, so there is no answer to wait for.
+s.send(`tellraw ${q} {"rawtext":[{"text":"§aCubit: done. Leave the server now."}]}`);
 await s.until(/Player disconnected/i, 30 * 60000, from);
 // What the game told as they left (the state it saves); else where they had settled.
 let left = null;

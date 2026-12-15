@@ -179,6 +179,27 @@ Usage:
                                 delete every chunk the area reaches, top to
                                 bottom, with its entities and points of
                                 interest: the game makes them anew
+      objects <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
+                                list the box's block entities (block, x y
+                                z, kind, name, what it holds) and entities
+                                (entity, UUID, x y z, kind, name)
+      object <x> <y> <z> <change> [nether|end]
+                                change the block entity at the block, one
+                                change: name <text> | noname | item <slot>
+                                <id> <count> | count <slot> <n> | take
+                                <slot> | sign front|back <line1> <line2>
+                                <line3> <line4> | color front|back <dye> |
+                                glow front|back on|off | wax on|off
+      entity <uuid> <x> <y> <z> <change> [nether|end]
+                                change the entity, looked for near x y z:
+                                name <text> | noname | move <x> <y> <z> |
+                                face <yaw> <pitch>
+      remove-entities <x1> <y1> <z1> <x2> <y2> <z2> [drops] [things]
+            [nomobs] [named] [pets] [villagers] [only <id,...>] [nether|end]
+                                remove the box's mobs, sparing named ones,
+                                pets and villagers unless named; drops adds
+                                items, experience and projectiles, things
+                                armor stands, frames, paintings, vehicles
       restore <backup> <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
                                 put the box back as the backup holds it
                                 (cubit backups lists them): blocks, their
@@ -1373,6 +1394,97 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let op = parse_import(&stage, Path::new(file), rest)?;
             print_summary("Staged", &stage.apply(&op)?);
         }
+        ["objects", rest @ ..] => {
+            let v: [i32; 6] = whole_numbers(rest).map_err(|_| "objects needs the box: x1 y1 z1 x2 y2 z2")?;
+            let dimension = parse_dimension(rest.get(6))?;
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            for o in stage.objects(dimension, &region, &cubit_world::stage::Progress::new())? {
+                let name = o.name.unwrap_or_default();
+                match o.key {
+                    cubit_world::objects::ObjectKey::Block(p) => {
+                        println!("block\t{} {} {}\t{}\t{name}\t{}", p[0], p[1], p[2], o.id, o.summary);
+                    }
+                    cubit_world::objects::ObjectKey::Entity(u) => println!(
+                        "entity\t{}\t{:.2} {:.2} {:.2}\t{}\t{name}",
+                        cubit_world::players::format_uuid(u),
+                        o.position[0],
+                        o.position[1],
+                        o.position[2],
+                        o.id
+                    ),
+                }
+            }
+        }
+        ["object", x, y, z, change @ ..] => {
+            let at: [i32; 3] = whole_numbers(&[x, y, z])?;
+            let (edit, rest) = parse_object_edit(change)?;
+            let dimension = parse_dimension(rest.first())?;
+            let key = cubit_world::objects::ObjectKey::Block(at);
+            let op = object_operation(&stage, dimension, key, at, &[edit])?;
+            print_summary("Staged", &stage.apply(&op)?);
+        }
+        ["entity", uuid, x, y, z, change @ ..] => {
+            let near: [i32; 3] = whole_numbers(&[x, y, z])?;
+            let uuid =
+                cubit_world::players::parse_uuid(uuid).ok_or_else(|| format!("{uuid} is not a UUID"))?;
+            let (edit, rest) = parse_object_edit(change)?;
+            let dimension = parse_dimension(rest.first())?;
+            let op = object_operation(
+                &stage,
+                dimension,
+                cubit_world::objects::ObjectKey::Entity(uuid),
+                near,
+                &[edit],
+            )?;
+            print_summary("Staged", &stage.apply(&op)?);
+        }
+        [kind @ ("remove-entities" | "preview-remove-entities"), rest @ ..] => {
+            let v: [i32; 6] =
+                whole_numbers(rest).map_err(|_| "remove-entities needs the box: x1 y1 z1 x2 y2 z2")?;
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            let mut filter = cubit_world::objects::RemoveFilter::default();
+            let mut dimension = Dimension::Overworld;
+            let mut words = rest[6..].iter();
+            while let Some(w) = words.next() {
+                match *w {
+                    "drops" => filter.drops = true,
+                    "things" => filter.things = true,
+                    "nomobs" => filter.mobs = false,
+                    "named" => filter.keep_named = false,
+                    "pets" => filter.keep_tamed = false,
+                    "villagers" => filter.keep_villagers = false,
+                    "only" => {
+                        let list = words
+                            .next()
+                            .ok_or("only names kinds, such as minecraft:zombie,minecraft:skeleton")?;
+                        filter.kinds = Some(
+                            list.split(',')
+                                .map(
+                                    |k| if k.contains(':') { k.to_owned() } else { format!("minecraft:{k}") },
+                                )
+                                .collect(),
+                        );
+                    }
+                    d @ ("nether" | "end" | "overworld") => dimension = parse_dimension(Some(&d))?,
+                    other => return Err(format!(
+                        "{other:?} is not drops, things, nomobs, named, pets, villagers, only or a dimension"
+                    )
+                    .into()),
+                }
+            }
+            let counts =
+                stage.removal_counts(dimension, &region, &filter, &cubit_world::stage::Progress::new())?;
+            for (id, n) in &counts {
+                println!("{n}\t{id}");
+            }
+            let op = Operation::remove_entities("Remove entities", dimension, region, filter)
+                .ok_or("the box holds no blocks")?;
+            if kind == &"preview-remove-entities" {
+                print_summary("Would change", &stage.preview(&op)?);
+            } else {
+                print_summary("Staged", &stage.apply(&op)?);
+            }
+        }
         ["restore", id, rest @ ..] => {
             let op = parse_restore(&stage, world, id, rest)?;
             print_summary("Staged", &stage.apply(&op)?);
@@ -2041,6 +2153,64 @@ fn parse_import(stage: &Stage, file: &Path, args: &[&str]) -> Result<Operation> 
     let (clipboard, translation) = read.for_world(stage.world_version(), stage.is_bedrock(), None);
     print_translation(read.data_version(), stage.world_version(), &translation);
     Ok(options.paste("Import", at, clipboard))
+}
+
+/// One change to an object from the command line, and the words after it.
+fn parse_object_edit<'a>(words: &'a [&'a str]) -> Result<(cubit_world::objects::ObjectEdit, &'a [&'a str])> {
+    use cubit_world::item_data::TextLine;
+    use cubit_world::objects::ObjectEdit;
+    let side = |w: &str| match w {
+        "front" => Ok(false),
+        "back" => Ok(true),
+        other => Err(format!("{other:?} is not front or back")),
+    };
+    let on = |w: &str| match w {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        other => Err(format!("{other:?} is not on or off")),
+    };
+    let small = |w: &str| w.parse::<u8>().map_err(|_| format!("{w:?} is not a small whole number"));
+    Ok(match words {
+        ["name", text, rest @ ..] => (ObjectEdit::Name(Some(TextLine::plain(*text))), rest),
+        ["noname", rest @ ..] => (ObjectEdit::Name(None), rest),
+        ["item", slot, id, count, rest @ ..] => {
+            let id = if id.contains(':') { (*id).to_owned() } else { format!("minecraft:{id}") };
+            (ObjectEdit::SetItem { slot: small(slot)?, id, count: small(count)? }, rest)
+        }
+        ["count", slot, n, rest @ ..] => (ObjectEdit::ItemCount { slot: small(slot)?, count: small(n)? }, rest),
+        ["take", slot, rest @ ..] => (ObjectEdit::RemoveItem { slot: small(slot)? }, rest),
+        ["sign", s, a, b, c, d, rest @ ..] => {
+            let lines = [a, b, c, d].iter().map(|l| TextLine::plain(**l)).collect();
+            (ObjectEdit::SignLines { back: side(s)?, lines }, rest)
+        }
+        ["color", s, dye, rest @ ..] => (ObjectEdit::SignColor { back: side(s)?, color: (*dye).to_owned() }, rest),
+        ["glow", s, v, rest @ ..] => (ObjectEdit::SignGlowing { back: side(s)?, glowing: on(v)? }, rest),
+        ["wax", v, rest @ ..] => (ObjectEdit::SignWaxed(on(v)?), rest),
+        ["move", x, y, z, rest @ ..] => {
+            let p = [x, y, z].map(|v| v.parse::<f64>());
+            let [Ok(a), Ok(b), Ok(c)] = p else { return Err("move needs x y z".into()) };
+            (ObjectEdit::Position([a, b, c]), rest)
+        }
+        ["face", yaw, pitch, rest @ ..] => {
+            let (Ok(a), Ok(b)) = (yaw.parse::<f32>(), pitch.parse::<f32>()) else { return Err("face needs yaw and pitch".into()) };
+            (ObjectEdit::Rotation([a, b]), rest)
+        }
+        _ => return Err("the change is name, noname, item, count, take, sign, color, glow, wax, move or face; see cubit help".into()),
+    })
+}
+
+/// The operation that gives an object its data with `edits` applied.
+fn object_operation(
+    stage: &Stage,
+    dimension: Dimension,
+    key: cubit_world::objects::ObjectKey,
+    near: [i32; 3],
+    edits: &[cubit_world::objects::ObjectEdit],
+) -> Result<Operation> {
+    let (mut data, dv) = stage.object(dimension, key, near)?.ok_or("there is no such object there")?;
+    let id = data.get_str("id").unwrap_or("?").trim_start_matches("minecraft:").to_owned();
+    cubit_world::objects::apply_edits(&mut data, edits, dv, stage.world_version())?;
+    Ok(Operation::set_object(format!("Edit {id}"), dimension, key, near, data))
 }
 
 /// `backup x1 y1 z1 x2 y2 z2 [nether|end]`: the box copied from the backup,

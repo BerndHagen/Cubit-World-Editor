@@ -1,0 +1,223 @@
+// Inspect in the built app: block entities and entities edited in place, on
+// a copy of the corpus's 26.3 world (three dungeon chests with loot tables,
+// two spawners, three pigs near the spawn), and a Bedrock world shown read
+// only (the corpus's game-1.26.70, which the Bedrock game made).
+//
+// Java: I chooses Inspect and Shift+I the ruler. A box over the spawn area
+// is selected; the Objects tab lists its 5 block entities and 3 entities.
+// The chest at 18 -1 48, picked from the list, is named "Armory" and given
+// 12 ender pearls in slot 4 through the item picker; applied, it is one step
+// and reads back with them (the step named for the chest as it was). Go takes the camera to a pig; a click in the
+// middle of the view with Inspect picks that pig by its box, not the ground
+// behind it; it is named "Porky". Removing the box's entities with the
+// defaults counts 2 pigs (the named one spared) and removes them. Saved;
+// the command line, reading the world, finds the chest named, Porky alone
+// of the pigs, and every chunk writing back byte for byte.
+//
+// Bedrock: the list names the objects by their kinds (cows, chest
+// minecarts, spawners), never Cubit's wrapper; a cow picked shows its
+// record read only, with no Apply, and removing says it waits for Bedrock.
+//
+//   node scripts/objects-check.mjs [output folder]
+//
+// Needs the corpus's 26.3 and Bedrock game-1.26.70 worlds and
+// `cargo build --release -p cubit-cli`.
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { launchApp, repoDir, resize } from './harness.mjs';
+
+const out = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'cubit-objects-check'));
+mkdirSync(out, { recursive: true });
+const corpus = process.env.CUBIT_CORPUS ?? path.join(process.env.LOCALAPPDATA ?? os.homedir(), 'Cubit', 'corpus');
+const cubit = path.join(repoDir, 'target', 'release', process.platform === 'win32' ? 'cubit.exe' : 'cubit');
+
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+};
+
+const saves = mkdtempSync(path.join(os.tmpdir(), 'cubit-objects-saves-'));
+const world = path.join(saves, 'World 26.3');
+cpSync(path.join(corpus, 'worlds', '26.3'), world, { recursive: true });
+rmSync(path.join(world, 'session.lock'), { force: true });
+const bedrockWorld = path.join(saves, 'Bedrock world');
+cpSync(path.join(corpus, 'bedrock', 'worlds', 'game-1.26.70'), bedrockWorld, { recursive: true });
+
+const BOX = { from: [-64, -64, -64], to: [64, 120, 64] };
+const CHEST = '18 -1 48';
+
+const harness = await launchApp({ saves });
+const cli = (...args) => spawnSync(cubit, args, { encoding: 'utf8', env: { ...process.env, CUBIT_STAGES: harness.stages, CUBIT_BACKUPS: harness.backups } });
+const listed = (w, box) => cli('stage', w, 'objects', ...box.from.map(String), ...box.to.map(String)).stdout.trim().split(/\r?\n/).map((l) => l.split('\t'));
+
+const { page, consoleErrors } = harness;
+const text = async (selector) => (await page.locator(selector).first().innerText().catch(() => '')).replace(/\s+/g, ' ');
+const pressed = () => page.locator('.world-view-tools [aria-pressed="true"]').first().getAttribute('aria-label');
+const badge = (re, timeout = 120000) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), re.source, { timeout }).then(() => true, () => false);
+const title = () => page.locator('.object-panel .edit-title').innerText().catch(() => '');
+
+const openWorld = async (folder) => {
+  await page.locator(`[data-world="${folder.replace(/\\/g, '\\\\')}"]`).first().click();
+  await page.locator('.details-open').click();
+  await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
+};
+const selectBox = async ({ from, to }) => {
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('b');
+  const view = await page.locator('.world-view-canvas').boundingBox();
+  // Low in the view, on the ground: a world may open looking at the horizon.
+  await page.mouse.click(view.x + view.width * 0.5, view.y + view.height * 0.8);
+  await page.mouse.click(view.x + view.width * 0.55, view.y + view.height * 0.85);
+  await page.getByRole('textbox', { name: 'From X', exact: true }).waitFor({ timeout: 10000 });
+  // Twice: a corner moved past the other swaps them.
+  for (let pass = 0; pass < 2; pass++) {
+    for (const [i, axis] of ['X', 'Y', 'Z'].entries()) {
+      for (const [name, v] of [[`From ${axis}`, from[i]], [`To ${axis}`, to[i]]]) {
+        const f = page.getByRole('textbox', { name, exact: true });
+        await f.fill(String(v));
+        await f.press('Enter');
+      }
+    }
+  }
+};
+const objectsTab = async (re) => {
+  await page.getByRole('tab', { name: 'Objects' }).click();
+  const ok = await page.waitForFunction((src) => new RegExp(src).test(document.querySelector('.history-content [role="status"]')?.textContent ?? ''), re.source, { timeout: 60000 }).then(() => true, () => false);
+  return { ok, status: await text('.history-content [role="status"]') };
+};
+
+try {
+  await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
+  await resize(page, 1440, 900);
+  await openWorld(world);
+
+  // ----- The keys
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('i');
+  const inspect = await pressed();
+  const panel = await page.locator('aside[aria-label="Inspect"]').count();
+  await page.keyboard.press('Shift+I');
+  const ruler = await pressed();
+  check('I chooses Inspect, with its inspector; Shift+I the ruler', inspect === 'Inspect' && panel === 1 && ruler === 'Ruler', `${inspect}, ${panel} panel, then ${ruler}`);
+
+  // ----- The Objects tab lists the selection's objects
+  await selectBox(BOX);
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('i');
+  const listedJava = await objectsTab(/5 block entities and 3 entities in the selection/);
+  const kinds = await page.locator('.history-content .objects-pick').allInnerTexts();
+  check('The Objects tab lists the selection: 5 block entities and 3 pigs', listedJava.ok && kinds.filter((k) => k === 'Pig').length === 3 && kinds.filter((k) => k === 'Chest').length === 3, `${listedJava.status} | ${kinds.join(', ')}`);
+
+  // ----- A chest, picked from the list
+  await page.locator('.history-content [role="row"]', { hasText: CHEST }).locator('.objects-pick').click();
+  await page.waitForFunction(() => /27 slots/.test(document.querySelector('.object-panel')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+  const chestPanel = await text('.object-panel');
+  check('Picking the chest opens its editor: 27 slots, and the loot table said', (await title()) === 'Chest' && /27 slots, 0 used/.test(chestPanel) && /loot table chests\/simple_dungeon/.test(chestPanel), chestPanel.slice(0, 160));
+  await page.getByRole('textbox', { name: 'Name of the chest', exact: true }).fill('Armory');
+  await page.getByRole('button', { name: 'Slot 4: empty' }).dblclick();
+  const picker = page.getByRole('dialog', { name: 'Put an item in Slot 4' });
+  await picker.waitFor({ timeout: 20000 });
+  await picker.getByRole('textbox', { name: 'Find an item' }).fill('ender pearl');
+  await picker.locator('[data-item="minecraft:ender_pearl"]').click();
+  const amount = picker.getByRole('textbox', { name: 'Count' });
+  await amount.fill('12');
+  await amount.press('Enter');
+  await picker.getByRole('button', { name: 'Put in' }).click();
+  const waiting = await page.getByRole('button', { name: /^Slot 4: Ender Pearl, 12$/ }).count();
+  await page.screenshot({ path: path.join(out, '1-chest.png') });
+  await page.getByRole('button', { name: /^Apply/ }).click();
+  const one = await badge(/1 unsaved change/);
+  await page.waitForFunction(() => /27 slots, 1 used/.test(document.querySelector('.object-panel')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+  await page.getByRole('tab', { name: 'History' }).click();
+  const step = await text('.history-content');
+  const readBack = await page.getByRole('button', { name: /^Slot 4: Ender Pearl, 12$/ }).count();
+  const named = await page.getByRole('textbox', { name: 'Name of the chest', exact: true }).inputValue();
+  check('Applied, the chest is one step, read back named with 12 ender pearls in slot 4', waiting === 1 && one && /Edit chest at 18 -1 48/.test(step) && readBack === 1 && named === 'Armory', `${step.slice(0, 120)}; waiting ${waiting}, read back ${readBack}, named ${named}`);
+
+  // ----- A pig, picked in the view by its box
+  await objectsTab(/in the selection/);
+  await page.locator('.history-content [role="row"]', { hasText: 'Pig' }).first().getByRole('button', { name: /^Go to Pig/ }).click();
+  // The camera moved: the outlines are read again around it.
+  await page.waitForTimeout(3000);
+  await page.screenshot({ path: path.join(out, '2-pig-outlined.png') });
+  const view = await page.locator('.world-view-canvas').boundingBox();
+  await page.mouse.click(view.x + view.width / 2, view.y + view.height / 2);
+  await page.waitForFunction(() => document.querySelector('.object-panel .edit-title')?.textContent === 'Pig', null, { timeout: 20000 }).catch(() => {});
+  const pig = await title();
+  const where = await text('.object-panel .object-where');
+  check('A click in the view on the pig picks it by its box', pig === 'Pig' && /^pig /.test(where), `${pig}: ${where}`);
+  await page.getByRole('textbox', { name: 'Name of the pig', exact: true }).fill('Porky');
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+Enter');
+  const two = await badge(/2 unsaved changes/);
+  await page.waitForFunction(() => /Pig "Porky"/.test(document.querySelector('.object-panel .edit-title')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+  check('Ctrl+Enter applies the name, read back in the title', two && (await title()) === 'Pig "Porky"', await title());
+  await page.screenshot({ path: path.join(out, '3-pig.png') });
+
+  // ----- Removing with the defaults spares the named one
+  await page.locator('.object-panel').getByRole('button', { name: 'Close' }).click();
+  const defaults = await page.locator('.object-panel input[type="checkbox"]').evaluateAll((c) => c.map((x) => x.checked));
+  check('Remove entities starts at the defaults: mobs, sparing named ones, pets, villagers', JSON.stringify(defaults) === JSON.stringify([true, false, false, true, true, true]), JSON.stringify(defaults));
+  await page.getByRole('button', { name: 'Count', exact: true }).click();
+  await page.locator('.object-panel [aria-label="Would remove"]').waitFor({ timeout: 30000 }).catch(() => {});
+  const counts = await text('.object-panel [aria-label="Would remove"]');
+  const remove = page.locator('.object-panel').getByRole('button', { name: /^Remove/ });
+  check('Counting finds 2 pigs, the named one spared', counts === 'Pig 2' && (await remove.innerText()) === 'Remove 2', `${counts}; ${await remove.innerText()}`);
+  await page.screenshot({ path: path.join(out, '4-remove.png') });
+  await remove.click();
+  const three = await badge(/3 unsaved changes/);
+  await page.getByRole('tab', { name: 'History' }).click();
+  check('Removing is one step, named for what it removes', three && /Remove 2 entities/.test(await text('.history-content')), await text('.history-content'));
+
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+s');
+  check('Saved', await badge(/No unsaved changes/, 180000));
+  const after = await objectsTab(/5 block entities and 1 entity in the selection/);
+  check('The Objects tab, read again, holds Porky alone of the pigs', after.ok && /Porky/.test(await text('.history-content')), after.status);
+
+  // ----- Bedrock, read only
+  await page.getByRole('button', { name: 'Library' }).first().click();
+  await openWorld(bedrockWorld);
+  await selectBox({ from: [-500, -64, -200], to: [-400, 120, -60] });
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('i');
+  const listedBedrock = await objectsTab(/block entities and \d+ entities in the selection/);
+  const bedrockKinds = await page.locator('.history-content .objects-pick').allInnerTexts();
+  const ids = await page.locator('.history-content .objects-pick').evaluateAll((b) => b.map((x) => x.getAttribute('title') ?? ''));
+  check('Bedrock objects are listed by their kinds, never as Cubit\'s wrapper', listedBedrock.ok && bedrockKinds.includes('Cow') && ids.includes('minecraft:chest_minecart') && ids.includes('minecraft:mob_spawner') && !ids.some((i) => i.startsWith('cubit:')), `${listedBedrock.status} | ${[...new Set(ids)].join(', ')}`);
+  await page.locator('.history-content [role="row"]', { hasText: 'Cow' }).first().locator('.objects-pick').click();
+  await page.waitForFunction(() => document.querySelector('.object-panel .edit-title')?.textContent === 'Cow', null, { timeout: 20000 }).catch(() => {});
+  const cowPanel = await text('.object-panel');
+  const nameDisabled = await page.getByRole('textbox', { name: 'Name of the cow', exact: true }).isDisabled().catch(() => false);
+  const applies = await page.locator('.object-panel').getByRole('button', { name: /^Apply/ }).count();
+  await page.locator('.object-panel').getByRole('radio', { name: 'Raw data' }).click();
+  const rawTree = await text('.object-panel [aria-label="Tags"]');
+  check('A Bedrock cow shows read only: disabled fields, no Apply, its record as the game stores it', (await title()) === 'Cow' && /shown as the game stores them/.test(cowPanel) && nameDisabled && applies === 0 && /identifier/.test(rawTree) && /minecraft:cow/.test(rawTree), `${cowPanel.slice(0, 120)}; name disabled ${nameDisabled}; ${applies} Apply; tree ${rawTree.slice(0, 80)}`);
+  await page.screenshot({ path: path.join(out, '5-bedrock-cow.png') });
+  await page.locator('.object-panel').getByRole('button', { name: 'Close' }).click();
+  check('Removing entities says it waits for Bedrock', /Removing entities by kind comes to Bedrock worlds after Java worlds/.test(await text('.object-panel')) && (await page.getByRole('button', { name: 'Count', exact: true }).count()) === 0);
+
+  check('No errors in the console', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
+} catch (error) {
+  await page.screenshot({ path: path.join(out, 'objects-error.png') }).catch(() => {});
+  check('Run completes', false, String(error?.message ?? error).split(/\r?\n/)[0]);
+}
+await harness.close();
+
+const disk = listed(world, BOX);
+const chest = disk.find((r) => r[0] === 'block' && r[1] === CHEST);
+const pigs = disk.filter((r) => r[0] === 'entity' && r[3] === 'minecraft:pig');
+// Block rows: block, x y z, kind, name, holds; entity rows: entity, UUID, x y z, kind, name.
+check('On disk: the chest is named Armory', chest?.[2] === 'minecraft:chest' && chest?.[3] === 'Armory', chest?.join(' | '));
+check('On disk: Porky alone of the pigs', pigs.length === 1 && pigs[0][4] === 'Porky', pigs.map((p) => p.join(' ')).join(' / '));
+const verified = cli('verify', world).stdout.trim().split(/\r?\n/).at(-1) ?? '';
+check('The world reads and writes back byte for byte', /byte for byte/.test(verified), verified);
+rmSync(saves, { recursive: true, force: true });
+
+const failed = results.filter((r) => !r.ok).length;
+console.log(`${results.length - failed} of ${results.length} passed`);
+process.exit(failed > 0 ? 1 : 0);

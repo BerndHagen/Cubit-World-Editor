@@ -159,6 +159,85 @@ export interface NativeEditResult {
   notes: string[];
 }
 
+export interface NativeObjectKey {
+  block?: number[];
+  uuid?: string;
+}
+
+export interface NativeObjectEntry {
+  key: NativeObjectKey;
+  id: string;
+  position: number[];
+  name?: string | null;
+  summary: string;
+  tamed: boolean;
+  villager: boolean;
+  riders: number;
+  group?: string | null;
+}
+
+export interface NativeSignSide {
+  lines: NativeTextLine[];
+  color: string;
+  glowing: boolean;
+}
+
+export interface NativeObjectView {
+  key: NativeObjectKey;
+  id: string;
+  dataVersion: number;
+  name?: NativeTextLine | null;
+  nameRich: boolean;
+  slots?: number | null;
+  items: { slot: string; id: string; count: number; extra: string[]; details: NativeItemDetails }[];
+  lootTable?: string | null;
+  signFront?: NativeSignSide | null;
+  signBack?: NativeSignSide | null;
+  signWaxed?: boolean | null;
+  entity?: { position: number[]; rotation: number[] } | null;
+  raw: NativeRawNode;
+  snbt: string;
+  readOnly?: string | null;
+}
+
+export interface NativeObjectEditSpec {
+  kind: string;
+  text?: NativeTextLineSpec;
+  slot?: number;
+  id?: string;
+  count?: number;
+  details?: NativeDetailsSpec;
+  back?: boolean;
+  lines?: NativeTextLineSpec[];
+  color?: string;
+  on?: boolean;
+  numbers?: number[];
+  path?: string[];
+  rawKey?: string;
+  value?: string;
+}
+
+export interface NativeObjectOperation {
+  name: string;
+  dimension: Dimension;
+  key: NativeObjectKey;
+  near: number[];
+  edits: NativeObjectEditSpec[];
+}
+
+export interface NativeRemoveEntitiesOperation {
+  name: string;
+  dimension: Dimension;
+  region: NativeRegion;
+  mobs: boolean;
+  drops: boolean;
+  things: boolean;
+  kinds?: string[];
+  keepNamed: boolean;
+  keepTamed: boolean;
+  keepVillagers: boolean;
+}
+
 export interface NativeRestoreOperation {
   name: string;
   dimension: Dimension;
@@ -325,6 +404,13 @@ export interface NativeEditor {
   previewTerrain(op: NativeTerrainOperation): Promise<NativeEditResult>;
   terrain(op: NativeTerrainOperation): Promise<NativeEditResult>;
   backups(): Promise<BackupInfo[]>;
+  objects(dimension: Dimension, region: NativeRegion): Promise<NativeObjectEntry[]>;
+  object(dimension: Dimension, key: NativeObjectKey, near: number[]): Promise<NativeObjectView | null>;
+  previewObject(op: NativeObjectOperation): Promise<NativeEditResult>;
+  editObject(op: NativeObjectOperation): Promise<NativeEditResult>;
+  removalCounts(op: NativeRemoveEntitiesOperation): Promise<{ id: string; count: number }[]>;
+  previewRemoveEntities(op: NativeRemoveEntitiesOperation): Promise<NativeEditResult>;
+  removeEntities(op: NativeRemoveEntitiesOperation): Promise<NativeEditResult>;
   previewRestore(op: NativeRestoreOperation): Promise<NativeEditResult>;
   restore(op: NativeRestoreOperation): Promise<NativeEditResult>;
   previewBrush(op: NativeBrushOperation): Promise<NativeEditResult>;

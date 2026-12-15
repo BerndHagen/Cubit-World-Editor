@@ -270,53 +270,35 @@ pub(crate) fn apply_raw(files: &mut Files<'_>, edits: &[&RawEdit]) -> Result<()>
     });
     for e in ordered {
         let doc = files.doc(e.file())?.ok_or_else(|| data_error(format!("{} is not there", e.file())))?;
-        match e {
-            RawEdit::Set { path, value, .. } => {
-                let Some((last, parent)) = path.split_last() else {
-                    if !matches!(value, Tag::Compound(_)) {
-                        return Err(data_error("a file's root is a compound"));
-                    }
-                    doc.tag = value.clone();
-                    continue;
-                };
-                let missing = || data_error(format!("{} is not there", path.join(" > ")));
-                match inside(&mut doc.tag, parent)? {
-                    Inner::Compound(c) => {
-                        if !c.contains_key(last) {
-                            return Err(missing());
-                        }
-                        c.insert(last.as_str(), value.clone());
-                    }
-                    Inner::List(l) => {
-                        let i: usize = last.parse().map_err(|_| missing())?;
-                        let kind = l.kind();
-                        let mut item = l.get_mut(i).ok_or_else(missing)?;
-                        item.set(value.clone()).map_err(|_| {
-                            data_error(format!(
-                                "a list of {} holds no {}",
-                                kind_name(kind),
-                                kind_name(value.kind())
-                            ))
-                        })?;
-                    }
-                    Inner::Bytes(v) => set_element(v, last, value, path)?,
-                    Inner::Ints(v) => set_element(v, last, value, path)?,
-                    Inner::Longs(v) => set_element(v, last, value, path)?,
+        apply_one(&mut doc.tag, e)?;
+    }
+    Ok(())
+}
+
+/// Applies one edit to a document's root tag.
+fn apply_one(root: &mut Tag, e: &RawEdit) -> Result<()> {
+    match e {
+        RawEdit::Set { path, value, .. } => {
+            let Some((last, parent)) = path.split_last() else {
+                if !matches!(value, Tag::Compound(_)) {
+                    return Err(data_error("a file's root is a compound"));
                 }
-            }
-            RawEdit::Add { path, key, value, .. } => match (inside(&mut doc.tag, path)?, key) {
-                (Inner::Compound(c), Some(k)) => {
-                    if k.is_empty() {
-                        return Err(data_error("a new tag has a name"));
+                *root = value.clone();
+                return Ok(());
+            };
+            let missing = || data_error(format!("{} is not there", path.join(" > ")));
+            match inside(root, parent)? {
+                Inner::Compound(c) => {
+                    if !c.contains_key(last) {
+                        return Err(missing());
                     }
-                    if c.contains_key(k) {
-                        return Err(data_error(format!("{k} is there already")));
-                    }
-                    c.insert(k.as_str(), value.clone());
+                    c.insert(last.as_str(), value.clone());
                 }
-                (Inner::List(l), None) => {
+                Inner::List(l) => {
+                    let i: usize = last.parse().map_err(|_| missing())?;
                     let kind = l.kind();
-                    l.push(value.clone()).map_err(|_| {
+                    let mut item = l.get_mut(i).ok_or_else(missing)?;
+                    item.set(value.clone()).map_err(|_| {
                         data_error(format!(
                             "a list of {} holds no {}",
                             kind_name(kind),
@@ -324,34 +306,83 @@ pub(crate) fn apply_raw(files: &mut Files<'_>, edits: &[&RawEdit]) -> Result<()>
                         ))
                     })?;
                 }
-                (Inner::Compound(_), None) => return Err(data_error("a new tag in a compound has a name")),
-                (Inner::List(_), Some(_)) => return Err(data_error("a list's items have no names")),
-                _ => return Err(data_error("an array's items are changed, not added, here")),
-            },
-            RawEdit::Remove { path, .. } => {
-                let (last, parent) = path.split_last().ok_or_else(|| data_error("a file's root stays"))?;
-                let gone = || data_error(format!("{} is not there", path.join(" > ")));
-                match inside(&mut doc.tag, parent)? {
-                    Inner::Compound(c) => {
-                        c.remove(last).ok_or_else(gone)?;
-                    }
-                    Inner::List(l) => {
-                        let i: usize = last.parse().map_err(|_| gone())?;
-                        if i >= l.len() {
-                            return Err(gone());
-                        }
-                        let mut n = 0;
-                        l.retain(|_| {
-                            n += 1;
-                            n - 1 != i
-                        });
-                    }
-                    _ => return Err(data_error("an array's items are changed, not taken out, here")),
+                Inner::Bytes(v) => set_element(v, last, value, path)?,
+                Inner::Ints(v) => set_element(v, last, value, path)?,
+                Inner::Longs(v) => set_element(v, last, value, path)?,
+            }
+        }
+        RawEdit::Add { path, key, value, .. } => match (inside(root, path)?, key) {
+            (Inner::Compound(c), Some(k)) => {
+                if k.is_empty() {
+                    return Err(data_error("a new tag has a name"));
                 }
+                if c.contains_key(k) {
+                    return Err(data_error(format!("{k} is there already")));
+                }
+                c.insert(k.as_str(), value.clone());
+            }
+            (Inner::List(l), None) => {
+                let kind = l.kind();
+                l.push(value.clone()).map_err(|_| {
+                    data_error(format!("a list of {} holds no {}", kind_name(kind), kind_name(value.kind())))
+                })?;
+            }
+            (Inner::Compound(_), None) => return Err(data_error("a new tag in a compound has a name")),
+            (Inner::List(_), Some(_)) => return Err(data_error("a list's items have no names")),
+            _ => return Err(data_error("an array's items are changed, not added, here")),
+        },
+        RawEdit::Remove { path, .. } => {
+            let (last, parent) = path.split_last().ok_or_else(|| data_error("a file's root stays"))?;
+            let gone = || data_error(format!("{} is not there", path.join(" > ")));
+            match inside(root, parent)? {
+                Inner::Compound(c) => {
+                    c.remove(last).ok_or_else(gone)?;
+                }
+                Inner::List(l) => {
+                    let i: usize = last.parse().map_err(|_| gone())?;
+                    if i >= l.len() {
+                        return Err(gone());
+                    }
+                    let mut n = 0;
+                    l.retain(|_| {
+                        n += 1;
+                        n - 1 != i
+                    });
+                }
+                _ => return Err(data_error("an array's items are changed, not taken out, here")),
             }
         }
     }
     Ok(())
+}
+
+/// Applies `edits` to one compound, such as a block entity's or an
+/// entity's data, in the order [`apply_raw`] applies a file's (their
+/// `file` is not looked at): paths start at the compound.
+pub fn apply_raw_to(root: &mut Tag, edits: &[RawEdit]) -> Result<()> {
+    if edits.iter().any(|e| e.path().iter().any(String::is_empty) && !matches!(e, RawEdit::Add { .. })) {
+        return Err(data_error("a path names each tag"));
+    }
+    let mut ordered: Vec<&RawEdit> = edits.iter().collect();
+    ordered.sort_by(|a, b| {
+        a.stage().cmp(&b.stage()).then_with(|| {
+            if a.stage() == 2 && b.stage() == 2 {
+                removal_order(b.path(), a.path())
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+    });
+    for e in ordered {
+        apply_one(root, e)?;
+    }
+    Ok(())
+}
+
+/// A compound as a tree of its tags, as [`read_raw`] gives a file's: for
+/// one object's data, which no page knows the tags of.
+pub fn raw_tree(tag: &Tag) -> RawNode {
+    node("", &mut Vec::new(), String::new(), tag)
 }
 
 /// Removals deeper first, and in one list later items first.

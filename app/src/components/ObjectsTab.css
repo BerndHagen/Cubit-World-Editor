@@ -1,0 +1,24 @@
+/* The Objects tab: the Find tab's list, a row per block entity or entity. */
+.objects-row {
+  grid-template-columns: minmax(110px, 160px) minmax(0, 1fr) 170px 40px;
+  cursor: pointer;
+}
+
+.objects-row.places-header {
+  cursor: default;
+}
+
+.objects-row.objects-picked {
+  background: var(--accent-tint);
+}
+
+.objects-holds {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-soft);
+}
+
+.objects-pick {
+  color: var(--text);
+}

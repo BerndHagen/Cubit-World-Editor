@@ -1010,6 +1010,36 @@ pub struct DetailsSpec {
     pub unbreakable: Option<bool>,
 }
 
+/// What to change of a stack's extra data, as the core takes it.
+pub(crate) fn details_edit(d: &DetailsSpec) -> Result<cubit_world::item_data::DetailsEdit> {
+    let name = match (&d.name, d.remove_name) {
+        (Some(_), Some(true)) => return Err(io_error("a name is either set or taken away")),
+        (Some(n), _) => Some(Some(n.clone().into())),
+        (None, Some(true)) => Some(None),
+        (None, _) => None,
+    };
+    let enchantments = d
+        .enchantments
+        .as_ref()
+        .map(|list| {
+            list.iter()
+                .map(|x| {
+                    u8::try_from(x.level)
+                        .map(|l| (x.id.clone(), l))
+                        .map_err(|_| io_error(format!("{} takes a level from 1 to 255", x.id)))
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?;
+    Ok(cubit_world::item_data::DetailsEdit {
+        name,
+        lore: d.lore.as_ref().map(|l| l.iter().cloned().map(Into::into).collect()),
+        enchantments,
+        damage: d.damage,
+        unbreakable: d.unbreakable,
+    })
+}
+
 /// What saving the world's data did.
 #[napi(object)]
 #[derive(Debug)]
@@ -1122,36 +1152,11 @@ pub fn save_world_data(folder: String, edits: Vec<DataEditSpec>) -> Result<Async
                         .details
                         .as_ref()
                         .ok_or_else(|| io_error("an item details edit says what changes"))?;
-                    let name = match (&d.name, d.remove_name) {
-                        (Some(_), Some(true)) => return Err(io_error("a name is either set or taken away")),
-                        (Some(n), _) => Some(Some(n.clone().into())),
-                        (None, Some(true)) => Some(None),
-                        (None, _) => None,
-                    };
-                    let enchantments = d
-                        .enchantments
-                        .as_ref()
-                        .map(|list| {
-                            list.iter()
-                                .map(|x| {
-                                    u8::try_from(x.level).map(|l| (x.id.clone(), l)).map_err(|_| {
-                                        io_error(format!("{} takes a level from 1 to 255", x.id))
-                                    })
-                                })
-                                .collect::<Result<Vec<_>>>()
-                        })
-                        .transpose()?;
                     DataEdit::PlayerItemDetails {
                         file: file()?,
                         container: container()?,
                         slot: e.key.clone(),
-                        details: cubit_world::item_data::DetailsEdit {
-                            name,
-                            lore: d.lore.as_ref().map(|l| l.iter().cloned().map(Into::into).collect()),
-                            enchantments,
-                            damage: d.damage,
-                            unbreakable: d.unbreakable,
-                        },
+                        details: details_edit(d)?,
                     }
                 }
                 other => return Err(io_error(format!("{other} is not a kind of world data edit"))),
@@ -1333,7 +1338,7 @@ pub struct RawNodeInfo {
     pub known: Option<String>,
 }
 
-fn raw_node_info(n: cubit_world::raw_data::RawNode) -> RawNodeInfo {
+pub(crate) fn raw_node_info(n: cubit_world::raw_data::RawNode) -> RawNodeInfo {
     RawNodeInfo {
         name: n.name,
         kind: cubit_nbt::snbt::kind_name(n.kind).to_owned(),

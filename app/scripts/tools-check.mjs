@@ -203,7 +203,7 @@ try {
   await stroke.selectOption('paint');
 
   // The ruler: two clicks, the distance between their centres.
-  await press('i');
+  await press('Shift+I');
   await page.mouse.click(...at(0.4, 0.55));
   await page.mouse.click(...at(0.6, 0.45));
   await page.waitForFunction(() => /Distance/.test(document.querySelector('.edit-facts')?.textContent ?? ''), null, { timeout: 5000 }).catch(() => {});

@@ -904,6 +904,34 @@ impl Chunk {
         push_compounds(level_mut(&mut self.doc, self.layout)?, "Entities", entities)
     }
 
+    /// Replaces the data of the block entity at its position in place,
+    /// keeping its place in the list; returns whether there was one. The
+    /// new data must keep the position.
+    pub fn replace_block_entity(&mut self, entity: Compound) -> Result<bool, ChunkError> {
+        let position = BlockEntity::new(&entity)
+            .position()
+            .ok_or_else(|| ChunkError::malformed("a block entity needs x, y and z"))?;
+        let key = self.layout.block_entities_key();
+        let level = level_mut(&mut self.doc, self.layout)?;
+        Ok(replace_compound(level, key, |c| BlockEntity::new(c).position() == Some(position), entity))
+    }
+
+    /// Replaces the first entity stored in the chunk itself (before 1.17)
+    /// for which `which` is true, in place; returns whether there was one.
+    pub fn replace_entity(
+        &mut self,
+        which: impl FnMut(&Entity<'_>) -> bool,
+        entity: Compound,
+    ) -> Result<bool, ChunkError> {
+        let mut which = which;
+        Ok(replace_compound(
+            level_mut(&mut self.doc, self.layout)?,
+            "Entities",
+            |c| which(&Entity::new(c)),
+            entity,
+        ))
+    }
+
     /// Removes the entities stored in the chunk itself (before 1.17) for
     /// which `remove` is true; returns how many.
     pub fn remove_entities(&mut self, remove: impl FnMut(&Entity<'_>) -> bool) -> Result<usize, ChunkError> {
@@ -939,6 +967,22 @@ pub(crate) fn remove_compounds(
     let before = list.len();
     list.retain(|t| !t.as_compound().is_some_and(|c| remove(&Entity::new(c))));
     before - list.len()
+}
+
+/// Replaces the first compound of the list `key` for which `which` is
+/// true, keeping its place; returns whether there was one.
+pub(crate) fn replace_compound(
+    parent: &mut Compound,
+    key: &str,
+    mut which: impl FnMut(&Compound) -> bool,
+    new: Compound,
+) -> bool {
+    let Some(Tag::List(list)) = parent.get_mut(key) else { return false };
+    let Some(i) = list.iter().position(|t| t.as_compound().is_some_and(&mut which)) else { return false };
+    match list.get_mut(i) {
+        Some(mut item) => item.set(Tag::Compound(new)).is_ok(),
+        None => false,
+    }
 }
 
 /// Index of a block in a section: y, then z, then x.

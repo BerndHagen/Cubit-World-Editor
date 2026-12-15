@@ -36,7 +36,7 @@ import { formatBytes, formatCount, formatDate } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { BackupInfo, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { BackupInfo, EnchantmentTableEntry, ItemTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { drawnBounds } from '../view/picture';
@@ -48,6 +48,9 @@ import { EditPanel, editProblem } from './EditPanel';
 import { ActivityPanel, type ActivityTab } from './ActivityPanel';
 import { PlacesPanel, type PlaceRow } from './PlacesPanel';
 import { FindPanel, type FindState } from './FindPanel';
+import { DEFAULT_REMOVE, ObjectPanel, type RemoveChoice } from './ObjectPanel';
+import { ObjectsTab } from './ObjectsTab';
+import { boxLines, editName, entityAt, nearOf, objectBox, sameKey, withEdit } from '../lib/objects';
 import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_WORDS, NO_PINS, pinsFor, togglePin, type Pins } from '../lib/biomes';
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
@@ -93,6 +96,11 @@ const PLAYER_MARKER_COLOR = [0.36, 0.86, 0.94, 1];
 const RESPAWN_MARKER_COLOR = [0.98, 0.78, 0.3, 1];
 /** Blocks a search found: green, apart from the spawn's pink, the players' cyan and the respawn points' amber. */
 const FOUND_MARKER_COLOR = [0.55, 0.92, 0.36, 1];
+/** Entities while Inspect is chosen: a pale outline of each one's box; the one picked in amber. */
+const OBJECT_COLOR = [0.86, 0.9, 0.84, 1];
+const PICKED_OBJECT_COLOR = [1, 0.78, 0.3, 1];
+/** How far around the camera's chunk entities are outlined, in chunks. */
+const OBJECT_RADIUS = 3;
 /** How many of a search's blocks, the nearest, the view marks: each is a few lines, and more would crowd the view. */
 const FOUND_MARKED = 300;
 /** How many chunks around the camera's the grid shows. */
@@ -105,7 +113,7 @@ const NETHER_MAP_CUT = 120;
 const MAP_INTERVAL = 250;
 
 /** What a click in the view does. */
-export type Tool = 'look' | 'select' | 'lasso' | 'wand' | 'pencil' | 'brush' | 'ruler' | 'shape' | 'line';
+export type Tool = 'look' | 'select' | 'lasso' | 'wand' | 'inspect' | 'pencil' | 'brush' | 'ruler' | 'shape' | 'line';
 const PAINTING = (t: Tool) => t === 'pencil' || t === 'brush';
 /** Tools that place what the inspector describes where blocks are clicked. */
 const PLACING = (t: Tool) => t === 'shape' || t === 'line';
@@ -251,6 +259,23 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [restoreBackup, setRestoreBackup] = useState<string | null>(null);
   const [restoreNotes, setRestoreNotes] = useState<string[]>([]);
   const [terrainAction, setTerrainAction] = useState<BrushAction>('erode');
+  // Inspect: the objects listed, those outlined around the camera, the one picked and the changes waiting for it.
+  const [objects, setObjects] = useState<ObjectEntry[] | null>(null);
+  const [objectsWhere, setObjectsWhere] = useState('');
+  const [nearby, setNearby] = useState<ObjectEntry[]>([]);
+  const nearbyRef = useRef(nearby);
+  nearbyRef.current = nearby;
+  const [picked, setPicked] = useState<{ key: ObjectKey; position: [number, number, number] } | null>(null);
+  const [pickedView, setPickedView] = useState<ObjectView | null>(null);
+  const [pickLoading, setPickLoading] = useState(false);
+  const [draft, setDraft] = useState<ObjectEdit[]>([]);
+  const [objectNote, setObjectNote] = useState<string | null>(null);
+  const [removeChoice, setRemoveChoice] = useState<RemoveChoice>(DEFAULT_REMOVE);
+  const [removalCounts, setRemovalCounts] = useState<{ id: string; count: number }[] | null>(null);
+  const [objectItems, setObjectItems] = useState<ItemTableEntry[] | null>(null);
+  const [objectEnchantments, setObjectEnchantments] = useState<EnchantmentTableEntry[] | null>(null);
+  const [itemSheet, setItemSheet] = useState<{ sheet: IconSheet; ids: Set<string> } | null>(null);
+  const [allItemIcons, setAllItemIcons] = useState(false);
   /** Read the backups again: a save takes one. */
   const [backupsAsk, setBackupsAsk] = useState(0);
   const [hollowInside, setHollowInside] = useState('');
@@ -725,11 +750,18 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     c.setLines('respawnMarker', respawnMarks.length > 0 ? respawnMarks.flatMap((p) => markerLines(p.block)) : null, RESPAWN_MARKER_COLOR);
     const found = find.result && find.result.dimension === dimension ? find.result.found.slice(0, FOUND_MARKED) : [];
     c.setLines('foundMarker', found.length > 0 ? found.flatMap((b) => markerLines([b.x, b.y, b.z])) : null, FOUND_MARKER_COLOR);
+    const boxed = tool === 'inspect' ? nearby.filter((o) => o.key.uuid && !sameKey(o.key, picked?.key)) : [];
+    c.setLines('objectBox', boxed.length > 0 ? boxed.flatMap((o) => boxLines(objectBox(o))) : null, OBJECT_COLOR);
+    c.setLines(
+      'pickedObject',
+      tool === 'inspect' && picked && pickedPosition ? boxLines(objectBox({ id: pickedView?.id ?? '', key: picked.key, position: pickedPosition })) : null,
+      PICKED_OBJECT_COLOR,
+    );
     c.setCut(cut.on ? cut.y : null);
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, dimension, find.result]);
+  useEffect(drawOverlays, [corners, shape, lassoOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, dimension, find.result, tool, nearby, picked, pickedView, draft]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -957,6 +989,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     if (steps) void run('preview', steps.name, steps.preview, (r) => setPreview(r.summary));
   };
   const doApply = () => {
+    if (tool === 'inspect') return applyObject();
     const steps = canRun ? currentSteps() : null;
     if (steps)
       void run('apply', steps.name, steps.apply, () => {
@@ -1019,7 +1052,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     }
   };
   /** The painting and placing tools and the ruler have their own inspector; the modes work on the selection. */
-  const inspectsTool = PAINTING(tool) || PLACING(tool) || tool === 'ruler';
+  const inspectsTool = PAINTING(tool) || PLACING(tool) || tool === 'ruler' || tool === 'inspect';
   /** The tool or operation places blocks from the pattern, so the hotbar shows. */
   const usesBlocks = (tool === 'pencil' || PLACING(tool) || (tool === 'brush' && (brush.action === 'paint' || brush.action === 'splatter')) || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay')));
   /** A mode for the selection, leaving a tool whose inspector would hide it. */
@@ -1216,6 +1249,166 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   const clickRef = useRef(onBlockClick);
   clickRef.current = onBlockClick;
+
+  // ----- Inspect: block entities and entities edited in place
+
+  /** Where the picked object is with the changes waiting: an entity moved shows at its new place. */
+  const pickedPosition = (() => {
+    if (!picked) return null;
+    const moved = [...draft].reverse().find((e) => e.kind === 'position');
+    return moved && moved.kind === 'position' ? moved.numbers : picked.position;
+  })();
+  /** Reads the object picked, again after a change: null where it is not there any more. */
+  const loadPicked = (key: ObjectKey, position: [number, number, number], fromBlock = false) => {
+    if (!dimension) return;
+    setPickLoading(true);
+    api.editor.object(dimension, key, nearOf(position)).then(
+      (view) => {
+        setPickLoading(false);
+        if (!view) {
+          setPicked(null);
+          setPickedView(null);
+          setObjectNote(fromBlock ? 'That block keeps no data of its own: click a chest, sign, spawner or a mob.' : 'It is not there any more.');
+          return;
+        }
+        setPicked({ key, position: view.entity ? view.entity.position : position });
+        setPickedView(view);
+      },
+      (e: Error) => {
+        setPickLoading(false);
+        setObjectNote(e.message);
+      },
+    );
+  };
+  const pickObject = (key: ObjectKey, position: [number, number, number], fromBlock = false) => {
+    if (draft.length > 0 && !sameKey(key, picked?.key)) setObjectNote('The changes to the last one were dropped: apply them first to keep them.');
+    else setObjectNote(null);
+    if (!sameKey(key, picked?.key)) setDraft([]);
+    setPicked({ key, position });
+    setPickedView(null);
+    loadPicked(key, position, fromBlock);
+  };
+  const closePicked = () => {
+    setPicked(null);
+    setPickedView(null);
+    setDraft([]);
+    setObjectNote(null);
+  };
+  /** A click with Inspect: the nearest entity's box along the ray, or the block behind it. */
+  const onInspect = (origin: Vec3, direction: readonly number[], hit: PickHit | null) => {
+    const entity = entityAt(origin, direction, nearbyRef.current);
+    if (entity && (!hit || entity.t < hit.distance)) return pickObject(entity.entry.key, entity.entry.position);
+    if (hit) pickObject({ block: [...hit.block] as [number, number, number] }, [...hit.block] as [number, number, number], true);
+  };
+  const inspectRef = useRef(onInspect);
+  inspectRef.current = onInspect;
+  const applyObject = () => {
+    if (!dimension || !picked || !pickedView || draft.length === 0 || busy) return;
+    const op: ObjectOperation = { name: editName(pickedView, picked.position), dimension, key: picked.key, near: nearOf(picked.position), edits: draft };
+    const next = pickedPosition ?? picked.position;
+    void run('apply', op.name, () => api.editor.editObject(op), () => {
+      setDraft([]);
+      loadPicked(picked.key, next);
+    });
+  };
+  /** The area around the camera whose entities are outlined. */
+  const nearbyRegion = (): RegionSpec | null =>
+    cameraChunk
+      ? {
+          kind: 'box',
+          from: [(cameraChunk[0] - OBJECT_RADIUS) * 16, gridRange[0], (cameraChunk[1] - OBJECT_RADIUS) * 16],
+          to: [(cameraChunk[0] + OBJECT_RADIUS) * 16 + 15, gridRange[1], (cameraChunk[1] + OBJECT_RADIUS) * 16 + 15],
+        }
+      : null;
+  const historyKey = history.map((h) => `${h.applied ? 1 : 0}`).join('');
+  // The entities around the camera, outlined while Inspect is chosen; read again as the camera moves on or the world changes.
+  useEffect(() => {
+    if (tool !== 'inspect' || !editorReady || !dimension) return;
+    const where = nearbyRegion();
+    if (!where) return;
+    let live = true;
+    api.editor.objects(dimension, where).then(
+      (list) => live && setNearby(list),
+      () => live && setNearby([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [tool, editorReady, dimension, cameraChunk?.[0], cameraChunk?.[1], gridRange[0], gridRange[1], historyKey]);
+  // The Objects tab: what the selection holds, else what is around the camera.
+  const objectsShown = tool === 'inspect' || activityTab === 'objects';
+  const regionKey = region ? JSON.stringify(region) : '';
+  const refreshObjects = () => {
+    if (!editorReady || !dimension) return;
+    const where = region ?? nearbyRegion();
+    if (!where) return;
+    const words = region ? 'in the selection' : 'around the camera';
+    api.editor.objects(dimension, where).then(
+      (list) => {
+        setObjects(list);
+        setObjectsWhere(words);
+      },
+      (e: Error) => setNotice({ text: `The objects could not be read: ${e.message}`, error: true }),
+    );
+  };
+  useEffect(() => {
+    if (objectsShown) refreshObjects();
+  }, [objectsShown, editorReady, dimension, regionKey, historyKey, region ? '' : `${cameraChunk?.[0]},${cameraChunk?.[1]}`]);
+  // Undo and redo change what the picked object holds: read it again.
+  useEffect(() => {
+    if (picked && tool === 'inspect') loadPicked(picked.key, picked.position);
+  }, [historyKey]);
+  // Counts are for the choices and selection they were made with.
+  useEffect(() => setRemovalCounts(null), [removeChoice, regionKey, historyKey, dimension]);
+  const removeOperation = (): RemoveEntitiesOperation | null =>
+    region && dimension ? { name: 'Remove entities', dimension, region, kinds: null, ...removeChoice } : null;
+  const countRemoval = async () => {
+    const op = removeOperation();
+    if (!op || busy) return;
+    try {
+      const counts = await track('preview', 'Count entities to remove', () => api.editor.removalCounts(op), () => ({}));
+      if (counts) setRemovalCounts(counts);
+    } catch (e) {
+      setNotice({ text: (e as Error).message, error: true });
+    }
+  };
+  const doRemoveEntities = () => {
+    const op = removeOperation();
+    if (!op || busy || !removalCounts) return;
+    const total = removalCounts.reduce((n, k) => n + k.count, 0);
+    const named = { ...op, name: `Remove ${total} ${total === 1 ? 'entity' : 'entities'}` };
+    void run('apply', named.name, () => api.editor.removeEntities(named), () => setRemovalCounts(null));
+  };
+  // The items of the world's version and their pictures, for a container's slots.
+  useEffect(() => {
+    if (tool !== 'inspect' || objectItems || !world.dataVersion || bedrock) return;
+    api.world.items(world.dataVersion).then(setObjectItems, () => setObjectItems([]));
+    api.world.enchantments(world.dataVersion).then(setObjectEnchantments, () => setObjectEnchantments([]));
+  }, [tool, world.dataVersion, bedrock]);
+  const wantedIcons = (() => {
+    const ids = new Set<string>(pickedView?.items.map((i) => i.id) ?? []);
+    for (const e of draft) if (e.kind === 'set_item') ids.add(e.id);
+    if (allItemIcons) for (const i of objectItems ?? []) ids.add(i.id);
+    return [...ids].sort();
+  })();
+  const wantedKey = wantedIcons.join(',');
+  useEffect(() => {
+    if (wantedIcons.length === 0 || wantedIcons.every((id) => itemSheet?.ids.has(id))) return;
+    let stale = false;
+    api.world
+      .itemIcons(folder, wantedIcons.slice(0, 2048))
+      .then(async (drawn) => {
+        if (stale || !drawn) return;
+        const sheet = await drawIcons(drawn.icons, drawn.level0, drawn.size);
+        if (stale) return URL.revokeObjectURL(sheet.url);
+        setItemSheet({ sheet, ids: new Set(wantedIcons) });
+      })
+      // Without pictures the slots name their items.
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [wantedKey]);
   /** Cut-away on at the camera's height, or off. */
   const toggleCut = () => setCut((c) => (c.on ? { ...c, on: false } : { on: true, y: stats ? Math.floor(stats.camera.y) : c.y }));
   const clearSelection = () => {
@@ -1346,7 +1539,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'x') toggleCut();
     else if (key === 'p') setTool('pencil');
     else if (key === 'u') setTool('brush');
-    else if (key === 'i') setTool('ruler');
+    else if (key === 'i' && e.shiftKey) setTool('ruler');
+    else if (key === 'i') setTool('inspect');
+    else if (e.key === 'Escape' && tool === 'inspect' && picked) closePicked();
     else if (key === 'h' && e.shiftKey) chooseMode('hollow');
     else if (key === 'n' && e.shiftKey) chooseMode('naturalize');
     else if (e.key === 'Delete' && e.shiftKey) chooseMode('delete');
@@ -1802,15 +1997,16 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
      * the hover, which may still answer for where the cursor was before.
      * While looking around, along the crosshair.
      */
-    const pickAtClick = (e: MouseEvent): Promise<PickHit | null> => {
+    const clickDirection = (e: MouseEvent) => {
       const locked = document.pointerLockElement === element;
       const rect = element.getBoundingClientRect();
       const aspect = element.width / Math.max(1, element.height);
-      const direction = locked
+      return locked
         ? forward(camera.yaw, camera.pitch)
         : rayThrough(camera.yaw, camera.pitch, FOV, aspect, ((e.clientX - rect.left) / rect.width) * 2 - 1, 1 - ((e.clientY - rect.top) / rect.height) * 2);
-      return api.viewer.pick([camera.x, camera.y, camera.z], direction, distanceRef.current * 16, false);
     };
+    const pickAtClick = (e: MouseEvent): Promise<PickHit | null> =>
+      api.viewer.pick([camera.x, camera.y, camera.z], clickDirection(e), distanceRef.current * 16, false);
     const onClick = (e: MouseEvent) => {
       if (swallowClick) {
         swallowClick = false;
@@ -1819,6 +2015,15 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       const t = toolRef.current;
       // The pencil and the brush work on press, drag and release, not on clicks.
       if (PAINTING(t)) return;
+      if (t === 'inspect') {
+        const origin: Vec3 = [camera.x, camera.y, camera.z];
+        const direction = clickDirection(e);
+        api.viewer
+          .pick(origin, direction, distanceRef.current * 16, false)
+          .then((hit) => !disposed && inspectRef.current(origin, direction, hit))
+          .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
+        return;
+      }
       if (t !== 'look') {
         pickAtClick(e)
           .then((hit) => !disposed && hit && clickRef.current(hit))
@@ -2021,6 +2226,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="box" label="Box select" keys="B" pressed={tool === 'select'} onClick={() => setTool('select')} />
         <ToolButton icon="lasso" label="Lasso" keys="O" detail="Takes the columns inside the corners, from the lowest block clicked to the highest." pressed={tool === 'lasso'} onClick={() => setTool('lasso')} />
         <ToolButton icon="wand" label="Magic wand" keys="M" pressed={tool === 'wand'} onClick={() => setTool('wand')} />
+        <ToolButton icon="inspect" label="Inspect" keys="I" detail="Click a chest, sign, spawner or mob to edit its data; entities show as outlined boxes." pressed={tool === 'inspect'} onClick={() => setTool('inspect')} />
         <span className="world-view-tools-sep" />
         <ToolButton icon="fill" label="Fill" keys="Shift+F" pressed={!inspectsTool && mode === 'fill'} onClick={() => chooseMode('fill')} />
         <ToolButton icon="replace" label="Replace" keys="R" pressed={!inspectsTool && mode === 'replace'} onClick={() => chooseMode('replace')} />
@@ -2049,7 +2255,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="grid" label="Chunk grid" keys="C" detail="Chunk corners in red, sections of the camera's chunk in blue, region file borders in yellow." pressed={chunkGrid} onClick={() => setChunkGrid((g) => !g)} />
         <ToolButton icon="map" label="Map" keys="Shift+M" detail="The loaded land from above; click it to go there." pressed={mapOpen} onClick={() => setMapOpen((o) => !o)} />
         <ToolButton icon="cutaway" label="Cut away" keys="X" detail="Leaves out the blocks above the camera's height, to see inside. The height is in the Places tab." pressed={cut.on} onClick={toggleCut} />
-        <ToolButton icon="ruler" label="Ruler" keys="I" pressed={tool === 'ruler'} onClick={() => setTool('ruler')} />
+        <ToolButton icon="ruler" label="Ruler" keys="Shift+I" pressed={tool === 'ruler'} onClick={() => setTool('ruler')} />
       </div>
       <div className="world-view-work">
       <div className="world-view-main">
@@ -2170,6 +2376,24 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onTab={setActivityTab}
         placesCount={`${bookmarks.length} ${bookmarks.length === 1 ? 'bookmark' : 'bookmarks'}`}
         findCount={find.result && !find.result.cancelled ? `${formatCount(find.result.total)} found` : ''}
+        objectsCount={objects ? `${formatCount(objects.length)} ${objectsWhere}` : ''}
+        objects={
+          <ObjectsTab
+            entries={objects}
+            where={objectsWhere}
+            picked={picked?.key ?? null}
+            ready={editorReady && !!dimension}
+            onRefresh={refreshObjects}
+            onPick={(o) => {
+              setTool('inspect');
+              pickObject(o.key, o.position);
+            }}
+            onGo={(o) => {
+              const look = lookoutFor(nearOf(o.position));
+              control.current?.goTo(look.position, look.yaw, look.pitch);
+            }}
+          />
+        }
         find={
           <FindPanel
             state={find}
@@ -2207,7 +2431,32 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         }
       />
       </div>
-      {(
+      {tool === 'inspect' ? (
+        <ObjectPanel
+          view={pickedView}
+          loading={pickLoading}
+          position={pickedPosition}
+          draft={draft}
+          onEdit={(e) => setDraft((d) => withEdit(d, e))}
+          onDiscard={() => setDraft([])}
+          onApply={applyObject}
+          onClose={closePicked}
+          items={objectItems}
+          icons={itemSheet?.sheet ?? null}
+          enchantments={objectEnchantments}
+          onWantAllIcons={() => setAllItemIcons(true)}
+          hasSelection={!!region}
+          removeRefused={bedrock ? 'Removing entities by kind comes to Bedrock worlds after Java worlds. Delete chunks takes entities with their chunks.' : null}
+          remove={removeChoice}
+          onRemoveChoice={setRemoveChoice}
+          counts={removalCounts}
+          onCount={() => void countRemoval()}
+          onRemove={doRemoveEntities}
+          busy={busy || !editorReady}
+          note={editNote ?? objectNote}
+          error={editError}
+        />
+      ) : (
       <EditPanel
         tool={tool}
         mode={mode}

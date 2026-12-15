@@ -2022,3 +2022,590 @@ impl Editor {
         AsyncTask::new(SaveTask { stage: self.stage.clone(), running: self.running.clone(), save: false })
     }
 }
+
+// ----- Objects: block entities and entities edited in place
+
+/// Which object: a block entity by its block, or an entity by its UUID.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct ObjectKeySpec {
+    pub block: Option<Vec<i32>>,
+    /// As `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`.
+    pub uuid: Option<String>,
+}
+
+fn object_key(k: &ObjectKeySpec) -> Result<cubit_world::objects::ObjectKey> {
+    use cubit_world::objects::ObjectKey;
+    match (&k.block, &k.uuid) {
+        (Some(b), None) => Ok(ObjectKey::Block(corner(b, "block")?)),
+        (None, Some(u)) => cubit_world::players::parse_uuid(u)
+            .map(ObjectKey::Entity)
+            .ok_or_else(|| error(format!("{u} is not a UUID"))),
+        _ => Err(error("an object is a block or an entity's UUID")),
+    }
+}
+
+fn key_spec(k: cubit_world::objects::ObjectKey) -> ObjectKeySpec {
+    match k {
+        cubit_world::objects::ObjectKey::Block(b) => ObjectKeySpec { block: Some(b.to_vec()), uuid: None },
+        cubit_world::objects::ObjectKey::Entity(u) => {
+            ObjectKeySpec { block: None, uuid: Some(cubit_world::players::format_uuid(u)) }
+        }
+    }
+}
+
+/// An object as the Objects list shows it.
+#[napi(object)]
+#[derive(Debug)]
+pub struct ObjectEntry {
+    pub key: ObjectKeySpec,
+    pub id: String,
+    /// A block entity's block, an entity's feet.
+    pub position: Vec<f64>,
+    pub name: Option<String>,
+    pub summary: String,
+    pub tamed: bool,
+    pub villager: bool,
+    pub riders: u32,
+    /// `mob`, `drop` or `thing`; absent for a block entity.
+    pub group: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct ObjectsTask {
+    stage: Arc<Mutex<Stage>>,
+    running: Running,
+    dimension: Dimension,
+    region: Region,
+}
+
+impl Task for ObjectsTask {
+    type Output = Vec<ObjectEntry>;
+    type JsValue = Vec<ObjectEntry>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        use cubit_world::objects::{EntityGroup, ObjectKey, entity_group};
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_guard, progress) = RunningGuard::start(&self.running);
+        let list = stage.objects(self.dimension, &self.region, &progress).map_err(error)?;
+        Ok(list
+            .into_iter()
+            .map(|o| ObjectEntry {
+                group: matches!(o.key, ObjectKey::Entity(_)).then(|| {
+                    match entity_group(&o.id) {
+                        EntityGroup::Mob => "mob",
+                        EntityGroup::Drop => "drop",
+                        EntityGroup::Thing => "thing",
+                    }
+                    .to_owned()
+                }),
+                key: key_spec(o.key),
+                id: o.id,
+                position: o.position.to_vec(),
+                name: o.name,
+                summary: o.summary,
+                tamed: o.tamed,
+                villager: o.villager,
+                riders: u32::try_from(o.riders).unwrap_or(u32::MAX),
+            })
+            .collect())
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// One side of a sign.
+#[napi(object)]
+#[derive(Debug)]
+pub struct SignSideView {
+    pub lines: Vec<crate::TextLineSpec>,
+    /// A dye name, such as `black`.
+    pub color: String,
+    pub glowing: bool,
+}
+
+/// An entity's place and facing.
+#[napi(object)]
+#[derive(Debug)]
+pub struct EntityPlaceView {
+    pub position: Vec<f64>,
+    /// Yaw and pitch in degrees.
+    pub rotation: Vec<f64>,
+}
+
+/// One object's data as its editor shows it: the fields Cubit edits by
+/// kind, and every tag as a tree.
+#[napi(object)]
+#[derive(Debug)]
+pub struct ObjectView {
+    pub key: ObjectKeySpec,
+    pub id: String,
+    /// The data version it is kept at: its chunk's.
+    pub data_version: i32,
+    pub name: Option<crate::TextLineSpec>,
+    /// The name holds more than one style: `name` is its plain text.
+    pub name_rich: bool,
+    /// A container's slots, and the stacks in them (`slot` as a number).
+    pub slots: Option<u32>,
+    pub items: Vec<crate::ItemStackInfo>,
+    pub loot_table: Option<String>,
+    pub sign_front: Option<SignSideView>,
+    /// From 1.20 on.
+    pub sign_back: Option<SignSideView>,
+    pub sign_waxed: Option<bool>,
+    pub entity: Option<EntityPlaceView>,
+    pub raw: crate::RawNodeInfo,
+    /// Every tag in the game's notation.
+    pub snbt: String,
+    /// Why it cannot be edited, where it cannot: a Bedrock world's objects
+    /// are shown as the game stores them, read only for now.
+    pub read_only: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct ObjectTask {
+    stage: Arc<Mutex<Stage>>,
+    dimension: Dimension,
+    key: cubit_world::objects::ObjectKey,
+    near: [i32; 3],
+}
+
+fn sign_side(c: &cubit_nbt::Compound, back: bool, dv: i32) -> SignSideView {
+    use cubit_world::objects::sign_lines;
+    let side = c.get_compound(if back { "back_text" } else { "front_text" });
+    let color =
+        side.and_then(|s| s.get_str("color")).or_else(|| c.get_str("Color")).unwrap_or("black").to_owned();
+    let glowing =
+        side.and_then(|s| s.get_i64("has_glowing_text")).or_else(|| c.get_i64("GlowingText")).unwrap_or(0)
+            != 0;
+    let mut lines: Vec<crate::TextLineSpec> = sign_lines(c, back, dv).iter().map(Into::into).collect();
+    lines.resize_with(4, || crate::TextLineSpec {
+        text: String::new(),
+        color: None,
+        bold: false,
+        italic: true,
+    });
+    SignSideView { lines, color, glowing }
+}
+
+impl Task for ObjectTask {
+    type Output = Option<ObjectView>;
+    type JsValue = Option<ObjectView>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        use cubit_nbt::Tag;
+        use cubit_world::objects::{SIGN_SIDES_FORM, container_slots, is_sign};
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((c, dv)) = stage.object(self.dimension, self.key, self.near).map_err(error)? else {
+            return Ok(None);
+        };
+        if let Some(record) = cubit_world::objects::bedrock_record(&c) {
+            let block = match self.key {
+                cubit_world::objects::ObjectKey::Block(p) => {
+                    stage.block_name(self.dimension, p).map_err(error)?
+                }
+                cubit_world::objects::ObjectKey::Entity(_) => None,
+            };
+            return Ok(Some(bedrock_view(self.key, &c, record, dv, block.as_deref())));
+        }
+        let id = c.get_str("id").unwrap_or("").to_owned();
+        let (name, name_rich) = match c.get("CustomName") {
+            Some(t) => {
+                let (line, rich) = cubit_world::item_data::read_text_at(t, dv);
+                (Some((&line).into()), rich)
+            }
+            None => (None, false),
+        };
+        let slots = container_slots(&id);
+        let items = c
+            .get_list("Items")
+            .map(|l| {
+                l.iter()
+                    .filter_map(Tag::as_compound)
+                    .map(|stack| crate::ItemStackInfo {
+                        container: "container".into(),
+                        slot: stack.get_i64("Slot").unwrap_or(0).to_string(),
+                        id: stack.get_str("id").unwrap_or("").to_owned(),
+                        count: stack
+                            .get_i64("count")
+                            .or_else(|| stack.get_i64("Count"))
+                            .map_or(1.0, |n| to_f64(n.unsigned_abs())),
+                        extra: stack
+                            .get_compound("components")
+                            .or_else(|| stack.get_compound("tag"))
+                            .map(|e| e.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect())
+                            .unwrap_or_default(),
+                        details: (&cubit_world::item_data::read_details(stack, dv)).into(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let sign = is_sign(&id);
+        let entity = matches!(self.key, cubit_world::objects::ObjectKey::Entity(_)).then(|| {
+            let nums = |k: &str| -> Vec<f64> {
+                c.get_list(k)
+                    .map(|l| {
+                        l.iter()
+                            .map(|t| match t {
+                                Tag::Double(v) => *v,
+                                Tag::Float(v) => f64::from(*v),
+                                _ => 0.0,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            EntityPlaceView { position: nums("Pos"), rotation: nums("Rotation") }
+        });
+        let root = Tag::Compound(c.clone());
+        Ok(Some(ObjectView {
+            key: key_spec(self.key),
+            id,
+            data_version: dv,
+            name,
+            name_rich,
+            slots: slots.map(u32::from),
+            items,
+            loot_table: c.get_str("LootTable").map(str::to_owned),
+            sign_front: sign.then(|| sign_side(&c, false, dv)),
+            sign_back: (sign && dv >= SIGN_SIDES_FORM).then(|| sign_side(&c, true, dv)),
+            sign_waxed: (sign && dv >= SIGN_SIDES_FORM).then(|| c.get_i64("is_waxed").unwrap_or(0) != 0),
+            entity,
+            raw: crate::raw_node_info(cubit_world::raw_data::raw_tree(&root)),
+            snbt: cubit_nbt::snbt::to_snbt(&root),
+            read_only: None,
+        }))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// A Bedrock world's object as its editor shows it: named by its kind, its
+/// place from the stage, and every tag of the record as the game stores it;
+/// no fields to edit, as editing Bedrock objects is refused for now.
+fn bedrock_view(
+    key: cubit_world::objects::ObjectKey,
+    wrapper: &cubit_nbt::Compound,
+    record: &cubit_nbt::Compound,
+    dv: i32,
+    block: Option<&str>,
+) -> ObjectView {
+    use cubit_nbt::Tag;
+    let nums = |k: &str| -> Vec<f64> {
+        wrapper
+            .get_list(k)
+            .map(|l| {
+                l.iter()
+                    .map(|t| match t {
+                        Tag::Double(v) => *v,
+                        Tag::Float(v) => f64::from(*v),
+                        _ => 0.0,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let root = Tag::Compound(record.clone());
+    ObjectView {
+        key: key_spec(key),
+        id: cubit_world::objects::kind_of(wrapper, block),
+        data_version: dv,
+        name: record.get_str("CustomName").filter(|n| !n.is_empty()).map(|n| crate::TextLineSpec {
+            text: n.to_owned(),
+            color: None,
+            bold: false,
+            italic: false,
+        }),
+        name_rich: false,
+        slots: None,
+        items: Vec::new(),
+        loot_table: None,
+        sign_front: None,
+        sign_back: None,
+        sign_waxed: None,
+        entity: matches!(key, cubit_world::objects::ObjectKey::Entity(_))
+            .then(|| EntityPlaceView { position: nums("Pos"), rotation: nums("Rotation") }),
+        raw: crate::raw_node_info(cubit_world::raw_data::raw_tree(&root)),
+        snbt: cubit_nbt::snbt::to_snbt(&root),
+        read_only: Some(
+            "Bedrock objects are shown as the game stores them. Editing them comes after Java's.".to_owned(),
+        ),
+    }
+}
+
+/// One change to an object.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct ObjectEditSpec {
+    /// `name`, `set_item`, `item_count`, `item_details`, `remove_item`,
+    /// `sign_lines`, `sign_color`, `sign_glowing`, `sign_waxed`,
+    /// `position`, `rotation`, `raw_set`, `raw_add` or `raw_remove`.
+    pub kind: String,
+    /// For `name`: the name, absent takes it away.
+    pub text: Option<crate::TextLineSpec>,
+    pub slot: Option<u32>,
+    /// For `set_item`: the item.
+    pub id: Option<String>,
+    pub count: Option<u32>,
+    pub details: Option<crate::DetailsSpec>,
+    /// For a sign: the back side.
+    pub back: Option<bool>,
+    pub lines: Option<Vec<crate::TextLineSpec>>,
+    /// For `sign_color`: a dye name.
+    pub color: Option<String>,
+    /// For `sign_glowing` and `sign_waxed`.
+    pub on: Option<bool>,
+    /// For `position` (x, y, z) and `rotation` (yaw, pitch).
+    pub numbers: Option<Vec<f64>>,
+    /// For the raw changes: the tag's path from the object's compound, the
+    /// new tag's name (adding to a compound), and the value in the game's notation.
+    pub path: Option<Vec<String>>,
+    pub raw_key: Option<String>,
+    pub value: Option<String>,
+}
+
+#[allow(clippy::cast_possible_truncation)] // Angles are kept as floats by the game.
+fn object_edit(e: &ObjectEditSpec) -> Result<cubit_world::objects::ObjectEdit> {
+    use cubit_world::objects::ObjectEdit;
+    use cubit_world::raw_data::RawEdit;
+    let slot = || e.slot.and_then(|s| u8::try_from(s).ok()).ok_or_else(|| error("the change names a slot"));
+    let count = || {
+        e.count.and_then(|c| u8::try_from(c).ok()).ok_or_else(|| error("the change names a count up to 99"))
+    };
+    let back = e.back.unwrap_or(false);
+    let on = || e.on.ok_or_else(|| error("the change says on or off"));
+    let nums = |n: usize| {
+        e.numbers
+            .clone()
+            .filter(|v| v.len() == n)
+            .ok_or_else(|| error(format!("the change gives {n} numbers")))
+    };
+    let path = || e.path.clone().ok_or_else(|| error("a raw change names its tag"));
+    let value = || {
+        let text = e.value.clone().unwrap_or_default();
+        cubit_nbt::snbt::parse(&text).map_err(|why| error(format!("{text}: {why}")))
+    };
+    Ok(match e.kind.as_str() {
+        "name" => ObjectEdit::Name(e.text.clone().map(Into::into)),
+        "set_item" => ObjectEdit::SetItem {
+            slot: slot()?,
+            id: e.id.clone().ok_or_else(|| error("the change names an item"))?,
+            count: count()?,
+        },
+        "item_count" => ObjectEdit::ItemCount { slot: slot()?, count: count()? },
+        "item_details" => ObjectEdit::ItemDetails {
+            slot: slot()?,
+            details: crate::details_edit(
+                e.details.as_ref().ok_or_else(|| error("the change says what of the item changes"))?,
+            )?,
+        },
+        "remove_item" => ObjectEdit::RemoveItem { slot: slot()? },
+        "sign_lines" => ObjectEdit::SignLines {
+            back,
+            lines: e
+                .lines
+                .clone()
+                .ok_or_else(|| error("the change gives the lines"))?
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        },
+        "sign_color" => ObjectEdit::SignColor {
+            back,
+            color: e.color.clone().ok_or_else(|| error("the change names a dye"))?,
+        },
+        "sign_glowing" => ObjectEdit::SignGlowing { back, glowing: on()? },
+        "sign_waxed" => ObjectEdit::SignWaxed(on()?),
+        "position" => {
+            let v = nums(3)?;
+            ObjectEdit::Position([v[0], v[1], v[2]])
+        }
+        "rotation" => {
+            let v = nums(2)?;
+            ObjectEdit::Rotation([v[0] as f32, v[1] as f32])
+        }
+        "raw_set" => {
+            ObjectEdit::Raw(vec![RawEdit::Set { file: String::new(), path: path()?, value: value()? }])
+        }
+        "raw_add" => ObjectEdit::Raw(vec![RawEdit::Add {
+            file: String::new(),
+            path: path()?,
+            key: e.raw_key.clone(),
+            value: value()?,
+        }]),
+        "raw_remove" => ObjectEdit::Raw(vec![RawEdit::Remove { file: String::new(), path: path()? }]),
+        other => return Err(error(format!("{other} is not a change to an object"))),
+    })
+}
+
+/// Changes to one object, staged as one operation.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct ObjectOperation {
+    pub name: String,
+    pub dimension: String,
+    pub key: ObjectKeySpec,
+    /// A block where the object is now: an entity is looked for in its chunk.
+    pub near: Vec<i32>,
+    pub edits: Vec<ObjectEditSpec>,
+}
+
+/// Removing the region's entities by kind.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct RemoveEntitiesOperation {
+    pub name: String,
+    pub dimension: String,
+    pub region: RegionSpec,
+    pub mobs: bool,
+    pub drops: bool,
+    pub things: bool,
+    pub kinds: Option<Vec<String>>,
+    pub keep_named: bool,
+    pub keep_tamed: bool,
+    pub keep_villagers: bool,
+}
+
+/// How many of one kind.
+#[napi(object)]
+#[derive(Debug)]
+pub struct KindCount {
+    pub id: String,
+    pub count: f64,
+}
+
+#[derive(Debug)]
+pub struct RemovalCountsTask {
+    stage: Arc<Mutex<Stage>>,
+    running: Running,
+    dimension: Dimension,
+    region: Region,
+    filter: cubit_world::objects::RemoveFilter,
+}
+
+impl Task for RemovalCountsTask {
+    type Output = Vec<KindCount>;
+    type JsValue = Vec<KindCount>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_guard, progress) = RunningGuard::start(&self.running);
+        let counts =
+            stage.removal_counts(self.dimension, &self.region, &self.filter, &progress).map_err(error)?;
+        Ok(counts.into_iter().map(|(id, n)| KindCount { id, count: to_f64(n) }).collect())
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+fn remove_filter(op: &RemoveEntitiesOperation) -> cubit_world::objects::RemoveFilter {
+    cubit_world::objects::RemoveFilter {
+        mobs: op.mobs,
+        drops: op.drops,
+        things: op.things,
+        kinds: op.kinds.clone().filter(|k| !k.is_empty()),
+        keep_named: op.keep_named,
+        keep_tamed: op.keep_tamed,
+        keep_villagers: op.keep_villagers,
+    }
+}
+
+#[napi]
+impl Editor {
+    /// The block entities and entities of a region, as the stage has it now.
+    #[napi]
+    pub fn objects(&self, dimension_name: String, region: RegionSpec) -> Result<AsyncTask<ObjectsTask>> {
+        Ok(AsyncTask::new(ObjectsTask {
+            stage: self.stage.clone(),
+            running: self.running.clone(),
+            dimension: dimension(&dimension_name)?,
+            region: self::region(&region, &self.wand)?,
+        }))
+    }
+
+    /// One object as its editor shows it; null where it is not there any more.
+    #[napi]
+    pub fn object(
+        &self,
+        dimension_name: String,
+        key: ObjectKeySpec,
+        near: Vec<i32>,
+    ) -> Result<AsyncTask<ObjectTask>> {
+        Ok(AsyncTask::new(ObjectTask {
+            stage: self.stage.clone(),
+            dimension: dimension(&dimension_name)?,
+            key: object_key(&key)?,
+            near: corner(&near, "near")?,
+        }))
+    }
+
+    /// Checks changes to an object and makes the operation that stages them.
+    fn object_operation(&self, op: &ObjectOperation) -> Result<Operation> {
+        let dim = dimension(&op.dimension)?;
+        let key = object_key(&op.key)?;
+        let near = corner(&op.near, "near")?;
+        let edits = op.edits.iter().map(object_edit).collect::<Result<Vec<_>>>()?;
+        if edits.is_empty() {
+            return Err(error("there is no change to make"));
+        }
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut data, dv) = stage
+            .object(dim, key, near)
+            .map_err(error)?
+            .ok_or_else(|| error("that object is not there any more"))?;
+        cubit_world::objects::apply_edits(&mut data, &edits, dv, stage.world_version()).map_err(error)?;
+        Ok(Operation::set_object(op.name.clone(), dim, key, near, data))
+    }
+
+    /// Counts what changing an object would change.
+    #[napi]
+    pub fn preview_object(&self, op: ObjectOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Preview(self.object_operation(&op)?)))
+    }
+
+    /// Stages changes to an object as one operation.
+    #[napi]
+    pub fn edit_object(&self, op: ObjectOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Apply(self.object_operation(&op)?)))
+    }
+
+    /// How many of each kind removing would take.
+    #[napi]
+    pub fn removal_counts(&self, op: RemoveEntitiesOperation) -> Result<AsyncTask<RemovalCountsTask>> {
+        Ok(AsyncTask::new(RemovalCountsTask {
+            stage: self.stage.clone(),
+            running: self.running.clone(),
+            dimension: dimension(&op.dimension)?,
+            region: self::region(&op.region, &self.wand)?,
+            filter: remove_filter(&op),
+        }))
+    }
+
+    fn remove_operation(&self, op: &RemoveEntitiesOperation) -> Result<Operation> {
+        Operation::remove_entities(
+            op.name.clone(),
+            dimension(&op.dimension)?,
+            self::region(&op.region, &self.wand)?,
+            remove_filter(op),
+        )
+        .ok_or_else(|| error("the region holds no blocks"))
+    }
+
+    /// Counts what removing entities would change.
+    #[napi]
+    pub fn preview_remove_entities(&self, op: RemoveEntitiesOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Preview(self.remove_operation(&op)?)))
+    }
+
+    /// Stages removing the region's entities by kind.
+    #[napi]
+    pub fn remove_entities(&self, op: RemoveEntitiesOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Apply(self.remove_operation(&op)?)))
+    }
+}

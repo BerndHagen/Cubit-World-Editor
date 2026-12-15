@@ -1,6 +1,6 @@
 # Capability inventory: Cubit against WorldEdit and Amulet
 
-Status on 2026-12-08, at commit 3fd546d; structure files, pasting across versions, region operations, shapes, lines, selection amounts, navigation, biomes and the schematic library updated on 2026-12-09; world data, players, moves, hollow, naturalize and Bedrock updated on 2026-12-15. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
+Status on 2026-12-08, at commit 3fd546d; structure files, pasting across versions, region operations, shapes, lines, selection amounts, navigation, biomes and the schematic library updated on 2026-12-09; world data, players, moves, hollow, naturalize and Bedrock updated on 2026-12-15, entities and block entities later that day. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
 
 Sources, read in full on 2026-12-08:
 
@@ -105,9 +105,9 @@ Sources, read in full on 2026-12-08:
 |---|---|---|
 | Set and replace biomes in a region | WorldEdit `//setbiome`, `//replacebiome`, `//generatebiome` | **Partial**: set and replace on any selection, 1.13 to 26.3 (each version's own biome list; whole columns where the game reads by column), checked by each game; `//generatebiome` missing |
 | Delete chunks so the game regenerates them; prune chunks outside an area | Amulet delete chunks; WorldEdit `/delchunks` | **Have** (prune 2026-12-15): delete the chunks a selection reaches, or every chunk of the dimension outside it, keeping those players spent at least a given time in (Java's `InhabitedTime`; Bedrock keeps none), checked by each game (`tools/gate/chunks.mjs`, `prune.mjs`, `bedrock-delete.mjs`) |
-| List, remove and edit entities | WorldEdit `/remove`, `/butcher`; Amulet: not supported | **Missing** |
-| Edit block entity data: chest contents, sign text, spawners | MCEdit Unified | **Missing** |
-| NBT editor for any tag | MCEdit Unified | **Have** for the world's data files (Raw data); chunk and block entity data missing |
+| List, remove and edit entities | WorldEdit `/remove`, `/butcher`; Amulet: not supported | **Have** for Java (2026-12-15): listed in the Objects tab and outlined in the view, picked by a click; name, place and facing edited, every tag as a tree or notation; removed by kind, sparing named ones, pets and villagers by default, counted first. Bedrock: listed and shown read only |
+| Edit block entity data: chest contents, sign text, spawners | MCEdit Unified | **Have** for Java (2026-12-15): container slots with items and their details, both sides of signs (text, dye, glow, wax), names; spawners and other kinds through their tags. Bedrock: shown read only |
+| NBT editor for any tag | MCEdit Unified | **Have** for the world's data files (Raw data) and for block entities and entities (Inspect, Raw data); whole chunks missing |
 
 ## History, automation, everything else
 

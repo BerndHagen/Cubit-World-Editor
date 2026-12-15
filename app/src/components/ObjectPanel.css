@@ -1,0 +1,144 @@
+/* The Inspect tool's inspector: the picked object's editor, in the edit panel's own sections. */
+.object-panel .object-where {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.object-panel .object-where .link-button {
+  margin-left: auto;
+}
+
+.object-panel .object-tabs {
+  margin: 8px 14px 0;
+  align-self: flex-start;
+}
+
+.object-panel .object-field {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+
+.object-input {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.object-input:focus {
+  border-color: var(--accent-line);
+}
+
+.object-panel .object-field .object-input,
+.object-panel .object-field .select {
+  height: 26px;
+  min-width: 0;
+}
+
+.object-slots {
+  --slot: 100%;
+  display: grid;
+  gap: 3px;
+}
+
+.object-slots .world-data-slot {
+  width: auto;
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.object-slot-buttons {
+  display: flex;
+  gap: 10px;
+}
+
+.object-slot-rows {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+
+.object-sign-line {
+  height: 26px;
+  margin-top: 4px;
+}
+
+.object-coords {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.object-coords .number-field {
+  width: 100%;
+}
+
+.object-counts {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.object-count-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.object-tree {
+  font-size: var(--text-xs);
+  max-height: 420px;
+  overflow: auto;
+}
+
+.object-tree-row {
+  display: grid;
+  grid-template-columns: 12px auto minmax(0, 1fr);
+  gap: 6px;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.object-tree-row:disabled {
+  cursor: default;
+}
+
+.object-tree-row:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.object-tree-row > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.object-notation {
+  width: 100%;
+  min-height: 260px;
+  box-sizing: border-box;
+  padding: 6px;
+  font-size: var(--text-xs);
+  resize: vertical;
+}
+
+/* The fields of the Edit view: a fieldset only so a read-only object disables them all; it adds no box of its own. */
+.object-panel .object-fields {
+  display: contents;
+}
+
+.object-panel .object-read-only {
+  margin: 8px 14px 0;
+}

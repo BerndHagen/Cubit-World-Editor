@@ -70,7 +70,7 @@ pub(crate) fn uuids_of(c: &Compound, out: &mut HashSet<u128>) {
 }
 
 /// A UUID as stored: an int array since 1.16, two longs before.
-fn uuid_of(c: &Compound) -> Option<u128> {
+pub(crate) fn uuid_of(c: &Compound) -> Option<u128> {
     match c.get("UUID") {
         Some(Tag::IntArray(v)) if v.len() == 4 => {
             Some(v.iter().fold(0u128, |acc, &w| (acc << 32) | u128::from(w.cast_unsigned())))

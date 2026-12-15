@@ -8,7 +8,7 @@ import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
 import type { WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, RegionSpec, RestoreOperation, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
 import { EYE_HEIGHT } from '../src/lib/players';
@@ -16,7 +16,7 @@ import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { WorldPictures } from './worldPictures';
-import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeRegion, NativeRestoreOperation, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeObjectEditSpec, NativeObjectKey, NativeObjectOperation, NativeRegion, NativeRemoveEntitiesOperation, NativeRestoreOperation, NativeSignSide, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -1140,6 +1140,139 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), backup: v.backup };
   };
   handle('editor:backups', () => requireEditor().backups());
+  /** An object's key as the page sends it: a block's x, y, z or an entity's UUID. */
+  const objectKeyOf = (value: unknown): NativeObjectKey => {
+    const k = value as ObjectKey | null;
+    if (k && Array.isArray(k.block) && k.uuid === undefined && k.block.length === 3 && k.block.every((n) => Number.isInteger(n) && Math.abs(n) <= 30_000_000)) return { block: [...k.block] };
+    if (k && typeof k.uuid === 'string' && k.block === undefined && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(k.uuid)) return { uuid: k.uuid };
+    throw new Error('An object is a block or an entity\'s UUID');
+  };
+  const nearOf = (value: unknown): number[] => {
+    if (!Array.isArray(value) || value.length !== 3 || !value.every((n) => Number.isInteger(n) && Math.abs(n) <= 30_000_000)) throw new Error('Where the object is: three whole numbers');
+    return [...value];
+  };
+  const lineOk = (l: unknown): l is TextLine => {
+    const t = l as Partial<TextLine> | null;
+    return !!t && typeof t.text === 'string' && t.text.length <= 4096 && (t.color === null || t.color === undefined || (typeof t.color === 'string' && t.color.length <= 32)) && typeof t.bold === 'boolean' && typeof t.italic === 'boolean';
+  };
+  const slotOk = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < 64;
+  const countOk = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 99;
+  /** A change to an object as the page sends it: each field of its kind checked; the core checks the rest against the object. */
+  const objectEditOf = (value: unknown): NativeObjectEditSpec => {
+    const e = value as ObjectEdit | null;
+    const bad = () => new Error('That is not a change Cubit makes to an object');
+    if (!e || typeof e !== 'object') throw bad();
+    switch (e.kind) {
+      case 'name':
+        if (e.text !== null && !lineOk(e.text)) throw bad();
+        return e.text ? { kind: 'name', text: lineSpec(e.text) } : { kind: 'name' };
+      case 'set_item':
+        if (!slotOk(e.slot) || !countOk(e.count) || typeof e.id !== 'string' || !ITEM_ID.test(e.id)) throw bad();
+        return { kind: e.kind, slot: e.slot, id: e.id, count: e.count };
+      case 'item_count':
+        if (!slotOk(e.slot) || !countOk(e.count)) throw bad();
+        return { kind: e.kind, slot: e.slot, count: e.count };
+      case 'item_details':
+        if (!slotOk(e.slot) || !detailsOk(e.details)) throw bad();
+        return { kind: e.kind, slot: e.slot, details: detailsSpec(e.details) };
+      case 'remove_item':
+        if (!slotOk(e.slot)) throw bad();
+        return { kind: e.kind, slot: e.slot };
+      case 'sign_lines':
+        if (typeof e.back !== 'boolean' || !Array.isArray(e.lines) || e.lines.length !== 4 || !e.lines.every(lineOk)) throw bad();
+        return { kind: e.kind, back: e.back, lines: e.lines.map(lineSpec) };
+      case 'sign_color':
+        if (typeof e.back !== 'boolean' || typeof e.color !== 'string' || !/^[a-z_]{1,16}$/.test(e.color)) throw bad();
+        return { kind: e.kind, back: e.back, color: e.color };
+      case 'sign_glowing':
+        if (typeof e.back !== 'boolean' || typeof e.on !== 'boolean') throw bad();
+        return { kind: e.kind, back: e.back, on: e.on };
+      case 'sign_waxed':
+        if (typeof e.on !== 'boolean') throw bad();
+        return { kind: e.kind, on: e.on };
+      case 'position':
+      case 'rotation':
+        if (!Array.isArray(e.numbers) || e.numbers.length !== (e.kind === 'position' ? 3 : 2) || !e.numbers.every((n) => Number.isFinite(n))) throw bad();
+        return { kind: e.kind, numbers: [...e.numbers] };
+      case 'raw_set':
+        if (!Array.isArray(e.path) || e.path.length > 64 || !e.path.every((p) => typeof p === 'string' && p.length <= 256) || typeof e.value !== 'string' || e.value.length > 4_000_000) throw bad();
+        return { kind: e.kind, path: [...e.path], value: e.value };
+      default:
+        throw bad();
+    }
+  };
+  const objectOpOf = (value: unknown): NativeObjectOperation => {
+    const v = value as Partial<ObjectOperation> | null;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || !Array.isArray(v.edits) || v.edits.length === 0 || v.edits.length > 512) throw new Error('Changing an object needs a name and the changes');
+    return { name: v.name, dimension: dimensionOf(v.dimension), key: objectKeyOf(v.key), near: nearOf(v.near), edits: v.edits.map(objectEditOf) };
+  };
+  const removeOpOf = (value: unknown): NativeRemoveEntitiesOperation => {
+    const v = value as Partial<RemoveEntitiesOperation> | null;
+    const flags = ['mobs', 'drops', 'things', 'keepNamed', 'keepTamed', 'keepVillagers'] as const;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || !flags.every((f) => typeof v[f] === 'boolean')) throw new Error('Removing entities needs a name and its choices');
+    if (v.kinds !== null && v.kinds !== undefined && (!Array.isArray(v.kinds) || v.kinds.length > 512 || !v.kinds.every((k) => typeof k === 'string' && ITEM_ID.test(k)))) throw new Error('Kinds are ids such as minecraft:zombie');
+    return {
+      name: v.name,
+      dimension: dimensionOf(v.dimension),
+      region: regionOf(v.region),
+      mobs: v.mobs!,
+      drops: v.drops!,
+      things: v.things!,
+      ...(v.kinds ? { kinds: [...v.kinds] } : {}),
+      keepNamed: v.keepNamed!,
+      keepTamed: v.keepTamed!,
+      keepVillagers: v.keepVillagers!,
+    };
+  };
+  const sideOf = (s: NativeSignSide | null | undefined): SignSide | null => (s ? { lines: s.lines.map(lineOf), color: s.color, glowing: s.glowing } : null);
+  const v3 = (p: readonly number[]): [number, number, number] => [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0];
+  const keyOut = (k: NativeObjectKey): ObjectKey => (k.block ? { block: v3(k.block) } : { uuid: k.uuid ?? '' });
+  handle('editor:objects', async (event, dimension, region): Promise<ObjectEntry[]> => {
+    const e = requireEditor();
+    const list = await withProgress(event, e, e.objects(dimensionOf(dimension), regionOf(region)));
+    return list.map((o) => ({ key: keyOut(o.key), id: o.id, position: v3(o.position), name: o.name ?? null, summary: o.summary, tamed: o.tamed, villager: o.villager, riders: o.riders, group: (o.group ?? null) as ObjectEntry['group'] }));
+  });
+  handle('editor:object', async (_event, dimension, key, near): Promise<ObjectView | null> => {
+    const v = await requireEditor().object(dimensionOf(dimension), objectKeyOf(key), nearOf(near));
+    if (!v) return null;
+    return {
+      key: keyOut(v.key),
+      id: v.id,
+      dataVersion: v.dataVersion,
+      name: v.name ? lineOf(v.name) : null,
+      nameRich: v.nameRich,
+      slots: v.slots ?? null,
+      items: v.items.map((i) => ({ slot: Number(i.slot), id: i.id, count: i.count, extra: i.extra, details: detailsOf(i.details) })),
+      lootTable: v.lootTable ?? null,
+      signFront: sideOf(v.signFront),
+      signBack: sideOf(v.signBack),
+      signWaxed: v.signWaxed ?? null,
+      entity: v.entity ? { position: v3(v.entity.position), rotation: [v.entity.rotation[0] ?? 0, v.entity.rotation[1] ?? 0] } : null,
+      raw: rawNodeOf(v.raw),
+      snbt: v.snbt,
+      readOnly: v.readOnly ?? null,
+    };
+  });
+  handle('editor:preview-object', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewObject(objectOpOf(op)));
+  });
+  handle('editor:edit-object', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.editObject(objectOpOf(op)));
+  });
+  handle('editor:removal-counts', async (event, op) => {
+    const e = requireEditor();
+    return withProgress(event, e, e.removalCounts(removeOpOf(op)));
+  });
+  handle('editor:preview-remove-entities', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewRemoveEntities(removeOpOf(op)));
+  });
+  handle('editor:remove-entities', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.removeEntities(removeOpOf(op)));
+  });
   handle('editor:preview-restore', (event, op) => {
     const e = requireEditor();
     return tracked(event, e, e.previewRestore(restoreOf(op)));

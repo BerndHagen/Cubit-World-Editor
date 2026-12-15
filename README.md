@@ -51,6 +51,7 @@ Cubit is in early development and has no release yet; build it from source as de
 - **Biomes**: set, replace and paint them, and see them on the map
 - **Delete chunks** for the game to generate them anew, or **prune** a world down to an area and the chunks players spent time in
 - **Find blocks** in the world by name and state, nearest first, marked in the view
+- **Inspect** chests, signs, spawners and mobs in place: a container's items, a sign's text on both sides, a mob's name and place, every tag as a tree; **remove entities** by kind, sparing named ones, pets and villagers
 
 **World data**
 

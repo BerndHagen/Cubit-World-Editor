@@ -46,6 +46,11 @@ impl<'a> Entity<'a> {
         self.0.get_str("id")
     }
 
+    /// The position an entity's data gives, in world coordinates.
+    pub fn position_of(nbt: &Compound) -> Option<[f64; 3]> {
+        Entity(nbt).position()
+    }
+
     /// Its position in world coordinates.
     pub fn position(&self) -> Option<[f64; 3]> {
         let pos = self.0.get_list("Pos")?;
@@ -148,6 +153,12 @@ impl EntityChunk {
             return Ok(());
         }
         crate::chunk::push_compounds(self.root_mut(), "Entities", entities)
+    }
+
+    /// Replaces the first entity for which `which` is true, in place;
+    /// returns whether there was one.
+    pub fn replace_entity(&mut self, mut which: impl FnMut(&Entity<'_>) -> bool, entity: Compound) -> bool {
+        crate::chunk::replace_compound(self.root_mut(), "Entities", |c| which(&Entity::new(c)), entity)
     }
 
     /// Removes the entities for which `remove` is true; returns how many.

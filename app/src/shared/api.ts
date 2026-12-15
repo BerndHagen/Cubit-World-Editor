@@ -661,6 +661,111 @@ export interface RestoreOperation {
   backup: string;
 }
 
+/** Which object: a block entity by its block, or an entity by its UUID. */
+export interface ObjectKey {
+  block?: [number, number, number];
+  uuid?: string;
+}
+
+/** A block entity or entity as the Objects list shows it. */
+export interface ObjectEntry {
+  key: ObjectKey;
+  /** Such as minecraft:chest or minecraft:zombie. */
+  id: string;
+  /** A block entity's block, an entity's feet. */
+  position: [number, number, number];
+  name: string | null;
+  /** What it holds or says, in a few words. */
+  summary: string;
+  tamed: boolean;
+  villager: boolean;
+  /** Entities riding it, all the way up. */
+  riders: number;
+  /** An entity's group for removing: mob, drop or thing; null for a block entity. */
+  group: 'mob' | 'drop' | 'thing' | null;
+}
+
+/** One side of a sign. */
+export interface SignSide {
+  lines: TextLine[];
+  /** A dye name, such as black. */
+  color: string;
+  glowing: boolean;
+}
+
+/** A stack in a container's slot. */
+export interface SlotStack {
+  slot: number;
+  id: string;
+  count: number;
+  extra: string[];
+  details: ItemDetails;
+}
+
+/** One object as its editor shows it. */
+export interface ObjectView {
+  key: ObjectKey;
+  id: string;
+  /** The data version it is kept at: its chunk's. */
+  dataVersion: number;
+  name: TextLine | null;
+  nameRich: boolean;
+  /** A container's slots; null for what holds none. */
+  slots: number | null;
+  items: SlotStack[];
+  lootTable: string | null;
+  signFront: SignSide | null;
+  /** From 1.20 on. */
+  signBack: SignSide | null;
+  signWaxed: boolean | null;
+  /** An entity's feet and facing (yaw, pitch). */
+  entity: { position: [number, number, number]; rotation: [number, number] } | null;
+  raw: RawNode;
+  /** Every tag in the game's notation. */
+  snbt: string;
+  /** Why it cannot be edited, where it cannot (a Bedrock world's objects, for now). */
+  readOnly: string | null;
+}
+
+/** One change to an object. */
+export type ObjectEdit =
+  | { kind: 'name'; text: TextLine | null }
+  | { kind: 'set_item'; slot: number; id: string; count: number }
+  | { kind: 'item_count'; slot: number; count: number }
+  | { kind: 'item_details'; slot: number; details: DetailsChange }
+  | { kind: 'remove_item'; slot: number }
+  | { kind: 'sign_lines'; back: boolean; lines: TextLine[] }
+  | { kind: 'sign_color'; back: boolean; color: string }
+  | { kind: 'sign_glowing'; back: boolean; on: boolean }
+  | { kind: 'sign_waxed'; on: boolean }
+  | { kind: 'position'; numbers: [number, number, number] }
+  | { kind: 'rotation'; numbers: [number, number] }
+  | { kind: 'raw_set'; path: string[]; value: string };
+
+/** Changes to one object, staged as one operation; `near` is a block where it is now. */
+export interface ObjectOperation {
+  name: string;
+  dimension: Dimension;
+  key: ObjectKey;
+  near: [number, number, number];
+  edits: ObjectEdit[];
+}
+
+/** Removing a region's entities by group and kind, sparing named ones, pets and villagers unless asked. */
+export interface RemoveEntitiesOperation {
+  name: string;
+  dimension: Dimension;
+  region: RegionSpec;
+  mobs: boolean;
+  drops: boolean;
+  things: boolean;
+  /** Only these kinds of the groups; null for all of them. */
+  kinds: string[] | null;
+  keepNamed: boolean;
+  keepTamed: boolean;
+  keepVillagers: boolean;
+}
+
 /** Hollowing (a shell `thickness` thick stays, the inside becomes `pattern`, air when empty), naturalizing, deleting every chunk a region reaches, or pruning: every chunk of the dimension it does not reach. */
 export interface TerrainOperation {
   name: string;
@@ -1087,6 +1192,17 @@ export interface CubitApi {
     previewBrush(op: BrushOperation): Promise<EditResult>;
     brush(op: BrushOperation): Promise<EditResult>;
     terrain(op: TerrainOperation): Promise<EditResult>;
+    /** The block entities and entities of a region, as the stage has it now. */
+    objects(dimension: Dimension, region: RegionSpec): Promise<ObjectEntry[]>;
+    /** One object as its editor shows it; null where it is not there any more. */
+    object(dimension: Dimension, key: ObjectKey, near: [number, number, number]): Promise<ObjectView | null>;
+    /** Changes to one object: what they would change, and staged as one operation. */
+    previewObject(op: ObjectOperation): Promise<EditResult>;
+    editObject(op: ObjectOperation): Promise<EditResult>;
+    /** How many of each kind removing would take. */
+    removalCounts(op: RemoveEntitiesOperation): Promise<{ id: string; count: number }[]>;
+    previewRemoveEntities(op: RemoveEntitiesOperation): Promise<EditResult>;
+    removeEntities(op: RemoveEntitiesOperation): Promise<EditResult>;
     /** The world's backups, newest first, Bedrock worlds' included: what a region can be restored from. */
     backups(): Promise<BackupInfo[]>;
     /** Restoring a region from a backup: what it would change, and staged. */

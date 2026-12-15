@@ -492,6 +492,28 @@ fn nbt_text(line: &TextLine) -> Tag {
     Tag::Compound(c)
 }
 
+/// A text as the game keeps one outside items at `data_version`: JSON in
+/// a string before 1.21.5, NBT text since (a custom name, a sign's line).
+pub(crate) fn text_at(line: &TextLine, data_version: i32) -> Tag {
+    if data_version >= NBT_TEXT_FORM { nbt_text(line) } else { Tag::String(json_text(line).as_str().into()) }
+}
+
+/// Reads a text kept as [`text_at`] keeps one; `true` with it when the
+/// text has more than one style, which a [`TextLine`] cannot hold.
+pub fn read_text_at(tag: &Tag, data_version: i32) -> (TextLine, bool) {
+    let form = if data_version >= NBT_TEXT_FORM {
+        Form::Components { nbt: true }
+    } else {
+        Form::Tag { json_lore: true }
+    };
+    line_of(read_text(tag, form, false))
+}
+
+/// Whether the game keeps the line as given: a colour it knows, one line.
+pub(crate) fn check_line(line: &TextLine, what: &str, world_version: i32) -> Result<()> {
+    check_text(line, what, world_version)
+}
+
 fn text_tag(line: &TextLine, form: Form) -> Tag {
     match form {
         Form::Components { nbt: true } => nbt_text(line),

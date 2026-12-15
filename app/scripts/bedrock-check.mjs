@@ -283,8 +283,8 @@ try {
   check('cubit verify: every record writes back byte for byte after the deletion', spawnSync(cubitExe, ['verify', path.join(saves, 'Bedrock world')], { encoding: 'utf8' }).status === 0);
 
   await page.locator('.world-view-canvas').focus();
-  await page.keyboard.press('i');
-  check('I chooses the ruler, and its inspector shows', (await page.locator('.world-view-tools [aria-pressed="true"]').getAttribute('aria-label')) === 'Ruler' && (await page.locator('.edit-panel').count()) === 1);
+  await page.keyboard.press('Shift+I');
+  check('Shift+I chooses the ruler, and its inspector shows', (await page.locator('.world-view-tools [aria-pressed="true"]').getAttribute('aria-label')) === 'Ruler' && (await page.locator('.edit-panel').count()) === 1);
   await page.keyboard.press('Shift+M');
   check('Shift+M opens the map', (await page.locator('.world-map').count()) === 1);
   await page.keyboard.press('Shift+M');

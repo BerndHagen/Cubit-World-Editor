@@ -267,7 +267,7 @@ const SHAPES: [BrushShape, string][] = [
 ];
 
 /** A choice of a few values as a row of buttons. */
-function Choice<T extends string>(props: { label: string; value: T; options: readonly (readonly [T, string, string?])[]; onChange(v: T): void; className?: string }) {
+export function Choice<T extends string>(props: { label: string; value: T; options: readonly (readonly [T, string, string?])[]; onChange(v: T): void; className?: string }) {
   return (
     <div className={`segmented${props.className ? ` ${props.className}` : ''}`} role="radiogroup" aria-label={props.label}>
       {props.options.map(([v, text, title]) => (
@@ -398,7 +398,7 @@ export function EditPanel(props: Props) {
       ? ['Pencil', 'P']
       : ['Brush', 'U']
     : ruler
-      ? ['Ruler', 'I']
+      ? ['Ruler', 'Shift I']
       : tool === 'shape'
         ? ['Shape', 'H']
         : tool === 'line'

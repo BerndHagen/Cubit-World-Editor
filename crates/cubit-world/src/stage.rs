@@ -372,6 +372,13 @@ pub enum Edit {
     /// the backup does not have (the game had not generated them): they
     /// stay as they are, entities included.
     Restore { paste: Paste, absent: BTreeSet<ChunkPos> },
+    /// One block entity's or entity's data replaced by `data`
+    /// ([`crate::objects`]); an entity is looked for in the chunk of `from`,
+    /// where it was, and moves to the chunk its new `Pos` is in.
+    SetObject { key: crate::objects::ObjectKey, from: [i32; 3], data: Compound },
+    /// The region's entities the filter takes removed, riders with them
+    /// (WorldEdit's `/remove` and `/butcher`).
+    RemoveEntities(crate::objects::RemoveFilter),
 }
 
 /// The blocks naturalizing remakes.
@@ -490,6 +497,37 @@ impl Operation {
         };
         let absent = copy.absent.iter().copied().collect();
         Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Restore { paste, absent } })
+    }
+
+    /// Replaces one object's data: a block entity's at its block, or an
+    /// entity's, found where it was (`from`, a block of its chunk).
+    pub fn set_object(
+        name: impl Into<String>,
+        dimension: Dimension,
+        key: crate::objects::ObjectKey,
+        from: [i32; 3],
+        data: Compound,
+    ) -> Self {
+        let selection = Selection::between(from, from);
+        Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region: Region::Box(selection),
+            edit: Edit::SetObject { key, from, data },
+        }
+    }
+
+    /// Removes the region's entities that `filter` takes; `None` for a
+    /// region without blocks.
+    pub fn remove_entities(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        filter: crate::objects::RemoveFilter,
+    ) -> Option<Self> {
+        let selection = region.bounds()?;
+        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::RemoveEntities(filter) })
     }
 
     /// Remakes the grass, dirt and stone of each column of a region as the
@@ -1599,6 +1637,21 @@ impl Stage {
             summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             return Ok(summary);
         }
+        if let Edit::SetObject { key, from, data } = &op.edit {
+            if self.bedrock.is_some() {
+                return Err(stage_error(
+                    "editing blocks' and entities' data in Bedrock worlds comes next; Java worlds first",
+                ));
+            }
+            self.set_object(op, *key, *from, data, writer, &regions, &staged_regions, &mut summary)?;
+            summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            return Ok(summary);
+        }
+        if matches!(op.edit, Edit::RemoveEntities(_)) && self.bedrock.is_some() {
+            return Err(stage_error(
+                "removing entities by kind in Bedrock worlds comes next; Java worlds first",
+            ));
+        }
         if let Edit::Prune { min_inhabited } = op.edit {
             self.prune(op, min_inhabited, writer, &regions, &staged_regions, progress, &mut summary)?;
             summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1627,7 +1680,9 @@ impl Stage {
             | Edit::Hollow { .. }
             | Edit::Naturalize
             | Edit::DeleteChunks
-            | Edit::Prune { .. } => None,
+            | Edit::Prune { .. }
+            | Edit::SetObject { .. }
+            | Edit::RemoveEntities(_) => None,
         };
         // A biome edit: what its chunks store for the biome, and which biomes it replaces.
         let biome_edit = match &op.edit {
@@ -1654,11 +1709,16 @@ impl Stage {
         let air_state = BlockState::new("minecraft:air");
         // The entities a cut or a move takes away.
         let cleared: Option<&Region> = match &op.edit {
-            Edit::Cut | Edit::Restore { .. } => Some(&op.region),
+            Edit::Cut | Edit::Restore { .. } | Edit::RemoveEntities(_) => Some(&op.region),
             Edit::Move { from, .. } => Some(from),
             _ => None,
         };
         let clear_entities = cleared.is_some();
+        // Which of the cleared region's entities go: all, but for a removal by kind.
+        let taken = |e: &cubit_chunk::Entity<'_>| match &op.edit {
+            Edit::RemoveEntities(filter) => filter.removes(e.nbt()),
+            _ => true,
+        };
         // A move reads only the chunks it comes from and goes to, not those
         // of the box between them.
         let moved: Option<(Selection, Selection)> = match &op.edit {
@@ -1805,7 +1865,9 @@ impl Stage {
                                 | Edit::Overlay { .. }
                                 | Edit::Naturalize
                                 | Edit::DeleteChunks
-                                | Edit::Prune { .. },
+                                | Edit::Prune { .. }
+                                | Edit::SetObject { .. }
+                                | Edit::RemoveEntities(_),
                                 _,
                             ) => {}
                             (Edit::Hollow { pattern, .. }, _) => {
@@ -1926,7 +1988,8 @@ impl Stage {
             if !entity_files {
                 let error = |e: cubit_chunk::ChunkError| stage_error(e.to_string());
                 if let Some(region) = cleared {
-                    entity_changes += chunk.remove_entities(|e| in_region(e, region)).map_err(error)? as u64;
+                    entity_changes +=
+                        chunk.remove_entities(|e| in_region(e, region) && taken(e)).map_err(error)? as u64;
                 }
                 if let Some(list) = placed_entities.get(&(cx, cz)) {
                     chunk.push_entities(list.clone()).map_err(error)?;
@@ -2028,7 +2091,7 @@ impl Stage {
                 let mut entities = existing.unwrap_or_else(|| EntityChunk::empty(self.world_version, cx, cz));
                 let mut n = 0u64;
                 if let Some(region) = cleared {
-                    n += entities.remove_entities(|e| in_region(e, region)) as u64;
+                    n += entities.remove_entities(|e| in_region(e, region) && taken(e)) as u64;
                 }
                 if let Some(list) = adding {
                     entities.push_entities(list.clone()).map_err(|e| stage_error(e.to_string()))?;
@@ -2366,6 +2429,266 @@ impl Stage {
         })();
         remove_dir(&work)?;
         copied
+    }
+
+    /// The block entities and entities of a region as the stage has it now,
+    /// staged edits included: block entities by their block, entities by
+    /// where they stand; riders count with the entity they ride. Block
+    /// entities first, each kind by place.
+    pub fn objects(
+        &self,
+        dimension: Dimension,
+        region: &Region,
+        progress: &Progress,
+    ) -> Result<Vec<crate::objects::ObjectInfo>> {
+        use crate::objects::{ObjectKey, info, uuid_of};
+        let Some(bounds) = region.bounds() else { return Ok(Vec::new()) };
+        let regions = self.cache()?;
+        let chunks: Vec<(i32, i32)> =
+            bounds.chunks().filter(|&(cx, cz)| !region.chunk_test(cx, cz).is_empty()).collect();
+        progress.begin(chunks.len());
+        let parts = parallel(&chunks, progress, true, |&(cx, cz)| {
+            let mut out = Vec::new();
+            let Some(chunk) = self.current_chunk(dimension, cx, cz, &regions)? else { return Ok(out) };
+            let dv = chunk.data_version();
+            for b in chunk.block_entities() {
+                if let Some(p) = b.position().filter(|p| region.contains(*p)) {
+                    let block = chunk_block(&chunk, p).map(|s| s.name.as_str());
+                    out.push(info(ObjectKey::Block(p), b.nbt(), p.map(f64::from), dv, block));
+                }
+            }
+            let mut add = |e: &cubit_chunk::Entity<'_>, dv: i32| {
+                if let (Some(u), Some(p)) = (uuid_of(e.nbt()), e.position())
+                    && in_region(e, region)
+                {
+                    out.push(info(ObjectKey::Entity(u), e.nbt(), p, dv, None));
+                }
+            };
+            if self.world_version >= ENTITY_FILES {
+                if let Some(entities) = self.current_entities(dimension, cx, cz, &regions)? {
+                    let dv = entities.data_version();
+                    for e in entities.entities() {
+                        add(&e, dv);
+                    }
+                }
+            } else {
+                for e in chunk.entities() {
+                    add(&e, dv);
+                }
+            }
+            Ok(out)
+        })?;
+        let mut all: Vec<crate::objects::ObjectInfo> = parts.into_iter().flatten().collect();
+        all.sort_by(|a, b| {
+            let block = |o: &crate::objects::ObjectInfo| matches!(o.key, ObjectKey::Entity(_));
+            block(a)
+                .cmp(&block(b))
+                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| a.position.partial_cmp(&b.position).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        Ok(all)
+    }
+
+    /// The name of the block at `p` as the stage has it now, such as
+    /// `minecraft:chest`; `None` in a chunk not there.
+    pub fn block_name(&self, dimension: Dimension, p: [i32; 3]) -> Result<Option<String>> {
+        let regions = self.cache()?;
+        let chunk = self.current_chunk(dimension, p[0].div_euclid(16), p[2].div_euclid(16), &regions)?;
+        Ok(chunk.as_ref().and_then(|c| chunk_block(c, p)).map(|s| s.name.clone()))
+    }
+
+    /// One object's data as the stage has it now, with the data version it
+    /// is kept at (its chunk's); `None` where it is not there any more. An
+    /// entity is looked for in the chunk of `near`, then the chunks around.
+    pub fn object(
+        &self,
+        dimension: Dimension,
+        key: crate::objects::ObjectKey,
+        near: [i32; 3],
+    ) -> Result<Option<(Compound, i32)>> {
+        use crate::objects::{ObjectKey, uuid_of};
+        let regions = self.cache()?;
+        match key {
+            ObjectKey::Block(p) => {
+                let Some(chunk) =
+                    self.current_chunk(dimension, p[0].div_euclid(16), p[2].div_euclid(16), &regions)?
+                else {
+                    return Ok(None);
+                };
+                Ok(chunk.block_entity_at(p).map(|b| (b.nbt().clone(), chunk.data_version())))
+            }
+            ObjectKey::Entity(u) => {
+                let (ncx, ncz) = (near[0].div_euclid(16), near[2].div_euclid(16));
+                for (dx, dz) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)]
+                {
+                    let (cx, cz) = (ncx + dx, ncz + dz);
+                    let found = if self.world_version >= ENTITY_FILES {
+                        self.current_entities(dimension, cx, cz, &regions)?.and_then(|ec| {
+                            ec.entities()
+                                .find(|e| uuid_of(e.nbt()) == Some(u))
+                                .map(|e| (e.nbt().clone(), ec.data_version()))
+                        })
+                    } else {
+                        self.current_chunk(dimension, cx, cz, &regions)?.and_then(|c| {
+                            c.entities()
+                                .find(|e| uuid_of(e.nbt()) == Some(u))
+                                .map(|e| (e.nbt().clone(), c.data_version()))
+                        })
+                    };
+                    if found.is_some() {
+                        return Ok(found);
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    /// How many of each kind removing the region's entities with `filter`
+    /// would remove, riders by their own kind.
+    pub fn removal_counts(
+        &self,
+        dimension: Dimension,
+        region: &Region,
+        filter: &crate::objects::RemoveFilter,
+        progress: &Progress,
+    ) -> Result<BTreeMap<String, u64>> {
+        let Some(bounds) = region.bounds() else { return Ok(BTreeMap::new()) };
+        let regions = self.cache()?;
+        let chunks: Vec<(i32, i32)> =
+            bounds.chunks().filter(|&(cx, cz)| !region.chunk_test(cx, cz).is_empty()).collect();
+        progress.begin(chunks.len());
+        let parts = parallel(&chunks, progress, true, |&(cx, cz)| {
+            let list: Vec<Compound> = if self.world_version >= ENTITY_FILES {
+                self.current_entities(dimension, cx, cz, &regions)?
+                    .map(|ec| {
+                        ec.entities().filter(|e| in_region(e, region)).map(|e| e.nbt().clone()).collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                self.current_chunk(dimension, cx, cz, &regions)?
+                    .map(|c| c.entities().filter(|e| in_region(e, region)).map(|e| e.nbt().clone()).collect())
+                    .unwrap_or_default()
+            };
+            Ok(crate::objects::removal_counts(list.iter(), filter))
+        })?;
+        let mut out = BTreeMap::new();
+        for part in parts {
+            for (k, n) in part {
+                *out.entry(k).or_insert(0) += n;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Stages one object's new data ([`Edit::SetObject`]).
+    #[allow(clippy::too_many_arguments)]
+    fn set_object(
+        &self,
+        op: &Operation,
+        key: crate::objects::ObjectKey,
+        from: [i32; 3],
+        data: &Compound,
+        writer: Option<&OpWriter>,
+        regions: &RegionCache,
+        staged_regions: &BTreeMap<String, Digest>,
+        summary: &mut Summary,
+    ) -> Result<()> {
+        use crate::objects::{ObjectKey, uuid_of};
+        let dim = op.dimension;
+        let error = |e: cubit_chunk::ChunkError| stage_error(e.to_string());
+        match key {
+            ObjectKey::Block(p) => {
+                let (cx, cz) = (p[0].div_euclid(16), p[2].div_euclid(16));
+                let mut chunk = self
+                    .current_chunk(dim, cx, cz, regions)?
+                    .ok_or_else(|| stage_error("the game has not generated that chunk"))?;
+                let was = chunk.block_entity_at(p).ok_or_else(|| {
+                    stage_error(format!("there is no block entity at {} {} {} any more", p[0], p[1], p[2]))
+                })?;
+                if was.id() != data.get_str("id") {
+                    return Err(stage_error(
+                        "a block entity keeps its kind: change the block for another kind",
+                    ));
+                }
+                if was.nbt() == data {
+                    return Ok(());
+                }
+                let mut data = data.clone();
+                for (k, v) in [("x", p[0]), ("y", p[1]), ("z", p[2])] {
+                    data.insert(k, Tag::Int(v));
+                }
+                chunk.replace_block_entity(data).map_err(error)?;
+                if let Some(writer) = writer {
+                    self.stage_chunk(writer, dim, &chunk, regions, staged_regions)?;
+                }
+                summary.blocks = 1;
+                summary.chunks = 1;
+            }
+            ObjectKey::Entity(u) => {
+                if uuid_of(data) != Some(u) {
+                    return Err(stage_error("an entity keeps its UUID"));
+                }
+                let pos = cubit_chunk_pos(data).ok_or_else(|| stage_error("an entity has a place: Pos"))?;
+                let (fcx, fcz) = (from[0].div_euclid(16), from[2].div_euclid(16));
+                let same = pos == (fcx, fcz);
+                let is_it = |e: &cubit_chunk::Entity<'_>| uuid_of(e.nbt()) == Some(u);
+                let gone = || stage_error("that entity is not there any more");
+                if !same && self.current_chunk(dim, pos.0, pos.1, regions)?.is_none() {
+                    return Err(stage_error("the game has not generated the chunk it would move to"));
+                }
+                if self.world_version >= ENTITY_FILES {
+                    let mut old = self.current_entities(dim, fcx, fcz, regions)?.ok_or_else(gone)?;
+                    if old.entities().find(|e| is_it(e)).is_some_and(|e| e.nbt() == data) {
+                        return Ok(());
+                    }
+                    if same {
+                        if !old.replace_entity(is_it, data.clone()) {
+                            return Err(gone());
+                        }
+                    } else {
+                        if old.remove_entities(is_it) != 1 {
+                            return Err(gone());
+                        }
+                        let mut new = self
+                            .current_entities(dim, pos.0, pos.1, regions)?
+                            .unwrap_or_else(|| EntityChunk::empty(self.world_version, pos.0, pos.1));
+                        new.push_entities(vec![data.clone()]).map_err(error)?;
+                        if let Some(writer) = writer {
+                            self.stage_entities(writer, dim, &new, regions, staged_regions)?;
+                        }
+                    }
+                    if let Some(writer) = writer {
+                        self.stage_entities(writer, dim, &old, regions, staged_regions)?;
+                    }
+                } else {
+                    let mut old = self.current_chunk(dim, fcx, fcz, regions)?.ok_or_else(gone)?;
+                    if old.entities().find(|e| is_it(e)).is_some_and(|e| e.nbt() == data) {
+                        return Ok(());
+                    }
+                    if same {
+                        if !old.replace_entity(is_it, data.clone()).map_err(error)? {
+                            return Err(gone());
+                        }
+                    } else {
+                        if old.remove_entities(is_it).map_err(error)? != 1 {
+                            return Err(gone());
+                        }
+                        let mut new = self.current_chunk(dim, pos.0, pos.1, regions)?.ok_or_else(gone)?;
+                        new.push_entities(vec![data.clone()]).map_err(error)?;
+                        if let Some(writer) = writer {
+                            self.stage_chunk(writer, dim, &new, regions, staged_regions)?;
+                        }
+                    }
+                    if let Some(writer) = writer {
+                        self.stage_chunk(writer, dim, &old, regions, staged_regions)?;
+                    }
+                }
+                summary.entities = 1;
+                summary.chunks = if same { 1 } else { 2 };
+            }
+        }
+        Ok(())
     }
 
     /// The UUIDs of the entities in a region as the stage has it now,
@@ -3824,6 +4147,19 @@ fn paste_box(paste: &Paste) -> Selection {
     let lo = |k: usize| paste.at.iter().map(|a| a[k]).min().unwrap_or(0);
     let hi = |k: usize| paste.at.iter().map(|a| a[k] + size[k] - 1).max().unwrap_or(0);
     Selection::between([lo(0), lo(1), lo(2)], [hi(0), hi(1), hi(2)])
+}
+
+/// The chunk an entity's `Pos` is in.
+fn cubit_chunk_pos(c: &Compound) -> Option<(i32, i32)> {
+    let p = cubit_chunk::Entity::position_of(c)?;
+    #[allow(clippy::cast_possible_truncation)]
+    Some(((p[0] / 16.0).floor() as i32, (p[2] / 16.0).floor() as i32))
+}
+
+/// The block of a chunk at a world position.
+#[allow(clippy::cast_sign_loss)] // rem_euclid(16) is 0 to 15.
+fn chunk_block(chunk: &Chunk, p: [i32; 3]) -> Option<&BlockState> {
+    chunk.block(p[0].rem_euclid(16) as usize, p[1], p[2].rem_euclid(16) as usize)
 }
 
 fn in_region(e: &cubit_chunk::Entity<'_>, region: &Region) -> bool {

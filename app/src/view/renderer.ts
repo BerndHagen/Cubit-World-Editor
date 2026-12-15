@@ -36,7 +36,7 @@ const SKIES = {
 } as const;
 
 /** The outlines the view draws, each with its own lines on the GPU; the type follows the list, so none can be missing. */
-const BOX_KINDS = ['selection', 'corner', 'paste', 'brush', 'shape', 'reach', 'stroke', 'measure', 'handle', 'placed', 'grid', 'gridRegion', 'gridSection', 'marker', 'playerMarker', 'respawnMarker', 'foundMarker'] as const;
+const BOX_KINDS = ['selection', 'corner', 'paste', 'brush', 'shape', 'reach', 'stroke', 'measure', 'handle', 'placed', 'grid', 'gridRegion', 'gridSection', 'marker', 'playerMarker', 'respawnMarker', 'foundMarker', 'objectBox', 'pickedObject'] as const;
 export type BoxKind = (typeof BOX_KINDS)[number];
 
 interface BoxOutline {

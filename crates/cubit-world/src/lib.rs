@@ -15,6 +15,7 @@ pub mod hollow;
 pub mod item_data;
 mod layout;
 pub mod moves;
+pub mod objects;
 pub mod place;
 pub mod player_data;
 pub mod players;

@@ -1217,6 +1217,8 @@ export interface CubitApi {
     copy(dimension: Dimension, region: RegionSpec): Promise<CopyResult>;
     /** Finds the blocks of a dimension any of `blocks` matches, in the staged world, within `region` when given; the nearest to `near` first. */
     find(dimension: Dimension, blocks: string[], region: RegionSpec | null, near: [number, number, number]): Promise<FindResult>;
+    /** The smallest box holding the region's blocks that `blocks` names, or every block but air (`//trim`); from and to null when none is. */
+    trim(dimension: Dimension, region: RegionSpec, blocks: string[] | null): Promise<{ from: [number, number, number] | null; to: [number, number, number] | null; cancelled: boolean }>;
     /** Counts each block of a region of the staged world (`//count`, `//distr`). */
     count(dimension: Dimension, region: RegionSpec): Promise<CountResult>;
     /** Counts each block of the copy; null without one. */

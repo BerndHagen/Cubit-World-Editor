@@ -44,9 +44,9 @@ Sources, read in full on 2026-12-08:
 | Polygon (columns) selection | WorldEdit `//sel poly` | **Have** (lasso) |
 | Flood selection of joined blocks of one kind | (WorldEdit tool floodfill is a fill, not a selection) | **Have** (magic wand) |
 | Sphere, ellipsoid, cylinder, convex selections | WorldEdit `//sel` selectors | **Missing** |
-| Select a chunk, or the chunks of the box | WorldEdit `//chunk` | **Missing** |
+| Select a chunk, or the chunks of the box | WorldEdit `//chunk` | **Have** (2026-12-15): Whole chunks takes the chunks the box reaches, from the world's lowest height to its highest |
 | Several boxes at once | Amulet construction format (several boxes) | **Missing** |
-| Trim the selection to blocks matching a mask | WorldEdit `//trim` | **Missing** |
+| Trim the selection to blocks matching a mask | WorldEdit `//trim` | **Have** (2026-12-15): Trim shrinks the box to the smallest holding the blocks named, or every block but air, for any selection shape and unsaved edits; `cubit stage <world> trim <box> [blocks]` |
 | Count blocks, block distribution of the selection or clipboard | WorldEdit `//count`, `//distr`, `//size` | **Have** (2026-12-15): the Count tab counts the selection (any shape, unsaved edits included) or the copy, by block or by state, with each one's share, and finds a block from its row; `cubit stage <world> count <box> [blocks]`, `cubit structure <file> count`; the counts are the game's own (count gate) |
 
 ## Changing blocks in a region

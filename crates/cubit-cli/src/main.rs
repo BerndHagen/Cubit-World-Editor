@@ -146,6 +146,9 @@ Usage:
                                 the world stands with the staged edits, the
                                 most first, with each one's share; blocks
                                 counts each block once whatever its state
+      trim <x1> <y1> <z1> <x2> <y2> <z2> [<block>[,<block>...]] [nether|end]
+                                the smallest box holding the box's blocks
+                                that are named, or every block but air
       find <block>[,<block>...] [nether|end]
                                 find blocks as the world stands with the
                                 staged edits: how many, and the nearest to
@@ -1413,6 +1416,26 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
             let d = stage.distribution(dimension, &region, &cubit_world::stage::Progress::new())?;
             print_distribution(&d, by_block);
+        }
+        ["trim", x1, y1, z1, x2, y2, z2, rest @ ..] if rest.len() <= 2 => {
+            let v: [i32; 6] = whole_numbers(&[x1, y1, z1, x2, y2, z2])?;
+            let blocks = rest.iter().find(|w| !matches!(**w, "nether" | "end"));
+            let dimension = parse_dimension(rest.iter().find(|w| matches!(**w, "nether" | "end")))?;
+            let mask = blocks
+                .map(|b| {
+                    b.split(',')
+                        .map(|s| s.trim().parse().map_err(|_| format!("{s:?} is not a block")))
+                        .collect::<std::result::Result<Vec<cubit_chunk::BlockState>, _>>()
+                        .map(cubit_world::stage::Mask::new)
+                })
+                .transpose()?;
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            match stage.trimmed(dimension, &region, mask.as_ref(), &cubit_world::stage::Progress::new())? {
+                Some(b) => {
+                    println!("{} {} {} {} {} {}", b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2])
+                }
+                None => println!("no block to keep"),
+            }
         }
         ["export", x1, y1, z1, x2, y2, z2, file, rest @ ..] if rest.len() <= 1 => {
             export(&stage, [x1, y1, z1, x2, y2, z2], Path::new(file), rest.first())?;

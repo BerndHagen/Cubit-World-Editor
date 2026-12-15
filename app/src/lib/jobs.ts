@@ -5,7 +5,7 @@
 import type { EditProgress, EditSummary, SaveStep } from '../shared/api';
 import { formatCount } from './format.ts';
 
-export type JobKind = 'preview' | 'apply' | 'undo' | 'redo' | 'save' | 'discard' | 'copy' | 'cut' | 'select' | 'find' | 'count';
+export type JobKind = 'preview' | 'apply' | 'undo' | 'redo' | 'save' | 'discard' | 'copy' | 'cut' | 'select' | 'find' | 'count' | 'trim';
 
 export type JobOutcome = 'done' | 'cancelled' | 'failed';
 
@@ -46,6 +46,7 @@ const RUNNING: Record<JobKind, string> = {
   select: 'Selecting',
   find: 'Searching',
   count: 'Counting',
+  trim: 'Trimming',
 };
 
 const KIND: Record<JobKind, string> = {
@@ -60,6 +61,7 @@ const KIND: Record<JobKind, string> = {
   select: 'Select',
   find: 'Find',
   count: 'Count',
+  trim: 'Trim',
 };
 
 export const cancellable = (kind: JobKind) => kind === 'preview' || kind === 'apply' || kind === 'copy' || kind === 'cut' || kind === 'select' || kind === 'find';

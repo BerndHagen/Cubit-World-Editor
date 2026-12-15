@@ -8,6 +8,7 @@ import {
   chunksBox,
   DEFAULT_SHAPE,
   fullHeight,
+  wholeChunks,
   lineAdd,
   lineOperation,
   movedBox,
@@ -93,4 +94,9 @@ test('deleting chunks takes the whole chunks a box reaches, top to bottom', () =
   assert.equal(chunkCount(box), 3 * 1);
   assert.equal(chunkCount({ min: [0, 0, 0], max: [15, 0, 15] } as Box), 1);
   assert.equal(chunkCount({ min: [-1, 0, -1], max: [0, 0, 0] } as Box), 4, 'across the corner of four chunks');
+});
+
+test('whole chunks reach the chunk borders the box touches, top to bottom', () => {
+  assert.deepEqual(wholeChunks({ min: [-3, 60, 5], max: [17, 70, 15] }, [-64, 319]), { min: [-16, -64, 0], max: [31, 319, 15] });
+  assert.deepEqual(wholeChunks({ min: [0, 0, -16], max: [15, 0, -1] }, [0, 255]), { min: [0, 0, -16], max: [15, 255, -1] });
 });

@@ -86,6 +86,7 @@ const api: CubitApi = {
     copy: (dimension, region) => invoke('editor:copy', dimension, region),
     find: (dimension, blocks, region, near) => invoke('editor:find', dimension, blocks, region, near),
     count: (dimension, region) => invoke('editor:count', dimension, region),
+    trim: (dimension, region, blocks) => invoke('editor:trim', dimension, region, blocks),
     clipboardCount: () => invoke('editor:clipboard-count'),
     cut: (dimension, region) => invoke('editor:cut', dimension, region),
     selectWand: (dimension, at, exact) => invoke('editor:select-wand', dimension, at, exact),

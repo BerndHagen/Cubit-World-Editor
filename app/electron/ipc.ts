@@ -1087,6 +1087,13 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return withProgress(event, e, e.count(dimensionOf(dimension), regionOf(region)));
   });
   handle('editor:clipboard-count', () => native.clipboardCount());
+  handle('editor:trim', async (event, dimension, region, blocks) => {
+    const e = requireEditor();
+    if (blocks != null && (!Array.isArray(blocks) || blocks.length > 64 || !blocks.every((b) => typeof b === 'string' && b.length > 0 && b.length < 512))) throw new Error('Name up to 64 blocks to keep');
+    const r = await withProgress(event, e, e.trim(dimensionOf(dimension), regionOf(region), blocks?.length ? blocks : undefined));
+    const v3 = (p: number[] | null | undefined): [number, number, number] | null => (p ? [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0] : null);
+    return { from: v3(r.from), to: v3(r.to), cancelled: r.cancelled };
+  });
   handle('editor:copy', async (event, dimension, region) => {
     const e = requireEditor();
     return copied(await trackedCopy(event, e, e.copy(dimensionOf(dimension), regionOf(region))), e);

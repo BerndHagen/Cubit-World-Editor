@@ -397,6 +397,7 @@ export interface NativeEditor {
   copy(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
   find(dimension: Dimension, blocks: string[], region: NativeRegion | null | undefined, near: number[]): Promise<FindResult>;
   count(dimension: Dimension, region: NativeRegion): Promise<CountResult>;
+  trim(dimension: Dimension, region: NativeRegion, blocks: string[] | null | undefined): Promise<{ from?: number[] | null; to?: number[] | null; cancelled: boolean }>;
   cut(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
   selectWand(dimension: Dimension, at: number[], exact: boolean): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null; outlineStep: number; cancelled: boolean }>;
   previewSmooth(op: NativeSmoothOperation): Promise<NativeEditResult>;

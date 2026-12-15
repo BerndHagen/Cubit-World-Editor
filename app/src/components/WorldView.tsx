@@ -10,6 +10,7 @@ import {
   boxBy,
   DEFAULT_SHAPE,
   fullHeight,
+  wholeChunks,
   lineAdd,
   lineOperation,
   movedBox,
@@ -1040,6 +1041,43 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       }
       const next = fullHeight(bounds, range);
       setCorners({ a: next.min, b: next.max });
+    } catch (e) {
+      setEditError((e as Error).message);
+    }
+  };
+  /** The whole chunks the box reaches, from the world's lowest height to its highest. */
+  const doWholeChunks = async () => {
+    if (!bounds || shape || !dimension || busy) return;
+    const x = Math.floor((bounds.min[0] + bounds.max[0]) / 2);
+    const z = Math.floor((bounds.min[2] + bounds.max[2]) / 2);
+    try {
+      const range = await api.editor.heightRange(dimension, x, z);
+      if (!range) {
+        setEditNote('The game has not generated the chunk there, so its height is not known.');
+        return;
+      }
+      const next = wholeChunks(bounds, range);
+      setCorners({ a: next.min, b: next.max });
+    } catch (e) {
+      setEditError((e as Error).message);
+    }
+  };
+  /** The box shrunk to the smallest that holds the blocks named, or every block but air. */
+  const doTrim = async (text: string) => {
+    if (!region || shape || !dimension || busy) return;
+    const blocks = text.trim() ? maskItems(text) : null;
+    const what = blocks ? blocks.map((b) => b.replace(/^minecraft:/, '')).join(', ') : 'every block but air';
+    setEditError(null);
+    setEditNote(null);
+    try {
+      const r = await track('trim', `Trim to ${what}`, () => api.editor.trim(dimension, region, blocks), (r) => ({ cancelled: r.cancelled }));
+      if (!r || r.cancelled) return;
+      if (!r.from || !r.to) {
+        setEditNote(`The selection holds no ${blocks ? what : 'block but air'}; the box stays as it was.`);
+        return;
+      }
+      // The view says the new box's size, as for any change of the corners.
+      setCorners({ a: r.from, b: r.to });
     } catch (e) {
       setEditError((e as Error).message);
     }
@@ -2559,6 +2597,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onPartThickness={setPartThickness}
         onBoxBy={doBoxBy}
         onFullHeight={() => void doFullHeight()}
+        onWholeChunks={() => void doWholeChunks()}
+        onTrim={(text) => void doTrim(text)}
         overlayLayers={overlayLayers}
         onOverlayLayers={setOverlayLayers}
         overlayOn={overlayOn}

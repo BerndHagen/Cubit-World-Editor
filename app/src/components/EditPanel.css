@@ -259,9 +259,33 @@
   padding: 0 6px;
 }
 
-.edit-amount .link-button {
+.edit-amount .edit-links {
   grid-column: 1 / -1;
-  justify-self: start;
+  display: flex;
+  gap: 14px;
+}
+
+/* Trim: the blocks to keep, and the button. */
+.edit-trim {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.edit-trim input {
+  height: 26px;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input);
+  color: var(--text);
+  outline: none;
+}
+
+.edit-trim input:focus {
+  border-color: var(--accent-line);
 }
 
 .edit-turn-value {

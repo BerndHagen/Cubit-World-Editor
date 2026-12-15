@@ -1066,6 +1066,68 @@ impl Stage {
         Ok(crate::distribution::Distribution::from_tallies(parts))
     }
 
+    /// The smallest box holding the region's blocks that `mask` matches, or
+    /// with no mask every block but air (WorldEdit's `//trim`), as the stage
+    /// has them; `None` when none does. One chunk at a time, each a step of
+    /// `progress`.
+    // A block's place in its section, y then z then x: each 0 to 15 from the chunk's own corner.
+    #[allow(clippy::cast_sign_loss)]
+    pub fn trimmed(
+        &self,
+        dimension: Dimension,
+        region: &Region,
+        mask: Option<&Mask>,
+        progress: &Progress,
+    ) -> Result<Option<Selection>> {
+        let Some(bounds) = region.bounds() else { return Ok(None) };
+        let keeps = |b: &BlockState| match mask {
+            Some(m) => m.matches(b),
+            None => !matches!(b.name.as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"),
+        };
+        let regions = self.cache()?;
+        let chunks: Vec<(i32, i32)> =
+            bounds.chunks().filter(|&(cx, cz)| region.reaches_chunk(cx, cz)).collect();
+        progress.begin(chunks.len());
+        let parts = parallel(&chunks, progress, true, |&(cx, cz)| {
+            let mut found: Option<Selection> = None;
+            let Some(chunk) = self.current_chunk(dimension, cx, cz, &regions)? else { return Ok(found) };
+            let test = region.chunk_test(cx, cz);
+            let (x0, x1) = (bounds.min[0].max(cx * 16), bounds.max[0].min(cx * 16 + 15));
+            let (z0, z1) = (bounds.min[2].max(cz * 16), bounds.max[2].min(cz * 16 + 15));
+            for section in chunk.sections() {
+                let Some(blocks) = &section.blocks else { continue };
+                let hits: Vec<bool> = blocks.palette().iter().map(keeps).collect();
+                if !hits.contains(&true) {
+                    continue;
+                }
+                let (y0, y1) = (bounds.min[1].max(section.y * 16), bounds.max[1].min(section.y * 16 + 15));
+                for y in y0..=y1 {
+                    for z in z0..=z1 {
+                        for x in x0..=x1 {
+                            let i = (y.rem_euclid(16) as usize) * 256
+                                + ((z - cz * 16) as usize) * 16
+                                + (x - cx * 16) as usize;
+                            if hits[usize::from(blocks.indices()[i])] && test.contains([x, y, z]) {
+                                found = Some(match found {
+                                    Some(f) => Selection {
+                                        min: [f.min[0].min(x), f.min[1].min(y), f.min[2].min(z)],
+                                        max: [f.max[0].max(x), f.max[1].max(y), f.max[2].max(z)],
+                                    },
+                                    None => Selection::between([x, y, z], [x, y, z]),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(found)
+        })?;
+        Ok(parts.into_iter().flatten().reduce(|a, b| Selection {
+            min: [a.min[0].min(b.min[0]), a.min[1].min(b.min[1]), a.min[2].min(b.min[2])],
+            max: [a.max[0].max(b.max[0]), a.max[1].max(b.max[1]), a.max[2].max(b.max[2])],
+        }))
+    }
+
     /// Copies the blocks of a region, with its bounds as the copy's box:
     /// the positions of the bounds outside the region are copied as
     /// nothing, which a paste leaves alone, as are the entities outside it.

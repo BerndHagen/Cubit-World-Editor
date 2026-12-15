@@ -113,6 +113,10 @@ interface Props {
   onBoxBy(action: AmountAction, side: AmountSide, n: number): void;
   /** Stretches the box selection from the world's lowest height to its highest. */
   onFullHeight(): void;
+  /** The whole chunks the box reaches, top to bottom (`//chunk`). */
+  onWholeChunks(): void;
+  /** The box shrunk to the blocks named, or with none to every block but air (`//trim`). */
+  onTrim(blocks: string): void;
   overlayLayers: number;
   onOverlayLayers(n: number): void;
   /** The surface blocks an overlay covers; empty for any. */
@@ -405,6 +409,8 @@ export function EditPanel(props: Props) {
           ? ['Line', 'N']
           : MODE_TITLE[mode];
   const [amount, setAmount] = useState(1);
+  const [trimTo, setTrimTo] = useState('');
+  const trimProblem = trimTo.trim() ? maskProblem(trimTo) : null;
   const [side, setSide] = useState<AmountSide>('up');
   const short = (id: string) => id.replace(/^minecraft:/, '');
 
@@ -569,8 +575,30 @@ export function EditPanel(props: Props) {
               <button className="button" title={`Move the box ${amount} that way, not its blocks`} onClick={() => props.onBoxBy('shift', side, amount)}>
                 Shift
               </button>
-              <button className="link-button edit-link" disabled={busy} title="From the lowest height of the world to its highest" onClick={props.onFullHeight}>
-                Full height
+              <span className="edit-links">
+                <button className="link-button edit-link" disabled={busy} title="From the lowest height of the world to its highest" onClick={props.onFullHeight}>
+                  Full height
+                </button>
+                <button className="link-button edit-link" disabled={busy} title="The whole chunks the box reaches, from the lowest height of the world to its highest" onClick={props.onWholeChunks}>
+                  Whole chunks
+                </button>
+              </span>
+            </div>
+          )}
+          {corners?.b && (
+            <div className="edit-trim" role="group" aria-label="Trim the box">
+              <input
+                className="mono"
+                aria-label="Blocks to keep"
+                placeholder="all but air"
+                title="Shrinks the box to the blocks named, such as stone, oak_log; with none, to every block but air"
+                spellCheck={false}
+                value={trimTo}
+                onChange={(e) => setTrimTo(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && !busy && !trimProblem && props.onTrim(trimTo)}
+              />
+              <button className="button" disabled={busy || trimProblem !== null} title={trimProblem ?? 'Shrink the box to the smallest that holds these blocks'} onClick={() => props.onTrim(trimTo)}>
+                Trim
               </button>
             </div>
           )}

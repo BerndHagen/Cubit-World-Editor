@@ -65,6 +65,12 @@ export function fullHeight(box: Box, [bottom, top]: readonly [number, number]): 
   return { min: [box.min[0], bottom, box.min[2]], max: [box.max[0], top, box.max[2]] };
 }
 
+/** The whole chunks the box reaches, from the lowest height of the world to its highest, as `//chunk` selects them. */
+export function wholeChunks(box: Box, [bottom, top]: readonly [number, number]): Box {
+  const down = (v: number) => Math.floor(v / 16) * 16;
+  return { min: [down(box.min[0]), bottom, down(box.min[2])], max: [down(box.max[0]) + 15, top, down(box.max[2]) + 15] };
+}
+
 // ----- Walls and faces -------------------------------------------------------
 
 /** What part of a box a fill or replace changes. */

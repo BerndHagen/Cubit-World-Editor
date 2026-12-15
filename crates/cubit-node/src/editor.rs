@@ -1497,6 +1497,48 @@ impl Task for CountTask {
     }
 }
 
+/// What trimming the selection found: the smallest box holding the blocks
+/// kept, none when no block is.
+#[napi(object)]
+#[derive(Debug)]
+pub struct TrimResult {
+    pub from: Option<Vec<i32>>,
+    pub to: Option<Vec<i32>>,
+    pub cancelled: bool,
+}
+
+#[derive(Debug)]
+pub struct TrimTask {
+    stage: Arc<Mutex<Stage>>,
+    running: Running,
+    dimension: Dimension,
+    region: Region,
+    mask: Option<Mask>,
+}
+
+impl Task for TrimTask {
+    type Output = TrimResult;
+    type JsValue = TrimResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_guard, progress) = RunningGuard::start(&self.running);
+        match stage.trimmed(self.dimension, &self.region, self.mask.as_ref(), &progress) {
+            Ok(b) => Ok(TrimResult {
+                from: b.map(|b| b.min.to_vec()),
+                to: b.map(|b| b.max.to_vec()),
+                cancelled: false,
+            }),
+            Err(cubit_world::Error::Cancelled) => Ok(TrimResult { from: None, to: None, cancelled: true }),
+            Err(e) => Err(error(e)),
+        }
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
 /// How many of each block the copy holds; `None` without one.
 #[napi]
 pub fn clipboard_count() -> Option<CountResult> {
@@ -2032,6 +2074,24 @@ impl Editor {
             mask,
             within: region.as_ref().map(|r| self::region(r, &self.wand)).transpose()?,
             near,
+        }))
+    }
+
+    /// The smallest box holding the region's blocks that `blocks` names, or
+    /// with none every block but air (WorldEdit's `//trim`).
+    #[napi]
+    pub fn trim(
+        &self,
+        dimension_name: String,
+        region: RegionSpec,
+        blocks: Option<Vec<String>>,
+    ) -> Result<AsyncTask<TrimTask>> {
+        Ok(AsyncTask::new(TrimTask {
+            stage: self.stage.clone(),
+            running: self.running.clone(),
+            dimension: dimension(&dimension_name)?,
+            region: self::region(&region, &self.wand)?,
+            mask: masks(blocks.as_ref().filter(|b| !b.is_empty()))?,
         }))
     }
 

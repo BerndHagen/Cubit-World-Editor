@@ -26,7 +26,10 @@
 //    minecart's diamonds, Gear's helmet, sword and health, the plain cow
 //    gone and Bessie, the villager and Gear there. When it has saved, its
 //    records keep the chest's name, the sign's glow and the spawner's
-//    skeleton and numbers, and `cubit verify` writes every record back
+//    skeleton and numbers, its display fields (DisplayEntityHeight, Width,
+//    Scale) as those of the spawner at Q the game made and Cubit left (the
+//    game keeps the same three for every mob: 1.8, 0.8 and 1.0 in each
+//    spawner it generates), and `cubit verify` writes every record back
 //    byte for byte.
 //
 // With --negative the edits are discarded: the checks of what they did fail.
@@ -65,6 +68,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const C = [2, 151, 2];
 const S = [4, 151, 2];
 const P = [6, 151, 2];
+// A spawner the game makes and Cubit leaves: what the game keeps in its display fields.
+const Q = [8, 151, 2];
 const STAND = [8.5, 151, 4.5];
 const MOVED = [28.5, 151, 4.5];
 const CART = [12.5, 151, 4.5];
@@ -85,6 +90,7 @@ const setup = [
   `setblock ${C.join(' ')} chest`,
   `setblock ${S.join(' ')} standing_sign`,
   `setblock ${P.join(' ')} mob_spawner`,
+  `setblock ${Q.join(' ')} mob_spawner`,
   `summon armor_stand ${STAND.join(' ')} 0 0 minecraft:entity_spawned "Move me"`,
   `setblock ${Math.floor(CART[0])} 151 ${Math.floor(CART[2])} rail`,
   `summon chest_minecart ${CART.join(' ')}`,
@@ -199,8 +205,11 @@ const records = new Map(
 const chestRecord = records.get(C.join(' ')) ?? '';
 const signRecord = records.get(S.join(' ')) ?? '';
 const spawnerRecord = records.get(P.join(' ')) ?? '';
+const display = (r) => [...r.matchAll(/(DisplayEntity[A-Za-z]+): ([-0-9.e]+f)/g)].map((m) => `${m[1]} ${m[2]}`).join(', ');
+const gameSpawner = records.get(Q.join(' ')) ?? '';
 check('Saved by the game: the chest named "Armory"', /CustomName: "Armory"/.test(chestRecord), chestRecord.slice(0, 200));
 check('Saved by the game: the spawner of skeletons, with its numbers', /EntityIdentifier: "minecraft:skeleton"/.test(spawnerRecord) && ['Delay: 100s', 'MinSpawnDelay: 150s', 'MaxSpawnDelay: 300s', 'SpawnCount: 2s', 'RequiredPlayerRange: 20s'].every((t) => spawnerRecord.includes(t)), spawnerRecord.slice(0, 300));
+check('Saved by the game: the spawner\'s display fields are those of a spawner the game made', display(spawnerRecord).split(', ').length === 3 && display(spawnerRecord) === display(gameSpawner), `${display(spawnerRecord)} | game: ${display(gameSpawner)}`);
 check('Saved by the game: the sign\'s front glows', /FrontText: \{[^}]*IgnoreLighting: 1b/.test(signRecord), signRecord.slice(0, 300));
 const reverified = cubit(['verify', world]).stdout.trim().split(/\r?\n/).at(-1) ?? '';
 check('After the game saved: cubit verify reads every record back byte for byte', /back exactly|byte for byte/i.test(reverified), reverified);

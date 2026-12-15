@@ -6,8 +6,8 @@ import { HistoryTable } from './HistoryPanel';
 import { JobsTable } from './JobsPanel';
 import './HistoryPanel.css';
 
-export type ActivityTab = 'history' | 'jobs' | 'places' | 'find' | 'objects';
-const TABS: readonly ActivityTab[] = ['history', 'jobs', 'places', 'find', 'objects'];
+export type ActivityTab = 'history' | 'jobs' | 'places' | 'find' | 'count' | 'objects';
+const TABS: readonly ActivityTab[] = ['history', 'jobs', 'places', 'find', 'count', 'objects'];
 
 interface Props {
   history: HistoryEntry[];
@@ -23,14 +23,17 @@ interface Props {
   /** The Find tab's content, and what its head says. */
   find: ReactNode;
   findCount: string;
+  /** The Count tab's content, and what its head says. */
+  count: ReactNode;
+  countSummary: string;
   /** The Objects tab's content, and what its head says. */
   objects: ReactNode;
   objectsCount: string;
 }
 
 /** The panel under the view: the staged operations, and the jobs that ran or run. */
-export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: setTab, places, placesCount, find, findCount, objects, objectsCount }: Props) {
-  const tabs = useRef<Record<ActivityTab, HTMLButtonElement | null>>({ history: null, jobs: null, places: null, find: null, objects: null });
+export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: setTab, places, placesCount, find, findCount, count, countSummary, objects, objectsCount }: Props) {
+  const tabs = useRef<Record<ActivityTab, HTMLButtonElement | null>>({ history: null, jobs: null, places: null, find: null, count: null, objects: null });
   const applied = history.filter((h) => h.applied).length;
   const running = jobs.filter((j) => j.outcome === null).length;
   const select = (next: ActivityTab) => {
@@ -74,6 +77,9 @@ export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: set
           <button {...tabProps('find')} title="Find blocks in the world by name and state, nearest first, each marked in the view.  Ctrl+F">
             Find
           </button>
+          <button {...tabProps('count')} title="How many of each block the selection or the copy holds.">
+            Count
+          </button>
           <button {...tabProps('objects')} title="The block entities and entities of the selection: chests, signs, mobs. Click one to edit it with Inspect.">
             Objects
           </button>
@@ -83,6 +89,8 @@ export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: set
             placesCount
           ) : tab === 'find' ? (
             findCount
+          ) : tab === 'count' ? (
+            countSummary
           ) : tab === 'objects' ? (
             objectsCount
           ) : tab === 'history' ? (
@@ -105,7 +113,7 @@ export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: set
         )}
       </div>
       <div className="history-content" role="tabpanel" id={`activity-panel-${tab}`} aria-labelledby={`activity-tab-${tab}`}>
-        {tab === 'history' ? <HistoryTable history={history} /> : tab === 'jobs' ? <JobsTable jobs={jobs} onCancel={onCancel} /> : tab === 'places' ? places : tab === 'find' ? find : objects}
+        {tab === 'history' ? <HistoryTable history={history} /> : tab === 'jobs' ? <JobsTable jobs={jobs} onCancel={onCancel} /> : tab === 'places' ? places : tab === 'find' ? find : tab === 'count' ? count : objects}
       </div>
     </section>
   );

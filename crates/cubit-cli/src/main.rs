@@ -68,6 +68,8 @@ Usage:
                                 Inventory/0/count; - adds at a list's end.
                                 Values in the game's notation: 5b, 1.5f,
                                 'text', {a: 1}, [I; 1, 2].
+  cubit structure <file> count [blocks]
+                                How many of each block the file holds
   cubit structure <file> [<out-file>]
                                 Show what a structure file holds (.schem,
                                 .nbt, .litematic, .mcstructure or .schematic,
@@ -139,6 +141,11 @@ Usage:
                                 clockwise, mirrored none, north_south or
                                 east_west; noair leaves what is there where
                                 the copy has air
+      count <x1> <y1> <z1> <x2> <y2> <z2> [blocks] [nether|end]
+                                how many of each block the box holds as
+                                the world stands with the staged edits, the
+                                most first, with each one's share; blocks
+                                counts each block once whatever its state
       find <block>[,<block>...] [nether|end]
                                 find blocks as the world stands with the
                                 staged edits: how many, and the nearest to
@@ -317,6 +324,9 @@ fn main() -> ExitCode {
         ["raw", world, rest @ ..] => raw_command(Path::new(world), rest),
         ["biome-at", world, rest @ ..] if rest.len() == 3 || rest.len() == 4 => {
             biome_at(Path::new(world), rest)
+        }
+        ["structure", file, "count", rest @ ..] if rest.len() <= 1 && rest.iter().all(|w| *w == "blocks") => {
+            structure_count(Path::new(file), !rest.is_empty())
         }
         ["structure", file] => structure_info(Path::new(file)),
         ["structure", file, out] => structure_convert(Path::new(file), Path::new(out)),
@@ -1396,6 +1406,14 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
                 }
             );
         }
+        ["count", x1, y1, z1, x2, y2, z2, rest @ ..] if rest.len() <= 2 => {
+            let v: [i32; 6] = whole_numbers(&[x1, y1, z1, x2, y2, z2])?;
+            let by_block = rest.contains(&"blocks");
+            let dimension = parse_dimension(rest.iter().find(|w| **w != "blocks"))?;
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            let d = stage.distribution(dimension, &region, &cubit_world::stage::Progress::new())?;
+            print_distribution(&d, by_block);
+        }
         ["export", x1, y1, z1, x2, y2, z2, file, rest @ ..] if rest.len() <= 1 => {
             export(&stage, [x1, y1, z1, x2, y2, z2], Path::new(file), rest.first())?;
         }
@@ -2110,6 +2128,29 @@ fn structure_convert(file: &Path, out: &Path) -> Result<bool> {
         clipboard.entity_count(),
         out.display()
     );
+    Ok(true)
+}
+
+/// A distribution, one block a line (`count`, tab, the state or block,
+/// tab, its share of the blocks in percent), then the totals.
+fn print_distribution(d: &cubit_world::distribution::Distribution, by_block: bool) {
+    let shown = if by_block { d.by_block() } else { d.clone() };
+    let blocks = shown.blocks().max(1) as f64;
+    for (state, n) in &shown.counts {
+        println!("{n}\t{state}\t{:.3}%", *n as f64 * 100.0 / blocks);
+    }
+    println!(
+        "{} blocks of {} kinds; {} positions without a block",
+        shown.blocks(),
+        shown.counts.len(),
+        shown.empty
+    );
+}
+
+/// `cubit structure <file> count [blocks]`.
+fn structure_count(file: &Path, by_block: bool) -> Result<bool> {
+    let clip = structure::read(&std::fs::read(file)?)?;
+    print_distribution(&clip.distribution(), by_block);
     Ok(true)
 }
 

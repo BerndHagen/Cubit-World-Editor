@@ -1082,6 +1082,11 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (!Array.isArray(near) || near.length !== 3 || !near.every((v) => Number.isInteger(v))) throw new Error('Where to look from is three whole numbers');
     return withProgress(event, e, e.find(dimensionOf(dimension), blocks, region == null ? undefined : regionOf(region), near));
   });
+  handle('editor:count', async (event, dimension, region) => {
+    const e = requireEditor();
+    return withProgress(event, e, e.count(dimensionOf(dimension), regionOf(region)));
+  });
+  handle('editor:clipboard-count', () => native.clipboardCount());
   handle('editor:copy', async (event, dimension, region) => {
     const e = requireEditor();
     return copied(await trackedCopy(event, e, e.copy(dimensionOf(dimension), regionOf(region))), e);

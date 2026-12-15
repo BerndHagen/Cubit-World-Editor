@@ -7,6 +7,7 @@
 
 pub mod bedrock_data;
 pub mod clipboard;
+pub mod distribution;
 pub mod edit;
 mod entity;
 mod error;

@@ -5,7 +5,7 @@
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { BackupInfo, ChunkInfo, Dimension, EditOperation, EditSummary, FindResult, HistoryEntry } from '../src/shared/api';
+import type { BackupInfo, ChunkInfo, CountResult, Dimension, EditOperation, EditSummary, FindResult, HistoryEntry } from '../src/shared/api';
 
 export interface NativeWorldInfo {
   folder: string;
@@ -396,6 +396,7 @@ export interface NativeEditor {
   paste(op: NativePasteOperation): Promise<NativeEditResult>;
   copy(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
   find(dimension: Dimension, blocks: string[], region: NativeRegion | null | undefined, near: number[]): Promise<FindResult>;
+  count(dimension: Dimension, region: NativeRegion): Promise<CountResult>;
   cut(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
   selectWand(dimension: Dimension, at: number[], exact: boolean): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null; outlineStep: number; cancelled: boolean }>;
   previewSmooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
@@ -501,6 +502,8 @@ export interface Native {
   openEditor(world: string): Promise<NativeEditor>;
   /** What the clipboard, shared by every world of the session, holds. */
   clipboard(): NativeClipboardInfo | null;
+  /** How many of each block the copy holds; null without one. */
+  clipboardCount(): CountResult | null;
   /** Opens a structure file (.schem, .nbt, .litematic, .mcstructure, .schematic) as the clipboard. */
   importStructure(path: string): Promise<NativeClipboardInfo>;
   /** Saves the clipboard as a structure file, in the format its extension names. */

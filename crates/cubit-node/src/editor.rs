@@ -1434,6 +1434,75 @@ pub struct FindResult {
     pub cancelled: bool,
 }
 
+/// One block of a count: its whole state and how many.
+#[napi(object)]
+#[derive(Debug)]
+pub struct BlockCount {
+    /// Such as `minecraft:oak_log[axis=y]`.
+    pub block: String,
+    pub count: f64,
+}
+
+/// How many of each block a region or the copy holds, the most first, and
+/// the positions without a block (outside the world's heights, in chunks
+/// not generated, left out of a copy).
+#[napi(object)]
+#[derive(Debug)]
+pub struct CountResult {
+    pub counts: Vec<BlockCount>,
+    pub empty: f64,
+    pub total: f64,
+    pub cancelled: bool,
+}
+
+fn count_result(d: &cubit_world::distribution::Distribution) -> CountResult {
+    CountResult {
+        counts: d
+            .counts
+            .iter()
+            .map(|(s, n)| BlockCount { block: s.to_string(), count: to_f64(*n) })
+            .collect(),
+        empty: to_f64(d.empty),
+        total: to_f64(d.total),
+        cancelled: false,
+    }
+}
+
+#[derive(Debug)]
+pub struct CountTask {
+    stage: Arc<Mutex<Stage>>,
+    running: Running,
+    dimension: Dimension,
+    region: Region,
+}
+
+impl Task for CountTask {
+    type Output = CountResult;
+    type JsValue = CountResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_guard, progress) = RunningGuard::start(&self.running);
+        match stage.distribution(self.dimension, &self.region, &progress) {
+            Ok(d) => Ok(count_result(&d)),
+            Err(cubit_world::Error::Cancelled) => {
+                Ok(CountResult { counts: Vec::new(), empty: 0.0, total: 0.0, cancelled: true })
+            }
+            Err(e) => Err(error(e)),
+        }
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// How many of each block the copy holds; `None` without one.
+#[napi]
+pub fn clipboard_count() -> Option<CountResult> {
+    clipboard_now().map(|c| count_result(&c.distribution()))
+}
+
 #[derive(Debug)]
 pub struct FindTask {
     stage: Arc<Mutex<Stage>>,
@@ -1963,6 +2032,17 @@ impl Editor {
             mask,
             within: region.as_ref().map(|r| self::region(r, &self.wand)).transpose()?,
             near,
+        }))
+    }
+
+    /// Counts each block of a region of the staged world.
+    #[napi]
+    pub fn count(&self, dimension_name: String, region: RegionSpec) -> Result<AsyncTask<CountTask>> {
+        Ok(AsyncTask::new(CountTask {
+            stage: self.stage.clone(),
+            running: self.running.clone(),
+            dimension: dimension(&dimension_name)?,
+            region: self::region(&region, &self.wand)?,
         }))
     }
 

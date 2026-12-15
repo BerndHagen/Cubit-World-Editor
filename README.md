@@ -50,7 +50,7 @@ Cubit is in early development and has no release yet; build it from source as de
 - **Terrain brushes**: erode, dilate, morph, raise, lower, gravity, snow, thaw, green, splatter and heightmap, and all but the last two on a **whole selection** at once
 - **Biomes**: set, replace and paint them, and see them on the map
 - **Delete chunks** for the game to generate them anew, or **prune** a world down to an area and the chunks players spent time in
-- **Find blocks** in the world by name and state, nearest first, marked in the view
+- **Find blocks** in the world by name and state, nearest first, marked in the view, and **count** every block of a selection or the copy
 - **Inspect** chests, signs, spawners and mobs in place: a container's items, a sign's text on both sides, a mob's name, place, health and what it wears and holds, a spawner's mob and timing, every tag as a tree; **remove entities** by kind, sparing named ones, pets and villagers
 
 **World data**

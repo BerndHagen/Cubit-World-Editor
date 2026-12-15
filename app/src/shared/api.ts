@@ -966,6 +966,21 @@ export interface FoundBlock {
 }
 
 /** What a search for blocks found: the nearest (up to 10,000), nearest first; how many in all; the chunks looked through. */
+/** One block of a count: its whole state and how many. */
+export interface BlockCount {
+  block: string;
+  count: number;
+}
+
+/** How many of each block a region or the copy holds, the most first; positions without a block apart. */
+export interface CountResult {
+  counts: BlockCount[];
+  /** Positions without a block: outside the world's heights, in chunks not generated, left out of a copy. */
+  empty: number;
+  total: number;
+  cancelled: boolean;
+}
+
 export interface FindResult {
   found: FoundBlock[];
   total: number;
@@ -1202,6 +1217,10 @@ export interface CubitApi {
     copy(dimension: Dimension, region: RegionSpec): Promise<CopyResult>;
     /** Finds the blocks of a dimension any of `blocks` matches, in the staged world, within `region` when given; the nearest to `near` first. */
     find(dimension: Dimension, blocks: string[], region: RegionSpec | null, near: [number, number, number]): Promise<FindResult>;
+    /** Counts each block of a region of the staged world (`//count`, `//distr`). */
+    count(dimension: Dimension, region: RegionSpec): Promise<CountResult>;
+    /** Counts each block of the copy; null without one. */
+    clipboardCount(): Promise<CountResult | null>;
     /** Copies a region into the clipboard and clears it (air, entities removed), as one operation. */
     cut(dimension: Dimension, region: RegionSpec): Promise<CopyResult>;
     /** Selects with the magic wand: the blocks joined to `at` that are the same block, or with `exact` the same state. */

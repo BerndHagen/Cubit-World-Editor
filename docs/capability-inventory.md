@@ -47,7 +47,7 @@ Sources, read in full on 2026-12-08:
 | Select a chunk, or the chunks of the box | WorldEdit `//chunk` | **Missing** |
 | Several boxes at once | Amulet construction format (several boxes) | **Missing** |
 | Trim the selection to blocks matching a mask | WorldEdit `//trim` | **Missing** |
-| Count blocks, block distribution of the selection or clipboard | WorldEdit `//count`, `//distr`, `//size` | **Partial**: size and volume shown; no counts per block |
+| Count blocks, block distribution of the selection or clipboard | WorldEdit `//count`, `//distr`, `//size` | **Have** (2026-12-15): the Count tab counts the selection (any shape, unsaved edits included) or the copy, by block or by state, with each one's share, and finds a block from its row; `cubit stage <world> count <box> [blocks]`, `cubit structure <file> count`; the counts are the game's own (count gate) |
 
 ## Changing blocks in a region
 

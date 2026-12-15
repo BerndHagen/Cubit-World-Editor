@@ -998,16 +998,72 @@ impl Stage {
         let Some(chunk) = self.current_chunk(dimension, x.div_euclid(16), z.div_euclid(16), &regions)? else {
             return Ok(None);
         };
-        Ok(match chunk.layout() {
-            cubit_chunk::Layout::Level => Some((0, 255)),
-            cubit_chunk::Layout::Flat => {
-                let with_blocks = || chunk.sections().iter().filter(|s| s.blocks.is_some()).map(|s| s.y);
-                match (with_blocks().min(), with_blocks().max()) {
-                    (Some(lo), Some(hi)) => Some((lo * 16, hi * 16 + 15)),
-                    _ => None,
+        Ok(chunk_heights(&chunk))
+    }
+
+    /// How many of each block a region holds, as the stage has it, staged
+    /// edits included ([`crate::distribution`]): blocks of sections a chunk
+    /// does not keep are air, positions outside a chunk's heights or in
+    /// chunks the game has not generated are empty. One chunk at a time,
+    /// each a step of `progress`.
+    // A block's place in its section, y then z then x: each 0 to 15 from the chunk's own corner.
+    #[allow(clippy::cast_sign_loss)]
+    pub fn distribution(
+        &self,
+        dimension: Dimension,
+        region: &Region,
+        progress: &Progress,
+    ) -> Result<crate::distribution::Distribution> {
+        let Some(bounds) = region.bounds() else { return Ok(crate::distribution::Distribution::default()) };
+        let regions = self.cache()?;
+        let chunks: Vec<(i32, i32)> =
+            bounds.chunks().filter(|&(cx, cz)| region.reaches_chunk(cx, cz)).collect();
+        progress.begin(chunks.len());
+        let air = BlockState::new("minecraft:air");
+        let parts = parallel(&chunks, progress, true, |&(cx, cz)| {
+            let test = region.chunk_test(cx, cz);
+            let (x0, x1) = (bounds.min[0].max(cx * 16), bounds.max[0].min(cx * 16 + 15));
+            let (z0, z1) = (bounds.min[2].max(cz * 16), bounds.max[2].min(cz * 16 + 15));
+            let mut counts: HashMap<BlockState, u64> = HashMap::new();
+            let mut empty = 0u64;
+            let chunk = self.current_chunk(dimension, cx, cz, &regions)?;
+            let heights = chunk.as_ref().and_then(chunk_heights);
+            for y in bounds.min[1]..=bounds.max[1] {
+                let inside_world = heights.is_some_and(|(lo, hi)| (lo..=hi).contains(&y));
+                let section =
+                    chunk.as_ref().filter(|_| inside_world).and_then(|c| c.section(y.div_euclid(16)));
+                let blocks = section.and_then(|s| s.blocks.as_ref());
+                let mut per_index = blocks.map(|b| vec![0u64; b.palette().len()]);
+                let mut air_here = 0u64;
+                for z in z0..=z1 {
+                    for x in x0..=x1 {
+                        if !test.contains([x, y, z]) {
+                            continue;
+                        }
+                        match (&mut per_index, blocks) {
+                            (Some(tally), Some(b)) => {
+                                let i = (y.rem_euclid(16) as usize) * 256
+                                    + ((z - cz * 16) as usize) * 16
+                                    + (x - cx * 16) as usize;
+                                tally[usize::from(b.indices()[i])] += 1;
+                            }
+                            _ if inside_world => air_here += 1,
+                            _ => empty += 1,
+                        }
+                    }
+                }
+                if let (Some(tally), Some(b)) = (per_index, blocks) {
+                    for (state, n) in b.palette().iter().zip(tally).filter(|(_, n)| *n > 0) {
+                        *counts.entry(state.clone()).or_default() += n;
+                    }
+                }
+                if air_here > 0 {
+                    *counts.entry(air.clone()).or_default() += air_here;
                 }
             }
-        })
+            Ok((counts, empty))
+        })?;
+        Ok(crate::distribution::Distribution::from_tallies(parts))
     }
 
     /// Copies the blocks of a region, with its bounds as the copy's box:
@@ -4150,6 +4206,22 @@ fn cubit_chunk_pos(c: &Compound) -> Option<(i32, i32)> {
 #[allow(clippy::cast_sign_loss)] // rem_euclid(16) is 0 to 15.
 fn chunk_block(chunk: &Chunk, p: [i32; 3]) -> Option<&BlockState> {
     chunk.block(p[0].rem_euclid(16) as usize, p[1], p[2].rem_euclid(16) as usize)
+}
+
+/// The lowest and highest heights a chunk holds blocks at: 0 to 255 in the
+/// `Level` layout (before 1.18), else from its lowest to its highest section
+/// with blocks (the game stores every section of its height since 1.18).
+fn chunk_heights(chunk: &Chunk) -> Option<(i32, i32)> {
+    match chunk.layout() {
+        cubit_chunk::Layout::Level => Some((0, 255)),
+        cubit_chunk::Layout::Flat => {
+            let with_blocks = || chunk.sections().iter().filter(|s| s.blocks.is_some()).map(|s| s.y);
+            match (with_blocks().min(), with_blocks().max()) {
+                (Some(lo), Some(hi)) => Some((lo * 16, hi * 16 + 15)),
+                _ => None,
+            }
+        }
+    }
 }
 
 fn in_region(e: &cubit_chunk::Entity<'_>, region: &Region) -> bool {

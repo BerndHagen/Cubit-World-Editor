@@ -164,6 +164,21 @@ impl Clipboard {
         (i != NOTHING).then_some(usize::from(i))
     }
 
+    /// How many of each block the copy holds; the positions it left out
+    /// (outside a region copied by its bounds) are its empty ones.
+    pub fn distribution(&self) -> crate::distribution::Distribution {
+        let mut per_index = vec![0u64; self.palette.len()];
+        let mut empty = 0u64;
+        for &i in &self.indices {
+            match per_index.get_mut(usize::from(i)) {
+                Some(n) if i != NOTHING => *n += 1,
+                _ => empty += 1,
+            }
+        }
+        let counts = self.palette.iter().cloned().zip(per_index).filter(|(_, n)| *n > 0).collect();
+        crate::distribution::Distribution::from_tallies([(counts, empty)])
+    }
+
     /// The distinct states copied, which [`Clipboard::palette_index`] indexes.
     pub fn palette(&self) -> &[BlockState] {
         &self.palette

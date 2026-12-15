@@ -1,0 +1,13 @@
+/* The Count tab: the Find tab's query row, status and table, with columns for a count. */
+.count-query {
+  grid-template-columns: 44px minmax(120px, 160px) minmax(100px, 130px) auto;
+  justify-content: start;
+}
+
+.count-row {
+  grid-template-columns: minmax(160px, 1fr) 112px 80px 48px;
+}
+
+.count-number {
+  text-align: right;
+}

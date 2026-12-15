@@ -48,6 +48,8 @@ import { EditPanel, editProblem } from './EditPanel';
 import { ActivityPanel, type ActivityTab } from './ActivityPanel';
 import { PlacesPanel, type PlaceRow } from './PlacesPanel';
 import { FindPanel, type FindState } from './FindPanel';
+import { CountPanel, type CountState } from './CountPanel';
+import { byBlock as countByBlock } from '../lib/count';
 import { DEFAULT_REMOVE, ObjectPanel, type RemoveChoice } from './ObjectPanel';
 import { ObjectsTab } from './ObjectsTab';
 import { boxLines, editName, entityAt, keyText, nearOf, objectBox, sameKey, withEdit } from '../lib/objects';
@@ -315,6 +317,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const goToRef = useRef<HTMLInputElement | null>(null);
   const findRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<FindState>({ text: '', scope: 'dimension', result: null });
+  const [count, setCount] = useState<CountState>({ source: 'selection', byBlock: true, result: null });
   const mapCanvas = useRef<HTMLCanvasElement | null>(null);
   const mapMarker = useRef<HTMLSpanElement | null>(null);
   /** What the frame loop needs to draw the map: open, how wide, the cut. */
@@ -886,6 +889,26 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     try {
       const r = await track('find', `Find ${label}`, () => api.editor.find(dimension, blocks, scope === 'selection' ? region : null, near), (r) => ({ cancelled: r.cancelled }));
       if (r) setFind((f) => ({ ...f, result: { ...r, blocks: label, scope, dimension } }));
+    } catch (e) {
+      setNotice({ text: (e as Error).message, error: true });
+    }
+  };
+  /** Why a count cannot run now; null when it can. */
+  const countProblem: string | null =
+    count.source === 'copy' ? (clipboard ? null : 'Copy something to count the copy.') : region ? null : 'Select a box or a lasso to count its blocks.';
+  const doCount = async () => {
+    if (!ready || countProblem) return;
+    const source = count.source;
+    try {
+      if (source === 'copy') {
+        const r = await api.editor.clipboardCount();
+        const size = clipboard?.size.join(' x ') ?? '';
+        if (r) setCount((c) => ({ ...c, result: { ...r, source, what: `the copy, ${size}`, dimension: null } }));
+        return;
+      }
+      if (!dimension || !region) return;
+      const r = await track('count', 'Count the blocks of the selection', () => api.editor.count(dimension, region), (r) => ({ cancelled: r.cancelled }));
+      if (r) setCount((c) => ({ ...c, result: { ...r, source, what: 'the selection', dimension } }));
     } catch (e) {
       setNotice({ text: (e as Error).message, error: true });
     }
@@ -2380,6 +2403,27 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onTab={setActivityTab}
         placesCount={`${bookmarks.length} ${bookmarks.length === 1 ? 'bookmark' : 'bookmarks'}`}
         findCount={find.result && !find.result.cancelled ? `${formatCount(find.result.total)} found` : ''}
+        countSummary={
+          count.result && !count.result.cancelled
+            ? `${formatCount((count.byBlock ? countByBlock(count.result.counts) : count.result.counts).length)} kinds`
+            : ''
+        }
+        count={
+          <CountPanel
+            state={count}
+            onSource={(source) => setCount((c) => ({ ...c, source }))}
+            onByBlock={(byBlock) => setCount((c) => ({ ...c, byBlock }))}
+            onCount={() => void doCount()}
+            onClear={() => setCount((c) => ({ ...c, result: null }))}
+            onFind={(block) => {
+              setFind((f) => ({ ...f, text: block.replace(/^minecraft:/, ''), scope: 'selection' }));
+              setActivityTab('find');
+            }}
+            problem={countProblem}
+            hasCopy={clipboard !== null}
+            ready={ready && editorReady}
+          />
+        }
         objectsCount={objects ? `${formatCount(objects.length)} ${objectsWhere}` : ''}
         objects={
           <ObjectsTab

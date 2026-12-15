@@ -7,8 +7,15 @@
 //! - Before, `HandItems` holds the main and off hand and `ArmorItems` the
 //!   feet, legs, chest and head, an empty slot as `{}`; from 3808 (1.20.5,
 //!   `HorseBodyArmorItemFix`) the body's armour is `body_armor_item`, left
-//!   out when empty. Before 3808 a horse's armour and a llama's carpet are
-//!   kept by the animal itself (`ArmorItem`, `DecorItem`): no body slot.
+//!   out when empty. Before 3808 a horse keeps its armour as `ArmorItem`,
+//!   and as its chest's armour too (`ArmorItems`' third), which the game
+//!   sets from it; a llama and a trader llama keep their carpet as
+//!   `DecorItem`; no other kind has a body slot.
+//! - Before 3808 the game takes on a horse's body only horse armour,
+//!   dropping anything else as it loads the horse, so Cubit refuses
+//!   anything else there. A llama's `DecorItem`, and any body from 3808 on,
+//!   keeps whatever it is given (each server asked with `/data merge`,
+//!   1.16.5 to 26.3), so Cubit does too.
 //! - Health is `Health`, a float; the most an entity has is its max_health
 //!   attribute where its record keeps one (a horse's, rolled when it was
 //!   made: `Attributes` by `Name` before 1.20.5, `attributes` by `id`
@@ -74,6 +81,18 @@ const BODY_KINDS: [&str; 7] = [
     "minecraft:zombie_nautilus",
 ];
 
+const HORSE: &str = "minecraft:horse";
+const LLAMAS: [&str; 2] = ["minecraft:llama", "minecraft:trader_llama"];
+
+/// Refuses on a horse's body before 3808 anything but horse armour, which
+/// the game drops as it loads the horse.
+fn body_check(id: &str, item: &str, dv: i32) -> Result<()> {
+    if id == HORSE && dv < BODY_FORM && !item.trim_start_matches("minecraft:").ends_with("_horse_armor") {
+        return Err(data_error(format!("before 1.20.5 a horse wears only horse armour, not {item}")));
+    }
+    Ok(())
+}
+
 /// Where a slot is kept at a data version.
 enum Place {
     Equipment(&'static str),
@@ -81,7 +100,7 @@ enum Place {
     Key(&'static str),
 }
 
-fn place(gear: Gear, dv: i32) -> Option<Place> {
+fn place(gear: Gear, dv: i32, id: &str) -> Option<Place> {
     if dv >= EQUIPMENT_FORM {
         return Some(Place::Equipment(gear.name()));
     }
@@ -93,6 +112,9 @@ fn place(gear: Gear, dv: i32) -> Option<Place> {
         Gear::Chest => Place::List("ArmorItems", 2, 4),
         Gear::Head => Place::List("ArmorItems", 3, 4),
         Gear::Body if dv >= BODY_FORM => Place::Key("body_armor_item"),
+        // The game's HorseBodyArmorItemFix names these.
+        Gear::Body if id == HORSE => Place::Key("ArmorItem"),
+        Gear::Body if LLAMAS.contains(&id) => Place::Key("DecorItem"),
         Gear::Body => return None,
     })
 }
@@ -108,7 +130,7 @@ fn filled(t: &Tag) -> Option<&Compound> {
 }
 
 fn stack(c: &Compound, gear: Gear, dv: i32) -> Option<&Compound> {
-    match place(gear, dv)? {
+    match place(gear, dv, c.get_str("id").unwrap_or(""))? {
         Place::Equipment(k) => c.get_compound("equipment")?.get(k).and_then(filled),
         Place::List(list, i, _) => c.get_list(list)?.iter().nth(i).and_then(filled),
         Place::Key(k) => c.get(k).and_then(filled),
@@ -117,11 +139,13 @@ fn stack(c: &Compound, gear: Gear, dv: i32) -> Option<&Compound> {
 
 /// The slots the editor offers an entity of `id`, with what each holds:
 /// the hands and the armour, and the body where its kind wears something
-/// there or it holds something.
+/// there or it holds something. Before 3808 a horse's chest is the game's
+/// copy of its body armour, set again as it loads: not offered.
 pub fn slots<'c>(c: &'c Compound, id: &str, dv: i32) -> Vec<(Gear, Option<&'c Compound>)> {
     Gear::ALL
         .into_iter()
-        .filter(|g| place(*g, dv).is_some())
+        .filter(|g| place(*g, dv, id).is_some())
+        .filter(|g| !(*g == Gear::Chest && id == HORSE && dv < BODY_FORM))
         .map(|g| (g, stack(c, g, dv)))
         .filter(|(g, s)| *g != Gear::Body || s.is_some() || BODY_KINDS.contains(&id))
         .collect()
@@ -129,9 +153,23 @@ pub fn slots<'c>(c: &'c Compound, id: &str, dv: i32) -> Vec<(Gear, Option<&'c Co
 
 /// Puts `stack` (a stack without a slot) in a slot, or empties it with `None`.
 pub fn put(c: &mut Compound, gear: Gear, dv: i32, stack: Option<Compound>) -> Result<()> {
-    let place = place(gear, dv).ok_or_else(|| {
-        data_error("before 1.20.5 a horse's armour and a llama's carpet are the animal's own: change them under Raw data")
+    let id = c.get_str("id").unwrap_or("").to_owned();
+    let place = place(gear, dv, &id).ok_or_else(|| {
+        data_error(format!("before 1.20.5 {id} has no body slot: only a horse and llamas do"))
     })?;
+    if gear == Gear::Body
+        && let Some(s) = &stack
+    {
+        body_check(&id, s.get_str("id").unwrap_or(""), dv)?;
+    }
+    // Before 3808 a horse wears its armour on its chest too, as the game sets it from ArmorItem.
+    if gear == Gear::Body && dv < BODY_FORM && id == HORSE {
+        put_at(c, Place::List("ArmorItems", 2, 4), stack.clone())?;
+    }
+    put_at(c, place, stack)
+}
+
+fn put_at(c: &mut Compound, place: Place, stack: Option<Compound>) -> Result<()> {
     match place {
         Place::Equipment(k) => {
             if !matches!(c.get("equipment"), Some(Tag::Compound(_))) {
@@ -240,4 +278,75 @@ pub(super) fn check_health(value: f32, most: f32) -> Result<()> {
         return Err(data_error(format!("health is more than 0 and at most {most}, not {value}")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(snbt: &str) -> Compound {
+        match cubit_nbt::snbt::parse(snbt).unwrap() {
+            Tag::Compound(c) => c,
+            _ => panic!("not a compound"),
+        }
+    }
+
+    fn armor() -> Compound {
+        c(r#"{id:"minecraft:diamond_horse_armor",Count:1b}"#)
+    }
+
+    #[test]
+    fn a_body_where_each_version_keeps_it() {
+        // 1.19.4: a horse's ArmorItem, and its chest's copy; a llama's DecorItem.
+        let mut horse = c(r#"{id:"minecraft:horse",ArmorItems:[{},{},{},{}],HandItems:[{},{}]}"#);
+        put(&mut horse, Gear::Body, 3337, Some(armor())).unwrap();
+        assert_eq!(
+            horse.get_compound("ArmorItem").and_then(|s| s.get_str("id")),
+            Some("minecraft:diamond_horse_armor")
+        );
+        let chest = horse
+            .get_list("ArmorItems")
+            .unwrap()
+            .iter()
+            .nth(2)
+            .and_then(Tag::as_compound)
+            .and_then(|s| s.get_str("id"));
+        assert_eq!(chest, Some("minecraft:diamond_horse_armor"), "the chest's copy, as the game keeps it");
+        assert!(holds(&horse, Gear::Body, 3337));
+        let offered: Vec<_> = slots(&horse, "minecraft:horse", 3337).into_iter().map(|(g, _)| g).collect();
+        assert!(offered.contains(&Gear::Body) && !offered.contains(&Gear::Chest), "{offered:?}");
+        put(&mut horse, Gear::Body, 3337, None).unwrap();
+        assert!(!horse.contains_key("ArmorItem") && !holds(&horse, Gear::Chest, 3337), "taken off both");
+        let mut llama = c(r#"{id:"minecraft:llama"}"#);
+        put(&mut llama, Gear::Body, 2586, Some(c(r#"{id:"minecraft:red_carpet",Count:1b}"#))).unwrap();
+        assert!(llama.contains_key("DecorItem") && !llama.contains_key("ArmorItems"));
+        // 1.20.5 on: body_armor_item; 1.21.5 on: equipment.body.
+        let mut later = c(r#"{id:"minecraft:horse"}"#);
+        put(&mut later, Gear::Body, 3839, Some(armor())).unwrap();
+        assert!(later.contains_key("body_armor_item") && !later.contains_key("ArmorItem"));
+        let mut newest = c(r#"{id:"minecraft:horse"}"#);
+        put(&mut newest, Gear::Body, 4671, Some(armor())).unwrap();
+        assert!(newest.get_compound("equipment").unwrap().contains_key("body"));
+    }
+
+    #[test]
+    fn only_an_old_horse_drops_what_is_not_horse_armour() {
+        // As each server answered: 1.16.5 and 1.19.4 drop it on a horse and keep it on a llama; 1.20.6 on keep both.
+        let helmet = c(r#"{id:"minecraft:diamond_helmet",Count:1b}"#);
+        let on = |id: &str, dv: i32| {
+            put(&mut c(&format!(r#"{{id:"{id}"}}"#)), Gear::Body, dv, Some(helmet.clone()))
+        };
+        assert!(on("minecraft:horse", 3337).is_err());
+        assert!(on("minecraft:llama", 3337).is_ok());
+        for dv in [3839, 4671] {
+            assert!(on("minecraft:horse", dv).is_ok() && on("minecraft:llama", dv).is_ok(), "{dv}");
+        }
+        // Before 1.20.5 only a horse and llamas have a body; a wolf has none.
+        assert!(put(&mut c(r#"{id:"minecraft:wolf"}"#), Gear::Body, 3337, Some(armor())).is_err());
+        assert!(
+            slots(&c(r#"{id:"minecraft:wolf"}"#), "minecraft:wolf", 3337)
+                .iter()
+                .all(|(g, _)| *g != Gear::Body)
+        );
+    }
 }

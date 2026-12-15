@@ -5,19 +5,24 @@
 //    100, z -12 to 3: a chest at C holding stone in slot 0, a sign at S,
 //    and mobs without AI that do not despawn, each tagged: a plain zombie
 //    (cubit_plain), a named zombie (cubit_named), a wolf with an owner
-//    (cubit_pet), a villager (cubit_villager), an armor stand (cubit_stand)
-//    and a zombie to move (cubit_move).
+//    (cubit_pet), a villager (cubit_villager), an armor stand (cubit_stand),
+//    a zombie to move (cubit_move), and a tamed horse (cubit_horse) and
+//    llama (cubit_llama).
 // 2. Cubit names the chest "Armory", puts 12 diamonds in slot 4 and takes
 //    the stone out; writes "Hello", "from", "Cubit" on the sign's front in
 //    red (and from 1.20 "Back" on its back, and wax); moves cubit_move 20
 //    blocks east into another chunk and names it "Moved", gives it a
 //    diamond helmet, an iron sword in its main hand and 7.5 health; makes a
 //    spawner at P spawn skeletons, next in 100 ticks, every 150 to 300,
-//    2 at a time, with a player within 20 blocks; then removes the
+//    2 at a time, with a player within 20 blocks; puts diamond horse
+//    armour on the horse's body and a red carpet on the llama's; then
+//    removes the
 //    area's entities with the defaults, which take mobs but spare named
 //    ones, pets, villagers and things.
 // 3. The server finds each change (the equipment in `equipment` from
-//    1.21.5, in `ArmorItems` and `HandItems` before; the spawner's skeleton
+//    1.21.5, in `ArmorItems` and `HandItems` before; the body in
+//    `equipment.body`, `body_armor_item` from 1.20.5, before that the
+//    horse's `ArmorItem` with its chest's copy and the llama's `DecorItem`; the spawner's skeleton
 //    as its one potential), cubit_plain gone and the others there, and
 //    warns of nothing. Both runs keep it night, so no zombie burns.
 //
@@ -44,13 +49,14 @@ const atLeast = (version, than) => {
 const C = [-248, 101, -10];
 const S = [-246, 101, -10];
 const P = [-244, 101, -10];
-const MOBS = { cubit_plain: -244.5, cubit_named: -242.5, cubit_pet: -240.5, cubit_villager: -238.5, cubit_stand: -236.5, cubit_move: -234.5 };
+const MOBS = { cubit_plain: -244.5, cubit_named: -242.5, cubit_pet: -240.5, cubit_villager: -238.5, cubit_stand: -236.5, cubit_move: -234.5, cubit_horse: -232.5, cubit_llama: -230.5 };
 const AREA = ['-250', '100', '-12', '-226', '110', '3'];
 
 await runGates(versions, async (version) => {
   const { dir, world, java, env } = prepare(out, 'objects', version, 25621);
   const sides = atLeast(version, '1.20');
   const equipment = atLeast(version, '1.21.5');
+  const bodyKey = atLeast(version, '1.20.5');
   const step = (args) => {
     const r = cubit(['stage', world, ...args], env);
     console.log(`  ${args[0]}: ${r.out.split(/\r?\n/).filter(Boolean).pop() ?? ''}`);
@@ -77,11 +83,13 @@ await runGates(versions, async (version) => {
     mob('villager', 'cubit_villager'),
     mob('armor_stand', 'cubit_stand'),
     mob('zombie', 'cubit_move'),
+    mob('horse', 'cubit_horse', ',Tame:1b'),
+    mob('llama', 'cubit_llama', ',Tame:1b'),
   ]);
   renameSync(path.join(dir, 'run.log'), path.join(dir, 'build.log'));
   const made = (built.match(/Summoned new/g) ?? []).length;
-  console.log(`  built: ${made}/6 summoned; ${problemsIn(built).length} warnings or errors`);
-  if (made !== 6 || problemsIn(built).length > 0) return false;
+  console.log(`  built: ${made}/8 summoned; ${problemsIn(built).length} warnings or errors`);
+  if (made !== 8 || problemsIn(built).length > 0) return false;
   rmSync(path.join(world, 'session.lock'), { force: true });
 
   // 2. Cubit edits.
@@ -89,7 +97,10 @@ await runGates(versions, async (version) => {
   const moving = listed.find((l) => l.startsWith('entity\t') && l.includes(`${MOBS.cubit_move.toFixed(2)} 101.00 -6.50`));
   const uuid = moving?.split('\t')[1];
   console.log(`  ${listed.filter((l) => /^(block|entity)\t/.test(l)).length} objects listed; the zombie to move: ${uuid ?? 'not found'}`);
-  if (!uuid) return false;
+  const uuidOf = (kind) => listed.find((l) => l.startsWith('entity\t') && l.split('\t')[3] === kind)?.split('\t')[1];
+  const horse = uuidOf('minecraft:horse');
+  const llama = uuidOf('minecraft:llama');
+  if (!uuid || !horse || !llama) return false;
   const edits = [
     ['object', ...C.map(String), 'name', 'Armory'],
     ['object', ...C.map(String), 'item', '4', 'diamond', '12'],
@@ -108,6 +119,8 @@ await runGates(versions, async (version) => {
     ['object', ...P.map(String), 'spawner', 'MaxSpawnDelay', '300'],
     ['object', ...P.map(String), 'spawner', 'SpawnCount', '2'],
     ['object', ...P.map(String), 'spawner', 'RequiredPlayerRange', '20'],
+    ['entity', horse, String(Math.floor(MOBS.cubit_horse)), '101', '-7', 'item', 'body', 'diamond_horse_armor', '1'],
+    ['entity', llama, String(Math.floor(MOBS.cubit_llama)), '101', '-7', 'item', 'body', 'red_carpet', '1'],
     ['remove-entities', ...AREA],
   ];
   for (const e of edits) if (!step(e).ok) return false;
@@ -127,6 +140,14 @@ await runGates(versions, async (version) => {
     said('HELMET', equipment ? `execute if data entity ${moved} equipment.head{id:"minecraft:diamond_helmet"}` : `execute if data entity ${moved} ArmorItems[{id:"minecraft:diamond_helmet"}] if data entity ${moved} ArmorItems[3].id unless data entity ${moved} ArmorItems[0].id`),
     said('SWORD', equipment ? `execute if data entity ${moved} equipment.mainhand{id:"minecraft:iron_sword"}` : `execute if data entity ${moved} HandItems[{id:"minecraft:iron_sword"}] if data entity ${moved} HandItems[0].id unless data entity ${moved} HandItems[1].id`),
     said('HEALTH', 'execute if entity @e[tag=cubit_move,nbt={Health:7.5f}]'),
+    said('HORSE-ARMOR', (() => {
+      const h = '@e[tag=cubit_horse,limit=1]';
+      const id = '{id:"minecraft:diamond_horse_armor"}';
+      if (equipment) return `execute if data entity ${h} equipment.body${id}`;
+      if (bodyKey) return `execute if data entity ${h} body_armor_item${id}`;
+      return `execute if data entity ${h} ArmorItem${id} if data entity ${h} ArmorItems[${id}] if data entity ${h} ArmorItems[2].id`;
+    })()),
+    said('LLAMA-CARPET', `execute if data entity @e[tag=cubit_llama,limit=1] ${equipment ? 'equipment.body' : bodyKey ? 'body_armor_item' : 'DecorItem'}{id:"minecraft:red_carpet"}`),
     said('PLAIN-GONE', 'execute unless entity @e[tag=cubit_plain]'),
     said('NAMED-STAYS', 'execute if entity @e[tag=cubit_named]'),
     said('PET-STAYS', 'execute if entity @e[tag=cubit_pet]'),

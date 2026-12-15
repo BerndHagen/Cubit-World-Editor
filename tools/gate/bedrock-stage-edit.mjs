@@ -34,6 +34,18 @@ say('spike', await fill('Spike', [72, 203, 72], [72, 212, 72], 'stone'));
 const smoothed = await ed.smooth({ name: 'Smooth', dimension: dim, region: box([64, 200, 64], [80, 215, 80]), iterations: 2, mask: undefined });
 say('smooth', smoothed);
 if (!smoothed.summary || smoothed.summary.blocks === 0) throw new Error('the smoothing changed nothing');
+// Fluids: a row of walled-in cells at y 220, z 30. Settle makes the
+// flowing water (x 30) and lava (32) sources; draining water, waterlogged
+// blocks with it, empties the source (34) and the kelp (36), dries the slab
+// (38) and leaves the lava (40).
+say('walls', await fill('Walls', [28, 218, 28], [42, 222, 32], 'stone'));
+for (const [x, block] of [[30, 'water[level=3]'], [32, 'lava[level=5]'], [34, 'water'], [36, 'kelp'], [38, 'oak_slab[type=bottom,waterlogged=true]'], [40, 'lava']]) {
+  await fill('Cell', [x, 220, 30], [x, 220, 30], block);
+}
+const fluid = (kind, from, to, water, lava, waterlogged) =>
+  ed.terrain({ name: kind, dimension: dim, region: box(from, to), kind, thickness: 1, pattern: [], fluids: { water, lava, waterlogged } });
+say('settle', await fluid('settle', [30, 220, 30], [32, 220, 30], true, true, false));
+say('drain', await fluid('drain', [34, 220, 30], [40, 220, 30], true, false, true));
 // A biome Bedrock does not have: refused before it is done.
 try {
   await ed.setBiome({ name: 'Biome', dimension: dim, region: box([0, 200, 0], [3, 203, 3]), biome: 'minecraft:the_void' });

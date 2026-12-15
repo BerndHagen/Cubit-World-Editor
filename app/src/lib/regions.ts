@@ -4,7 +4,7 @@
  * click; layers on the surface; and moving the selection. Turned into the
  * operations the core runs.
  */
-import type { Dimension, EditOperation, MoveOperation, OverlayOperation, RegionSpec, ShapeKind, ShapeSpec, TerrainOperation } from '../shared/api';
+import type { Dimension, EditOperation, FluidChoice, MoveOperation, OverlayOperation, RegionSpec, ShapeKind, ShapeSpec, TerrainOperation } from '../shared/api';
 import { maskItems, patternEntries, shares, type Box, type PatternRow, type Vec3 } from './edit.ts';
 
 // ----- The box by amounts --------------------------------------------------
@@ -218,6 +218,14 @@ export function hollowOperation(dimension: Dimension, region: RegionSpec, thickn
 /** Naturalizing: grass, three of dirt, then stone in each column. */
 export function naturalizeOperation(dimension: Dimension, region: RegionSpec): TerrainOperation {
   return { name: 'Naturalize', dimension, region, kind: 'naturalize', thickness: 1, pattern: [] };
+}
+
+/** Draining fluids to air (`waterlogged`: blocks that hold water dry too), or settling flowing ones into sources. */
+export function fluidsOperation(dimension: Dimension, region: RegionSpec, action: 'drain' | 'settle', fluids: FluidChoice): TerrainOperation {
+  const waterlogged = action === 'drain' && fluids.water && fluids.waterlogged;
+  const parts = [fluids.water && 'water', fluids.lava && 'lava', waterlogged && 'waterlogged blocks'].filter((p): p is string => typeof p === 'string');
+  const what = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] ?? '';
+  return { name: `${action === 'drain' ? 'Drain' : 'Settle'} ${what}`, dimension, region, kind: action, thickness: 1, pattern: [], fluids: { water: fluids.water, lava: fluids.lava, waterlogged } };
 }
 
 /** Deleting every chunk the region reaches. */

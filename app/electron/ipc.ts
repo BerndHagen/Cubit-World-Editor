@@ -852,19 +852,24 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   };
   const terrainOf = (value: unknown): NativeTerrainOperation => {
     const v = value as Partial<TerrainOperation> | null;
-    if (!v || typeof v.name !== 'string' || v.name.length > 200 || (v.kind !== 'hollow' && v.kind !== 'naturalize' && v.kind !== 'delete' && v.kind !== 'prune') || !Number.isInteger(v.thickness) || (v.thickness as number) < 1 || (v.thickness as number) > 32) {
-      throw new Error('Hollowing, naturalizing, deleting or pruning chunks needs a name, the kind and a shell 1 to 32 thick');
+    const kinds: readonly string[] = ['hollow', 'naturalize', 'delete', 'prune', 'drain', 'settle'];
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || !kinds.includes(v.kind as string) || !Number.isInteger(v.thickness) || (v.thickness as number) < 1 || (v.thickness as number) > 32) {
+      throw new Error('Hollowing, naturalizing, deleting or pruning chunks, draining or settling needs a name, the kind and a shell 1 to 32 thick');
     }
     const minutes = v.inhabitedMinutes;
     if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > 100000)) throw new Error('Chunks played in are kept for 1 to 100,000 minutes');
+    const f = v.fluids;
+    const fluids = f === undefined ? undefined : { water: f?.water === true, lava: f?.lava === true, waterlogged: f?.waterlogged === true };
+    if ((v.kind === 'drain' || v.kind === 'settle') && !(fluids && (fluids.water || fluids.lava))) throw new Error('Draining or settling needs water, lava or both');
     return {
       name: v.name,
       dimension: dimensionOf(v.dimension),
       region: regionOf(v.region),
-      kind: v.kind,
+      kind: v.kind as TerrainOperation['kind'],
       thickness: v.thickness as number,
       pattern: patternOf(v.pattern, true),
       ...(minutes !== undefined ? { inhabitedMinutes: minutes } : {}),
+      ...(fluids ? { fluids } : {}),
     };
   };
   /** A terrain brush stroke as the page sends it: each number in its range; the core checks the rest. */

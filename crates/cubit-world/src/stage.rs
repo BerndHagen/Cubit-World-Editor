@@ -315,6 +315,8 @@ pub struct Operation {
 /// How an operation changes its selection.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
+    /// Water and lava drained or settled ([`Fluids`]).
+    Fluids(Fluids),
     /// Every block set to the pattern, only where the mask matches when
     /// there is one.
     Fill { pattern: Pattern, mask: Option<Mask> },
@@ -379,6 +381,77 @@ pub enum Edit {
     /// The region's entities the filter takes removed, riders with them
     /// (WorldEdit's `/remove` and `/butcher`).
     RemoveEntities(crate::objects::RemoveFilter),
+}
+
+/// What a fluid edit does to the region's water and lava (WorldEdit's
+/// `//drain`, `/fixwater`, `/fixlava`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FluidAction {
+    /// Water and lava become air, and with them what holds water alone: a
+    /// bubble column, kelp, seagrass. With `waterlogged`, blocks holding
+    /// water keep standing, dry.
+    Drain { waterlogged: bool },
+    /// Flowing water and lava become still: each a source (`level=0`).
+    Settle,
+}
+
+/// A fluid edit: what it does, and to which fluids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fluids {
+    pub action: FluidAction,
+    pub water: bool,
+    pub lava: bool,
+}
+
+impl Fluids {
+    /// What the edit makes of `block` (complete, with every property), or
+    /// `None` where it leaves it.
+    pub fn apply(&self, block: &BlockState) -> Option<BlockState> {
+        let name = block.name.as_str();
+        let water = self.water
+            && matches!(
+                name,
+                "minecraft:water"
+                    | "minecraft:bubble_column"
+                    | "minecraft:kelp"
+                    | "minecraft:kelp_plant"
+                    | "minecraft:seagrass"
+                    | "minecraft:tall_seagrass"
+            );
+        let lava = self.lava && name == "minecraft:lava";
+        match self.action {
+            FluidAction::Drain { waterlogged } => {
+                if water || lava {
+                    return Some(BlockState::new("minecraft:air"));
+                }
+                if waterlogged && self.water && block.property("waterlogged") == Some("true") {
+                    let mut dry = block.clone();
+                    for (k, v) in &mut dry.properties {
+                        if k == "waterlogged" {
+                            *v = "false".to_owned();
+                        }
+                    }
+                    return Some(dry);
+                }
+                None
+            }
+            FluidAction::Settle => {
+                let flowing = |fluid: bool, id: &str| {
+                    fluid && name == id && block.property("level").is_some_and(|l| l != "0")
+                };
+                if flowing(self.water, "minecraft:water") || flowing(self.lava, "minecraft:lava") {
+                    let mut still = block.clone();
+                    for (k, v) in &mut still.properties {
+                        if k == "level" {
+                            *v = "0".to_owned();
+                        }
+                    }
+                    return Some(still);
+                }
+                None
+            }
+        }
+    }
 }
 
 /// The blocks naturalizing remakes.
@@ -528,6 +601,18 @@ impl Operation {
     ) -> Option<Self> {
         let selection = region.bounds()?;
         Some(Self { name: name.into(), dimension, selection, region, edit: Edit::RemoveEntities(filter) })
+    }
+
+    /// Drains or settles the region's water and lava; `None` for a region
+    /// without blocks.
+    pub fn fluids(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        fluids: Fluids,
+    ) -> Option<Self> {
+        let selection = region.bounds()?;
+        Some(Self { name: name.into(), dimension, selection, region, edit: Edit::Fluids(fluids) })
     }
 
     /// Remakes the grass, dirt and stone of each column of a region as the
@@ -1780,6 +1865,7 @@ impl Stage {
                 Some((paste, states, paste.clipboard.block_entities()))
             }
             Edit::Fill { .. }
+            | Edit::Fluids(_)
             | Edit::Cut
             | Edit::Smooth { .. }
             | Edit::Terrain(_)
@@ -1895,6 +1981,8 @@ impl Stage {
             let terrain_here = terrain.as_ref().and_then(|t| t.get(&(cx, cz)));
             // What naturalizing sets, kept here as the blocks below borrow it.
             let mut naturalized: Vec<([i32; 3], BlockState)> = Vec::new();
+            // A fluid edit's blocks, each the block there with its water or lava changed.
+            let mut fluid_blocks: Vec<([i32; 3], BlockState)> = Vec::new();
             let mut blocks: Vec<([i32; 3], &BlockState)> = Vec::new();
             let mut entities: Vec<Compound> = Vec::new();
             // Positions given block entity data where the block itself stays.
@@ -1978,6 +2066,13 @@ impl Stage {
                                 | Edit::RemoveEntities(_),
                                 _,
                             ) => {}
+                            (Edit::Fluids(fluids), _) => {
+                                let current = chunk.block(local(x), y, local(z)).unwrap_or(&air);
+                                let current = cubit_registry::complete(current, chunk.data_version());
+                                if let Some(next) = fluids.apply(&current) {
+                                    fluid_blocks.push(([x, y, z], next));
+                                }
+                            }
                             (Edit::Hollow { pattern, .. }, _) => {
                                 if hollowed.as_ref().is_some_and(|g| g.get([x, y, z])) {
                                     blocks.push(([x, y, z], pattern.pick([x, y, z])));
@@ -2062,6 +2157,7 @@ impl Stage {
                     }
                 }
             }
+            blocks.extend(fluid_blocks.iter().map(|(p, s)| (*p, s)));
             if matches!(op.edit, Edit::Naturalize) {
                 for z in z0..=z1 {
                     for x in x0..=x1 {

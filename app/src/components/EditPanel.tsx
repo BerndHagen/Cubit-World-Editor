@@ -35,7 +35,7 @@ import {
   type BoxPart,
   type ShapeSettings,
 } from '../lib/regions';
-import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind } from '../shared/api';
+import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, FluidChoice, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind } from '../shared/api';
 import { petOwnerKey, playerLabel } from '../lib/worldData';
 import type { Tool } from './WorldView';
 import type { IconSheet } from '../view/icons';
@@ -74,6 +74,11 @@ interface Props {
   onSmoothPasses(n: number): void;
   hollowThickness: number;
   onHollowThickness(n: number): void;
+  /** Fluids: draining them to air or settling flowing ones into sources, and which. */
+  fluidAction: 'drain' | 'settle';
+  onFluidAction(action: 'drain' | 'settle'): void;
+  fluids: FluidChoice;
+  onFluids(fluids: FluidChoice): void;
   /** Delete chunks: those the selection reaches, or every chunk of the dimension outside it (pruning). */
   deleteOutside: boolean;
   onDeleteOutside(outside: boolean): void;
@@ -218,10 +223,11 @@ const paletteId = (block: string) => {
 };
 
 /** Why the operation on the selection cannot run yet, or null. Paste has its own (pasteProblem). */
-export function editProblem(mode: Mode, selected: boolean, rows: PatternRow[], mask: string, ground: string, on = '', leave = ''): string | null {
+export function editProblem(mode: Mode, selected: boolean, rows: PatternRow[], mask: string, ground: string, on = '', leave = '', fluids?: FluidChoice): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
   if (mode === 'smooth') return ground.trim() ? maskProblem(ground) : null;
   if (mode === 'stack' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore' || mode === 'terrain') return null;
+  if (mode === 'fluids') return fluids && !fluids.water && !fluids.lava ? 'Choose water, lava or both.' : null;
   // A move's "Leave behind" and hollowing's "Fill the inside with" are blocks, empty for air.
   if (mode === 'move' || mode === 'hollow') return leave.trim() ? maskProblem(leave) : null;
   if (mode === 'overlay') return (on.trim() ? maskProblem(on) : null) ?? patternProblem(rows);
@@ -235,6 +241,7 @@ const MODE_TITLE: Record<Mode, [string, string]> = {
   overlay: ['Overlay', 'T'],
   hollow: ['Hollow', 'Shift H'],
   naturalize: ['Naturalize', 'Shift N'],
+  fluids: ['Fluids', 'Shift L'],
   delete: ['Delete chunks', 'Shift Del'],
   restore: ['Restore', 'Shift R'],
   terrain: ['Terrain', 'Shift G'],
@@ -798,6 +805,45 @@ export function EditPanel(props: Props) {
     </section>
   );
 
+  const fl = props.fluids;
+  const setFluids = (next: Partial<FluidChoice>) => props.onFluids({ ...fl, ...next });
+  const fluidsSection = (
+    <section className="edit-section" aria-labelledby="edit-fluids">
+      <div className="edit-section-head">
+        <h3 id="edit-fluids">Fluids</h3>
+      </div>
+      <Choice
+        label="What happens to the fluids"
+        className="edit-wide"
+        value={props.fluidAction}
+        onChange={(v) => props.onFluidAction(v)}
+        options={[
+          ['drain', 'Drain', 'The fluids become air: WorldEdit\'s //drain'],
+          ['settle', 'Settle', 'Flowing fluids become sources and stay as they are: WorldEdit\'s //fixwater and //fixlava'],
+        ]}
+      />
+      <label className="checkbox edit-option">
+        <input type="checkbox" checked={fl.water} onChange={(e) => setFluids({ water: e.target.checked })} />
+        Water
+      </label>
+      <label className="checkbox">
+        <input type="checkbox" checked={fl.lava} onChange={(e) => setFluids({ lava: e.target.checked })} />
+        Lava
+      </label>
+      {props.fluidAction === 'drain' && (
+        <label className="checkbox" title="Slabs, stairs, fences and the like that hold water keep their shape and lose the water.">
+          <input type="checkbox" checked={fl.waterlogged} disabled={!fl.water} onChange={(e) => setFluids({ waterlogged: e.target.checked })} />
+          Dry waterlogged blocks
+        </label>
+      )}
+      <p className="edit-meta">
+        {props.fluidAction === 'drain'
+          ? 'Sources and flowing fluid become air; with water go the bubble columns, kelp and seagrass it holds.'
+          : 'Every flowing block becomes a source, so the fluid keeps the shape it has when the game loads it.'}
+      </p>
+    </section>
+  );
+
   const restoreSection = (
     <section className="edit-section" aria-labelledby="edit-restore">
       <div className="edit-section-head">
@@ -1358,6 +1404,7 @@ export function EditPanel(props: Props) {
           {mode === 'overlay' && overlaySection}
           {mode === 'hollow' && hollowSection}
           {mode === 'naturalize' && naturalizeSection}
+          {mode === 'fluids' && fluidsSection}
           {mode === 'delete' && deleteSection}
           {mode === 'restore' && restoreSection}
           {mode === 'terrain' && terrainModeSection}

@@ -15,7 +15,8 @@ use cubit_world::clipboard::{Clipboard, Translation};
 use cubit_world::region::{BrushShape, Edge, Region, fitted_outline, prism_outline};
 use cubit_world::shape::{LineStyle, SHAPE_MAX, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{
-    BackupCopy, ChunkKey, Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection, Stage, Summary,
+    BackupCopy, ChunkKey, FluidAction, Fluids, Mask, OVERLAY_MAX, Operation, Pattern, Progress, Selection,
+    Stage, Summary,
 };
 use cubit_world::structure;
 use cubit_world::transform::{Mirror, Rotation, Transform};
@@ -402,8 +403,9 @@ pub struct TerrainOperation {
     pub name: String,
     pub dimension: String,
     pub region: RegionSpec,
-    /// `hollow`, `naturalize`, `delete` (every chunk the region reaches) or
-    /// `prune` (every chunk of the dimension it does not reach).
+    /// `hollow`, `naturalize`, `delete` (every chunk the region reaches),
+    /// `prune` (every chunk of the dimension it does not reach), `drain`
+    /// (fluids to air) or `settle` (flowing fluids made sources).
     pub kind: String,
     /// For hollowing: how thick a shell stays, 1 to 32.
     pub thickness: u32,
@@ -411,6 +413,18 @@ pub struct TerrainOperation {
     pub pattern: Vec<PatternEntry>,
     /// For pruning: chunks players spent at least this many minutes in are kept too.
     pub inhabited_minutes: Option<u32>,
+    /// For draining and settling: which fluids, and whether a drain dries waterlogged blocks.
+    pub fluids: Option<FluidChoice>,
+}
+
+/// The fluids a drain or a settle takes.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct FluidChoice {
+    pub water: bool,
+    pub lava: bool,
+    /// Draining water: blocks that hold water no longer do.
+    pub waterlogged: bool,
 }
 
 /// What an operation changed, or would change.
@@ -1731,7 +1745,28 @@ impl Editor {
                 region,
                 op.inhabited_minutes.map(|m| i64::from(m) * 1200),
             ),
-            other => return Err(error(format!("{other:?} is not hollow, naturalize, delete or prune"))),
+            "drain" | "settle" => {
+                let choice = op.fluids.as_ref().ok_or_else(|| error("name the fluids to drain or settle"))?;
+                if !choice.water && !choice.lava {
+                    return Err(error("choose water, lava or both"));
+                }
+                let action = if op.kind == "drain" {
+                    FluidAction::Drain { waterlogged: choice.waterlogged }
+                } else {
+                    FluidAction::Settle
+                };
+                Operation::fluids(
+                    op.name.clone(),
+                    dimension,
+                    region,
+                    Fluids { action, water: choice.water, lava: choice.lava },
+                )
+            }
+            other => {
+                return Err(error(format!(
+                    "{other:?} is not hollow, naturalize, delete, prune, drain or settle"
+                )));
+            }
         };
         made.ok_or_else(|| error("the region holds no blocks"))
     }

@@ -64,7 +64,7 @@ Sources, read in full on 2026-12-08:
 | Forest and flora, Minecraft features and structures | WorldEdit `//forest`, `//flora`, `//feature`, `//structure` | **Missing** |
 | Regenerate a region from the seed | WorldEdit `//regen` | **Missing** |
 | Deform or generate from an expression | WorldEdit `//deform`, `//generate` | **Missing** |
-| Fill a hole, drain a pool, settle water and lava | WorldEdit `//fill`, `//fillr`, `//drain`, `/fixwater`, `/fixlava` | **Missing** |
+| Fill a hole, drain a pool, settle water and lava | WorldEdit `//fill`, `//fillr`, `//drain`, `/fixwater`, `/fixlava` | **Partial** (drain and settle 2026-12-15): the Fluids mode (Shift+L) and `cubit stage <world> drain|settle <box>` drain water, lava or both to air (with water its bubble columns, kelp and seagrass, and with Dry waterlogged blocks the water blocks hold) or make every flowing block of the selection a source; checked by each Java game (`tools/gate/fluids.mjs`) and by Bedrock (`tools/gate/bedrock-stage.mjs`, the water layer of a slab included). Not built: filling a hole from a point (`//fill`, `//fillr`) |
 | Masks beyond a block list: tags, states, expressions, a global mask | WorldEdit masks, `/gmask` | **Partial**: block lists with states |
 
 ## Shapes

@@ -21,6 +21,7 @@ import {
   hollowOperation,
   moveOperation,
   naturalizeOperation,
+  fluidsOperation,
   moveProblem,
   overlayOperation,
   partRegion,
@@ -37,7 +38,7 @@ import { formatBytes, formatCount, formatDate } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { BackupInfo, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { BackupInfo, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, FluidChoice, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { drawnBounds } from '../view/picture';
@@ -330,6 +331,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [overlayOn, setOverlayOn] = useState('');
   const [moveBy, setMoveBy] = useState<Vec3>([0, 0, 0]);
   const [moveAir, setMoveAir] = useState(true);
+  const [fluidAction, setFluidAction] = useState<'drain' | 'settle'>('drain');
+  const [fluids, setFluids] = useState<FluidChoice>({ water: true, lava: false, waterlogged: false });
   const [moveLeave, setMoveLeave] = useState('');
   const [moveFollow, setMoveFollow] = useState(true);
   const [shapeSettings, setShapeSettings] = useState<ShapeSettings>(DEFAULT_SHAPE);
@@ -800,7 +803,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setPreview(null);
     setEditNote(null);
     setRestoreNotes([]);
-  }, [terrainAction, brush, restoreBackup, mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
+  }, [terrainAction, brush, restoreBackup, mode, tool, corners, shape, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -926,7 +929,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     ? placingProblem()
     : mode === 'paste'
       ? pasteProblem(clipboard, pasteAt)
-      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'biome' ? biomeTrouble : mode === 'restore' ? restoreProblem : null));
+      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave, fluids) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'biome' ? biomeTrouble : mode === 'restore' ? restoreProblem : null));
   const canRun = ready && problem === null;
   /** The operation the inspector describes, as the step that previews it and the one that applies it, and what follows applying it. */
   const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult>; after?(): void } | null => {
@@ -973,6 +976,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
               ? pruneOperation(dimension, region, bedrock ? 0 : pruneMinutes)
               : deleteChunksOperation(dimension, region)
             : naturalizeOperation(dimension, region);
+      return { name: op.name, preview: () => api.editor.previewTerrain(op), apply: () => api.editor.terrain(op) };
+    }
+    if (mode === 'fluids') {
+      const op = fluidsOperation(dimension, region, fluidAction, fluids);
       return { name: op.name, preview: () => api.editor.previewTerrain(op), apply: () => api.editor.terrain(op) };
     }
     if (mode === 'terrain') {
@@ -1596,7 +1603,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (mode === 'paste' && e.key === ']') turn(1);
     else if (mode === 'paste' && e.key === '[') turn(-1);
     else if (key === 'b') setTool('select');
-    else if (key === 'l') setTool('look');
+    else if (key === 'l' && !e.shiftKey) setTool('look');
     else if (key === 'o') setTool('lasso');
     else if (key === 'm' && e.shiftKey) setMapOpen((o) => !o);
     else if (key === 'm') setTool('wand');
@@ -1609,6 +1616,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (e.key === 'Escape' && tool === 'inspect' && picked) closePicked();
     else if (key === 'h' && e.shiftKey) chooseMode('hollow');
     else if (key === 'n' && e.shiftKey) chooseMode('naturalize');
+    else if (key === 'l' && e.shiftKey) chooseMode('fluids');
     else if (e.key === 'Delete' && e.shiftKey) chooseMode('delete');
     else if (key === 'r' && e.shiftKey) chooseMode('restore');
     else if (key === 'h') setTool('shape');
@@ -2299,6 +2307,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="overlay" label="Overlay" keys="T" detail="Lays blocks on top of the ground in the selection." pressed={!inspectsTool && mode === 'overlay'} onClick={() => chooseMode('overlay')} />
         <ToolButton icon="hollow" label="Hollow" keys="Shift+H" detail="Empties what the solid blocks in the selection enclose, keeping a shell." pressed={!inspectsTool && mode === 'hollow'} onClick={() => chooseMode('hollow')} />
         <ToolButton icon="naturalize" label="Naturalize" keys="Shift+N" detail="Makes the grass, dirt and stone of the selection as the ground is: grass, three of dirt, stone." pressed={!inspectsTool && mode === 'naturalize'} onClick={() => chooseMode('naturalize')} />
+        <ToolButton icon="fluids" label="Fluids" keys="Shift+L" detail="Drains the water or lava of the selection, or settles flowing water and lava into sources." pressed={!inspectsTool && mode === 'fluids'} onClick={() => chooseMode('fluids')} />
         <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, or every chunk outside it, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />
         <ToolButton icon="terrain" label="Terrain" keys="Shift+G" detail="Gives the whole selection one of the brush's terrain actions: erode, dilate, morph, raise, lower, gravity, snow, thaw or green." pressed={!inspectsTool && mode === 'terrain'} onClick={() => chooseMode('terrain')} />
         <ToolButton icon="restore" label="Restore" keys="Shift+R" detail="Puts the selection back as one of the world's backups holds it: blocks, their data and entities." pressed={!inspectsTool && mode === 'restore'} onClick={() => chooseMode('restore')} />
@@ -2606,6 +2615,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         moveBy={moveBy}
         onMoveBy={setMoveBy}
         moveAir={moveAir}
+        fluidAction={fluidAction}
+        onFluidAction={setFluidAction}
+        fluids={fluids}
+        onFluids={setFluids}
         onMoveAir={setMoveAir}
         moveLeave={moveLeave}
         onMoveLeave={setMoveLeave}

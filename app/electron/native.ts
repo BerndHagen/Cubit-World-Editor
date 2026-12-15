@@ -328,10 +328,11 @@ export interface NativeTerrainOperation {
   name: string;
   dimension: Dimension;
   region: NativeRegion;
-  kind: 'hollow' | 'naturalize' | 'delete' | 'prune';
+  kind: 'hollow' | 'naturalize' | 'delete' | 'prune' | 'drain' | 'settle';
   thickness: number;
   pattern: { block: string; weight: number }[];
   inhabitedMinutes?: number;
+  fluids?: { water: boolean; lava: boolean; waterlogged: boolean };
 }
 
 export interface NativeBrushOperation {

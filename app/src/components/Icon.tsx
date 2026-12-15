@@ -49,6 +49,8 @@ const paths = {
   hollow: 'M2 2h12v12H2zM5.5 5.5h5v5h-5z',
   naturalize: 'M2 7.5h12M2 10.5h12M2 13.5h12M3.5 7.5l1-3 1 3M7 7.5l1-4 1 4M10.5 7.5l1-3 1 3',
   deleteChunks: 'M2 2h12v12H2zM8 2v12M2 8h12M10 10l3 3M13 10l-3 3',
+  // A drop over a level surface: draining and settling water and lava.
+  fluids: 'M8 1.5c-2 3-3.5 4.8-3.5 6.5a3.5 3.5 0 0 0 7 0c0-1.7-1.5-3.5-3.5-6.5zM1.5 14h13',
   // A magnifying glass: looking into a block's or a mob's data.
   inspect: 'M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9M10.3 10.3l3.7 3.7',
   // Ground with a peak worn down: the terrain actions on a selection.

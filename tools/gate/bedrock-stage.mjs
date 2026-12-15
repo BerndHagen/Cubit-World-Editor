@@ -7,8 +7,9 @@
 // native module (bedrock-stage-edit.mjs): a floor, a replace in half of it,
 // a brush stroke, a lasso across a chunk border, a fill undone, redone and
 // undone again, the chest moved 4 east with what is around it, a chest and
-// stairs stacked twice, a platform with a spike smoothed, the void refused,
-// and Save. `cubit verify` reads every record back byte for byte; Cubit reads
+// stairs stacked twice, a platform with a spike smoothed, flowing water and
+// lava settled, water drained (a source, kelp, and the water layer of a
+// waterlogged slab) beside lava that stays, the void refused, and Save. `cubit verify` reads every record back byte for byte; Cubit reads
 // the blocks the edits leave. The server opens the world without repairing
 // its database and finds those blocks, and 600 positions of the edited area
 // and the smoothed platform as Cubit reads them, every state. It puts a stick
@@ -81,6 +82,12 @@ const expected = [
   ['where the chest was', chest, 'minecraft:air'],
   ['the first stacked chest', [50, 201, 51], 'minecraft:chest'],
   ['the second stacked stairs', [51, 201, 52], 'minecraft:oak_stairs'],
+  ['the flowing water settled', [30, 220, 30], 'minecraft:water'],
+  ['the flowing lava settled', [32, 220, 30], 'minecraft:lava'],
+  ['the water source drained', [34, 220, 30], 'minecraft:air'],
+  ['the kelp drained', [36, 220, 30], 'minecraft:air'],
+  ['the waterlogged slab dried', [38, 220, 30], 'minecraft:oak_slab'],
+  ['the lava kept', [40, 220, 30], 'minecraft:lava'],
 ];
 const read = (positions) =>
   spawnSync(cubitExe, ['block-at', world, '-'], { input: positions.map((p) => p.join(' ')).join('\n'), encoding: 'utf8', maxBuffer: 1 << 26 })
@@ -88,8 +95,12 @@ const read = (positions) =>
     .split(/\r?\n/)
     .map((l) => l.split('\t')[1]);
 const named = read(expected.map((e) => e[1]));
-const misread = expected.filter((e, i) => (named[i] ?? '').split(' ')[0] !== e[2]);
-check("Cubit reads what each edit left", misread.length === 0, misread.length ? misread.map((e) => `${e[0]}: ${named[expected.indexOf(e)]}`).join('; ') : `${expected.length} places`);
+// Bedrock keeps a waterlogged block's water as a second layer: the dried slab's must be empty, or
+// air where the section keeps a second layer for other blocks.
+const slabLayer = spawnSync(cubitExe, ['block-at', world, '-'], { input: '38 220 30', encoding: 'utf8' }).stdout.trim().split('\t')[3];
+const slabWet = slabLayer !== '' && slabLayer !== 'minecraft:air';
+const misread = expected.filter((e, i) => (named[i] ?? '').split(' ')[0] !== e[2] || (e[1].join(' ') === '38 220 30' && slabWet));
+check("Cubit reads what each edit left", misread.length === 0, misread.length ? misread.map((e) => `${e[0]}: ${named[expected.indexOf(e)]}`).join('; ') + (slabWet ? `; the slab's second layer: ${slabLayer}` : '') : `${expected.length} places`);
 
 // ----- 4. The game judges.
 let seed = 777;

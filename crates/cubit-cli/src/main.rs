@@ -255,6 +255,12 @@ Usage:
                                 in each column of the box, the top dirt (and
                                 with coarse, coarse dirt) turns to grass, as
                                 WorldEdit's //green
+      drain <x1> <y1> <z1> <x2> <y2> <z2> [water|lava|both] [waterlogged] [nether|end]
+                                water (by default) or lava to air, with the
+                                bubble columns, kelp and seagrass water holds;
+                                waterlogged dries blocks that hold water
+      settle <x1> <y1> <z1> <x2> <y2> <z2> [water|lava|both] [nether|end]
+                                flowing water or lava made still: sources
       naturalize <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
                                 make the grass, dirt and stone of each column
                                 as the ground is: grass, three of dirt, stone
@@ -1546,7 +1552,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         [
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
             | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "delete-chunks"
-            | "prune"),
+            | "prune" | "drain" | "settle"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -1564,7 +1570,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             "preview",
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
             | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "delete-chunks"
-            | "prune"),
+            | "prune" | "drain" | "settle"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -2057,6 +2063,32 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
             };
             let rest: Vec<&str> = args[6..].iter().copied().filter(|w| *w != "coarse").collect();
             Operation::terrain(name, dimension_in(&rest)?, region, terrain)
+                .ok_or_else(|| "the box holds no blocks".into())
+        }
+        "drain" | "settle" => {
+            use cubit_world::stage::{FluidAction, Fluids};
+            let v: [i32; 6] = whole_numbers(args)?;
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            let words = &args[6..];
+            let (water, lava) = if words.contains(&"both") {
+                (true, true)
+            } else if words.contains(&"lava") {
+                (false, true)
+            } else {
+                (true, false)
+            };
+            let action = if kind == "drain" {
+                FluidAction::Drain { waterlogged: words.contains(&"waterlogged") }
+            } else {
+                FluidAction::Settle
+            };
+            let rest: Vec<&str> = words
+                .iter()
+                .copied()
+                .filter(|w| !matches!(*w, "water" | "lava" | "both" | "waterlogged"))
+                .collect();
+            let name = if kind == "drain" { "Drain" } else { "Settle" };
+            Operation::fluids(name, dimension_in(&rest)?, region, Fluids { action, water, lava })
                 .ok_or_else(|| "the box holds no blocks".into())
         }
         "naturalize" => {

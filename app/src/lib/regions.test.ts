@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { RegionSpec } from '../shared/api.ts';
 import type { Box } from './edit.ts';
 import {
   boxBy,
   chunkCount,
   chunksBox,
   DEFAULT_SHAPE,
+  fluidsOperation,
   fullHeight,
   wholeChunks,
   lineAdd,
@@ -99,4 +101,20 @@ test('deleting chunks takes the whole chunks a box reaches, top to bottom', () =
 test('whole chunks reach the chunk borders the box touches, top to bottom', () => {
   assert.deepEqual(wholeChunks({ min: [-3, 60, 5], max: [17, 70, 15] }, [-64, 319]), { min: [-16, -64, 0], max: [31, 319, 15] });
   assert.deepEqual(wholeChunks({ min: [0, 0, -16], max: [15, 0, -1] }, [0, 255]), { min: [0, 0, -16], max: [15, 255, -1] });
+});
+
+test('draining and settling name the fluids they take', () => {
+  const region: RegionSpec = { kind: 'box', from: [0, 0, 0], to: [3, 3, 3] };
+  const drain = fluidsOperation('overworld', region, 'drain', { water: true, lava: false, waterlogged: true });
+  assert.equal(drain.name, 'Drain water and waterlogged blocks');
+  assert.deepEqual(drain.fluids, { water: true, lava: false, waterlogged: true });
+  assert.equal(fluidsOperation('overworld', region, 'drain', { water: true, lava: true, waterlogged: true }).name, 'Drain water, lava and waterlogged blocks');
+  // Drying waterlogged blocks goes with draining water only.
+  const lava = fluidsOperation('overworld', region, 'drain', { water: false, lava: true, waterlogged: true });
+  assert.equal(lava.name, 'Drain lava');
+  assert.equal(lava.fluids?.waterlogged, false);
+  const settle = fluidsOperation('overworld', region, 'settle', { water: true, lava: true, waterlogged: true });
+  assert.equal(settle.name, 'Settle water and lava');
+  assert.equal(settle.kind, 'settle');
+  assert.equal(settle.fluids?.waterlogged, false);
 });

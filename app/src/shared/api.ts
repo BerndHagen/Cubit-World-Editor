@@ -793,16 +793,30 @@ export interface RemoveEntitiesOperation {
   keepVillagers: boolean;
 }
 
-/** Hollowing (a shell `thickness` thick stays, the inside becomes `pattern`, air when empty), naturalizing, deleting every chunk a region reaches, or pruning: every chunk of the dimension it does not reach. */
+/** The fluids a drain or a settle takes; `waterlogged` has a water drain dry blocks that hold water. */
+export interface FluidChoice {
+  water: boolean;
+  lava: boolean;
+  waterlogged: boolean;
+}
+
+/**
+ * Hollowing (a shell `thickness` thick stays, the inside becomes `pattern`,
+ * air when empty), naturalizing, deleting every chunk a region reaches,
+ * pruning (every chunk of the dimension it does not reach), draining
+ * fluids to air or settling flowing fluids into sources.
+ */
 export interface TerrainOperation {
   name: string;
   dimension: Dimension;
   region: RegionSpec;
-  kind: 'hollow' | 'naturalize' | 'delete' | 'prune';
+  kind: 'hollow' | 'naturalize' | 'delete' | 'prune' | 'drain' | 'settle';
   thickness: number;
   pattern: PatternEntry[];
   /** For pruning: chunks players spent at least this many minutes in are kept too. */
   inhabitedMinutes?: number;
+  /** For draining and settling. */
+  fluids?: FluidChoice;
 }
 
 /** The terrain brushes, as WorldEdit's of these names. */

@@ -102,7 +102,11 @@ fn undoing_a_delete_brings_back_the_chunk_with_its_staged_edits() {
         "undone, the chunk is back byte for byte as the fill left it"
     );
     stage.undo().unwrap();
-    assert_eq!(staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap(), None, "both undone, nothing is staged");
+    assert_eq!(
+        staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap(),
+        None,
+        "both undone, nothing is staged"
+    );
     assert!(stage.changes().unwrap().is_empty(), "and saving would write nothing");
 }
 

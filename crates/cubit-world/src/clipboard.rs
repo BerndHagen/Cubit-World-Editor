@@ -233,7 +233,10 @@ impl Clipboard {
                         NOTHING
                     } else if solid * 4 >= known {
                         // Most of one kind; the first met where two tie, so the result does not depend on hashing.
-                        tally.iter().fold((NOTHING, 0), |best, &(k, n)| if n > best.1 { (k, n) } else { best }).0
+                        tally
+                            .iter()
+                            .fold((NOTHING, 0), |best, &(k, n)| if n > best.1 { (k, n) } else { best })
+                            .0
                     } else {
                         air_index
                     });

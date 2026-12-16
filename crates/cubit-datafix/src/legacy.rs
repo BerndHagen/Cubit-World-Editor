@@ -289,8 +289,10 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Flattened {
             e.and_then(|e| entities[e].1.get_i64(key)).unwrap_or(default)
         };
         let here = state(&flat, i);
-        let up_name = above(i).map_or_else(|| "minecraft:air".to_owned(), |a| name_of(&state(&flat, a)).to_owned());
-        let down_name = below(i).map_or_else(|| "minecraft:air".to_owned(), |d| name_of(&state(&flat, d)).to_owned());
+        let up_name =
+            above(i).map_or_else(|| "minecraft:air".to_owned(), |a| name_of(&state(&flat, a)).to_owned());
+        let down_name =
+            below(i).map_or_else(|| "minecraft:air".to_owned(), |d| name_of(&state(&flat, d)).to_owned());
         let mut set = |flat: &mut Flattened, at: usize, s: &str| {
             let p = flat.intern(&mut seen, s);
             flat.indices[at] = p;
@@ -302,7 +304,8 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Flattened {
                     3 => ("minecraft:podzol", "SNOWY_PODZOL"),
                     _ => ("minecraft:mycelium", "SNOWY_MYCELIUM"),
                 };
-                if name_of(&here) == block && matches!(up_name.as_str(), "minecraft:snow" | "minecraft:snow_layer")
+                if name_of(&here) == block
+                    && matches!(up_name.as_str(), "minecraft:snow" | "minecraft:snow_layer")
                 {
                     set(&mut flat, i, &single(snowy));
                 }
@@ -388,7 +391,8 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Flattened {
                     for k in ["SkullType", "facing", "Rot"] {
                         c.remove(k);
                     }
-                    let s = map("SKULL_MAP", &key).unwrap_or_else(|| map("SKULL_MAP", "0north").unwrap_or_default());
+                    let s = map("SKULL_MAP", &key)
+                        .unwrap_or_else(|| map("SKULL_MAP", "0north").unwrap_or_default());
                     set(&mut flat, i, &s);
                 }
             }
@@ -492,8 +496,12 @@ fn leaves(flat: &mut Flattened, size: [u32; 3]) {
         front = next;
     }
     // Each kind of leaves at each distance becomes one state.
-    let mut seen: HashMap<String, u32> =
-        flat.palette.iter().enumerate().map(|(i, s)| (s.clone(), u32::try_from(i).unwrap_or(u32::MAX))).collect();
+    let mut seen: HashMap<String, u32> = flat
+        .palette
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.clone(), u32::try_from(i).unwrap_or(u32::MAX)))
+        .collect();
     let mut made: HashMap<(u32, u8), u32> = HashMap::new();
     for i in 0..flat.indices.len() {
         let p = flat.indices[i];
@@ -508,7 +516,10 @@ fn leaves(flat: &mut Flattened, size: [u32; 3]) {
             let persistent = property(s, "decayable") == "false";
             let state = join(
                 name_of(s),
-                &[("distance", &distance[i].to_string()), ("persistent", if persistent { "true" } else { "false" })],
+                &[
+                    ("distance", &distance[i].to_string()),
+                    ("persistent", if persistent { "true" } else { "false" }),
+                ],
             );
             let to = flat.intern(&mut seen, &state);
             made.insert(key, to);

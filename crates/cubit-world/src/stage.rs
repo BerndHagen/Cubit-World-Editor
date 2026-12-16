@@ -42,6 +42,7 @@ use cubit_nbt::{Compound, Flavor, List, NamedTag, Tag, TagKind};
 use cubit_session::Change;
 use cubit_session::hash::{Digest, digest};
 
+use crate::chunk_data::{ChunkData, ChunkEdit, Part, PartData};
 use crate::clipboard::{Clipboard, MAX_BLOCKS, NOTHING, is_air};
 use crate::edit::{Replacement, rewrite_region};
 use crate::entity::Placer;
@@ -354,41 +355,48 @@ pub const ENTITY_FILES: i32 = 2681;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Area {
     pub dimension: Dimension,
-    pub entities: bool,
+    pub part: Part,
 }
 
 impl Area {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::blocks(Dimension::Overworld),
         Self::blocks(Dimension::Nether),
         Self::blocks(Dimension::End),
         Self::entities(Dimension::Overworld),
         Self::entities(Dimension::Nether),
         Self::entities(Dimension::End),
+        Self::poi(Dimension::Overworld),
+        Self::poi(Dimension::Nether),
+        Self::poi(Dimension::End),
     ];
 
     pub const fn blocks(dimension: Dimension) -> Self {
-        Self { dimension, entities: false }
+        Self { dimension, part: Part::Blocks }
     }
 
     pub const fn entities(dimension: Dimension) -> Self {
-        Self { dimension, entities: true }
+        Self { dimension, part: Part::Entities }
     }
 
-    /// `overworld`, or `overworld.entities`: the stage's folder name.
+    pub const fn poi(dimension: Dimension) -> Self {
+        Self { dimension, part: Part::Poi }
+    }
+
+    /// `overworld`, `overworld.entities` or `overworld.poi`: the stage's folder name.
     pub fn name(self) -> String {
-        if self.entities {
-            format!("{}.entities", self.dimension.name())
-        } else {
-            self.dimension.name().to_owned()
+        match self.part {
+            Part::Blocks => self.dimension.name().to_owned(),
+            part => format!("{}.{}", self.dimension.name(), part.name()),
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        match name.strip_suffix(".entities") {
-            Some(d) => Dimension::from_name(d).map(Self::entities),
-            None => Dimension::from_name(name).map(Self::blocks),
-        }
+        let (dimension, part) = match name.split_once('.') {
+            Some((dimension, part)) => (dimension, Part::from_name(part)?),
+            None => (name, Part::Blocks),
+        };
+        Dimension::from_name(dimension).map(|dimension| Self { dimension, part })
     }
 }
 
@@ -488,6 +496,8 @@ pub enum Edit {
     /// ([`crate::objects`]); an entity is looked for in the chunk of `from`,
     /// where it was, and moves to the chunk its new `Pos` is in.
     SetObject { key: crate::objects::ObjectKey, from: [i32; 3], data: Compound },
+    /// Changes the stored data of the one chunk the region lies in; see [`crate::chunk_data`].
+    Chunk(Vec<ChunkEdit>),
     /// The region's entities the filter takes removed, riders with them
     /// (WorldEdit's `/remove` and `/butcher`).
     RemoveEntities(crate::objects::RemoveFilter),
@@ -752,6 +762,24 @@ impl Operation {
             selection,
             region: Region::Box(selection),
             edit: Edit::SetObject { key, from, data },
+        }
+    }
+
+    /// Changes what is stored of one chunk, its blocks, entities and points of interest.
+    pub fn chunk_data(
+        name: impl Into<String>,
+        dimension: Dimension,
+        (cx, cz): (i32, i32),
+        edits: Vec<ChunkEdit>,
+    ) -> Self {
+        let selection = Selection::between([cx * 16, 0, cz * 16], [cx * 16 + 15, 0, cz * 16 + 15]);
+        Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region: Region::Box(selection),
+            edit: Edit::Chunk(edits),
+            global_mask: None,
         }
     }
 
@@ -1229,10 +1257,9 @@ impl Stage {
 
     /// The folder of an area's region files, relative to the layout's root.
     fn area_folder(&self, area: Area) -> String {
-        if area.entities {
-            self.layout.folder(area.dimension, "entities")
-        } else {
-            self.layout.region_folder(area.dimension)
+        match area.part {
+            Part::Blocks => self.layout.region_folder(area.dimension),
+            part => self.layout.folder(area.dimension, part.name()),
         }
     }
 
@@ -1874,7 +1901,7 @@ impl Stage {
         // Points of interest of deleted block chunks go with them, by their region file.
         let mut poi: BTreeMap<(Dimension, i32, i32), BTreeSet<ChunkIndex>> = BTreeMap::new();
         for (&(area, rx, rz), chunks) in &by_region {
-            if !area.entities {
+            if area.part == Part::Blocks {
                 for &(cx, cz, ref document) in chunks {
                     if document.is_none() {
                         poi.entry((area.dimension, rx, rz)).or_default().insert(chunk_index(cx, cz)?);
@@ -1882,6 +1909,25 @@ impl Stage {
                 }
             }
         }
+        // Where points of interest are edited too, the deleted chunks' go with those edits.
+        poi.retain(|&(dimension, rx, rz), deleted| {
+            let Some(staged) = by_region.get_mut(&(Area::poi(dimension), rx, rz)) else { return true };
+            let of = |cx: i32, cz: i32| chunk_index(cx, cz).is_ok_and(|i| deleted.contains(&i));
+            for (cx, cz, document) in staged.iter_mut() {
+                if of(*cx, *cz) {
+                    *document = None;
+                }
+            }
+            let here: BTreeSet<(i32, i32)> = staged.iter().map(|(cx, cz, _)| (*cx, *cz)).collect();
+            for cx in rx * 32..rx * 32 + 32 {
+                for cz in rz * 32..rz * 32 + 32 {
+                    if of(cx, cz) && !here.contains(&(cx, cz)) {
+                        staged.push((cx, cz, None));
+                    }
+                }
+            }
+            false
+        });
         let total = by_region.len() + poi.len();
         report(0, total);
         let mut done = 0;
@@ -1928,7 +1974,7 @@ impl Stage {
                         Replacement { nbt, compression: stored.compression, was_external: stored.external }
                     }
                     // Only entity chunks are new to a region; the game writes them with zlib.
-                    None if area.entities => {
+                    None if area.part == Part::Entities => {
                         Replacement { nbt, compression: cubit_anvil::Compression::Zlib, was_external: false }
                     }
                     None => return Err(stage_error(format!("chunk {cx}, {cz} is gone from {path}"))),
@@ -2074,7 +2120,7 @@ impl Stage {
             }
             if path.extension().is_some_and(|e| e == "gone") {
                 let chunk = (bedrock_dimension(area.dimension), cx, cz);
-                if area.entities {
+                if area.part == Part::Entities {
                     entities_gone.push(chunk)
                 } else {
                     deleted.push(chunk)
@@ -2083,7 +2129,7 @@ impl Stage {
                 continue;
             }
             let nbt = read_z(&path)?;
-            if area.entities {
+            if area.part == Part::Entities {
                 let doc = cubit_nbt::from_slice_prefix(&nbt, Flavor::Java)
                     .map_err(|e| stage_error(e.to_string()))?
                     .0;
@@ -2205,6 +2251,11 @@ impl Stage {
             summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             return Ok(summary);
         }
+        if let Edit::Chunk(edits) = &op.edit {
+            self.edit_chunk(op, edits, writer, &regions, &staged_regions, &mut summary)?;
+            summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            return Ok(summary);
+        }
         if let Edit::Prune { min_inhabited } = op.edit {
             self.prune(op, min_inhabited, writer, &regions, &staged_regions, progress, &mut summary)?;
             summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -2238,6 +2289,7 @@ impl Stage {
             | Edit::DeleteChunks
             | Edit::Prune { .. }
             | Edit::SetObject { .. }
+            | Edit::Chunk(_)
             | Edit::RemoveEntities(_) => None,
         };
         // A biome edit: what its chunks store for the biome, and which biomes it replaces.
@@ -2450,6 +2502,7 @@ impl Stage {
                                 | Edit::DeleteChunks
                                 | Edit::Prune { .. }
                                 | Edit::SetObject { .. }
+                                | Edit::Chunk(_)
                                 | Edit::RemoveEntities(_),
                                 _,
                             ) => {}
@@ -3494,6 +3547,184 @@ impl Stage {
         Ok(())
     }
 
+    /// One part of a chunk as the stage has it now; `None` where the game keeps none.
+    fn current_part(&self, area: Area, cx: i32, cz: i32, regions: &RegionCache) -> Result<Option<Vec<u8>>> {
+        if self.is_gone(area, cx, cz) || self.is_gone(Area::blocks(area.dimension), cx, cz) {
+            return Ok(None);
+        }
+        let staged = self.chunk_path(area, cx, cz);
+        if staged.is_file() {
+            return read_z(&staged).map(Some);
+        }
+        regions.world_chunk(self.layout.root(), &self.area_folder(area), cx, cz)
+    }
+
+    /// The parts of a chunk the game keeps, as the stage has them now.
+    fn chunk_parts(
+        &self,
+        dimension: Dimension,
+        (cx, cz): (i32, i32),
+        regions: &RegionCache,
+    ) -> Result<BTreeMap<Part, NamedTag>> {
+        if self.is_bedrock() {
+            return Err(stage_error("Cubit shows the stored data of Java chunks only"));
+        }
+        let mut docs = BTreeMap::new();
+        for part in Part::ALL {
+            if let Some(nbt) = self.current_part(Area { dimension, part }, cx, cz, regions)? {
+                let doc = cubit_nbt::from_slice_prefix(&nbt, Flavor::Java)
+                    .map_err(|e| stage_error(format!("{} of chunk {cx}, {cz}: {e}", part.name())))?
+                    .0;
+                docs.insert(part, doc);
+            }
+        }
+        Ok(docs)
+    }
+
+    /// Everything stored of one chunk, with the edits staged; `None` where
+    /// the game has not generated it. One whose blocks do not read still
+    /// shows its tags.
+    pub fn chunk_data(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<ChunkData>> {
+        let docs = self.chunk_parts(dimension, (cx, cz), &self.cache()?)?;
+        let Some(blocks) = docs.get(&Part::Blocks) else { return Ok(None) };
+        let chunk = Chunk::from_nbt(blocks.clone());
+        let mut parts = Vec::new();
+        for (&part, doc) in &docs {
+            let nbt = cubit_nbt::to_vec(doc, Flavor::Java).map_err(|e| stage_error(e.to_string()))?;
+            parts.push(PartData {
+                part,
+                tree: crate::chunk_data::tree(part, doc),
+                bytes: compress(&nbt)?.len() as u64,
+            });
+        }
+        Ok(Some(ChunkData {
+            parts,
+            sections: chunk.as_ref().map(crate::chunk_data::sections).unwrap_or_default(),
+            surface: chunk.as_ref().ok().and_then(crate::chunk_data::surface),
+            data_version: chunk.as_ref().ok().map(Chunk::data_version),
+            damage: chunk.err().map(|e| e.to_string()),
+        }))
+    }
+
+    /// The land from above: for each column of a square of chunks, `radius`
+    /// of them to every side of one, its highest block that is not air and
+    /// that block's height, row by row from the north-west; the blocks by
+    /// their place in the list of names, [`u16::MAX`] where there is none.
+    pub fn land(
+        &self,
+        dimension: Dimension,
+        (cx, cz): (i32, i32),
+        radius: i32,
+    ) -> Result<(Vec<String>, Vec<u16>, Vec<i16>)> {
+        let regions = self.cache()?;
+        let side = 2 * radius + 1;
+        let keys: Vec<(i32, i32)> =
+            (0..side * side).map(|i| (cx - radius + i % side, cz - radius + i / side)).collect();
+        let tops = parallel(&keys, &Progress::new(), false, |&(x, z)| {
+            // One that does not read is left blank, as one not generated.
+            Ok(self.current_chunk(dimension, x, z, &regions).ok().flatten().map(|chunk| {
+                let mut tops: Vec<Option<(String, i16)>> = vec![None; 256];
+                let mut sections: Vec<_> =
+                    chunk.sections().iter().filter_map(|s| Some((s.y, s.blocks.as_ref()?))).collect();
+                sections.sort_by_key(|(y, _)| std::cmp::Reverse(*y));
+                for (sy, blocks) in sections {
+                    let air: Vec<bool> = blocks.palette().iter().map(is_air).collect();
+                    if air.iter().all(|a| *a) {
+                        continue;
+                    }
+                    for (column, top) in tops.iter_mut().enumerate() {
+                        if top.is_some() {
+                            continue;
+                        }
+                        let found =
+                            (0..16).rev().find(|y| !air[usize::from(blocks.indices()[y * 256 + column])]);
+                        if let Some(y) = found {
+                            let height = sy * 16 + i32::try_from(y).unwrap_or(0);
+                            *top = Some((
+                                blocks.get(y * 256 + column).name.clone(),
+                                i16::try_from(height).unwrap_or(0),
+                            ));
+                        }
+                    }
+                    if tops.iter().all(Option::is_some) {
+                        break;
+                    }
+                }
+                tops
+            }))
+        })?;
+        let width = usize::try_from(side * 16).unwrap_or(0);
+        let (mut names, mut index) = (Vec::new(), HashMap::new());
+        let (mut blocks, mut heights) = (vec![u16::MAX; width * width], vec![0i16; width * width]);
+        for (i, tops) in tops.into_iter().enumerate() {
+            let (left, up) = (i % (width / 16) * 16, i / (width / 16) * 16);
+            for (column, top) in tops.into_iter().flatten().enumerate() {
+                let Some((name, height)) = top else { continue };
+                let n = *index.entry(name.clone()).or_insert_with(|| {
+                    names.push(name);
+                    u16::try_from(names.len() - 1).unwrap_or(u16::MAX)
+                });
+                let at = (up + column / 16) * width + left + column % 16;
+                blocks[at] = n;
+                heights[at] = height;
+            }
+        }
+        Ok((names, blocks, heights))
+    }
+
+    /// Makes changes to the stored data of one chunk ([`Edit::Chunk`]).
+    fn edit_chunk(
+        &self,
+        op: &Operation,
+        edits: &[ChunkEdit],
+        writer: Option<&OpWriter>,
+        regions: &RegionCache,
+        staged_regions: &BTreeMap<String, Digest>,
+        summary: &mut Summary,
+    ) -> Result<()> {
+        let at = (op.selection.min[0].div_euclid(16), op.selection.min[2].div_euclid(16));
+        let docs = self.chunk_parts(op.dimension, at, regions)?;
+        if !docs.contains_key(&Part::Blocks) {
+            return Err(stage_error("the game has not generated that chunk"));
+        }
+        for e in edits {
+            if let ChunkEdit::ReplaceBiome { to, .. } = e {
+                self.biome_target(to, None)?;
+            }
+        }
+        let changed = crate::chunk_data::apply(docs, edits, at)?;
+        summary.blocks = changed.blocks;
+        summary.biomes = changed.biomes;
+        if changed.docs.is_empty() {
+            return Ok(());
+        }
+        summary.chunks = 1;
+        let mut beside: BTreeMap<(i32, i32), Vec<[i32; 3]>> = BTreeMap::new();
+        for p in changed.outside {
+            beside.entry((p[0].div_euclid(16), p[2].div_euclid(16))).or_default().push(p);
+        }
+        if let Some(writer) = writer {
+            for (part, doc) in &changed.docs {
+                let nbt = cubit_nbt::to_vec(doc, Flavor::Java).map_err(|e| stage_error(e.to_string()))?;
+                let key = (Area { dimension: op.dimension, part: *part }, at.0, at.1);
+                self.stage_document(writer, key, &nbt, regions, staged_regions)?;
+            }
+        }
+        for ((cx, cz), mut positions) in beside {
+            positions.sort_unstable();
+            positions.dedup();
+            let Some(mut chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else { continue };
+            let added = chunk.request_shape_updates(positions).map_err(|e| stage_error(e.to_string()))?;
+            if added > 0 {
+                summary.chunks += 1;
+                if let Some(writer) = writer {
+                    self.stage_chunk(writer, op.dimension, &chunk, regions, staged_regions)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The UUIDs of the entities in a region as the stage has it now,
     /// riders included.
     fn uuids_in(
@@ -4500,6 +4731,7 @@ pub fn bedrock_data_in(clipboard: &Clipboard) -> (usize, usize) {
 /// Why an operation cannot be done to a Bedrock world yet, before it is done.
 fn bedrock_refusal(op: &Operation) -> Result<()> {
     match &op.edit {
+        Edit::Chunk(_) => Err(stage_error("Cubit changes the stored data of Java chunks only")),
         Edit::Biome { biome, .. } => match cubit_registry::bedrock::bedrock_biome(biome) {
             Some(_) => Ok(()),
             None => Err(stage_error(format!(

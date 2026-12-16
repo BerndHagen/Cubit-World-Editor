@@ -73,6 +73,12 @@ Usage:
                                 Inventory/0/count; - adds at a list's end.
                                 Values in the game's notation: 5b, 1.5f,
                                 'text', {a: 1}, [I; 1, 2].
+  cubit chunk <world-folder> <cx> <cz> [nether|end]
+                                Show everything the game keeps of one chunk
+                                of a Java world, with what is staged: its
+                                blocks, entities and points of interest, each
+                                tag a line, then each section's kinds of
+                                block and biome
   cubit structure <file> count [blocks]
                                 How many of each block the file holds
   cubit structure <file> [<out-file>]
@@ -306,6 +312,13 @@ Usage:
       tree <x> <y> <z> <kind>,<kind>... [<seed>] [nether|end]
                                 one tree on that block, on any ground;
                                 `cubit tree-kinds` lists the kinds
+      chunk <cx> <cz> <change>... [nether|end]
+                                change what is stored of one chunk, in one
+                                step: set <part> <path> <snbt>, add <part>
+                                <path>|- <key>|- <snbt>, remove <part> <path>
+                                (parts blocks, entities, poi; paths as for
+                                raw), block <section> <from> <to>, biome
+                                <section> <from> <to>
       drain <x1> <y1> <z1> <x2> <y2> <z2> [water|lava|both] [waterlogged] [nether|end]
                                 water (by default) or lava to air, with the
                                 bubble columns, kelp and seagrass water holds;
@@ -401,6 +414,9 @@ fn main() -> ExitCode {
         }
         ["structure", file] => structure_info(Path::new(file)),
         ["structure", file, out] => structure_convert(Path::new(file), Path::new(out)),
+        ["chunk", world, cx, cz, rest @ ..] if rest.len() <= 1 => {
+            show_chunk(Path::new(world), cx, cz, rest.first())
+        }
         ["tree-kinds"] => {
             for k in &cubit_world::tree::KINDS {
                 println!("{}\t{}", k.id, k.name);
@@ -1719,6 +1735,13 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let op = parse_region_operation(&stage, kind, rest)?;
             print_summary("Staged", &apply(&mut stage, op)?);
         }
+        ["chunk", cx, cz, rest @ ..] => {
+            let (cx, cz) = (whole_number(cx)?, whole_number(cz)?);
+            let (edits, rest) = parse_chunk_edits(rest)?;
+            let name = format!("Chunk {cx} {cz}");
+            let op = Operation::chunk_data(name, parse_dimension(rest.first())?, (cx, cz), edits);
+            print_summary("Staged", &apply(&mut stage, op)?);
+        }
         ["brush", kind, rest @ ..] => {
             let op = parse_brush(&stage, kind, rest)?;
             print_summary("Staged", &apply(&mut stage, op)?);
@@ -1879,6 +1902,99 @@ fn tree_samples(kind: &str, count: &str) -> Result<()> {
         writeln!(out, "[{}]", blocks.join(","))?;
     }
     Ok(())
+}
+
+fn whole_number(word: &str) -> Result<i32> {
+    word.parse().map_err(|_| format!("{word:?} is not a whole number").into())
+}
+
+/// Changes to a chunk's stored data, and the words after them.
+fn parse_chunk_edits<'w, 'a>(
+    mut words: &'w [&'a str],
+) -> Result<(Vec<cubit_world::chunk_data::ChunkEdit>, &'w [&'a str])> {
+    use cubit_world::chunk_data::{ChunkEdit, Part};
+    use cubit_world::raw_data::RawEdit;
+    let part =
+        |w: &str| Part::from_name(w).ok_or_else(|| format!("{w} is not a part: blocks, entities or poi"));
+    let path = |w: &str| -> Vec<String> {
+        if w == "-" { Vec::new() } else { w.split('/').map(str::to_owned).collect() }
+    };
+    let value = |w: &str| cubit_nbt::snbt::parse(w).map_err(|e| format!("{w}: {e}"));
+    let id = |w: &str| if w.contains(':') { w.to_owned() } else { format!("minecraft:{w}") };
+    let file = String::new;
+    let mut edits = Vec::new();
+    loop {
+        words = match words {
+            ["set", p, at, v, rest @ ..] => {
+                edits.push(ChunkEdit::Raw(
+                    part(p)?,
+                    RawEdit::Set { file: file(), path: path(at), value: value(v)? },
+                ));
+                rest
+            }
+            ["add", p, at, key, v, rest @ ..] => {
+                let key = (*key != "-").then(|| (*key).to_owned());
+                let edit = RawEdit::Add { file: file(), path: path(at), key, value: value(v)? };
+                edits.push(ChunkEdit::Raw(part(p)?, edit));
+                rest
+            }
+            ["remove", p, at, rest @ ..] => {
+                edits.push(ChunkEdit::Raw(part(p)?, RawEdit::Remove { file: file(), path: path(at) }));
+                rest
+            }
+            ["block", section, from, to, rest @ ..] => {
+                let (from, to) = (from.parse()?, to.parse()?);
+                edits.push(ChunkEdit::ReplaceBlock { section: whole_number(section)?, from, to });
+                rest
+            }
+            ["biome", section, from, to, rest @ ..] => {
+                let section = whole_number(section)?;
+                edits.push(ChunkEdit::ReplaceBiome { section, from: id(from), to: id(to) });
+                rest
+            }
+            _ => break,
+        };
+    }
+    if edits.is_empty() {
+        return Err("name a change: set, add, remove, block or biome; see cubit help".into());
+    }
+    Ok((edits, words))
+}
+
+fn show_chunk(world: &Path, cx: &str, cz: &str, dimension: Option<&&str>) -> Result<bool> {
+    fn walk(node: &cubit_world::raw_data::RawNode, path: &str) {
+        let known = node.known.as_ref().map(|k| format!("\t[{}]", k.code())).unwrap_or_default();
+        let kind = cubit_nbt::snbt::kind_name(node.kind);
+        match &node.value {
+            Some(v) => println!("{path}\t{kind}\t{v}{known}"),
+            None => println!("{path}\t{kind}\t{} item(s){known}", node.len),
+        }
+        for child in &node.children {
+            walk(child, &format!("{path}/{}", child.name));
+        }
+    }
+    let (cx, cz) = (whole_number(cx)?, whole_number(cz)?);
+    let stage = Stage::open(&Stage::location_for(world)?, world)?;
+    let data = stage
+        .chunk_data(parse_dimension(dimension)?, cx, cz)?
+        .ok_or_else(|| format!("the game has not generated chunk {cx}, {cz}"))?;
+    for part in &data.parts {
+        for child in &part.tree.children {
+            walk(child, &format!("{}/{}", part.part.name(), child.name));
+        }
+    }
+    for s in &data.sections {
+        for (state, n) in &s.blocks {
+            println!("section {}\t{n}\t{state}", s.y);
+        }
+        for (biome, n) in &s.biomes {
+            println!("section {} biome\t{n}\t{biome}", s.y);
+        }
+    }
+    if let Some(damage) = &data.damage {
+        println!("Its blocks do not read: {damage}");
+    }
+    Ok(data.damage.is_none())
 }
 
 /// Kinds of tree by their ids, between commas.

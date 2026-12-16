@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { formatCount } from '../lib/format';
 import { ALL, categories, search } from '../lib/palette';
@@ -55,6 +55,8 @@ export function BlockPalette({ entries, tabs, sheet, version, recent, current, o
   const [categoryId, setCategoryId] = useState(() => localStorage.getItem(CATEGORY_KEY) ?? ALL);
   const [active, setActive] = useState(0);
   const grid = useRef<HTMLDivElement>(null);
+  // Ids of its own: the inspector's palette and Chunk data's may be on the page at once.
+  const uid = useId();
   const all = useMemo(() => categories(entries, tabs), [entries, tabs]);
   // A tab the world's version lacks falls back to every block.
   const category = all.find((c) => c.id === categoryId) ?? all[0]!;
@@ -84,9 +86,9 @@ export function BlockPalette({ entries, tabs, sheet, version, recent, current, o
   };
 
   return (
-    <section className="palette" aria-labelledby="palette-title">
+    <section className="palette" aria-labelledby={`${uid}-palette-title`}>
       <div className="edit-section-head">
-        <h3 id="palette-title">Blocks</h3>
+        <h3 id={`${uid}-palette-title`}>Blocks</h3>
         <span className="palette-count">
           {category.id !== ALL || query.trim() ? `${formatCount(shown.length)} of ` : ''}
           {formatCount(entries.length)}
@@ -120,13 +122,13 @@ export function BlockPalette({ entries, tabs, sheet, version, recent, current, o
         role="listbox"
         aria-label="Blocks"
         tabIndex={0}
-        aria-activedescendant={shown[active] ? `palette-${active}` : undefined}
+        aria-activedescendant={shown[active] ? `${uid}-palette-${active}` : undefined}
         onKeyDown={onKey}
       >
         {shown.map((e, i) => (
           <div
             key={e.id}
-            id={`palette-${i}`}
+            id={`${uid}-palette-${i}`}
             data-index={i}
             role="option"
             aria-selected={e.id === currentId}

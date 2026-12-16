@@ -18,6 +18,8 @@ const paths = {
   chevron: 'M6 4l4 4-4 4',
   arrowLeft: 'M13 8H3M7 4 3 8l4 4',
   cube: 'M8 1.8 14 5v6l-6 3.2L2 11V5zM2 5l6 3.2L14 5M8 8.2v6',
+  /** A chunk: a column of the world, a section's edge across it. */
+  chunk: 'M8 1.5 13.5 4v8.5L8 15l-5.5-2.5V4zM2.5 4 8 6.5 13.5 4M8 6.5V15M2.5 8.3 8 10.8l5.5-2.5',
   undo: 'M5 3.5 2 6.5l3 3M2 6.5h7.5a3.5 3.5 0 0 1 0 7H7',
   redo: 'M11 3.5l3 3-3 3M14 6.5H6.5a3.5 3.5 0 0 0 0 7H9',
   look: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',

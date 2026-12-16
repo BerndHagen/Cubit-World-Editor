@@ -37,7 +37,9 @@ button {
   cursor: pointer;
 }
 
-button:disabled {
+/* aria-disabled where the tooltip must still say why: it looks and acts as disabled. */
+button:disabled,
+button[aria-disabled='true'] {
   cursor: default;
   opacity: 0.5;
 }
@@ -69,7 +71,7 @@ button:disabled {
   white-space: nowrap;
 }
 
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--surface-hover);
 }
 

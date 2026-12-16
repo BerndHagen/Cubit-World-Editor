@@ -1,12 +1,13 @@
 /**
- * Raw data: every tag of the world's data files, as stored. On the left the
+ * Raw data: every tag of a set of stored files, as stored: the world's data
+ * files on World data, the parts of one chunk on Chunk data. On the left the
  * files and, in the file chosen, its compounds and lists, as a tree; on the
  * right the tags of the one chosen, in a table, or in the game's notation.
  * Values are changed in place (Enter or F2 on a row, or a click on its
  * value), tags added and taken out; each change waits in the page's list.
- * Tags Cubit's pages edit are named and changed on those pages.
+ * Tags known to the page are named there: changed on another page, or fixed.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { nodeAt, rowsOf, toSnbt, type RawRow } from '../lib/rawData';
 import type { Pending, PendingEdit } from '../lib/worldData';
@@ -15,9 +16,28 @@ import type { RawFileEntry, RawNode, SnbtValue } from '../shared/api';
 import { Icon } from './Icon';
 import './RawDataSection.css';
 
+/** Where the files come from. Keep it the same object while the files are the same. */
+export interface RawSource {
+  list(): Promise<RawFileEntry[]>;
+  read(file: string): Promise<RawNode>;
+}
+
+/**
+ * What the page calls a known tag. With a `page`, it is changed there and
+ * `go` goes there; without one it is fixed: shown, never changed.
+ */
+export interface KnownTag {
+  label: string;
+  waiting: string | null;
+  page: string | null;
+  go?(): void;
+  /** Why it is fixed, for its tooltip. */
+  why?: string;
+}
+
 interface Props {
-  folder: string;
-  /** Changes when the world's data was read again, after a save: the files are read again too. */
+  source: RawSource;
+  /** Changes when the files were read again, after a save or an undo: they are read again too. */
   epoch: number;
   pending: Pending;
   /** Sets a tag's value; `text` is in the game's notation and was checked. */
@@ -27,10 +47,22 @@ interface Props {
   onAdd(file: string, path: string[], name: string | null, text: string, kind: string): void;
   /** Takes back a change waiting. */
   onUndo(edit: PendingEdit): void;
-  /** The name of the player a file holds, for player files. */
-  playerOf(file: string): string | null;
-  /** What Cubit's pages call a known tag, the change waiting for it there, and how to go there. */
-  known(code: string, file: string): { label: string; waiting: string | null; page: string; go(): void };
+  /** A file's name in words, such as the player it holds; null to show the file's own name. */
+  fileLabel(file: string): string | null;
+  /** What the page calls a known tag, the change waiting for it there, and how to go there. */
+  known(code: string, file: string): KnownTag;
+  /** What a tag is, in plain words, where the page knows; shown when it is not a known tag. */
+  describe?(file: string, path: readonly string[], node: RawNode | null): string | null;
+  /** Known tags whose inner tags are not changed one by one, such as a chunk's packed blocks. */
+  locks?(code: string): boolean;
+  /** The file chosen at first. */
+  initialFile?: string;
+  /** What the second column is headed. */
+  labelHeading?: string;
+  /** What is shown before a file is chosen. */
+  intro?: ReactNode;
+  /** Says what the files are, in the tree's label. */
+  treeLabel?: string;
 }
 
 /** At most this many rows are drawn at once; more come with a button. */
@@ -43,13 +75,13 @@ const fileGroup = (file: string) => (file.includes('/') ? file.slice(0, file.las
 const fileName = (file: string) => file.slice(file.lastIndexOf('/') + 1);
 const sizeText = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`);
 
-export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd, onUndo, playerOf, known }: Props) {
+export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd, onUndo, fileLabel, known, describe, locks, initialFile, labelHeading = 'Name in Cubit', intro, treeLabel = 'Data files' }: Props) {
   const [files, setFiles] = useState<RawFileEntry[] | null>(null);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [trees, setTrees] = useState<Record<string, { root: RawNode | null; error: string | null }>>({});
-  const [file, setFile] = useState<string | null>(null);
+  const [file, setFile] = useState<string | null>(initialFile ?? null);
   const [path, setPath] = useState<string[]>([]);
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState<Set<string>>(() => new Set(initialFile ? [initialFile] : []));
   const [filter, setFilter] = useState('');
   const [mode, setMode] = useState<'table' | 'notation'>('table');
   const [shown, setShown] = useState(PAGE);
@@ -61,25 +93,25 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
   useEffect(() => {
     let stale = false;
     setTrees({});
-    api.world.rawFiles(folder).then(
+    source.list().then(
       (f) => !stale && (setFiles(f), setFilesError(null)),
       (e: Error) => !stale && setFilesError(e.message),
     );
     return () => {
       stale = true;
     };
-  }, [folder, epoch]);
+  }, [source, epoch]);
   useEffect(() => {
     if (!file || trees[file]) return;
     let stale = false;
-    api.world.rawRead(folder, file).then(
+    source.read(file).then(
       (root) => !stale && setTrees((t) => ({ ...t, [file]: { root, error: null } })),
       (e: Error) => !stale && setTrees((t) => ({ ...t, [file]: { root: null, error: e.message } })),
     );
     return () => {
       stale = true;
     };
-  }, [folder, file, trees]);
+  }, [source, file, trees]);
 
   const choose = useCallback((f: string, p: string[]) => {
     setFile(f);
@@ -98,16 +130,35 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
 
   const changesIn = (f: string) => Object.values(pending).filter((e) => e.file === f && e.target.startsWith('raw_')).length;
   const root = file ? (trees[file]?.root ?? null) : null;
-  const container = root ? nodeAt(root, path) : null;
-  const rows = useMemo(() => (file && root ? rowsOf(file, root, path, pending) : []), [file, root, path, pending]);
+  // Where the files were read again (another chunk, an undo) and the tag is gone: its nearest container that is there.
+  const shownPath = useMemo(() => {
+    if (!root) return path;
+    let n = path.length;
+    while (n > 0 && !nodeAt(root, path.slice(0, n))) n--;
+    return path.slice(0, n);
+  }, [root, path]);
+  const container = root ? nodeAt(root, shownPath) : null;
+  const rows = useMemo(() => (file && root ? rowsOf(file, root, shownPath, pending) : []), [file, root, shownPath, pending]);
+  /** The known tag on the way here whose inner tags are not changed one by one. */
+  const lockedBy = useMemo(() => {
+    if (!root || !locks) return null;
+    for (let i = 0; i <= shownPath.length; i++) {
+      const code = nodeAt(root, shownPath.slice(0, i))?.known;
+      if (code && locks(code)) return code;
+    }
+    return null;
+  }, [root, shownPath, locks]);
+  /** A row's known tag: its own, or the one that locks the tags it is in. */
+  const knownOf = (r: RawRow) => {
+    const code = r.node?.known ?? lockedBy;
+    return code && file ? known(code, file) : null;
+  };
+  const labelOf = (r: RawRow) => (file ? describe?.(file, r.path, r.node) : null) ?? knownOf(r)?.label ?? '';
   const words = filter.trim().toLowerCase();
-  const filtered = words
-    ? rows.filter((r) => {
-        const code = r.node?.known;
-        const label = code && file ? known(code, file).label : '';
-        return `${r.name} ${label} ${r.value ?? ''}`.toLowerCase().includes(words);
-      })
-    : rows;
+  const filtered = words ? rows.filter((r) => `${r.name} ${labelOf(r)} ${r.value ?? ''}`.toLowerCase().includes(words)) : rows;
+  // A fixed list keeps its items as they are, and nothing is added inside a locked tag.
+  const containerKnown = container?.known && file ? known(container.known, file) : null;
+  const canAdd = !lockedBy && !(container?.kind === 'List' && containerKnown?.page === null);
   // A list holds one kind: what its items are, or any while it is empty.
   const listKind = container?.kind === 'List' ? (container.children[0]?.kind ?? rows.find((r) => r.state === 'added')?.kind ?? null) : null;
 
@@ -139,7 +190,7 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
     }
     return items;
   }, [files, open, trees]);
-  const selectedKey = file ? (path.length ? `${file}\u0000${path.join('\u0000')}` : file) : null;
+  const selectedKey = file ? (shownPath.length ? `${file}\u0000${shownPath.join('\u0000')}` : file) : null;
   const treeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (selectedKey) treeRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(selectedKey)}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -166,17 +217,17 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
     e.preventDefault();
   };
 
-  if (filesError) return <p className="world-data-error">The data files could not be listed: {filesError}</p>;
+  if (filesError) return <p className="world-data-error">The files could not be listed: {filesError}</p>;
 
   const breadcrumb = file && (
     <nav className="raw-path" aria-label="Where in the file">
       <button className="link-button" onClick={() => choose(file, [])}>
-        {file}
+        {fileLabel(file) ?? file}
       </button>
-      {path.map((part, i) => (
+      {shownPath.map((part, i) => (
         <span key={i} className="raw-path-part">
           <Icon name="chevron" size={10} />
-          <button className="link-button" onClick={() => choose(file, path.slice(0, i + 1))}>
+          <button className="link-button" onClick={() => choose(file, shownPath.slice(0, i + 1))}>
             {part}
           </button>
         </span>
@@ -186,7 +237,7 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
 
   return (
     <div className="raw-data">
-      <div ref={treeRef} className="raw-tree" role="tree" aria-label="Data files" tabIndex={0} onKeyDown={onTreeKey}>
+      <div ref={treeRef} className="raw-tree" role="tree" aria-label={treeLabel} tabIndex={0} onKeyDown={onTreeKey}>
         {!files ? (
           <p className="world-data-muted raw-tree-note">Listing the files...</p>
         ) : (
@@ -205,7 +256,7 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
                 aria-level={i.depth + 1}
                 className={`raw-tree-item${i.key === selectedKey ? ' selected' : ''}${i.path.length === 0 ? ' file' : ''}`}
                 style={{ paddingLeft: 8 + i.depth * 14 }}
-                title={i.path.length === 0 ? `${i.file}${playerOf(i.file) ? `: ${playerOf(i.file)}` : ''}` : [i.file, ...i.path].join(' > ')}
+                title={i.path.length === 0 ? `${i.file}${fileLabel(i.file) ? `: ${fileLabel(i.file)}` : ''}` : [i.file, ...i.path].join(' > ')}
                 onClick={() => choose(i.file, i.path)}
               >
                 <span
@@ -219,7 +270,7 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
                 >
                   {i.expandable && <Icon name="chevron" size={10} />}
                 </span>
-                <span className={i.path.length === 0 ? 'raw-tree-file' : 'raw-tree-tag mono'}>{i.path.length === 0 && playerOf(i.file) ? playerOf(i.file) : i.label}</span>
+                <span className={i.path.length === 0 ? 'raw-tree-file' : 'raw-tree-tag mono'}>{i.path.length === 0 ? (fileLabel(i.file) ?? i.label) : i.label}</span>
                 {i.path.length === 0 && (changesIn(i.file) > 0 ? <span className="world-data-changed">{changesIn(i.file)}</span> : <span className="world-data-count">{sizeText(files.find((f) => f.file === i.file)?.bytes ?? 0)}</span>)}
               </div>
             ),
@@ -229,8 +280,12 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
       <section className="raw-main" aria-label="Tags">
         {!file ? (
           <div className="raw-empty">
-            <p>Every tag of the world's data files, as the game stores it: level.dat, each player's file, and the saved data of the world and its dimensions.</p>
-            <p className="world-data-muted">Choose a file on the left. Tags the other pages change are named here and changed there.</p>
+            {intro ?? (
+              <>
+                <p>Every tag of the world's data files, as the game stores it: level.dat, each player's file, and the saved data of the world and its dimensions.</p>
+                <p className="world-data-muted">Choose a file on the left. Tags the other pages change are named here and changed there.</p>
+              </>
+            )}
           </div>
         ) : trees[file]?.error ? (
           <p className="world-data-error">{file} could not be read: {trees[file]!.error}</p>
@@ -259,7 +314,7 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
               </div>
               <span className="world-data-spacer" />
               {mode === 'table' && (
-                <button className="button small" onClick={() => setAdding(true)} disabled={adding}>
+                <button className="button small" onClick={() => setAdding(true)} disabled={adding || !canAdd} title={canAdd ? undefined : lockedBy ? known(lockedBy, file).why : 'This list keeps its items as they are'}>
                   <Icon name="plus" size={12} />
                   {container.kind === 'List' ? 'Add an item' : 'Add a tag'}
                 </button>
@@ -281,7 +336,7 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
                   <thead>
                     <tr>
                       <th>Tag</th>
-                      <th>Name in Cubit</th>
+                      <th>{labelHeading}</th>
                       <th>Value</th>
                       <th>Type</th>
                       <th aria-label="Actions" />
@@ -297,10 +352,11 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
                         editing={editing === r.path.join('\u0000')}
                         onEdit={(on) => setEditing(on ? r.path.join('\u0000') : null)}
                         onOpen={() => choose(file, r.path)}
+                        label={labelOf(r)}
                         onSet={(text, kind) => r.node && onSet(file, r.path, r.node, text, kind)}
                         onRemove={() => r.node && onRemove(file, r.path, r.node)}
                         onUndo={() => r.edit && onUndo(r.edit)}
-                        known={r.node?.known ? known(r.node.known, file) : null}
+                        known={knownOf(r)}
                       />
                     ))}
                     {adding && (
@@ -311,7 +367,7 @@ export function RawDataSection({ folder, epoch, pending, onSet, onRemove, onAdd,
                         onCancel={() => setAdding(false)}
                         onAdd={(name, text, kind) => {
                           setAdding(false);
-                          onAdd(file, path, name, text, kind);
+                          onAdd(file, shownPath, name, text, kind);
                         }}
                       />
                     )}
@@ -348,7 +404,9 @@ interface RowProps {
   onSet(text: string, kind: string): void;
   onRemove(): void;
   onUndo(): void;
-  known: { label: string; waiting: string | null; page: string; go(): void } | null;
+  /** The second column: what the tag is, or the known tag's name. */
+  label: string;
+  known: KnownTag | null;
 }
 
 /** Checks a value typed in the game's notation; for a list's item, its kind too. */
@@ -358,12 +416,14 @@ async function checked(text: string, mustBe: string | null): Promise<SnbtValue> 
   return v;
 }
 
-function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, known }: RowProps) {
+function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, label, known }: RowProps) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const container = CONTAINERS.has(row.kind);
   // A value one of Cubit's pages changes is changed there; the items and respawn point are opened here.
-  const onPage = !!known && !!row.node?.known && !['items', 'respawn'].includes(row.node.known);
+  // A fixed tag is not changed at all, but may be opened; one inside a locked tag is changed where that one is.
+  const fixed = !!known && known.page === null;
+  const onPage = !!known && !['items', 'respawn'].includes(row.node?.known ?? '');
   const value = (onPage && known?.waiting) || row.value;
   // Numbers, text and arrays short enough to show are typed; compounds and lists are opened.
   const editable = (row.state === 'same' || row.state === 'set') && !onPage && !container && row.value !== null;
@@ -411,8 +471,8 @@ function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, 
       <td className="mono raw-name" title={row.name}>
         {row.name}
       </td>
-      <td className="raw-known" title={known?.label}>
-        {known?.label ?? ''}
+      <td className="raw-known" title={label}>
+        {label}
       </td>
       <td className={editing ? 'raw-editing' : ''}>
         {editing ? (
@@ -444,13 +504,17 @@ function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, 
           <span className="raw-cell" onClick={start}>
             {shownValue}
             {row.state === 'set' && row.was !== null && <span className="world-data-was">was {row.was}</span>}
-            {onPage && known?.waiting && <span className="world-data-was">changes on {known.page}</span>}
+            {onPage && known?.waiting && known.page && <span className="world-data-was">changes on {known.page}</span>}
           </span>
         )}
       </td>
       <td className="world-data-muted">{row.kind}</td>
       <td className="raw-actions">
-        {onPage && known ? (
+        {fixed ? (
+          <span className="raw-fixed" title={known?.why}>
+            Fixed
+          </span>
+        ) : onPage && known?.page ? (
           <button className="link-button" onClick={known.go} title={`Change it on ${known.page}`}>
             {known.page}
           </button>

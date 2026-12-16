@@ -236,6 +236,23 @@ export interface NativeObjectOperation {
   edits: NativeObjectEditSpec[];
 }
 
+export interface NativeChunkData {
+  parts: { part: string; root: NativeRawNode; bytes: number }[];
+  sections: { y: number; blocks: { id: string; count: number }[]; biomes: { id: string; count: number }[] }[];
+  damage?: string;
+  surface?: number[];
+  dataVersion?: number;
+  version?: string;
+}
+
+export interface NativeChunkOperation {
+  name: string;
+  dimension: Dimension;
+  x: number;
+  z: number;
+  edits: { kind: string; part?: string; path?: string[]; rawKey?: string; value?: string; section?: number; from?: string; to?: string }[];
+}
+
 export interface NativeRemoveEntitiesOperation {
   name: string;
   dimension: Dimension;
@@ -436,6 +453,10 @@ export interface NativeEditor {
   object(dimension: Dimension, key: NativeObjectKey, near: number[]): Promise<NativeObjectView | null>;
   previewObject(op: NativeObjectOperation): Promise<NativeEditResult>;
   editObject(op: NativeObjectOperation): Promise<NativeEditResult>;
+  chunkData(dimension: Dimension, cx: number, cz: number): Promise<NativeChunkData | null>;
+  /** The land from above, `radius` chunks to every side of one. */
+  land(dimension: Dimension, cx: number, cz: number, radius: number): Promise<{ blocks: string[]; cells: Uint16Array; heights: Int16Array }>;
+  editChunk(op: NativeChunkOperation): Promise<NativeEditResult>;
   removalCounts(op: NativeRemoveEntitiesOperation): Promise<{ id: string; count: number }[]>;
   previewRemoveEntities(op: NativeRemoveEntitiesOperation): Promise<NativeEditResult>;
   removeEntities(op: NativeRemoveEntitiesOperation): Promise<NativeEditResult>;

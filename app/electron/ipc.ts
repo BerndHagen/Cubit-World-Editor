@@ -9,7 +9,7 @@ import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
 import type { ConvertResult, ConvertTarget, FormulaOrigin, GearSlot, HoleChoice, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
+import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ChunkData, ChunkOperation, ChunkPart, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
 import { EYE_HEIGHT } from '../src/lib/players';
@@ -17,7 +17,7 @@ import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { WorldPictures } from './worldPictures';
-import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeObjectEditSpec, NativeObjectKey, NativeObjectOperation, NativeRegion, NativeRemoveEntitiesOperation, NativeRestoreOperation, NativeSignSide, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeConvertJob, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeChunkOperation, NativeObjectEditSpec, NativeObjectKey, NativeObjectOperation, NativeRegion, NativeRemoveEntitiesOperation, NativeRestoreOperation, NativeSignSide, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeConvertJob, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -71,6 +71,12 @@ const lineSpec = ({ text, color, bold, italic }: TextLine): NativeTextLineSpec =
 
 /** A data file named relative to the world: .dat, no way out of the folder. */
 const isDataFile = (f: unknown): f is string => typeof f === 'string' && f.length <= 512 && f.endsWith('.dat') && !f.split(/[\\/]/).some((p) => p === '..' || p === '') && !/^[a-zA-Z]:|^[\\/]/.test(f);
+
+/** A chunk's x or z as the page sends it. */
+function chunkAt(n: unknown): number {
+  if (!Number.isInteger(n) || Math.abs(n as number) > 1_875_000) throw new Error('A chunk is named by its x and z, whole numbers within the world');
+  return n as number;
+}
 
 const rawNodeOf = (n: NativeRawNode): RawNode => ({ name: n.name, kind: n.kind, value: n.value ?? null, len: n.len, children: n.children.map(rawNodeOf), known: n.known ?? null });
 
@@ -1457,6 +1463,51 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (!coordinate(x) || !coordinate(z)) throw new Error('A height range needs a column, x and z');
     const r = requireEditor().heightRange(dimensionOf(dimension), x as number, z as number);
     return r ? [r[0], r[1]] : null;
+  });
+  handle('editor:chunk-data', async (_e, dimension, x, z): Promise<ChunkData | null> => {
+    const d = await requireEditor().chunkData(dimensionOf(dimension), chunkAt(x), chunkAt(z));
+    if (!d) return null;
+    return {
+      parts: d.parts.map((p) => ({ part: p.part as ChunkPart, root: rawNodeOf(p.root), bytes: p.bytes })),
+      sections: d.sections,
+      damage: d.damage ?? null,
+      surface: d.surface ? [d.surface[0]!, d.surface[1]!] : null,
+      dataVersion: d.dataVersion ?? null,
+      version: d.version ?? null,
+    };
+  });
+  handle('editor:land', (_e, dimension, x, z, radius) => {
+    if (!Number.isInteger(radius) || (radius as number) < 0 || (radius as number) > 16) throw new Error('The land is shown up to 16 chunks to every side');
+    return requireEditor().land(dimensionOf(dimension), chunkAt(x), chunkAt(z), radius as number);
+  });
+  /** A change to a chunk's stored data as the page sends it: each field of its kind checked; the core checks it against the chunk. */
+  const chunkEditOf = (value: unknown): NativeChunkOperation['edits'][number] => {
+    // Read as fields of unknown kind: the page's object is not trusted to be a ChunkEdit.
+    const e = value as { [K in 'kind' | 'part' | 'path' | 'rawKey' | 'value' | 'section' | 'from' | 'to']?: unknown } | null;
+    const bad = () => new Error("That is not a change Cubit makes to a chunk's data");
+    const textOk = (s: unknown, most: number): s is string => typeof s === 'string' && s.length > 0 && s.length <= most;
+    if (!e || typeof e !== 'object') throw bad();
+    const { kind, part, path: at, rawKey, value: v, section, from, to } = e;
+    if (kind === 'block' || kind === 'biome') {
+      if (!Number.isInteger(section) || Math.abs(section as number) > 4096 || !textOk(from, 2000) || !textOk(to, 2000)) throw bad();
+      return { kind, section: section as number, from, to };
+    }
+    if ((kind !== 'raw_set' && kind !== 'raw_add' && kind !== 'raw_remove') || (part !== 'blocks' && part !== 'entities' && part !== 'poi')) throw bad();
+    if (!Array.isArray(at) || at.length > 512 || !at.every((p: unknown) => typeof p === 'string' && p.length <= 65_535)) throw bad();
+    const path = [...(at as string[])];
+    if (kind === 'raw_remove') return { kind, part, path };
+    if (!textOk(v, 4_000_000)) throw bad();
+    if (kind === 'raw_add' && rawKey !== undefined) {
+      if (!textOk(rawKey, 65_535)) throw bad();
+      return { kind, part, path, rawKey, value: v };
+    }
+    return { kind, part, path, value: v };
+  };
+  handle('editor:edit-chunk', (event, value) => {
+    const v = value as Partial<ChunkOperation> | null;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || !Array.isArray(v.edits) || v.edits.length === 0 || v.edits.length > 10_000) throw new Error("A change to a chunk's data needs a name and what to change");
+    const e = requireEditor();
+    return tracked(event, e, e.editChunk({ name: v.name, dimension: dimensionOf(v.dimension), x: chunkAt(v.x), z: chunkAt(v.z), edits: v.edits.map(chunkEditOf) }));
   });
   handle('editor:tree-kinds', () => requireEditor().treeKinds());
   handle('editor:region-outline', (_e, region) => {

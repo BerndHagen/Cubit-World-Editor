@@ -1,0 +1,232 @@
+/*
+ * Chunk data: World data's frame, its rail holding the map and the chunk's
+ * facts. The middle is Raw data's two panes, or the sections beside their
+ * kinds; the replace pane takes the bottom of the kinds when open.
+ */
+.chunk-data-body {
+  grid-template-columns: 224px minmax(0, 1fr) 300px;
+}
+
+.chunk-data-title {
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chunk-rail {
+  gap: 10px;
+  overflow: auto;
+}
+
+/* 11 chunks of 16 columns, one CSS pixel each: crisp at every scale the canvas is drawn for. */
+.chunk-map {
+  flex: none;
+  width: 176px;
+  height: 176px;
+  align-self: center;
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  image-rendering: pixelated;
+  cursor: pointer;
+  outline: none;
+}
+
+.chunk-map:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--line), var(--focus-ring);
+}
+
+.chunk-coords {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+}
+
+.chunk-axis {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.chunk-coords .number-field {
+  width: 100%;
+}
+
+.chunk-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.chunk-actions .button {
+  justify-content: center;
+  padding: 0 6px;
+}
+
+.chunk-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 5px;
+  margin: 4px 0 0;
+  padding: 10px 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-xs);
+}
+
+.chunk-fact-pair {
+  display: contents;
+}
+
+.chunk-facts dt {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.chunk-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.chunk-main {
+  gap: 12px;
+}
+
+.chunk-views {
+  align-self: flex-start;
+  flex: none;
+}
+
+.chunk-wide {
+  width: auto;
+}
+
+/* Plain words need more room than Raw data's names in Cubit. */
+.chunk-data .world-data-table.raw-table th:nth-child(1) {
+  width: 22%;
+}
+
+.chunk-data .world-data-table.raw-table th:nth-child(2) {
+  width: 27%;
+}
+
+.chunk-sections {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(160px, 200px) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.chunk-section-list .raw-tree-item {
+  padding-left: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chunk-section-list .raw-tree-item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent-line);
+}
+
+.chunk-section-number {
+  margin-left: 8px;
+  font-weight: 400;
+  font-size: var(--text-xs);
+}
+
+.world-data-table.chunk-kinds th:nth-child(1) {
+  width: 34%;
+}
+
+.world-data-table.chunk-kinds th:nth-child(2) {
+  width: auto;
+}
+
+.world-data-table.chunk-kinds th:nth-child(3) {
+  width: 84px;
+  text-align: right;
+}
+
+.world-data-table.chunk-kinds th:nth-child(4) {
+  width: 76px;
+  text-align: right;
+}
+
+.world-data-table.chunk-kinds th:nth-child(5) {
+  width: 84px;
+}
+
+.chunk-kinds .chunk-count {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.chunk-kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chunk-kind .block-icon {
+  flex: none;
+}
+
+.chunk-kind-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chunk-kinds .world-data-was {
+  margin-left: 8px;
+}
+
+.chunk-replace {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* Room for the palette's search, categories and a few rows of blocks; the kinds keep the rest. */
+  height: min(380px, 62%);
+  min-height: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.chunk-replace-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.chunk-replace-head .raw-input {
+  flex: 1;
+}
+
+.chunk-replace-palette {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* The palette sits in the pane as it does at the inspector's foot, without that place's own edge. */
+.chunk-replace-palette .palette {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  border-top: 0;
+}
+
+.chunk-replace .biome-picker {
+  min-height: 0;
+}

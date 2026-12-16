@@ -436,21 +436,13 @@ impl Parser {
         let state: BlockState = plain.parse().map_err(|e| {
             MaskError(format!("\"{text}\" is not a block, such as stone or oak_log[axis=y]: {e}"))
         })?;
-        // A mod's block: which there are and what they take, only the mod knows.
-        if !state.name.starts_with("minecraft:") {
-            return Ok(Node::State(state));
-        }
-        let Some(info) = cubit_registry::blocks(self.data_version).get(state.name.as_str()) else {
-            return fail(format!("\"{text}\" is not a block of this world's game version."));
-        };
-        for (k, v) in &state.properties {
-            match info.properties.iter().find(|(name, _)| name == k) {
-                None => return fail(format!("{} has no property {k}.", state.name)),
-                Some((_, values)) if !values.contains(&v.as_str()) => {
-                    return fail(format!("{} has no {k}={v}; it takes {}.", state.name, values.join(", ")));
-                }
-                Some(_) => {}
-            }
+        if let Some(problem) = cubit_registry::state_problem(self.data_version, &state) {
+            // An unknown block is named as typed.
+            return fail(if cubit_registry::knows(self.data_version, &state.name) {
+                problem
+            } else {
+                format!("\"{text}\" is not a block of this world's game version.")
+            });
         }
         Ok(Node::State(state))
     }

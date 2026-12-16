@@ -56,6 +56,20 @@ export interface IconSheet {
   rows: number;
   /** Each block id's cell; blocks with nothing to show have none. */
   index: Map<string, number>;
+  /** Each block id's colour from above: its top face's, or its flat icon's, red, green, blue. */
+  colors: Map<string, [number, number, number]>;
+}
+
+/** The mean of a picture's pixels, each by how solid it is. */
+function meanColor(pixels: Uint8ClampedArray): [number, number, number] {
+  const sum = [0, 0, 0, 0];
+  for (let i = 0; i < pixels.length; i += 4) {
+    const a = pixels[i + 3]!;
+    for (let c = 0; c < 3; c++) sum[c]! += pixels[i + c]! * a;
+    sum[3]! += a;
+  }
+  const of = (v: number) => Math.round(v / (sum[3] || 1));
+  return [of(sum[0]!), of(sum[1]!), of(sum[2]!)];
 }
 
 const CELL = 64;
@@ -85,6 +99,7 @@ export async function drawIcons(entries: readonly PaletteEntry[], level0: Uint8A
   const right = [30.5 * u, 8.5 * u];
   const down = 15 * u;
   const index = new Map<string, number>();
+  const colors = new Map<string, [number, number, number]>();
   drawn.forEach((entry, i) => {
     index.set(entry.id, i);
     const x0 = (i % COLUMNS) * CELL;
@@ -96,6 +111,7 @@ export async function drawIcons(entries: readonly PaletteEntry[], level0: Uint8A
     };
     if (entry.kind === 'cube') {
       put(composeFace(level0, size, entry.top, SHADE.top));
+      colors.set(entry.id, meanColor(composeFace(level0, size, entry.top)));
       quad(left, top, front);
       put(composeFace(level0, size, entry.south, SHADE.south));
       quad(left, front, [left[0]!, left[1]! + down]);
@@ -103,6 +119,7 @@ export async function drawIcons(entries: readonly PaletteEntry[], level0: Uint8A
       quad(front, right, [front[0]!, front[1]! + down]);
     } else {
       put(composeFace(level0, size, entry.flat));
+      colors.set(entry.id, meanColor(composeFace(level0, size, entry.flat)));
       const pad = 4 * u;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(face, x0 + pad, y0 + pad, CELL - 2 * pad, CELL - 2 * pad);
@@ -110,5 +127,5 @@ export async function drawIcons(entries: readonly PaletteEntry[], level0: Uint8A
   });
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   const blob = await sheet.convertToBlob({ type: 'image/png' });
-  return { url: URL.createObjectURL(blob), cell: CELL, columns: COLUMNS, rows, index };
+  return { url: URL.createObjectURL(blob), cell: CELL, columns: COLUMNS, rows, index, colors };
 }

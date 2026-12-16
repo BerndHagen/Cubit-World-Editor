@@ -136,6 +136,26 @@ pub fn knows(data_version: i32, id: &str) -> bool {
     blocks(data_version).contains_key(id)
 }
 
+/// Why the game at `data_version` would not read `state`: a block it does
+/// not have, or a property the block lacks or a value it does not take;
+/// `None` for a state it reads. A mod's block, outside `minecraft:`, is let
+/// through, as only the mod knows what it takes.
+pub fn state_problem(data_version: i32, state: &BlockState) -> Option<String> {
+    if !state.name.starts_with("minecraft:") {
+        return None;
+    }
+    let Some(info) = blocks(data_version).get(state.name.as_str()) else {
+        return Some(format!("{} is not a block of this world's game version.", state.name));
+    };
+    state.properties.iter().find_map(|(k, v)| match info.properties.iter().find(|(name, _)| name == k) {
+        None => Some(format!("{} has no property {k}.", state.name)),
+        Some((_, values)) if !values.contains(&v.as_str()) => {
+            Some(format!("{} has no {k}={v}; it takes {}.", state.name, values.join(", ")))
+        }
+        Some(_) => None,
+    })
+}
+
 /// The default properties of a block in a world at `data_version`, in the
 /// registry's order. `None` for a block without properties and for a block
 /// the table does not know, such as one from a mod.

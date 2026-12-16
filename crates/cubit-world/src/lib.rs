@@ -6,6 +6,7 @@
 //! edits into journal changes for a `cubit_session::Session` to commit.
 
 pub mod bedrock_data;
+pub mod chunk_data;
 pub mod clipboard;
 pub mod convert;
 pub mod distribution;

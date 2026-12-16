@@ -55,7 +55,7 @@ import type { DataRule, DataValue, EnchantmentTableEntry, ItemContainer, ItemDet
 import { ConfirmDialog } from './ConfirmDialog';
 import { faceUrl } from './faceUrl';
 import { PLAYER_LABEL, PlayerSection, playerShown } from './PlayerSection';
-import { RawDataSection } from './RawDataSection';
+import { RawDataSection, type KnownTag, type RawSource } from './RawDataSection';
 import { Icon } from './Icon';
 import { NumberField } from './NumberField';
 import './WorldDataPage.css';
@@ -342,8 +342,10 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     if (!info) return null;
     return info.file === f ? playerLabel(info) : `${playerLabel(info)}, older copy`;
   };
+  /** The world's data files, for Raw data. */
+  const rawSource = useMemo<RawSource>(() => ({ list: () => api.world.rawFiles(folder), read: (file) => api.world.rawRead(folder, file) }), [folder]);
   /** What Cubit's pages call a tag Raw data shows, its change waiting there, and the way there. */
-  const knownTag = (code: string, file: string) => {
+  const knownTag = (code: string, file: string): KnownTag => {
     const [kind, key = ''] = code.split(/:(.*)/s) as [string, string?];
     const playerFile = file === 'level.dat' ? (players.find((p) => p.host && p.file === 'level.dat')?.file ?? 'level.dat') : file;
     const go = (s: Section) => () => setSection(s);
@@ -632,7 +634,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
           ) : section === 'general' ? (
             <General data={data} world={world} folder={folder} pending={pending} onSet={setSetting} onShowSpawn={onShowSpawn} readOnly={readOnly} />
           ) : section === 'raw' && !readOnly && !bedrock ? (
-            <RawDataSection folder={folder} epoch={epoch} pending={pending} known={knownTag} playerOf={rawPlayerOf} {...rawHandlers} />
+            <RawDataSection source={rawSource} epoch={epoch} pending={pending} known={knownTag} fileLabel={rawPlayerOf} {...rawHandlers} />
           ) : section === 'rules' ? (
             <Rules data={data} pending={pending} filter={filter} onFilter={setFilter} changedOnly={changedOnly} onChangedOnly={setChangedOnly} onSet={setRule} readOnly={readOnly} />
           ) : (

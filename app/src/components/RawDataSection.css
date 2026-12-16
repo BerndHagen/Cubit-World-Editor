@@ -277,3 +277,10 @@
   line-height: 1.55;
   white-space: pre;
 }
+
+/* A tag the game needs as it is: shown, never changed. */
+.raw-fixed {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  cursor: default;
+}

@@ -54,10 +54,16 @@ pub enum Known {
     Items,
     /// A player's respawn point, on their page.
     Respawn,
+    /// In a chunk: a tag that stays as it is.
+    Fixed,
+    /// In a chunk: a section's packed blocks.
+    Blocks,
+    /// In a chunk: a section's packed biomes.
+    Biomes,
 }
 
 impl Known {
-    /// As the app names it: `setting:difficulty`, `rule:keepInventory`, `player:health`, `items`, `respawn`.
+    /// As the app names it: `setting:difficulty`, `rule:keepInventory`, `player:health`, `items`, `respawn`, `fixed`, `blocks`, `biomes`.
     pub fn code(&self) -> String {
         match self {
             Self::Setting(k) => format!("setting:{k}"),
@@ -65,6 +71,9 @@ impl Known {
             Self::Player(k) => format!("player:{k}"),
             Self::Items => "items".to_owned(),
             Self::Respawn => "respawn".to_owned(),
+            Self::Fixed => "fixed".to_owned(),
+            Self::Blocks => "blocks".to_owned(),
+            Self::Biomes => "biomes".to_owned(),
         }
     }
 
@@ -213,7 +222,7 @@ impl RawEdit {
         }
     }
 
-    fn path(&self) -> &[String] {
+    pub(crate) fn path(&self) -> &[String] {
         match self {
             Self::Set { path, .. } | Self::Add { path, .. } | Self::Remove { path, .. } => path,
         }

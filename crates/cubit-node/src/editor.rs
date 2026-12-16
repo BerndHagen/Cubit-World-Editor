@@ -1055,7 +1055,7 @@ fn paste_operation(
 fn changed(chunks: &[ChunkKey]) -> Vec<ChangedChunk> {
     chunks
         .iter()
-        .filter(|(area, _, _)| !area.entities)
+        .filter(|(area, _, _)| area.part == cubit_world::chunk_data::Part::Blocks)
         .map(|&(area, x, z)| ChangedChunk { dimension: area.dimension.name().to_owned(), x, z })
         .collect()
 }
@@ -2694,6 +2694,183 @@ fn sign_side(c: &cubit_nbt::Compound, back: bool, dv: i32) -> SignSideView {
     SignSideView { lines, color, glowing }
 }
 
+/// One part of a chunk: `blocks`, `entities` or `poi`, its tags and its size compressed.
+#[napi(object)]
+#[derive(Debug)]
+pub struct ChunkPart {
+    pub part: String,
+    pub root: crate::RawNodeInfo,
+    pub bytes: f64,
+}
+
+/// A section's kinds, most first.
+#[napi(object)]
+#[derive(Debug)]
+pub struct ChunkSection {
+    pub y: i32,
+    pub blocks: Vec<KindCount>,
+    pub biomes: Vec<KindCount>,
+}
+
+#[napi(object)]
+#[derive(Debug)]
+pub struct ChunkDataView {
+    pub parts: Vec<ChunkPart>,
+    pub sections: Vec<ChunkSection>,
+    /// Why its blocks do not read, where they do not.
+    pub damage: Option<String>,
+    /// Lowest and highest surface block.
+    pub surface: Option<Vec<i32>>,
+    pub data_version: Option<i32>,
+    /// Its version's name, such as `1.21.11`.
+    pub version: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct ChunkDataTask {
+    stage: Arc<Mutex<Stage>>,
+    dimension: Dimension,
+    at: (i32, i32),
+}
+
+impl Task for ChunkDataTask {
+    type Output = Option<cubit_world::chunk_data::ChunkData>;
+    type JsValue = Option<ChunkDataView>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        stage.chunk_data(self.dimension, self.at.0, self.at.1).map_err(error)
+    }
+
+    #[allow(clippy::cast_precision_loss)] // A chunk is far below 2^53 bytes.
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output.map(|d| ChunkDataView {
+            parts: d
+                .parts
+                .into_iter()
+                .map(|p| ChunkPart {
+                    part: p.part.name().to_owned(),
+                    root: crate::raw_node_info(p.tree),
+                    bytes: p.bytes as f64,
+                })
+                .collect(),
+            sections: d
+                .sections
+                .into_iter()
+                .map(|s| ChunkSection {
+                    y: s.y,
+                    blocks: s
+                        .blocks
+                        .into_iter()
+                        .map(|(state, count)| KindCount { id: state.to_string(), count: f64::from(count) })
+                        .collect(),
+                    biomes: s
+                        .biomes
+                        .into_iter()
+                        .map(|(id, count)| KindCount { id, count: f64::from(count) })
+                        .collect(),
+                })
+                .collect(),
+            damage: d.damage,
+            surface: d.surface.map(|(lo, hi)| vec![lo, hi]),
+            version: d.data_version.and_then(cubit_registry::version_name).map(str::to_owned),
+            data_version: d.data_version,
+        }))
+    }
+}
+
+/// The land from above: each column's highest block, row by row from the
+/// north-west, by its place in `blocks` (65535 for none), and its height.
+#[napi(object)]
+#[allow(missing_debug_implementations)] // Its arrays are typed arrays, which have none.
+pub struct LandView {
+    pub blocks: Vec<String>,
+    pub cells: Uint16Array,
+    pub heights: Int16Array,
+}
+
+#[derive(Debug)]
+pub struct LandTask {
+    stage: Arc<Mutex<Stage>>,
+    dimension: Dimension,
+    at: (i32, i32),
+    radius: i32,
+}
+
+impl Task for LandTask {
+    type Output = (Vec<String>, Vec<u16>, Vec<i16>);
+    type JsValue = LandView;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        stage.land(self.dimension, self.at, self.radius).map_err(error)
+    }
+
+    fn resolve(&mut self, _env: Env, (blocks, cells, heights): Self::Output) -> Result<Self::JsValue> {
+        Ok(LandView { blocks, cells: cells.into(), heights: heights.into() })
+    }
+}
+
+/// One change to a chunk's stored data.
+#[napi(object)]
+#[derive(Debug)]
+pub struct ChunkEditSpec {
+    /// `raw_set`, `raw_add`, `raw_remove`, `block` or `biome`.
+    pub kind: String,
+    /// For the raw changes: `blocks`, `entities` or `poi`, the tag's path,
+    /// a new tag's name in a compound, and the value in the game's notation.
+    pub part: Option<String>,
+    pub path: Option<Vec<String>>,
+    pub raw_key: Option<String>,
+    pub value: Option<String>,
+    /// For `block` and `biome`: the section, and what becomes what.
+    pub section: Option<i32>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+#[napi(object)]
+#[derive(Debug)]
+pub struct ChunkOperation {
+    pub name: String,
+    pub dimension: String,
+    pub x: i32,
+    pub z: i32,
+    pub edits: Vec<ChunkEditSpec>,
+}
+
+fn chunk_edit(e: &ChunkEditSpec) -> Result<cubit_world::chunk_data::ChunkEdit> {
+    use cubit_world::chunk_data::{ChunkEdit, Part};
+    use cubit_world::raw_data::RawEdit;
+    let missing = |what: &str| error(format!("the change names no {what}"));
+    if let "block" | "biome" = e.kind.as_str() {
+        let section = e.section.ok_or_else(|| missing("section"))?;
+        let from = e.from.as_deref().ok_or_else(|| missing("kind to replace"))?;
+        let to = e.to.as_deref().ok_or_else(|| missing("kind to put there"))?;
+        return Ok(if e.kind == "block" {
+            ChunkEdit::ReplaceBlock { section, from: parse_state(from)?, to: parse_state(to)? }
+        } else {
+            ChunkEdit::ReplaceBiome { section, from: from.to_owned(), to: to.to_owned() }
+        });
+    }
+    let part = e.part.as_deref().and_then(Part::from_name).ok_or_else(|| missing("part of the chunk"))?;
+    let path = e.path.clone().ok_or_else(|| missing("tag"))?;
+    let value = || {
+        cubit_nbt::snbt::parse(e.value.as_deref().ok_or_else(|| missing("value"))?)
+            .map_err(|e| error(e.to_string()))
+    };
+    let file = String::new();
+    Ok(ChunkEdit::Raw(
+        part,
+        match e.kind.as_str() {
+            "raw_set" => RawEdit::Set { file, path, value: value()? },
+            "raw_add" => RawEdit::Add { file, path, key: e.raw_key.clone(), value: value()? },
+            "raw_remove" => RawEdit::Remove { file, path },
+            other => return Err(error(format!("{other} is not a change to a chunk"))),
+        },
+    ))
+}
+
 impl Task for ObjectTask {
     type Output = Option<ObjectView>;
     type JsValue = Option<ObjectView>;
@@ -3165,6 +3342,42 @@ impl Editor {
     #[napi]
     pub fn edit_object(&self, op: ObjectOperation) -> Result<AsyncTask<EditTask>> {
         Ok(self.task(Step::Apply(self.object_operation(&op)?)))
+    }
+
+    /// Everything stored of one chunk as the stage has it now; null where
+    /// the game has not generated it.
+    #[napi]
+    pub fn chunk_data(&self, dimension_name: String, cx: i32, cz: i32) -> Result<AsyncTask<ChunkDataTask>> {
+        Ok(AsyncTask::new(ChunkDataTask {
+            stage: self.stage.clone(),
+            dimension: dimension(&dimension_name)?,
+            at: (cx, cz),
+        }))
+    }
+
+    /// The land from above around a chunk, `radius` chunks to every side.
+    #[napi]
+    pub fn land(&self, dimension_name: String, cx: i32, cz: i32, radius: u32) -> Result<AsyncTask<LandTask>> {
+        if radius > 16 {
+            return Err(error("the land is shown up to 16 chunks to every side"));
+        }
+        Ok(AsyncTask::new(LandTask {
+            stage: self.stage.clone(),
+            dimension: dimension(&dimension_name)?,
+            at: (cx, cz),
+            radius: i32::try_from(radius).unwrap_or(0),
+        }))
+    }
+
+    /// Stages changes to what is stored of one chunk as one operation.
+    #[napi]
+    pub fn edit_chunk(&self, op: ChunkOperation) -> Result<AsyncTask<EditTask>> {
+        let edits = op.edits.iter().map(chunk_edit).collect::<Result<Vec<_>>>()?;
+        if edits.is_empty() {
+            return Err(error("there is no change to make"));
+        }
+        let op = Operation::chunk_data(op.name, dimension(&op.dimension)?, (op.x, op.z), edits);
+        Ok(self.task(Step::Apply(op)))
     }
 
     /// How many of each kind removing would take.

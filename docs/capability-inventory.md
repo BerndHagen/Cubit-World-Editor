@@ -109,7 +109,7 @@ Sources, read in full on 2026-12-08:
 | Delete chunks so the game regenerates them; prune chunks outside an area | Amulet delete chunks; WorldEdit `/delchunks` | **Have** (prune 2026-12-15): delete the chunks a selection reaches, or every chunk of the dimension outside it, keeping those players spent at least a given time in (Java's `InhabitedTime`; Bedrock keeps none), checked by each game (`tools/gate/chunks.mjs`, `prune.mjs`, `bedrock-delete.mjs`) |
 | List, remove and edit entities | WorldEdit `/remove`, `/butcher`; Amulet: not supported | **Have** for Java (2026-12-15): listed in the Objects tab and outlined in the view, picked by a click; name, place and facing edited, every tag as a tree or notation; removed by kind, sparing named ones, pets and villagers by default, counted first. Bedrock too, by each record (2026-12-15); health and what each wears and holds edited in both editions |
 | Edit block entity data: chest contents, sign text, spawners | MCEdit Unified | **Have** for Java (2026-12-15): container slots with items and their details, both sides of signs (text, dye, glow, wax), names; spawners' mob and timing (2026-12-15), other kinds through their tags. Bedrock too: containers of blocks, chest minecarts and boats, signs, spawners, names, raw tags (2026-12-15) |
-| NBT editor for any tag | MCEdit Unified | **Have** for the world's data files (Raw data) and for block entities and entities (Inspect, Raw data); whole chunks missing |
+| NBT editor for any tag | MCEdit Unified | **Have** for the world's data files (Raw data), for block entities and entities (Inspect, Raw data) and for whole Java chunks (2026-12-16, Chunk data: a chunk's blocks and land, its mobs and items and its points of interest as one tree, each tag in plain words, where the chunk is, its version and its sections' layout fixed; a section's blocks and biomes as kinds with counts, each kind replaced at once; one undoable step, `cubit chunk` and `cubit stage ... chunk`, checked by each game in `tools/gate/chunk-data.mjs`). Bedrock chunks missing |
 
 ## History, automation, everything else
 
@@ -131,7 +131,7 @@ Cubit's base is strong where the two references are weak: exact writing with a c
 4. Navigation: done.
 5. Biomes: done.
 6. World data: editing entities and block entities in place (settings, game rules, players with items, the respawn point and Raw data done).
-7. Chunks: done (delete and prune).
+7. Chunks: done (delete, prune, and every stored tag of a Java chunk on Chunk data).
 8. Brushes: features and forests, the tree and flood-fill tools, a state cycler (raise, lower, erode, dilate, morph, gravity, snow, splatter, extinguish, heightmap and stamping the copy done).
 9. Backups: done (whole worlds and selections).
 10. Bedrock: forms before 1.2.13 (worlds, blocks, biomes, entities, block entities, players, World data and chunks done). Scripting.

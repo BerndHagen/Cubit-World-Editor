@@ -381,7 +381,7 @@ export interface RawNode {
   /** Tags in a compound or list, items in an array. */
   len: number;
   children: RawNode[];
-  /** What Cubit's pages call it: setting:<key>, rule:<id>, player:<key>, items, respawn. */
+  /** What Cubit's pages call it: setting:<key>, rule:<id>, player:<key>, items, respawn; in a chunk fixed, blocks, biomes. */
   known: string | null;
 }
 
@@ -927,6 +927,54 @@ export interface BrushOperation {
   size?: number;
 }
 
+/** Where the game keeps a chunk: its blocks and land, its entities (since 1.17), its points of interest (since 1.14). */
+export type ChunkPart = 'blocks' | 'entities' | 'poi';
+
+/** What one 16 high section of a chunk holds, most first; biomes by name since 1.18. */
+export interface ChunkSection {
+  /** In sections: blocks from y * 16 up. */
+  y: number;
+  blocks: { id: string; count: number }[];
+  biomes: { id: string; count: number }[];
+}
+
+/** Everything stored of one chunk. Tags known as fixed, blocks or biomes are not changed as tags. */
+export interface ChunkData {
+  /** Each part with its size, compressed. */
+  parts: { part: ChunkPart; root: RawNode; bytes: number }[];
+  sections: ChunkSection[];
+  /** Why its blocks do not read, where they do not. */
+  damage: string | null;
+  /** The lowest and the highest surface block. */
+  surface: [number, number] | null;
+  dataVersion: number | null;
+  /** Its version's name, such as 1.21.11. */
+  version: string | null;
+}
+
+/** Each column's highest block, row by row from the north-west, by its place in `blocks` (65535 for none), and its height. */
+export interface Land {
+  blocks: string[];
+  cells: Uint16Array;
+  heights: Int16Array;
+}
+
+export type ChunkEdit =
+  | { kind: 'raw_set'; part: ChunkPart; path: string[]; value: string }
+  /** Into a compound under `rawKey`, or at the end of a list without one. */
+  | { kind: 'raw_add'; part: ChunkPart; path: string[]; rawKey?: string; value: string }
+  | { kind: 'raw_remove'; part: ChunkPart; path: string[] }
+  /** Every block of one state, or every cell of one biome, of a section. */
+  | { kind: 'block' | 'biome'; section: number; from: string; to: string };
+
+export interface ChunkOperation {
+  name: string;
+  dimension: Dimension;
+  x: number;
+  z: number;
+  edits: ChunkEdit[];
+}
+
 /** A kind of tree: its id, its name, and the block its crown is of. */
 export interface TreeKind {
   id: string;
@@ -1358,6 +1406,12 @@ export interface CubitApi {
     previewObject(op: ObjectOperation): Promise<EditResult>;
     editObject(op: ObjectOperation): Promise<EditResult>;
     /** How many of each kind removing would take. */
+    /** Everything stored of one chunk with what is staged; null where the game has not generated it. */
+    chunkData(dimension: Dimension, x: number, z: number): Promise<ChunkData | null>;
+    /** The land from above around a chunk, `radius` chunks to every side. */
+    land(dimension: Dimension, x: number, z: number, radius: number): Promise<Land>;
+    /** Changes what is stored of one chunk, as one operation. */
+    editChunk(op: ChunkOperation): Promise<EditResult>;
     removalCounts(op: RemoveEntitiesOperation): Promise<{ id: string; count: number }[]>;
     previewRemoveEntities(op: RemoveEntitiesOperation): Promise<EditResult>;
     removeEntities(op: RemoveEntitiesOperation): Promise<EditResult>;

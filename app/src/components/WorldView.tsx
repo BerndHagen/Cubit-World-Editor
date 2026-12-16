@@ -38,7 +38,7 @@ import { formatBytes, formatCount, formatDate } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { BackupInfo, BlockStateView, EditOperation, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, FluidChoice, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo, TreeKind } from '../shared/api';
+import type { BackupInfo, BlockStateView, EditOperation, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, ChunkOperation, CopyResult, Dimension, EditResult, EditSummary, FluidChoice, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo, TreeKind } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { drawnBounds } from '../view/picture';
@@ -59,6 +59,7 @@ import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_W
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
 import { WorldDataPage, type Marks } from './WorldDataPage';
+import { ChunkDataPage } from './ChunkDataPage';
 import { lookoutFor, markerLines, petOwnerKey, spawnOf } from '../lib/worldData';
 import { Icon, type IconName } from './Icon';
 import { useMaskCheck } from './useMaskCheck';
@@ -105,6 +106,8 @@ const FOUND_MARKER_COLOR = [0.55, 0.92, 0.36, 1];
 /** Entities while Inspect is chosen: a pale outline of each one's box; the one picked in amber. */
 const OBJECT_COLOR = [0.86, 0.9, 0.84, 1];
 const PICKED_OBJECT_COLOR = [1, 0.78, 0.3, 1];
+/** The chunk Chunk data shows, outlined after Show in view: violet, apart from every other mark. */
+const CHUNK_MARK_COLOR = [0.68, 0.58, 1, 1];
 /** How far around the camera's chunk entities are outlined, in chunks. */
 const OBJECT_RADIUS = 3;
 /** How many of a search's blocks, the nearest, the view marks: each is a few lines, and more would crowd the view. */
@@ -248,8 +251,18 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [marks, setMarks] = useState<Marks | null>(null);
   /** True after "Show in view" on World data, until its Back: the view is looked at from the page, so its marks show. */
   const [dataLook, setDataLook] = useState(false);
+  /** Chunk data: one chunk's stored data, over the view like World data, mounted from its first opening. */
+  const [chunkOpen, setChunkOpen] = useState(false);
+  const [chunkMounted, setChunkMounted] = useState(false);
+  const [chunkPending, setChunkPending] = useState(0);
+  /** Counts the openings, so each shows the chunk it opens on. */
+  const [chunkOpened, setChunkOpened] = useState(0);
+  /** The chunk an opening shows: the one looked at from the page, else the camera's. */
+  const [chunkStart, setChunkStart] = useState<readonly [number, number] | null>(null);
+  /** The chunk outlined after Show in view on Chunk data, until the page is opened again or left. */
+  const [chunkLook, setChunkLook] = useState<{ x: number; z: number; bottom: number; top: number } | null>(null);
   // A structure file dropped on the window is opened to paste, as from the library.
-  const dragging = useFileDrop(editorReady && !libraryOpen && !dataOpen && !confirmDiscard, (paths) => void doOpenStructure(paths[0], true));
+  const dragging = useFileDrop(editorReady && !libraryOpen && !dataOpen && !chunkOpen && !confirmDiscard, (paths) => void doOpenStructure(paths[0], true));
   const [palette, setPalette] = useState<{ entries: PaletteEntry[]; tabs: PaletteTab[]; sheet: IconSheet | null; version: string | null } | null>(null);
   const [activeRow, setActiveRow] = useState(0);
   const [recent, setRecent] = useState<string[]>(loadRecent);
@@ -841,11 +854,16 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       tool === 'inspect' && picked && pickedPosition ? boxLines(objectBox({ id: pickedView?.id ?? '', key: picked.key, position: pickedPosition })) : null,
       PICKED_OBJECT_COLOR,
     );
+    c.setLines(
+      'chunkMark',
+      chunkLook && !chunkOpen ? boxLines({ min: [chunkLook.x * 16, chunkLook.bottom, chunkLook.z * 16], max: [chunkLook.x * 16 + 16, chunkLook.top, chunkLook.z * 16 + 16] }) : null,
+      CHUNK_MARK_COLOR,
+    );
     c.setCut(cut.on ? cut.y : null);
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, form, parts, lassoOutline, formOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, revolveCount, revolveAxis, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, dimension, find.result, tool, nearby, picked, pickedView, draft]);
+  useEffect(drawOverlays, [corners, shape, form, parts, lassoOutline, formOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, revolveCount, revolveAxis, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, chunkLook, chunkOpen, dimension, find.result, tool, nearby, picked, pickedView, draft]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -932,6 +950,34 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     },
     [track],
   );
+  const openChunk = () => {
+    if (bedrock || !dimension) return;
+    setChunkStart(chunkLook ? [chunkLook.x, chunkLook.z] : cameraChunk);
+    setChunkMounted(true);
+    setChunkOpen(true);
+    setChunkOpened((n) => n + 1);
+    setChunkLook(null);
+  };
+  /** Applies Chunk data's changes as one step of the history; null when another job runs. Errors go to the page. */
+  const applyChunk = async (op: ChunkOperation): Promise<EditResult | null> => {
+    setEditError(null);
+    setEditNote(null);
+    const r = await track('apply', op.name, () => api.editor.editChunk(op), (r) => ({ cancelled: r.cancelled, summary: r.summary }));
+    if (!r) return null;
+    setHistory(r.history);
+    control.current?.redraw(columnsToRedraw(r.changed.filter((c) => c.dimension === dimensionRef.current)));
+    return r;
+  };
+  /** Leaves Chunk data to look at its chunk from the north and above, outlined from its lowest surface block up. */
+  const showChunk = (x: number, z: number, surface: readonly [number, number] | null) => {
+    if (!dimension) return;
+    const [low, high] = surface ?? [62, 80];
+    const up = 22;
+    const back = 30;
+    setChunkOpen(false);
+    setChunkLook({ x, z, bottom: low - 2, top: high + 2 });
+    goToPlace({ dimension, position: [x * 16 + 8, high + up, z * 16 + 8 - back], yaw: Math.PI, pitch: -Math.atan2(up, back) });
+  };
   const doCancel = () => {
     if (!runningJob || !cancellable(runningJob.kind)) return;
     setJobs((jobs) => jobs.map((j) => (j.id === runningJob.id ? { ...j, stopping: true } : j)));
@@ -1734,7 +1780,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   // Shortcuts, as the prototype lists them; never while typing or looking around.
   const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcuts.current = (e: KeyboardEvent) => {
-    if (confirmDiscard || libraryOpen || dataOpen || confirmLeave) return;
+    if (confirmDiscard || libraryOpen || dataOpen || chunkOpen || confirmLeave) return;
     const target = e.target as HTMLElement | null;
     const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
     const ctrl = e.ctrlKey || e.metaKey;
@@ -2412,7 +2458,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   return (
     <div className="world-view">
       <div className="world-view-toolbar">
-        <button className="button quiet world-view-back" onClick={() => (dataPending > 0 ? setConfirmLeave(true) : onClose())}>
+        <button className="button quiet world-view-back" onClick={() => (dataPending + chunkPending > 0 ? setConfirmLeave(true) : onClose())}>
           <Icon name="arrowLeft" />
           Library
         </button>
@@ -2457,6 +2503,16 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           <Icon name="worldData" />
           World data
           {dataPending > 0 && <span className="badge warning">{dataPending} not saved</span>}
+        </button>
+        <button
+          className="button quiet"
+          onClick={openChunk}
+          aria-disabled={bedrock || !dimension}
+          title={bedrock ? 'Chunk data shows the stored tags of Java worlds; Bedrock keeps its chunks differently' : "Everything the game stores of the camera's chunk: its tags, its blocks by section, its mobs and items and its points of interest"}
+        >
+          <Icon name="chunk" />
+          Chunk data
+          {chunkPending > 0 && <span className="badge warning">{chunkPending} waiting</span>}
         </button>
         <div className="world-view-edit-state">
           {runningJob?.kind === 'save' ? (
@@ -2959,6 +3015,29 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           />
         </div>
       )}
+      {chunkMounted && dimension && (
+        <div className="world-view-data" hidden={!chunkOpen}>
+          <ChunkDataPage
+            world={world}
+            dimension={dimension}
+            start={chunkStart}
+            opened={chunkOpened}
+            palette={palette}
+            biomes={biomes}
+            recent={recent}
+            ready={ready}
+            epoch={`${historyKey}:${history.length}`}
+            hidden={!chunkOpen}
+            onClose={() => {
+              setChunkOpen(false);
+              setChunkLook(null);
+            }}
+            onPendingChange={setChunkPending}
+            onApply={applyChunk}
+            onShow={showChunk}
+          />
+        </div>
+      )}
       {libraryOpen && (
         <StructureLibrary
           draw={(preview) => control.current?.drawStructure(preview) ?? Promise.resolve(null)}
@@ -2974,8 +3053,15 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         />
       )}
       {confirmLeave && (
-        <ConfirmDialog title="Discard the world data changes?" confirm="Discard and go back" danger onConfirm={onClose} onCancel={() => setConfirmLeave(false)}>
-          {dataPending === 1 ? 'One change to the world data is' : `${dataPending} changes to the world data are`} not saved. Going back drops {dataPending === 1 ? 'it' : 'them'}; the world stays as it is.
+        <ConfirmDialog title="Discard the changes not saved?" confirm="Discard and go back" danger onConfirm={onClose} onCancel={() => setConfirmLeave(false)}>
+          {[
+            dataPending > 0 && (dataPending === 1 ? 'one change to the world data is not saved' : `${dataPending} changes to the world data are not saved`),
+            chunkPending > 0 && (chunkPending === 1 ? 'one change on Chunk data waits to be applied' : `${chunkPending} changes on Chunk data wait to be applied`),
+          ]
+            .filter(Boolean)
+            .join(', and ')
+            .replace(/^./, (c) => c.toUpperCase())}
+          . Going back drops {dataPending + chunkPending === 1 ? 'it' : 'them'}; the world stays as it is.
         </ConfirmDialog>
       )}
       {confirmDiscard && (

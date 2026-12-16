@@ -264,6 +264,8 @@ pub(crate) fn entity(data: &mut Compound, span: Span, report: &mut Report) {
         span,
         report,
         &[
+            (V1_14, villager_1_14_up, villager_1_14_down),
+            (V1_14, cat_1_14_up, cat_1_14_down),
             (V1_16, entity_1_16_up, entity_1_16_down),
             (V1_16, uuids_up, uuids_down),
             (V1_19, keep, darkness_down),
@@ -1105,7 +1107,209 @@ fn entity_1_21_5_down(data: &mut Compound, _: &mut Report) {
     }
 }
 
+// ----- 1.14 entities: villager data and cats ---------------------------------
+
+/// 1.13's professions and careers as 1.14 names them: each career of a
+/// profession, the profession's own first (taken for any other career and
+/// for zombie villagers, which keep no career). Measured on the 1.14.4
+/// server's upgrade of each pair.
+const PROFESSIONS: [(i64, &[&str]); 6] = [
+    (0, &["farmer", "farmer", "fisherman", "shepherd", "fletcher"]),
+    (1, &["librarian", "librarian", "cartographer"]),
+    (2, &["cleric"]),
+    (3, &["armorer", "armorer", "weaponsmith", "toolsmith"]),
+    (4, &["butcher", "butcher", "leatherworker"]),
+    (5, &["nitwit"]),
+];
+
+/// The experience at which a villager of each level starts, as 1.14 rebuilds it; 150 from level 5 on.
+const LEVEL_XP: [i64; 5] = [0, 10, 50, 100, 150];
+
+fn is_villager(data: &Compound) -> bool {
+    matches!(data.get_str("id"), Some("minecraft:villager" | "minecraft:zombie_villager"))
+}
+
+/// 1.14: `Profession`, `Career` and `CareerLevel` became `VillagerData`
+/// (profession by name, level, type of the plains); a level not given is
+/// half the number of trades, 1 to 5; the experience is the level's start.
+fn villager_1_14_up(data: &mut Compound, _: &mut Report) {
+    if !is_villager(data) || data.contains_key("VillagerData") {
+        return;
+    }
+    let profession = data.remove("Profession").and_then(|t| t.as_i64()).unwrap_or(0);
+    let career = data.remove("Career").and_then(|t| t.as_i64()).unwrap_or(0);
+    let career_level = data.remove("CareerLevel").and_then(|t| t.as_i64()).unwrap_or(0);
+    data.remove("Riches");
+    let name = PROFESSIONS.iter().find(|(p, _)| *p == profession).map_or("none", |(_, careers)| {
+        usize::try_from(career).ok().and_then(|c| careers.get(c)).copied().unwrap_or(careers[0])
+    });
+    let trades = data
+        .get_compound("Offers")
+        .and_then(|o| o.get_list("Recipes"))
+        .map_or(0, |r| i64::try_from(r.len()).unwrap_or(i64::MAX));
+    let level = if career_level >= 2 { career_level } else { (trades / 2).clamp(1, 5) };
+    let mut villager_data = Compound::new();
+    villager_data.insert("profession", string(format!("minecraft:{name}")));
+    villager_data.insert("level", Tag::Int(i32::try_from(level).unwrap_or(i32::MAX)));
+    villager_data.insert("type", string("minecraft:plains"));
+    data.insert("VillagerData", Tag::Compound(villager_data));
+    if !data.contains_key("Xp") {
+        let at = usize::try_from(level - 1).unwrap_or(0).min(LEVEL_XP.len() - 1);
+        data.insert("Xp", Tag::Int(i32::try_from(LEVEL_XP[at]).unwrap_or(0)));
+    }
+}
+
+/// Back to 1.13: the profession and career of the name, the level as the
+/// career's; what 1.13 cannot say (a villager without a profession, the
+/// type of another biome) is reported.
+fn villager_1_14_down(data: &mut Compound, report: &mut Report) {
+    if !is_villager(data) {
+        return;
+    }
+    let Some(Tag::Compound(v)) = data.remove("VillagerData") else { return };
+    data.remove("Xp");
+    let name =
+        v.get_str("profession").unwrap_or("minecraft:none").trim_start_matches("minecraft:").to_owned();
+    let found = PROFESSIONS.iter().find_map(|(p, careers)| {
+        let c = careers
+            .iter()
+            .skip(1)
+            .position(|c| *c == name)
+            .map(|i| i + 1)
+            .or_else(|| (careers[0] == name).then_some(1))?;
+        Some((*p, c))
+    });
+    let (profession, career) = found.unwrap_or_else(|| {
+        report.lose(format!("villager profession {name}"));
+        (0, 0)
+    });
+    if v.get_str("type").is_some_and(|t| t != "minecraft:plains") {
+        report.lose("villager type".to_owned());
+    }
+    data.insert("Profession", Tag::Int(i32::try_from(profession).unwrap_or(0)));
+    if data.get_str("id") == Some("minecraft:villager") {
+        data.insert("Career", Tag::Int(i32::try_from(career).unwrap_or(0)));
+        data.insert("CareerLevel", Tag::Int(i32::try_from(v.get_i64("level").unwrap_or(1)).unwrap_or(1)));
+    }
+}
+
+/// 1.14: an ocelot of a cat's colour (CatType 1 to 3) became a cat, with
+/// its owner; one of type 0 stays an ocelot, without type, owner or seat.
+fn cat_1_14_up(data: &mut Compound, _: &mut Report) {
+    if data.get_str("id") != Some("minecraft:ocelot") {
+        return;
+    }
+    if data.get_i64("CatType").unwrap_or(0) > 0 {
+        data.insert("id", string("minecraft:cat"));
+    } else {
+        for key in ["CatType", "OwnerUUID", "Sitting"] {
+            data.remove(key);
+        }
+    }
+}
+
+/// Back to 1.13: a cat is an ocelot of its type; 1.13 has types 1 to 3 only.
+fn cat_1_14_down(data: &mut Compound, report: &mut Report) {
+    match data.get_str("id") {
+        Some("minecraft:cat") => {
+            data.insert("id", string("minecraft:ocelot"));
+            let kind = data.get_i64("CatType").unwrap_or(1);
+            if !(1..=3).contains(&kind) {
+                report.lose(format!("cat type {kind}"));
+                data.insert("CatType", Tag::Int(1));
+            }
+            data.remove("CollarColor");
+        }
+        Some("minecraft:ocelot") => {
+            data.remove("Trusting");
+        }
+        _ => {}
+    }
+}
+
 // ----- items ----------------------------------------------------------------
+
+/// 1.14: lore lines became text components (plain text as `{"text": ...}`),
+/// and a block's item data (`BlockEntityTag`) names its block entity.
+fn item_1_14_up(item: &mut Compound, _: &mut Report) {
+    let id = item.get_str("id").unwrap_or_default().to_owned();
+    let Some(Tag::Compound(tag)) = item.get_mut("tag") else { return };
+    if let Some(Tag::Compound(display)) = tag.get_mut("display")
+        && let Some(Tag::List(lore)) = display.get("Lore")
+    {
+        let lines = lore
+            .items()
+            .iter()
+            .map(|l| match l {
+                Tag::String(s) => {
+                    let text = s.as_str().unwrap_or_default().to_owned();
+                    string(
+                        cubit_json::Json::Object(vec![("text".to_owned(), cubit_json::Json::String(text))])
+                            .to_string(),
+                    )
+                }
+                other => other.clone(),
+            })
+            .collect();
+        display.insert("Lore", list(lines));
+    }
+    if let Some(Tag::Compound(be)) = tag.get_mut("BlockEntityTag")
+        && !be.contains_key("id")
+        && let cubit_registry::PlacedBlockEntity::Of(kind) = cubit_registry::placed_block_entity(V1_14, &id)
+    {
+        be.insert("id", string(kind));
+    }
+}
+
+/// Back to 1.13: lore lines as their plain text; formatting is reported.
+fn item_1_14_down(item: &mut Compound, report: &mut Report) {
+    let Some(Tag::Compound(tag)) = item.get_mut("tag") else { return };
+    let Some(Tag::Compound(display)) = tag.get_mut("display") else { return };
+    let Some(Tag::List(lore)) = display.get("Lore") else { return };
+    let lines = lore
+        .items()
+        .iter()
+        .map(|l| {
+            let Tag::String(s) = l else { return l.clone() };
+            let raw = s.as_str().unwrap_or_default();
+            match cubit_json::parse(raw.as_bytes()) {
+                Ok(json) => {
+                    let (text, plain) = plain_text(&json);
+                    if !plain {
+                        report.lose("lore formatting".to_owned());
+                    }
+                    string(text)
+                }
+                Err(_) => string(raw),
+            }
+        })
+        .collect();
+    display.insert("Lore", list(lines));
+}
+
+/// A text component's words, and whether it said nothing but them.
+fn plain_text(json: &cubit_json::Json) -> (String, bool) {
+    use cubit_json::Json;
+    match json {
+        Json::String(s) => (s.clone(), true),
+        Json::Array(parts) => {
+            parts.iter().map(plain_text).fold((String::new(), true), |(t, p), (u, q)| (t + &u, p && q))
+        }
+        Json::Object(fields) => {
+            let mut text = json.get("text").and_then(Json::as_str).unwrap_or_default().to_owned();
+            let mut plain = fields.iter().all(|(k, _)| k == "text" || k == "extra");
+            if let Some(Json::Array(extra)) = json.get("extra") {
+                for e in extra {
+                    let (t, p) = plain_text(e);
+                    text += &t;
+                    plain &= p;
+                }
+            }
+            (text, plain)
+        }
+        other => (other.to_string(), false),
+    }
+}
 
 pub(crate) fn item(item: &mut Compound, span: Span, report: &mut Report) {
     if span.from < span.to
@@ -1118,9 +1322,11 @@ pub(crate) fn item(item: &mut Compound, span: Span, report: &mut Report) {
         span,
         report,
         &[
+            (V1_14, item_1_14_up, item_1_14_down),
             (V1_20_5, componentize, decomponentize),
             (V1_21_4, model_data_up, model_data_down),
             (V1_21_5, item_1_21_5_up, item_1_21_5_down),
+            (V26_3, explorer_maps_up, explorer_maps_down),
         ],
     );
     if span.from > span.to
@@ -1588,16 +1794,166 @@ fn block_entity_of(item_id: &str) -> Option<&'static str> {
 
 /// Tag keys the game turns into components that Cubit does not convert yet:
 /// they are kept in `custom_data`, where the game would not look for them.
-const NOT_CONVERTED: [&str; 8] = [
+const NOT_CONVERTED: [&str; 7] = [
     "AttributeModifiers",
     "CanDestroy",
     "CanPlaceOn",
     "CustomPotionEffects",
     "custom_potion_effects",
-    "Decorations",
     "BucketVariantTag",
     "Recipes",
 ];
+
+/// A map's decorations by their number before 1.20.5 and their name since
+/// (a number past the list is the player's, as the game reads it).
+const MAP_DECORATIONS: [&str; 34] = [
+    "player",
+    "frame",
+    "red_marker",
+    "blue_marker",
+    "target_x",
+    "target_point",
+    "player_off_map",
+    "player_off_limits",
+    "mansion",
+    "monument",
+    "banner_white",
+    "banner_orange",
+    "banner_magenta",
+    "banner_light_blue",
+    "banner_yellow",
+    "banner_lime",
+    "banner_pink",
+    "banner_gray",
+    "banner_light_gray",
+    "banner_cyan",
+    "banner_purple",
+    "banner_blue",
+    "banner_brown",
+    "banner_green",
+    "banner_red",
+    "banner_black",
+    "red_x",
+    "village_desert",
+    "village_plains",
+    "village_savanna",
+    "village_snowy",
+    "village_taiga",
+    "jungle_temple",
+    "swamp_hut",
+];
+
+/// The explorer maps: the decoration that marks one, the name a map of it
+/// had before 26.3 (an item name), and the item it is since 26.3.
+const EXPLORER_MAPS: [(&str, &str, &str); 11] = [
+    ("mansion", "filled_map.mansion", "minecraft:woodland_mansion_map"),
+    ("monument", "filled_map.monument", "minecraft:ocean_monument_map"),
+    ("red_x", "filled_map.buried_treasure", "minecraft:buried_treasure_map"),
+    ("village_desert", "filled_map.village_desert", "minecraft:desert_village_map"),
+    ("village_plains", "filled_map.village_plains", "minecraft:plains_village_map"),
+    ("village_savanna", "filled_map.village_savanna", "minecraft:savanna_village_map"),
+    ("village_snowy", "filled_map.village_snowy", "minecraft:snowy_village_map"),
+    ("village_taiga", "filled_map.village_taiga", "minecraft:taiga_village_map"),
+    ("jungle_temple", "filled_map.explorer_jungle", "minecraft:jungle_pyramid_map"),
+    ("swamp_hut", "filled_map.explorer_swamp", "minecraft:swamp_hut_map"),
+    ("trial_chambers", "filled_map.trial_chambers", "minecraft:buried_trial_chambers_map"),
+];
+
+/// The translation key of a name in text component JSON, as items stored names before 1.20.5.
+fn translate_key(name: &Tag) -> Option<String> {
+    let Tag::String(s) = name else { return None };
+    let json = cubit_json::parse(s.as_str()?.as_bytes()).ok()?;
+    json.get("translate").and_then(cubit_json::Json::as_str).map(str::to_owned)
+}
+
+/// 1.20.5: a map's `Decorations` list became `map_decorations`, by id.
+fn decorations_up(list: &cubit_nbt::List) -> Tag {
+    let mut out = Compound::new();
+    for d in list.iter().filter_map(Tag::as_compound) {
+        let Some(id) = d.get_str("id") else { continue };
+        let kind = d
+            .get_i64("type")
+            .and_then(|t| usize::try_from(t).ok())
+            .and_then(|t| MAP_DECORATIONS.get(t))
+            .unwrap_or(&"player");
+        let mut e = Compound::new();
+        e.insert("type", string(format!("minecraft:{kind}")));
+        e.insert("x", Tag::Double(d.get("x").and_then(Tag::as_f64).unwrap_or(0.0)));
+        e.insert("z", Tag::Double(d.get("z").and_then(Tag::as_f64).unwrap_or(0.0)));
+        // Rotations are whole degrees and halves.
+        #[allow(clippy::cast_possible_truncation)]
+        e.insert("rotation", Tag::Float(d.get("rot").and_then(Tag::as_f64).unwrap_or(0.0) as f32));
+        out.insert(id, Tag::Compound(e));
+    }
+    Tag::Compound(out)
+}
+
+/// Back to the `Decorations` list; a decoration 1.20.4 has no number for is reported.
+fn decorations_down(c: &Compound, report: &mut Report) -> Tag {
+    let mut items = Vec::new();
+    for (id, d) in c.iter() {
+        let Some(d) = d.as_compound() else { continue };
+        let name = d.get_str("type").unwrap_or("minecraft:player").trim_start_matches("minecraft:");
+        let Some(n) = MAP_DECORATIONS.iter().position(|k| *k == name) else {
+            report.lose(format!("map decoration {name}"));
+            continue;
+        };
+        let mut e = Compound::new();
+        e.insert("id", Tag::String(id.clone()));
+        e.insert("type", Tag::Byte(i8::try_from(n).unwrap_or(0)));
+        e.insert("x", Tag::Double(d.get("x").and_then(Tag::as_f64).unwrap_or(0.0)));
+        e.insert("z", Tag::Double(d.get("z").and_then(Tag::as_f64).unwrap_or(0.0)));
+        e.insert("rot", Tag::Double(d.get("rotation").and_then(Tag::as_f64).unwrap_or(0.0)));
+        items.push(Tag::Compound(e));
+    }
+    list(items)
+}
+
+/// 26.3: an explorer map (one with a colour or an item name) became the
+/// item of its first explorer decoration, without the old name; no map keeps
+/// a colour any more.
+fn explorer_maps_up(item: &mut Compound, _: &mut Report) {
+    if item.get_str("id") != Some("minecraft:filled_map") {
+        return;
+    }
+    let Some(Tag::Compound(c)) = item.get_mut("components") else { return };
+    let marked = c.contains_key("minecraft:map_color") || c.contains_key("minecraft:item_name");
+    c.remove("minecraft:map_color");
+    if !marked {
+        return;
+    }
+    let found = c.get_compound("minecraft:map_decorations").and_then(|d| {
+        d.iter().find_map(|(_, e)| {
+            let kind = e.as_compound()?.get_str("type")?.trim_start_matches("minecraft:");
+            EXPLORER_MAPS.iter().find(|(k, _, _)| *k == kind)
+        })
+    });
+    let Some((_, key, to)) = found else { return };
+    let named_so = c
+        .get_compound("minecraft:item_name")
+        .is_some_and(|n| n.len() == 1 && n.get_str("translate") == Some(*key));
+    if named_so {
+        c.remove("minecraft:item_name");
+    }
+    item.insert("id", string(to));
+}
+
+/// Back before 26.3: a map again, named as the explorer map it is; its colour is lost.
+fn explorer_maps_down(item: &mut Compound, report: &mut Report) {
+    let id = item.get_str("id").unwrap_or_default().to_owned();
+    let Some((_, key, _)) = EXPLORER_MAPS.iter().find(|(_, _, to)| *to == id) else { return };
+    item.insert("id", string("minecraft:filled_map"));
+    if !matches!(item.get("components"), Some(Tag::Compound(_))) {
+        item.insert("components", Tag::Compound(Compound::new()));
+    }
+    let Some(Tag::Compound(c)) = item.get_mut("components") else { return };
+    if !c.contains_key("minecraft:item_name") {
+        let mut name = Compound::new();
+        name.insert("translate", string(*key));
+        c.insert("minecraft:item_name", Tag::Compound(name));
+    }
+    report.lose("explorer map colour".to_owned());
+}
 
 /// 1.20.5: `{id, Count, tag}` became `{id, count, components}`.
 fn componentize(item: &mut Compound, report: &mut Report) {
@@ -1613,7 +1969,10 @@ fn componentize(item: &mut Compound, report: &mut Report) {
     };
     if let Some(Tag::Compound(mut display)) = tag.remove("display") {
         if let Some(name) = display.remove("Name") {
-            put(&mut c, "custom_name", name);
+            // An explorer map's own name became its item name.
+            let explorer = id == "minecraft:filled_map"
+                && translate_key(&name).is_some_and(|k| EXPLORER_MAPS.iter().any(|(_, key, _)| *key == k));
+            put(&mut c, if explorer { "item_name" } else { "custom_name" }, name);
         }
         if let Some(lore) = display.remove("Lore") {
             put(&mut c, "lore", lore);
@@ -1788,6 +2147,9 @@ fn componentize(item: &mut Compound, report: &mut Report) {
     }
     if let Some(d) = tag.remove("DebugProperty") {
         put(&mut c, "debug_stick_state", d);
+    }
+    if let Some(Tag::List(d)) = tag.remove("Decorations") {
+        put(&mut c, "map_decorations", decorations_up(&d));
     }
     if hidden(32) && !c.contains_key("minecraft:stored_enchantments") {
         put(&mut c, "hide_additional_tooltip", Tag::Compound(Compound::new()));
@@ -1984,6 +2346,12 @@ fn decomponentize(item: &mut Compound, report: &mut Report) {
                 tag.insert("Explosion", explosion_down(e));
             }
             ("container" | "banner_patterns" | "lock" | "block_entity_data", _) => {}
+            ("map_decorations", Tag::Compound(d)) => {
+                tag.insert("Decorations", decorations_down(d, report));
+            }
+            ("item_name", v) if id == "minecraft:filled_map" => {
+                display.insert("Name", v.clone());
+            }
             ("map_id", v) => {
                 tag.insert("map", v.clone());
             }

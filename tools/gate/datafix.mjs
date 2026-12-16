@@ -10,7 +10,10 @@
 //    banner with their contents, renamed items), a furnace burning, a sign,
 //    a shulker box, an armor stand with equipment, a name and an attribute,
 //    an item frame holding a compass, a saddled and armoured horse, a donkey
-//    with a chest, a saddled pig under an effect and a wolf with an owner.
+//    with a chest, a saddled pig under an effect, a wolf with an owner, a
+//    villager (a cartographer of level 3; before 1.14 by Profession, Career
+//    and CareerLevel), a zombie villager (a weaponsmith) and a tamed ocelot
+//    (a cat from 1.14 on, which the upgrade makes of it).
 //    Cubit exports the box.
 // 2. The newer server opens that world with --forceUpgrade: its DataFixer
 //    rewrites every chunk, the box included. Cubit imports its export of the
@@ -77,6 +80,8 @@ function oldItems(v) {
     `{id:"minecraft:${grass}",Count:7b}`,
     '{id:"minecraft:scute",Count:2b}',
     '{id:"minecraft:filled_map",Count:1b,tag:{map:3}}',
+    // An explorer map: its colour and name, a mansion, a player off its edge and a lime banner.
+    `{id:"minecraft:filled_map",Count:1b,tag:{map:5,display:{MapColor:5393476,Name:${q(JSON.stringify({ translate: 'filled_map.mansion' }))}},Decorations:[{id:"+",type:8b,x:3.0d,z:4.0d,rot:180.0d},{id:"o",type:7b,x:1.0d,z:1.0d,rot:90.0d},{id:"b",type:15b,x:2.0d,z:2.0d,rot:0.0d}]}}`,
     '{id:"minecraft:white_banner",Count:1b,tag:{BlockEntityTag:{Patterns:[{Pattern:"ld",Color:1},{Pattern:"rud",Color:2},{Pattern:"lud",Color:3},{Pattern:"rd",Color:4},{Pattern:"cr",Color:14}]}}}',
     '{id:"minecraft:tipped_arrow",Count:4b,tag:{Potion:"minecraft:poison"}}',
     '{id:"minecraft:iron_pickaxe",Count:1b,tag:{Unbreakable:1b,CustomModelData:7}}',
@@ -101,7 +106,8 @@ function build(v) {
     `setblock ${xyz(at([5, 1, 1]))} minecraft:stone`,
     `summon minecraft:armor_stand ${P[0] + 4.5} ${P[1] + 1} ${P[2] + 1.5} {NoGravity:1b,ShowArms:1b,CustomName:${text('Stand')},ArmorItems:[{},{},{},{id:"minecraft:iron_helmet",Count:1b,tag:{Damage:3}}],HandItems:[{id:"minecraft:stick",Count:1b},{}],Attributes:[{Name:"${attribute}",Base:15.0d}]}`,
     ...Object.entries(ANIMALS(v)).map(([name, data]) => {
-      const [type, d] = ENTITIES[name];
+      const [, d] = ENTITIES[name];
+      const type = kindIn(name, v);
       return `summon minecraft:${type} ${P[0] + d[0] + 0.5} ${P[1] + d[1]} ${P[2] + d[2] + 0.5} {NoAI:1b,NoGravity:1b,Silent:1b,PersistenceRequired:1b,${data}}`;
     }),
     `summon minecraft:item_frame ${frame[0]} ${frame[1]} ${frame[2]} {Pos:[${frame[0] + 0.5}d,${frame[1] + 0.5}d,${frame[2] + 0.97}d],Facing:2b,TileX:${frame[0]},TileY:${frame[1]},TileZ:${frame[2]},Item:{id:"minecraft:compass",Count:1b,tag:{display:{Name:${text('North')}}}}}`,
@@ -116,13 +122,22 @@ const ENTITIES = {
   DONKEY: ['donkey', [2, 1, 2]],
   PIG: ['pig', [3, 1, 2]],
   WOLF: ['wolf', [1, 1, 1]],
+  VILLAGER: ['villager', [0, 1, 1]],
+  ZOMBIE_VILLAGER: ['zombie_villager', [2, 1, 1]],
+  CAT: ['cat', [3, 1, 1]],
 };
+/** The kind an entity of the box is in version `v`: a tamed ocelot before 1.14 is a cat after. */
+const kindIn = (name, v) => (name === 'CAT' && !atLeast(v, '1.14') ? 'ocelot' : ENTITIES[name][0]);
 /** The animals' own data in an older version. */
 const ANIMALS = (v) => ({
   HORSE: 'Tame:1b,SaddleItem:{id:"minecraft:saddle",Count:1b},ArmorItem:{id:"minecraft:iron_horse_armor",Count:1b}',
   DONKEY: 'Tame:1b,ChestedHorse:1b,Items:[{Slot:2b,id:"minecraft:apple",Count:3b},{Slot:5b,id:"minecraft:diamond",Count:1b}]',
   PIG: 'Saddle:1b,ActiveEffects:[{Id:1b,Amplifier:1b,Duration:100000,ShowParticles:0b}]',
   WOLF: atLeast(v, '1.16') ? 'Owner:[I;1,2,3,4],CollarColor:3b' : 'OwnerUUID:"00000001-0000-0002-0000-000300000004",CollarColor:3b',
+  VILLAGER: atLeast(v, '1.14') ? 'VillagerData:{profession:"minecraft:cartographer",level:3,type:"minecraft:taiga"},Xp:20' : 'Profession:1,Career:2,CareerLevel:3,Riches:4',
+  // A helmet, so it does not burn by day: both copies alike.
+  ZOMBIE_VILLAGER: `ArmorItems:[{},{},{},{id:"minecraft:leather_helmet",Count:1b,tag:{Unbreakable:1b}}],${atLeast(v, '1.14') ? 'VillagerData:{profession:"minecraft:weaponsmith",level:1,type:"minecraft:plains"}' : 'Profession:3,Career:2'}`,
+  CAT: (atLeast(v, '1.16') ? 'Owner:[I;1,2,3,4]' : 'OwnerUUID:"00000001-0000-0002-0000-000300000004"') + (atLeast(v, '1.19') ? ',variant:"minecraft:black"' : ',CatType:1'),
 });
 
 /** Reads the SNBT the game prints for `data get`: compounds, lists, typed arrays, strings and numbers. */
@@ -191,7 +206,7 @@ function parseSnbt(text) {
 }
 
 /** Keys that differ between the copies only by where they are, who they are, and how long each has been loaded. */
-const PLACE_KEYS = new Set(['duration', 'anger_end_time', 'UUID', 'Pos', 'Motion', 'TileX', 'TileY', 'TileZ', 'block_pos', 'x', 'y', 'z']);
+const PLACE_KEYS = new Set(['duration', 'Duration', 'UUIDMost', 'UUIDLeast', 'LastGossipDecay', 'anger_end_time', 'UUID', 'Pos', 'Motion', 'TileX', 'TileY', 'TileZ', 'block_pos', 'x', 'y', 'z']);
 
 /** A comparable form: keys sorted, place keys gone, attribute lists as sets. */
 function canonical(v, key = '') {
@@ -256,7 +271,7 @@ for (const pair of pairs) {
     ];
     const dumps = [
       ...Object.values(BLOCK_ENTITIES).flatMap((d) => [`data get block ${xyz(at(d))}`, `data get block ${xyz(at(d, SHIFT))}`]),
-      ...Object.values(ENTITIES).flatMap(([type, d]) => [0, SHIFT].map((s) => `data get entity @e[type=minecraft:${type},x=${at(d, s)[0]},y=${at(d, s)[1]},z=${at(d, s)[2]},dx=0.99,dy=0.99,dz=0.99,limit=1]`)),
+      ...Object.entries(ENTITIES).flatMap(([name, [, d]]) => [0, SHIFT].map((s) => [kindIn(name, to), s, d])).map(([type, s, d]) => `data get entity @e[type=minecraft:${type},x=${at(d, s)[0]},y=${at(d, s)[1]},z=${at(d, s)[2]},dx=0.99,dy=0.99,dz=0.99,limit=1]`),
     ];
     const log = await runServer(dst.dir, dst.java, [...forceload(to, [-256, -16, -230, 16]), 'say LOADED', '', '', ...checks.map((c) => c[1]), ...parts.map((c) => c[1]), ...dumps]);
     const said = saidIn(log);
@@ -288,7 +303,12 @@ for (const pair of pairs) {
       // 1.21.5 moves a chest's slots twice (see above).
       const twice = (snbt) => snbt.replace(/Items: \[.*?\](?=[,}])/, (m) => `Items: [${[...m.matchAll(/\{[^{}]*\}/g)].map(([i]) => i.replace(/Slot: (\d+)b/, (_, n) => `Slot: ${n - 2}b`)).filter((i) => !/Slot: -/.test(i)).join(', ')}]`);
       const compared = ours && to === '1.21.5' && name === 'DONKEY' ? twice(ours) : ours;
-      results.push([`SAME-${name}`, Boolean(game) && Boolean(ours) && normalize(game) === normalize(compared)]);
+      // Breath the game takes by the tick while both copies are loaded (seen in 26.3 on a world 1.13 made, armor
+      // stands too, no water near): a difference counts only where one copy has its full breath.
+      const air = (snbt) => Number(/Air: (\d+)s/.exec(snbt ?? '')?.[1] ?? 300);
+      const breathing = air(game) < 300 && air(compared) < 300;
+      const unbreathed = (snbt) => (breathing ? snbt.replace(/Air: \d+s/, 'Air: 0s') : snbt);
+      results.push([`SAME-${name}`, Boolean(game) && Boolean(ours) && normalize(unbreathed(game)) === normalize(unbreathed(compared))]);
     }
     const passed = results.filter(([, ok]) => ok).map(([w]) => w);
     const missing = results.filter(([, ok]) => !ok).map(([w]) => w);

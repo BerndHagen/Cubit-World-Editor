@@ -321,3 +321,242 @@ fn entities_go_back_past_their_new_names_and_forms() {
     assert!(old.get_str("id") == Some("minecraft:chest_boat") && old.get_str("Type") == Some("bamboo"));
     assert!(same);
 }
+
+// The 1.14 steps and the maps, as the 1.14.4, 1.20.6 and 26.3 servers
+// upgraded 1.13.2, 1.19.4 and 1.21.11 data in probes (148 villagers, 10
+// ocelots, 40 maps) and in `tools/gate/datafix.mjs`.
+
+const V1_13_2: i32 = 1631;
+const V1_14_4: i32 = 1976;
+const V26_3: i32 = 5009;
+
+fn villager(id: &str, pairs: &[(&str, Tag)], trades: usize) -> Compound {
+    let mut c = compound(pairs);
+    c.insert("id", s(id));
+    if trades > 0 {
+        let recipes = (0..trades).map(|_| Tag::Compound(compound(&[("uses", Tag::Int(0))]))).collect();
+        c.insert("Offers", Tag::Compound(compound(&[("Recipes", list(recipes))])));
+    }
+    c
+}
+
+fn up(mut c: Compound, from: i32, to: i32) -> Compound {
+    entity(&mut c, from, to, &mut Report::default());
+    c
+}
+
+#[test]
+fn villagers_take_1_14_s_profession_level_and_experience() {
+    let data = |c: &Compound| {
+        let v = c.get_compound("VillagerData").unwrap();
+        (
+            v.get_str("profession").unwrap().to_owned(),
+            v.get_i64("level").unwrap(),
+            c.get_i64("Xp"),
+            v.get_str("type").map(str::to_owned),
+        )
+    };
+    let int = |v| Tag::Int(v);
+    for (p, c, name) in [
+        (0, 2, "fisherman"),
+        (0, 5, "farmer"),
+        (1, 2, "cartographer"),
+        (1, 3, "librarian"),
+        (3, 3, "toolsmith"),
+        (3, 4, "armorer"),
+        (4, 2, "leatherworker"),
+        (5, 1, "nitwit"),
+    ] {
+        let v = up(
+            villager(
+                "minecraft:villager",
+                &[("Profession", int(p)), ("Career", int(c)), ("CareerLevel", int(0))],
+                0,
+            ),
+            V1_13_2,
+            V1_14_4,
+        );
+        assert_eq!(data(&v).0, format!("minecraft:{name}"), "profession {p}, career {c}");
+        assert!(["Profession", "Career", "CareerLevel", "Riches"].iter().all(|k| !v.contains_key(k)));
+    }
+    // A level given from 2 on is kept, past 5 too; under it, half the trades, 1 to 5.
+    for (level, trades, want, xp) in [
+        (0, 3, 1, 0),
+        (1, 4, 2, 10),
+        (0, 7, 3, 50),
+        (1, 9, 4, 100),
+        (0, 11, 5, 150),
+        (0, 30, 5, 150),
+        (2, 11, 2, 10),
+        (6, 0, 6, 150),
+    ] {
+        let v = up(
+            villager(
+                "minecraft:villager",
+                &[("Profession", int(1)), ("Career", int(1)), ("CareerLevel", int(level))],
+                trades,
+            ),
+            V1_13_2,
+            V1_14_4,
+        );
+        assert_eq!((data(&v).1, data(&v).2), (want, Some(xp)), "level {level}, {trades} trades");
+        assert_eq!(data(&v).3.as_deref(), Some("minecraft:plains"));
+    }
+    // A zombie villager keeps no career: its profession's own.
+    let z = up(villager("minecraft:zombie_villager", &[("Profession", int(3))], 0), V1_13_2, V1_14_4);
+    assert_eq!(data(&z), ("minecraft:armorer".to_owned(), 1, Some(0), Some("minecraft:plains".to_owned())));
+    // And back.
+    let mut back = up(
+        villager(
+            "minecraft:villager",
+            &[("Profession", int(1)), ("Career", int(2)), ("CareerLevel", int(3))],
+            0,
+        ),
+        V1_13_2,
+        V1_14_4,
+    );
+    entity(&mut back, V1_14_4, V1_13_2, &mut Report::default());
+    assert_eq!(
+        [back.get_i64("Profession"), back.get_i64("Career"), back.get_i64("CareerLevel")],
+        [Some(1), Some(2), Some(3)]
+    );
+}
+
+#[test]
+fn ocelots_of_a_cat_s_colour_became_cats() {
+    let ocelot = |kind: i32| {
+        compound(&[
+            ("id", s("minecraft:ocelot")),
+            ("CatType", Tag::Int(kind)),
+            ("OwnerUUID", s("00000001-0000-0002-0000-000300000004")),
+            ("Sitting", Tag::Byte(0)),
+        ])
+    };
+    let cat = up(ocelot(2), V1_13_2, V1_14_4);
+    assert_eq!(
+        (cat.get_str("id"), cat.get_i64("CatType"), cat.get_str("OwnerUUID").is_some()),
+        (Some("minecraft:cat"), Some(2), true)
+    );
+    let wild = up(ocelot(0), V1_13_2, V1_14_4);
+    assert_eq!(wild.get_str("id"), Some("minecraft:ocelot"));
+    assert!(["CatType", "OwnerUUID", "Sitting"].iter().all(|k| !wild.contains_key(k)));
+}
+
+#[test]
+fn lore_became_text_and_block_items_name_their_block_entity() {
+    let display = compound(&[("Lore", list(vec![s("Old \"one\"")]))]);
+    let mut sword = compound(&[
+        ("id", s("minecraft:diamond_sword")),
+        ("Count", Tag::Byte(1)),
+        ("tag", Tag::Compound(compound(&[("display", Tag::Compound(display))]))),
+    ]);
+    item(&mut sword, V1_13_2, V1_14_4, &mut Report::default());
+    let lore = sword
+        .get_compound("tag")
+        .and_then(|t| t.get_compound("display"))
+        .and_then(|d| d.get_list("Lore"))
+        .unwrap();
+    assert_eq!(lore.items()[0], s(r#"{"text":"Old \"one\""}"#));
+    let mut banner = compound(&[
+        ("id", s("minecraft:white_banner")),
+        ("Count", Tag::Byte(1)),
+        (
+            "tag",
+            Tag::Compound(compound(&[(
+                "BlockEntityTag",
+                Tag::Compound(compound(&[("Patterns", list(vec![]))])),
+            )])),
+        ),
+    ]);
+    item(&mut banner, V1_13_2, V1_14_4, &mut Report::default());
+    assert_eq!(
+        banner
+            .get_compound("tag")
+            .and_then(|t| t.get_compound("BlockEntityTag"))
+            .and_then(|b| b.get_str("id")),
+        Some("minecraft:banner")
+    );
+    // Back: the text again.
+    item(&mut sword, V1_14_4, V1_13_2, &mut Report::default());
+    let lore = sword
+        .get_compound("tag")
+        .and_then(|t| t.get_compound("display"))
+        .and_then(|d| d.get_list("Lore"))
+        .unwrap();
+    assert_eq!(lore.items()[0], s("Old \"one\""));
+}
+
+fn explorer_map() -> Compound {
+    let deco = |id: &str, kind: i8, rot: f64| {
+        Tag::Compound(compound(&[
+            ("id", s(id)),
+            ("type", Tag::Byte(kind)),
+            ("x", Tag::Double(3.0)),
+            ("z", Tag::Double(4.0)),
+            ("rot", Tag::Double(rot)),
+        ]))
+    };
+    let display =
+        compound(&[("MapColor", Tag::Int(5_393_476)), ("Name", s(r#"{"translate":"filled_map.mansion"}"#))]);
+    let tag = compound(&[
+        ("map", Tag::Int(5)),
+        ("display", Tag::Compound(display)),
+        ("Decorations", list(vec![deco("o", 7, 90.0), deco("+", 8, 180.0), deco("x", 40, 0.0)])),
+    ]);
+    compound(&[("id", s("minecraft:filled_map")), ("Count", Tag::Byte(1)), ("tag", Tag::Compound(tag))])
+}
+
+#[test]
+fn maps_keep_their_decorations_and_explorer_maps_became_their_own_items() {
+    let mut map = explorer_map();
+    item(&mut map, V1_19_4, V1_20_6, &mut Report::default());
+    let c = components(&map);
+    let decorations = c.get_compound("minecraft:map_decorations").unwrap();
+    let kind = |id: &str| decorations.get_compound(id).and_then(|d| d.get_str("type")).unwrap().to_owned();
+    assert_eq!(
+        [kind("o"), kind("+"), kind("x")],
+        ["minecraft:player_off_limits", "minecraft:mansion", "minecraft:player"],
+        "a number past the list is the player's"
+    );
+    assert_eq!(decorations.get_compound("+").and_then(|d| d.get("rotation")), Some(&Tag::Float(180.0)));
+    assert!(
+        c.contains_key("minecraft:item_name") && !c.contains_key("minecraft:custom_name"),
+        "an explorer map's name is its item name"
+    );
+    assert_eq!(c.get_i64("minecraft:map_color"), Some(5_393_476));
+    // 26.3: the mansion's own item, without its old name or a colour.
+    let mut map = explorer_map();
+    item(&mut map, V1_19_4, V26_3, &mut Report::default());
+    assert_eq!(map.get_str("id"), Some("minecraft:woodland_mansion_map"));
+    let c = components(&map);
+    assert!(!c.contains_key("minecraft:item_name") && !c.contains_key("minecraft:map_color"));
+    // A map of no explorer keeps its id, and loses its colour.
+    let mut plain = compound(&[
+        ("id", s("minecraft:filled_map")),
+        ("Count", Tag::Byte(1)),
+        (
+            "tag",
+            Tag::Compound(compound(&[("display", Tag::Compound(compound(&[("MapColor", Tag::Int(255))])))])),
+        ),
+    ]);
+    item(&mut plain, V1_19_4, V26_3, &mut Report::default());
+    assert_eq!(plain.get_str("id"), Some("minecraft:filled_map"));
+    assert!(!components(&plain).contains_key("minecraft:map_color"));
+    // Back to 1.19.4: a map named as the explorer map, its decorations by number; the colour is lost.
+    let mut report = Report::default();
+    item(&mut map, V26_3, V1_19_4, &mut report);
+    assert_eq!(map.get_str("id"), Some("minecraft:filled_map"));
+    let tag = map.get_compound("tag").unwrap();
+    assert_eq!(
+        tag.get_compound("display").and_then(|d| d.get_str("Name")),
+        Some(r#"{"translate":"filled_map.mansion"}"#)
+    );
+    let numbers: Vec<_> = tag
+        .get_list("Decorations")
+        .unwrap()
+        .iter()
+        .filter_map(|d| d.as_compound()?.get_i64("type"))
+        .collect();
+    assert_eq!(numbers, [7, 8, 0]);
+    assert!(report.lost.contains_key("explorer map colour"));
+}

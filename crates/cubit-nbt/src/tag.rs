@@ -155,6 +155,16 @@ impl Tag {
             _ => None,
         }
     }
+
+    /// Any number tag as `f64`; a long past 2^53 loses its last digits.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn as_f64(&self) -> Option<f64> {
+        match *self {
+            Self::Float(v) => Some(v.into()),
+            Self::Double(v) => Some(v),
+            _ => self.as_i64().map(|v| v as f64),
+        }
+    }
 }
 
 /// A list whose items all share one kind.

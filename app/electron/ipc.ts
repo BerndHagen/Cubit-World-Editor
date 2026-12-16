@@ -956,7 +956,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   /** A terrain brush stroke as the page sends it: each number in its range; the core checks the rest. */
   const brushOf = (value: unknown): NativeBrushOperation => {
     const v = value as Partial<BrushOperation> | null;
-    const kinds = ['morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'splatter', 'heightmap'];
+    const kinds = ['morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora', 'splatter', 'heightmap'];
     if (!v || typeof v.name !== 'string' || v.name.length > 200 || !kinds.includes(v.kind as string)) throw new Error('A brush stroke needs a name and a kind of brush');
     const whole = (n: unknown, lo: number, hi: number): number | undefined => {
       if (n === undefined) return undefined;
@@ -971,6 +971,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     set('erodePasses', whole(v.erodePasses, 0, 20));
     set('dilateFaces', whole(v.dilateFaces, 0, 6));
     set('dilatePasses', whole(v.dilatePasses, 0, 20));
+    set('density', whole(v.density, 0, 100));
     set('decay', whole(v.decay, 0, 10));
     set('seed', whole(v.seed, 0, Number.MAX_SAFE_INTEGER));
     set('size', whole(v.size, 1, 64));

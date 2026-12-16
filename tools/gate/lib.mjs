@@ -96,9 +96,14 @@ export function runServer(dir, java, commands, args = []) {
       if (!started && /Done \(/.test(out)) {
         started = true;
         setTimeout(() => commands.slice(0, 4).forEach((c) => server.stdin.write(`${c}\n`)), 3000);
-        setTimeout(() => commands.slice(4).forEach((c) => server.stdin.write(`${c}\n`)), 9000);
-        setTimeout(() => server.stdin.write('save-all flush\n'), 15000);
-        setTimeout(() => server.stdin.write('stop\n'), 20000);
+        // A number among them waits that many milliseconds: commands sent together run in one tick.
+        let at = 9000;
+        for (const c of commands.slice(4)) {
+          if (typeof c === 'number') at += c;
+          else setTimeout(() => server.stdin.write(`${c}\n`), at);
+        }
+        setTimeout(() => server.stdin.write('save-all flush\n'), at + 6000);
+        setTimeout(() => server.stdin.write('stop\n'), at + 11000);
       }
     };
     server.stdout.on('data', onData);

@@ -359,6 +359,7 @@ export interface NativeBrushOperation {
   dilatePasses?: number;
   stack?: boolean;
   coarse?: boolean;
+  density?: number;
   pattern?: { block: string; weight: number }[];
   decay?: number;
   seed?: number;

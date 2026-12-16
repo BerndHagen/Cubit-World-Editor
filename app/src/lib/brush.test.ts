@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, smoothStroke, strokeBounds, strokeLines, tipAt, tipLines, type BrushSettings } from './brush.ts';
+import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, selectionTerrainOperation, smoothStroke, strokeBounds, strokeLines, terrainStroke, tipAt, tipLines, type BrushSettings } from './brush.ts';
 
 const brush: BrushSettings = { ...DEFAULT_BRUSH, radius: 2 };
 
@@ -64,4 +64,14 @@ test('a stroke is drawn through its blocks, relative to a whole-block origin', (
   const { origin, data } = linesRelative(lines);
   assert.deepEqual(origin, [100000, 64, 0]);
   assert.deepEqual([...data], [0.5, 0.5, 0.5, 1.5, 0.5, 0.5]);
+});
+
+test('flora takes its density along, as a stroke and over a selection', () => {
+  const s: BrushSettings = { ...brush, action: 'flora', density: 12 };
+  const stroke = terrainStroke('overworld', [[0, 64, 0]], s, [], 1);
+  assert.equal(stroke.kind, 'flora');
+  assert.equal(stroke.density, 12);
+  assert.match(stroke.name, /^Flora, brush .*, 12%$/);
+  const all = selectionTerrainOperation('overworld', { kind: 'box', from: [0, 60, 0], to: [9, 70, 9] }, 'flora', DEFAULT_BRUSH);
+  assert.deepEqual([all.kind, all.density, all.name], ['flora', 5, 'Flora, the selection, 5%']);
 });

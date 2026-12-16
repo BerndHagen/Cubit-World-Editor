@@ -37,6 +37,16 @@
 //!   (over the whole height of the box read, as thaw), the first dirt (or with `coarse`, coarse dirt too) becomes a grass
 //!   block, snowy where snow lies on it as the game makes it; water, lava
 //!   or a block something cannot move through stops the column first.
+//! - **Flora** (`//flora`): a share of the region's columns, `density` of
+//!   them, gets a plant on its highest block that is not air (over the
+//!   whole height of the box read, as snow): on a grass block grass, now and
+//!   then a poppy or a dandelion (300 to 5 to 5); on sand or red sand mostly
+//!   nothing, else a dead bush or a cactus (300 to 30 to 20). Those are
+//!   WorldEdit's shares, red sand being Cubit's addition. Unlike WorldEdit's,
+//!   a cactus stands only where the game keeps it, with nothing solid and no
+//!   lava at its sides; elsewhere nothing grows. The draws go by the column
+//!   alone: the same place always gives the same plants, so strokes that
+//!   overlap never plant thicker than asked.
 //! - **Splatter** (`/brush splatter`): each block of the region becomes the
 //!   pattern by chance, sure at the stroke's line and rarer away from it:
 //!   kept when a draw from 0 to 1 is at most `(d / r)² × decay / 5`, `d` the
@@ -80,6 +90,10 @@ pub enum Terrain {
     Thaw,
     Green {
         coarse: bool,
+    },
+    /// `density` from 0 to 1: the share of columns that get a plant.
+    Flora {
+        density: f64,
     },
     /// `decay` from 0 to 10, as WorldEdit's; `points` the stroke's line, `radius` its tip.
     Splatter {
@@ -275,6 +289,7 @@ pub(crate) fn plan(terrain: &Terrain, b: &mut Blocks) -> Planned {
         Terrain::Snow { stack } => snow(b, *stack),
         Terrain::Thaw => thaw(b),
         Terrain::Green { coarse } => green(b, *coarse),
+        Terrain::Flora { density } => flora(b, *density),
         Terrain::Splatter { pattern, decay, seed, points, radius } => {
             splatter(b, pattern, *decay, *seed, points, *radius)
         }
@@ -528,6 +543,59 @@ fn green(b: &Blocks, coarse: bool) -> Planned {
         }
     }
     out
+}
+
+/// The seeds of flora's two draws for a column: whether it gets a plant, and which.
+const FLORA: [u64; 2] = [0x0066_6C6F_7261, 0x0070_6C61_6E74];
+
+fn flora(b: &mut Blocks, density: f64) -> Planned {
+    let mut out = Planned::default();
+    let top = b.top();
+    let grass = if cubit_registry::knows(b.data_version, "minecraft:short_grass") {
+        "minecraft:short_grass"
+    } else {
+        "minecraft:grass"
+    };
+    for ([x, z], _) in b.columns() {
+        let column = [x, 0, z];
+        if draw(FLORA[0], column) >= density {
+            continue;
+        }
+        let open = |b: &Blocks, p| b.slot(p).is_none_or(|i| b.kinds[usize::from(b.states[i])].air);
+        // Ground at the top of the box read: what is above it is unknown.
+        let Some(y) = walk_down(b).find(|&y| !open(b, [x, y, z])).filter(|&y| y < top) else { continue };
+        let at = [x, y + 1, z];
+        let which = draw(FLORA[1], column);
+        let plant = match b.state_at([x, y, z]).map(|s| s.name.as_str()) {
+            Some("minecraft:grass_block") => match which * 310.0 {
+                n if n < 300.0 => grass,
+                n if n < 305.0 => "minecraft:poppy",
+                _ => "minecraft:dandelion",
+            },
+            Some("minecraft:sand" | "minecraft:red_sand") => match which * 350.0 {
+                n if n < 300.0 => continue,
+                n if n < 330.0 => "minecraft:dead_bush",
+                _ if cactus_stands(b, at) => "minecraft:cactus",
+                _ => continue,
+            },
+            _ => continue,
+        };
+        // Read by the columns after this one: no cactus beside another.
+        let state = b.intern(&BlockState::new(plant));
+        let slot = b.slot(at).unwrap_or(0);
+        b.states[slot] = state;
+        out.blocks.push((at, b.palette[usize::from(state)].clone()));
+    }
+    out
+}
+
+/// Whether the game keeps a cactus here: nothing solid and no lava beside it.
+fn cactus_stands(b: &Blocks, [x, y, z]: [i32; 3]) -> bool {
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].iter().all(|[dx, dz]| {
+        let Some(i) = b.slot([x + dx, y, z + dz]) else { return false };
+        let s = usize::from(b.states[i]);
+        !b.kinds[s].solid && b.palette[s].name != "minecraft:lava"
+    })
 }
 
 fn snow_layers(n: u8) -> BlockState {
@@ -845,6 +913,75 @@ mod tests {
         assert!(
             names(&green(&b, true)).contains(&([5, 1, 0], "minecraft:grass_block[snowy=false]".to_owned())),
             "coarse dirt with coarse"
+        );
+    }
+
+    #[test]
+    fn flora_grows_on_grass_and_sand_only_and_never_thicker_than_asked() {
+        // 60 x 60 of grass, with sand from x 30 on; one column of stone.
+        let mut b = ground([0, 0, 0], [59, 3, 59], 0);
+        for x in 0..60 {
+            for z in 0..60 {
+                set(
+                    &mut b,
+                    [x, 1, z],
+                    if x < 30 { "minecraft:grass_block[snowy=false]" } else { "minecraft:sand" },
+                );
+            }
+        }
+        set(&mut b, [5, 1, 5], "minecraft:stone");
+        let full = flora(&mut b, 1.0);
+        let on = |name: &str| {
+            full.blocks.iter().filter(|(_, s)| s.name == name).map(|(p, _)| *p).collect::<Vec<_>>()
+        };
+        let (grass, dead, cactus) =
+            (on("minecraft:short_grass"), on("minecraft:dead_bush"), on("minecraft:cactus"));
+        let flowers = on("minecraft:poppy").len() + on("minecraft:dandelion").len();
+        assert_eq!(grass.len() + flowers, 30 * 60 - 1, "every grass block, not the stone");
+        assert!((30..=90).contains(&flowers), "about 58 flowers: {flowers}");
+        assert!((110..=200).contains(&dead.len()), "about 154 dead bushes: {}", dead.len());
+        assert!((50..=130).contains(&cactus.len()), "at most about 103 cacti: {}", cactus.len());
+        assert!(full.blocks.iter().all(|(p, _)| p[1] == 2));
+        for p in &cactus {
+            for q in &cactus {
+                assert_ne!((p[0] - q[0]).abs() + (p[2] - q[2]).abs(), 1, "no cactus beside another");
+            }
+            assert!(p[0] < 59 && p[2] > 0 && p[2] < 59, "none where a side is unknown");
+        }
+        // Planted once, the same stroke finds its plants and adds nothing.
+        assert_eq!(flora(&mut b, 1.0).blocks.len(), 0);
+    }
+
+    #[test]
+    fn flora_plants_the_share_asked_and_more_adds_to_it() {
+        let meadow = || {
+            let mut b = ground([0, 0, 0], [59, 2, 59], 0);
+            for x in 0..60 {
+                for z in 0..60 {
+                    set(&mut b, [x, 0, z], "minecraft:grass_block[snowy=false]");
+                }
+            }
+            b
+        };
+        let few = names(&flora(&mut meadow(), 0.05));
+        let more = names(&flora(&mut meadow(), 0.2));
+        assert!((130..=230).contains(&few.len()), "about 180 of 3600: {}", few.len());
+        assert!((620..=820).contains(&more.len()), "about 720 of 3600: {}", more.len());
+        assert!(few.iter().all(|p| more.contains(p)), "the same plants, and more");
+        assert!(flora(&mut meadow(), 0.0).blocks.is_empty());
+        // A roof over it, ground at the box's top, and 1.16's name for grass.
+        let mut b = ground([0, 0, 0], [0, 2, 0], 0);
+        set(&mut b, [0, 0, 0], "minecraft:grass_block[snowy=false]");
+        set(&mut b, [0, 2, 0], "minecraft:grass_block[snowy=false]");
+        assert!(flora(&mut b, 1.0).blocks.is_empty());
+        let mut old = Blocks::new([0, 0, 0], [0, 2, 0], 2586);
+        old.inside.fill(true);
+        set(&mut old, [0, 0, 0], "minecraft:grass_block[snowy=false]");
+        let planted = flora(&mut old, 1.0);
+        assert!(
+            ["minecraft:grass", "minecraft:poppy", "minecraft:dandelion"]
+                .contains(&planted.blocks[0].1.name.as_str()),
+            "{planted:?}"
         );
     }
 

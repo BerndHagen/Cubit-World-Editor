@@ -887,11 +887,11 @@ export interface TerrainOperation {
 }
 
 /** The terrain brushes, as WorldEdit's of these names. */
-export type TerrainBrush = 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'splatter' | 'heightmap';
+export type TerrainBrush = 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'flora' | 'splatter' | 'heightmap';
 
 /**
  * A terrain brush stroke: morph (erode and dilate are its presets), raise,
- * lower, gravity, snow, splatter, or a heightmap stamped at a point.
+ * lower, gravity, snow, thaw, green, flora, splatter, or a heightmap stamped at a point.
  */
 export interface BrushOperation {
   name: string;
@@ -906,6 +906,8 @@ export interface BrushOperation {
   stack?: boolean;
   /** Green: coarse dirt turns to grass too. */
   coarse?: boolean;
+  /** Flora: the share of columns that get a plant, in percent. */
+  density?: number;
   /** Splatter: the blocks, how fast the chance falls off (0 to 10), the draws' seed, the stroke and the tip's radius. */
   pattern?: PatternEntry[];
   decay?: number;

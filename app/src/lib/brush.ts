@@ -13,7 +13,7 @@ import { passes, smoothOperation } from './selection.ts';
  * morph, raise, lower, gravity); cover it (snow, splatter, extinguish); or,
  * once per click, stamp a heightmap or the copy.
  */
-export type BrushAction = 'paint' | 'smooth' | 'biome' | 'erode' | 'dilate' | 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'splatter' | 'extinguish' | 'heightmap' | 'clipboard';
+export type BrushAction = 'paint' | 'smooth' | 'biome' | 'erode' | 'dilate' | 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'flora' | 'splatter' | 'extinguish' | 'heightmap' | 'clipboard';
 
 /** The actions in the order the panel lists them, grouped, each with a line on what it does. */
 export const BRUSH_ACTIONS: [string, [BrushAction, string, string][]][] = [
@@ -45,13 +45,14 @@ export const BRUSH_ACTIONS: [string, [BrushAction, string, string][]][] = [
       ['snow', 'Snow', 'A layer of snow where the game lets it lie; still water freezes'],
       ['thaw', 'Thaw', 'The top snow melts and ice turns to water: WorldEdit\'s thaw'],
       ['green', 'Green', 'The top dirt turns to grass: WorldEdit\'s green'],
+      ['flora', 'Flora', 'Grass and flowers on grass blocks, dead bushes and cacti on sand: WorldEdit\'s flora'],
       ['biome', 'Biome', 'Sets the biome of the cells under the tip'],
     ],
   ],
 ];
 
 /** The actions that work out a terrain brush in the core. */
-export const TERRAIN_ACTIONS: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'splatter', 'heightmap'];
+export const TERRAIN_ACTIONS: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora', 'splatter', 'heightmap'];
 
 /** A grey picture for the heightmap brush. */
 export interface HeightmapPicture {
@@ -83,6 +84,8 @@ export interface BrushSettings {
   stack: boolean;
   /** Green: coarse dirt turns to grass too. */
   coarse: boolean;
+  /** Flora: the share of columns that get a plant, in percent; WorldEdit's default 5. */
+  density: number;
   /** Splatter: how fast the chance falls away from the stroke, 0 (not at all) to 10. */
   decay: number;
   /** Heightmap: blocks of height for white, cutting instead of raising, never above (or below) the block clicked. */
@@ -104,6 +107,7 @@ export const DEFAULT_BRUSH: BrushSettings = {
   dilatePasses: 1,
   stack: false,
   coarse: false,
+  density: 5,
   decay: 1,
   intensity: 5,
   erase: false,
@@ -196,6 +200,7 @@ const ACTION_NAMES: Partial<Record<BrushAction, string>> = {
   snow: 'Snow',
   thaw: 'Thaw',
   green: 'Green',
+  flora: 'Flora',
   splatter: 'Splatter',
 };
 
@@ -210,6 +215,7 @@ function terrainKind(action: BrushAction, s: BrushSettings): { kind: TerrainBrus
   if (action === 'morph') return { kind: 'morph', options: { erodeFaces: s.erodeFaces, erodePasses: s.erodePasses, dilateFaces: s.dilateFaces, dilatePasses: s.dilatePasses }, note: '' };
   if (action === 'snow') return { kind: 'snow', options: { stack: s.stack }, note: s.stack ? ', stacked' : '' };
   if (action === 'green') return { kind: 'green', options: { coarse: s.coarse }, note: s.coarse ? ', coarse dirt too' : '' };
+  if (action === 'flora') return { kind: 'flora', options: { density: s.density }, note: `, ${s.density}%` };
   return { kind: action as TerrainBrush, options: {}, note: '' };
 }
 
@@ -227,7 +233,7 @@ export function terrainStroke(dimension: Dimension, points: readonly Vec3[], s: 
 }
 
 /** The terrain actions that work on a whole selection: those not tied to a stroke's line (splatter) or a stamped point (heightmap). */
-export const SELECTION_TERRAIN: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green'];
+export const SELECTION_TERRAIN: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora'];
 
 /** What each terrain action does to a whole selection, as the Terrain mode says it. */
 export const SELECTION_TERRAIN_DETAIL: Readonly<Partial<Record<BrushAction, string>>> = {
@@ -240,6 +246,7 @@ export const SELECTION_TERRAIN_DETAIL: Readonly<Partial<Record<BrushAction, stri
   snow: 'Lays snow on the ground of each column where the game lets it lie; still water freezes',
   thaw: 'Melts the top snow of each column and turns its top ice to water: WorldEdit\'s thaw',
   green: 'Turns the top dirt of each column to grass: WorldEdit\'s green',
+  flora: 'Plants grass and flowers on grass blocks, dead bushes and cacti on sand: WorldEdit\'s flora',
 };
 
 /** A terrain action over a whole selection, with the brush's settings for its options. */

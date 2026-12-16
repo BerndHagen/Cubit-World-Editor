@@ -275,6 +275,7 @@ Usage:
       brush snow <x> <y> <z> <radius> [stack] [nether|end]
       brush thaw <x> <y> <z> <radius> [nether|end]
       brush green <x> <y> <z> <radius> [coarse] [nether|end]
+      brush flora <x> <y> <z> <radius> <percent> [nether|end]
       brush splatter <x> <y> <z> <radius> <decay> <seed> <pattern> [nether|end]
       brush heightmap <x> <y> <z> <size> <intensity> <picture.pgm>
             [erase] [flatten] [nether|end]
@@ -291,6 +292,11 @@ Usage:
                                 in each column of the box, the top dirt (and
                                 with coarse, coarse dirt) turns to grass, as
                                 WorldEdit's //green
+      flora <x1> <y1> <z1> <x2> <y2> <z2> [<percent>] [nether|end]
+                                in that share of the box's columns (5 unless
+                                given), a plant on the ground: grass and
+                                flowers on grass blocks, dead bushes and
+                                cacti on sand, as WorldEdit's //flora
       drain <x1> <y1> <z1> <x2> <y2> <z2> [water|lava|both] [waterlogged] [nether|end]
                                 water (by default) or lava to air, with the
                                 bubble columns, kelp and seagrass water holds;
@@ -1689,8 +1695,9 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
         [
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
-            | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "delete-chunks"
-            | "prune" | "drain" | "settle" | "generate" | "generate-biome" | "deform" | "revolve"),
+            | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "flora"
+            | "delete-chunks" | "prune" | "drain" | "settle" | "generate" | "generate-biome"
+            | "deform" | "revolve"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -1707,8 +1714,9 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         [
             "preview",
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
-            | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "delete-chunks"
-            | "prune" | "drain" | "settle" | "generate" | "generate-biome" | "deform" | "revolve"),
+            | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "flora"
+            | "delete-chunks" | "prune" | "drain" | "settle" | "generate" | "generate-biome"
+            | "deform" | "revolve"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -1834,6 +1842,15 @@ impl PasteOptions {
     }
 }
 
+/// A share given in percent, 0 to 100, as a number from 0 to 1.
+fn percent(word: Option<&str>) -> Result<f64> {
+    let share = word.and_then(|w| w.trim_end_matches('%').parse::<f64>().ok());
+    share
+        .filter(|p| (0.0..=100.0).contains(p))
+        .map(|p| p / 100.0)
+        .ok_or_else(|| "the density is a share in percent, 0 to 100".into())
+}
+
 /// A terrain brush from its arguments after `brush`: see the usage text.
 fn parse_brush(stage: &Stage, kind: &str, args: &[&str]) -> Result<Operation> {
     use cubit_world::region::BrushShape;
@@ -1885,6 +1902,7 @@ fn parse_brush(stage: &Stage, kind: &str, args: &[&str]) -> Result<Operation> {
         "snow" => ("Snow", sphere, Terrain::Snow { stack: rest.contains(&"stack") }),
         "thaw" => ("Thaw", sphere, Terrain::Thaw),
         "green" => ("Green", sphere, Terrain::Green { coarse: rest.contains(&"coarse") }),
+        "flora" => ("Flora", sphere, Terrain::Flora { density: percent(rest.first().copied())? }),
         "splatter" => {
             let decay = small(0, "decay")?;
             if decay > 10 {
@@ -2274,6 +2292,16 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
             };
             let rest: Vec<&str> = args[6..].iter().copied().filter(|w| *w != "coarse").collect();
             Operation::terrain(name, dimension_in(&rest)?, region, terrain)
+                .ok_or_else(|| "the box holds no blocks".into())
+        }
+        "flora" => {
+            let v: [i32; 6] = whole_numbers(args)?;
+            let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            let share = args.get(6).copied().filter(|w| !matches!(*w, "overworld" | "nether" | "end"));
+            let density = share.map_or(Ok(0.05), |w| percent(Some(w)))?;
+            let rest = &args[6 + usize::from(share.is_some())..];
+            let terrain = cubit_world::terrain::Terrain::Flora { density };
+            Operation::terrain("Flora", dimension_in(rest)?, region, terrain)
                 .ok_or_else(|| "the box holds no blocks".into())
         }
         "drain" | "settle" => {

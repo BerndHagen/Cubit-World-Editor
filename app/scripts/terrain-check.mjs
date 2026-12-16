@@ -73,7 +73,7 @@ try {
   const action = page.getByRole('combobox', { name: 'Terrain action' });
   await action.waitFor({ timeout: 10000 });
   const offered = await action.locator('option').evaluateAll((os) => os.map((o) => o.value));
-  check('Shift+G opens Terrain with the actions a selection can take', offered.join(' ') === 'erode dilate morph raise lower gravity snow thaw green' && (await action.inputValue()) === 'erode', offered.join(' '));
+  check('Shift+G opens Terrain with the actions a selection can take', offered.join(' ') === 'erode dilate morph raise lower gravity snow thaw green flora' && (await action.inputValue()) === 'erode', offered.join(' '));
 
   await action.selectOption('snow');
   check('Snow shows its option', (await page.getByRole('checkbox', { name: /^Stack/ }).count()) === 1);
@@ -87,6 +87,21 @@ try {
   check('Thaw over the same selection takes back exactly the snow laid', thaw === snow, `snow ${snow}, thaw ${thaw}`);
   const afterThaw = await applied(2);
   check('Thaw applied as the next step', /Thaw, the selection/.test(afterThaw), afterThaw.slice(0, 200));
+
+  // Flora over the thawed selection: some plants, every one on the ground, and none the second time.
+  await action.selectOption('flora');
+  const density = page.getByRole('textbox', { name: 'Density in percent' });
+  check('Flora shows its density, 5 as in WorldEdit', (await density.inputValue()) === '5');
+  const few = await preview();
+  await density.fill('60');
+  await density.press('Enter');
+  const many = await preview();
+  check('Flora plants, and more the higher the density', few > 0 && many > few * 4, `5%: ${few}, 60%: ${many}`);
+  const afterFlora = await applied(3);
+  check('Flora applied as one step with its density', /Flora, the selection, 60%/.test(afterFlora), afterFlora.slice(0, 200));
+  await page.screenshot({ path: path.join(out, 'flora.png') });
+  const again = await preview();
+  check('Over the same ground again it plants nothing more', again === 0, `${again}`);
 
   await action.selectOption('morph');
   check('Morph shows the brush\'s own numbers', (await page.getByRole('textbox', { name: 'Erode faces' }).inputValue()) === '3');
@@ -104,7 +119,7 @@ try {
   check('The brush\'s raise shows no options section, Extinguish\'s or another', actionHead.length === 0 && !/Takes fire/.test(await panel()), actionHead.join(' | '));
 
   await canvas.focus();
-  for (const left of [1, 0]) {
+  for (const left of [2, 1, 0]) {
     await page.keyboard.press('Control+z');
     await page.waitForFunction((n) => (n === 0 ? /Nothing staged/ : new RegExp(`^${n} staged`)).test(document.querySelector('.history-count')?.textContent ?? ''), left, { timeout: 60000 }).catch(() => {});
   }

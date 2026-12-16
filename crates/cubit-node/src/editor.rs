@@ -168,7 +168,8 @@ pub struct SmoothOperation {
 }
 
 /// A terrain brush over a region: `kind` `morph` (with the four numbers),
-/// `raise`, `lower`, `gravity`, `snow` (with `stack`), `splatter` (with the
+/// `raise`, `lower`, `gravity`, `snow` (with `stack`), `thaw`, `green` (with
+/// `coarse`), `flora` (with `density`), `splatter` (with the
 /// pattern, `decay`, `seed`, the stroke's `points` and `radius`) or
 /// `heightmap` (with the picture and its settings, `centre` and `size`).
 #[napi(object)]
@@ -185,6 +186,8 @@ pub struct BrushOperation {
     pub stack: Option<bool>,
     /// Green: coarse dirt turns to grass too.
     pub coarse: Option<bool>,
+    /// Flora: the share of columns that get a plant, 0 to 100.
+    pub density: Option<u32>,
     pub pattern: Option<Vec<PatternEntry>>,
     /// Splatter's decay, 0 to 10.
     pub decay: Option<u32>,
@@ -1807,6 +1810,7 @@ impl Editor {
             "snow" => Terrain::Snow { stack: op.stack.unwrap_or(false) },
             "thaw" => Terrain::Thaw,
             "green" => Terrain::Green { coarse: op.coarse.unwrap_or(false) },
+            "flora" => Terrain::Flora { density: f64::from(op.density.unwrap_or(5).min(100)) / 100.0 },
             "splatter" => {
                 let entries = op
                     .pattern

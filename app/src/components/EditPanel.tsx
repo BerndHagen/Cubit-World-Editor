@@ -1403,6 +1403,14 @@ export function EditPanel(props: Props) {
                 Coarse dirt too
               </label>,
             )
+          : action === 'flora'
+          ? actionSection(
+              'Flora',
+              <div className="edit-field-row" title="How many of 100 columns get a plant. The same place always gets the same plants, so going over it again adds none.">
+                <span>Density, %</span>
+                <NumberField label="Density in percent" value={brush.density} min={0} max={100} onCommit={(density) => setBrush({ density })} />
+              </div>,
+            )
           : null;
   /** The Terrain mode: one of the brush's terrain actions over the whole selection, with the brush's options. */
   const terrainModeSection = (
@@ -1441,7 +1449,7 @@ export function EditPanel(props: Props) {
   const terrainSection: React.ReactNode =
     pencil || brush.action === 'paint' || brush.action === 'smooth' || brush.action === 'biome'
       ? null
-      : brush.action === 'morph' || brush.action === 'snow' || brush.action === 'green'
+      : brush.action === 'morph' || brush.action === 'snow' || brush.action === 'green' || brush.action === 'flora'
         ? terrainOptions(brush.action)
         : brush.action === 'splatter'
             ? (

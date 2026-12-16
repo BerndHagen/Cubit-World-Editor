@@ -107,7 +107,8 @@
 }
 
 .details-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -123,16 +124,6 @@
   margin: 0;
   font-size: var(--text-sm);
   font-weight: 600;
-}
-
-.details-actions .button {
-  flex: 1;
-}
-
-.details-actions .button[aria-label] {
-  flex: none;
-  width: var(--control-height);
-  padding: 0;
 }
 
 /* The selected world on top: turning around its spawn, its name under it. */

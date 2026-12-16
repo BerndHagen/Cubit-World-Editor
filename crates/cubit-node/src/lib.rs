@@ -4,6 +4,7 @@
 //! promise, so the Electron main process never blocks. Names follow
 //! JavaScript conventions on the JavaScript side.
 
+mod convert;
 pub mod editor;
 pub mod viewer;
 

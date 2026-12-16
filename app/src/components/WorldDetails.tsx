@@ -1,10 +1,12 @@
-import type { LibraryEntry, ViewStart } from '../shared/api';
+import type { ConvertTarget, LibraryEntry, ViewStart } from '../shared/api';
 import { DIMENSIONS } from '../lib/dimensions';
 import { baseName, formatBytes, formatCount, formatDate, formatQuantity, formatRelative } from '../lib/format';
 import type { CheckState } from '../lib/check';
+import type { ConvertState } from '../lib/convert';
 import { BackupsPanel } from './BackupsPanel';
 import { BlockGlyph } from './BlockGlyph';
 import { CheckPanel } from './CheckPanel';
+import { ConvertPanel } from './ConvertPanel';
 import { Icon } from './Icon';
 import { PlayersPanel } from './PlayersPanel';
 import { WorldIcon } from './WorldIcon';
@@ -21,6 +23,13 @@ interface Props {
   onOpenAt(start: ViewStart): void;
   onCheck(): void;
   onCancelCheck(): void;
+  /** The world's conversion, and whether its panel is open. */
+  convert: ConvertState | undefined;
+  convertOpen: boolean;
+  onConvertOpen(open: boolean): void;
+  onConvert(target: ConvertTarget, name: string, place: string): void;
+  onCancelConvert(): void;
+  onShowWorld(folder: string): void;
   onShowInFolder(): void;
   /** Opens the world's settings and game rules. */
   onWorldData(): void;
@@ -41,7 +50,7 @@ function Fact({ label, children, mono = false }: { label: string; children: Reac
   );
 }
 
-export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, onShowInFolder, onWorldData, onDiscardStaged, onChanged }: Props) {
+export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, convert, convertOpen, onConvertOpen, onConvert, onCancelConvert, onShowWorld, onShowInFolder, onWorldData, onDiscardStaged, onChanged }: Props) {
   if (!entry) {
     return (
       <aside className="details details-empty" aria-label="World details">
@@ -126,11 +135,26 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
             <Icon name="worldData" />
             World data
           </button>
-          <button className="button" onClick={onShowInFolder} title="Show in folder" aria-label="Show in folder">
+          <button
+            className="button"
+            onClick={() => onConvertOpen(!convertOpen)}
+            disabled={!w || entry.inUse}
+            aria-expanded={convertOpen}
+            title={entry.inUse ? 'Close the world in Minecraft first' : 'Make the world anew for an older Java version or the other edition. This one is not changed.'}
+          >
+            <Icon name="convert" />
+            Convert
+          </button>
+          <button className="button" onClick={onShowInFolder}>
             <Icon name="folder" />
+            Show in folder
           </button>
         </div>
       </div>
+
+      {w && convertOpen && (
+        <ConvertPanel key={entry.folder} entry={entry} state={convert} onConvert={onConvert} onCancel={onCancelConvert} onShow={onShowWorld} onClose={() => onConvertOpen(false)} />
+      )}
 
       {staged.length > 0 && (
         <section className="details-staged" aria-labelledby="staged-heading">

@@ -71,6 +71,41 @@ export interface LibraryEntry {
   staged?: { names: string[]; modified?: number | undefined } | undefined;
 }
 
+/** What a world can be converted to. */
+export interface ConvertTarget {
+  id: string;
+  /** Such as "Java 1.20.6" or "Bedrock 1.26.70". */
+  name: string;
+  /** The folder its edition's game keeps its worlds in, or the one the world itself is in; the new world goes there unless another is chosen. */
+  place: string;
+}
+
+/** What a conversion made, and what it could not bring along. */
+export interface ConvertReport {
+  /** Stopped before its end; nothing was made. */
+  cancelled: boolean;
+  chunks: number;
+  /** Chunks the game had not finished, left for the new one to make. */
+  unfinished: number;
+  entities: number;
+  blockEntities: number;
+  /** Blocks above or below what the new game can hold. */
+  outside: number;
+  /** Blocks the new game does not have, what stands in for each and how many, the most first. */
+  blocks: { from: string; to: string; count: number }[];
+  biomes: { from: string; to: string }[];
+  leftOut: { what: string; count: number }[];
+  notes: string[];
+}
+
+export interface ConvertResult {
+  /** The new world's folder; null when stopped. */
+  folder: string | null;
+  report: ConvertReport;
+  /** The library with the new world in it; null when stopped. */
+  library: Library | null;
+}
+
 /** What restoring a backup did. */
 export interface RestoreResult {
   /** The backups after it, newest first; the state before the restore is the newest. */
@@ -1159,6 +1194,14 @@ export interface CubitApi {
     /** Checks the world. Progress arrives through `onVerifyProgress`. */
     verify(folder: string): Promise<VerifyResult>;
     cancelVerify(): Promise<void>;
+    /** What the world can be converted to, the other edition first, then Java versions from the newest; none where only its game upgrades it. */
+    convertTargets(folder: string): Promise<ConvertTarget[]>;
+    /** Makes the world anew as `target` under `name`, in a new folder inside `place`; the world itself is only read. Progress arrives through `onConvertProgress`. Fails while the game has the world open. */
+    convert(folder: string, target: string, name: string, place: string): Promise<ConvertResult>;
+    cancelConvert(): Promise<void>;
+    /** Asks for the folder to put a converted world in; null when none was chosen. */
+    chooseConvertPlace(): Promise<string | null>;
+    onConvertProgress(listener: (progress: VerifyProgress) => void): () => void;
     /** The world's backups, newest first. */
     backups(folder: string): Promise<BackupInfo[]>;
     /** Backs the world up now; resolves to its backups, newest first. */

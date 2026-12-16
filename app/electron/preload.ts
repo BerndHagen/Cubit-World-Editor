@@ -40,6 +40,15 @@ const api: CubitApi = {
     showInFolder: (folder) => invoke('world:show-in-folder', folder),
     verify: (folder) => invoke('world:verify', folder),
     cancelVerify: () => invoke('world:cancel-verify'),
+    convertTargets: (folder) => invoke('world:convert-targets', folder),
+    convert: (folder, target, name, place) => invoke('world:convert', folder, target, name, place),
+    cancelConvert: () => invoke('world:cancel-convert'),
+    chooseConvertPlace: () => invoke('world:choose-convert-place'),
+    onConvertProgress: (listener) => {
+      const wrapped = (_event: IpcRendererEvent, progress: VerifyProgress) => listener(progress);
+      ipcRenderer.on('world:convert-progress', wrapped);
+      return () => ipcRenderer.off('world:convert-progress', wrapped);
+    },
     backups: (folder) => invoke('world:backups', folder),
     backUp: (folder) => invoke('world:back-up', folder),
     restoreBackup: (folder, id) => invoke('world:restore-backup', folder, id),

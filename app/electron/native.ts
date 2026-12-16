@@ -5,7 +5,7 @@
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { BackupInfo, BlockStateView, ChunkInfo, CountResult, Dimension, EditOperation, EditSummary, FindResult, HistoryEntry } from '../src/shared/api';
+import type { BackupInfo, BlockStateView, ChunkInfo, ConvertReport, CountResult, Dimension, EditOperation, EditSummary, FindResult, HistoryEntry } from '../src/shared/api';
 
 export interface NativeWorldInfo {
   folder: string;
@@ -144,6 +144,12 @@ export interface NativePlayer {
   dimension?: string | null;
   lastSeen?: number | null;
   file: string;
+}
+
+export interface NativeConvertJob {
+  run(): Promise<ConvertReport>;
+  progress(): { done: number; total: number };
+  cancel(): void;
 }
 
 export interface NativeVerifyJob {
@@ -457,6 +463,8 @@ export interface Native {
   discardStaged(folder: string): Promise<void>;
   readWorld(folder: string): Promise<NativeWorldInfo>;
   VerifyJob: new (folder: string) => NativeVerifyJob;
+  ConvertJob: new (source: string, out: string, target: string, name: string) => NativeConvertJob;
+  convertTargets(dataVersion: number, bedrock: boolean): { id: string; name: string }[];
   listBackups(folder: string): Promise<NativeBackup[]>;
   backUp(folder: string): Promise<NativeBackup[]>;
   /** Puts the world back to a backup; the state before is backed up first and staged edits are dropped. */

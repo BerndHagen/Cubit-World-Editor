@@ -52,6 +52,7 @@ const paths = {
   // A drop over a level surface: draining and settling water and lava.
   formula: 'M2 13.5c2 0 2.4-1.3 3-5l.6-3.5c.4-2.2 1.2-3 2.9-2.7M3.5 6.5h5M9 8.5l4.5 5M13.5 8.5l-4.5 5',
   revolve: 'M8 6.5v3M6.8 1.5h2.4v2.4H6.8zM6.8 12.1h2.4v2.4H6.8zM1.5 6.8h2.4v2.4H1.5zM12.1 6.8h2.4v2.4h-2.4z',
+  convert: 'M2.5 5h10M9.5 2l3 3-3 3M13.5 11h-10M6.5 8l-3 3 3 3',
   fluids: 'M8 1.5c-2 3-3.5 4.8-3.5 6.5a3.5 3.5 0 0 0 7 0c0-1.7-1.5-3.5-3.5-6.5zM1.5 14h13',
   // A magnifying glass: looking into a block's or a mob's data.
   inspect: 'M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9M10.3 10.3l3.7 3.7',

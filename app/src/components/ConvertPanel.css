@@ -1,0 +1,71 @@
+.convert-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.convert-row-place {
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+}
+
+.convert-row > span:first-child {
+  color: var(--text-muted);
+}
+
+.convert-input {
+  box-sizing: border-box;
+  height: 30px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.convert-input:focus {
+  border-color: var(--accent);
+}
+
+.convert-place {
+  overflow: hidden;
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.convert-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.convert .check-meta {
+  margin: 0;
+}
+
+.convert-table {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.convert-table td,
+.convert-table th {
+  overflow-wrap: anywhere;
+}
+
+.convert-table td:not(:last-child),
+.convert-table th:not(:last-child) {
+  text-align: left;
+}
+
+.convert-table td:last-child {
+  white-space: nowrap;
+}
+
+.convert-table td:first-child,
+.convert-table th:first-child {
+  padding-left: 0;
+}

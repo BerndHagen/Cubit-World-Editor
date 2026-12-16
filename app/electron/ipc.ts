@@ -4,10 +4,11 @@
  * library scan, so the renderer cannot point the core at arbitrary paths.
  */
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { FormulaOrigin, GearSlot, HoleChoice, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
+import type { ConvertResult, ConvertTarget, FormulaOrigin, GearSlot, HoleChoice, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -16,7 +17,7 @@ import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { WorldPictures } from './worldPictures';
-import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeObjectEditSpec, NativeObjectKey, NativeObjectOperation, NativeRegion, NativeRemoveEntitiesOperation, NativeRestoreOperation, NativeSignSide, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeObjectEditSpec, NativeObjectKey, NativeObjectOperation, NativeRegion, NativeRemoveEntitiesOperation, NativeRestoreOperation, NativeSignSide, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeConvertJob, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -394,6 +395,56 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
 
   handle('world:cancel-verify', () => active?.cancel());
   win.on('closed', () => active?.cancel());
+
+  // Converting a world: one at a time, into a folder beside the game's other worlds or one the user chose.
+  let converting: NativeConvertJob | null = null;
+  const places = new Set<string>();
+  handle('world:convert-targets', async (_e, value): Promise<ConvertTarget[]> => {
+    const folder = world(value);
+    const loaded = await library.load();
+    const entry = loaded.entries.find((e) => e.folder === folder);
+    if (!entry?.world) throw new Error('That world cannot be read');
+    const placeOf = (edition: 'java' | 'bedrock') => loaded.sources.find((s) => s.isDefault && s.edition === edition && s.available)?.path ?? path.dirname(folder);
+    const targets = native
+      .convertTargets(entry.world.dataVersion ?? 0, entry.world.edition === 'bedrock')
+      .map((t) => ({ ...t, place: placeOf(t.id === 'bedrock' ? 'bedrock' : 'java') }));
+    for (const t of targets) places.add(t.place);
+    return targets;
+  });
+  handle('world:choose-convert-place', async () => {
+    // Automated checks name the folder instead of answering the dialog.
+    const test = process.env['CUBIT_TEST_CONVERT_FOLDER'];
+    const r = test ? { canceled: false, filePaths: [test] } : await dialog.showOpenDialog(win, { title: 'Where the new world goes', properties: ['openDirectory', 'createDirectory'] });
+    const folder = r.filePaths[0];
+    if (r.canceled || !folder) return null;
+    places.add(folder);
+    return folder;
+  });
+  handle('world:convert', async (event, value, target, name, place): Promise<ConvertResult> => {
+    const folder = world(value);
+    if (converting) throw new Error('A world is being converted already');
+    if (typeof target !== 'string' || typeof name !== 'string' || !name.trim() || name.length > 100) throw new Error('A conversion needs what to convert to and a name');
+    // Only folders this window offered or the user chose are written to.
+    if (typeof place !== 'string' || !places.has(place)) throw new Error('Choose the folder for the new world');
+    await refuseInUse(folder);
+    const stem = name.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '') || 'World';
+    let out = path.join(place, stem);
+    for (let n = 2; existsSync(out); n++) out = path.join(place, `${stem} ${n}`);
+    const job = new native.ConvertJob(folder, out, target, name.trim());
+    converting = job;
+    const timer = setInterval(() => {
+      if (!event.sender.isDestroyed()) event.sender.send('world:convert-progress', { folder, ...job.progress() });
+    }, PROGRESS_INTERVAL_MS);
+    try {
+      const report = await job.run();
+      return report.cancelled ? { folder: null, report, library: null } : { folder: out, report, library: (await library.addPaths([out])).library };
+    } finally {
+      clearInterval(timer);
+      converting = null;
+    }
+  });
+  handle('world:cancel-convert', () => converting?.cancel());
+  win.on('closed', () => converting?.cancel());
 
   // The 3D viewer: one world at a time, read-only.
   let viewer: NativeViewer | null = null;

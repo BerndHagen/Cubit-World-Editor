@@ -15,9 +15,10 @@ import { clearIconCache } from './components/WorldIcon';
 import { WorldTable } from './components/WorldTable';
 import { WorldView } from './components/WorldView';
 import type { CheckState } from './lib/check';
+import type { ConvertState } from './lib/convert';
 import { baseName, formatCount, formatQuantity } from './lib/format';
 import { DEFAULT_DIRECTION, entryName, visibleEntries, type Sort, type SortKey } from './lib/library';
-import type { AddResult, Library, LibraryEntry, ViewStart, WorldInfo } from './shared/api';
+import type { ConvertTarget, AddResult, Library, LibraryEntry, ViewStart, WorldInfo } from './shared/api';
 import './App.css';
 
 type LibraryView = 'grid' | 'list';
@@ -45,6 +46,9 @@ export function App() {
   const [view, setView] = useState<LibraryView>(() => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid'));
   const [selected, setSelected] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, CheckState>>({});
+  const [converts, setConverts] = useState<Record<string, ConvertState>>({});
+  /** The world whose Convert panel is open. */
+  const [convertOpen, setConvertOpen] = useState<string | null>(null);
   const [viewing, setViewing] = useState<{ folder: string; world: WorldInfo; start?: ViewStart } | null>(null);
   /** The world whose settings and game rules are open, from the library. */
   const [dataOf, setDataOf] = useState<{ folder: string; world: WorldInfo } | null>(null);
@@ -130,6 +134,27 @@ export function App() {
     api.world.verify(folder).then(
       (result) => setChecks((c) => ({ ...c, [folder]: { status: 'done', result } })),
       (e: Error) => setChecks((c) => ({ ...c, [folder]: { status: 'error', message: e.message } })),
+    );
+  };
+
+  useEffect(
+    () =>
+      api.world.onConvertProgress(({ folder, done, total }) =>
+        setConverts((c) => {
+          const now = c[folder];
+          return now?.status === 'running' ? { ...c, [folder]: { ...now, done, total } } : c;
+        }),
+      ),
+    [],
+  );
+  const runConvert = (folder: string, target: ConvertTarget, name: string, place: string) => {
+    setConverts((c) => ({ ...c, [folder]: { status: 'running', done: 0, total: 0, target: target.name } }));
+    api.world.convert(folder, target.id, name, place).then(
+      (result) => {
+        setConverts((c) => ({ ...c, [folder]: { status: 'done', result, target: target.name } }));
+        if (result.library) applyLibrary(result.library);
+      },
+      (e: Error) => setConverts((c) => ({ ...c, [folder]: { status: 'error', message: e.message } })),
     );
   };
 
@@ -308,6 +333,20 @@ export function App() {
             onOpenAt={(start) => entry && open(entry.folder, start)}
             onCheck={() => selected && runCheck(selected)}
             onCancelCheck={() => void api.world.cancelVerify()}
+            convert={selected ? converts[selected] : undefined}
+            convertOpen={selected !== null && convertOpen === selected}
+            onConvertOpen={(show) => {
+              setConvertOpen(show ? selected : null);
+              // A finished conversion read and closed: the panel starts anew.
+              if (!show && selected && converts[selected]?.status !== 'running') setConverts(({ [selected]: _, ...rest }) => rest);
+            }}
+            onConvert={(target, name, place) => selected && runConvert(selected, target, name, place)}
+            onCancelConvert={() => void api.world.cancelConvert()}
+            onShowWorld={(folder) => {
+              setSource(null);
+              setQuery('');
+              setSelected(folder);
+            }}
             onShowInFolder={() => selected && void api.world.showInFolder(selected)}
             onWorldData={() => entry?.world && setDataOf({ folder: entry.folder, world: entry.world })}
             onDiscardStaged={() => entry && setDiscarding(entry)}

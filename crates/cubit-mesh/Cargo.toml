@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 cubit-chunk.workspace = true
+cubit-datafix.workspace = true
 cubit-registry.workspace = true
 cubit-anvil.workspace = true
 cubit-nbt.workspace = true

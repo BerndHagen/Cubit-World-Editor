@@ -63,6 +63,8 @@ interface Props {
   intro?: ReactNode;
   /** Says what the files are, in the tree's label. */
   treeLabel?: string;
+  /** Shown only: no value typed, no tag added or taken out. */
+  readOnly?: boolean;
 }
 
 /** At most this many rows are drawn at once; more come with a button. */
@@ -75,7 +77,7 @@ const fileGroup = (file: string) => (file.includes('/') ? file.slice(0, file.las
 const fileName = (file: string) => file.slice(file.lastIndexOf('/') + 1);
 const sizeText = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`);
 
-export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd, onUndo, fileLabel, known, describe, locks, initialFile, labelHeading = 'Name in Cubit', intro, treeLabel = 'Data files' }: Props) {
+export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd, onUndo, fileLabel, known, describe, locks, initialFile, labelHeading = 'Name in Cubit', intro, treeLabel = 'Data files', readOnly = false }: Props) {
   const [files, setFiles] = useState<RawFileEntry[] | null>(null);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [trees, setTrees] = useState<Record<string, { root: RawNode | null; error: string | null }>>({});
@@ -313,7 +315,7 @@ export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd,
                 </button>
               </div>
               <span className="world-data-spacer" />
-              {mode === 'table' && (
+              {mode === 'table' && !readOnly && (
                 <button className="button small" onClick={() => setAdding(true)} disabled={adding || !canAdd} title={canAdd ? undefined : lockedBy ? known(lockedBy, file).why : 'This list keeps its items as they are'}>
                   <Icon name="plus" size={12} />
                   {container.kind === 'List' ? 'Add an item' : 'Add a tag'}
@@ -353,6 +355,7 @@ export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd,
                         onEdit={(on) => setEditing(on ? r.path.join('\u0000') : null)}
                         onOpen={() => choose(file, r.path)}
                         label={labelOf(r)}
+                        readOnly={readOnly}
                         onSet={(text, kind) => r.node && onSet(file, r.path, r.node, text, kind)}
                         onRemove={() => r.node && onRemove(file, r.path, r.node)}
                         onUndo={() => r.edit && onUndo(r.edit)}
@@ -407,6 +410,7 @@ interface RowProps {
   /** The second column: what the tag is, or the known tag's name. */
   label: string;
   known: KnownTag | null;
+  readOnly: boolean;
 }
 
 /** Checks a value typed in the game's notation; for a list's item, its kind too. */
@@ -416,7 +420,7 @@ async function checked(text: string, mustBe: string | null): Promise<SnbtValue> 
   return v;
 }
 
-function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, label, known }: RowProps) {
+function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, label, known, readOnly }: RowProps) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const container = CONTAINERS.has(row.kind);
@@ -426,7 +430,7 @@ function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, 
   const onPage = !!known && !['items', 'respawn'].includes(row.node?.known ?? '');
   const value = (onPage && known?.waiting) || row.value;
   // Numbers, text and arrays short enough to show are typed; compounds and lists are opened.
-  const editable = (row.state === 'same' || row.state === 'set') && !onPage && !container && row.value !== null;
+  const editable = !readOnly && (row.state === 'same' || row.state === 'set') && !onPage && !container && row.value !== null;
   const start = () => {
     if (!editable) return;
     setText(row.value ?? '');
@@ -462,7 +466,7 @@ function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, 
         if (editing || e.target !== e.currentTarget) return;
         if ((e.key === 'Enter' || e.key === 'F2') && editable) start();
         else if (e.key === 'Enter' && container && row.node) onOpen();
-        else if (e.key === 'Delete' && row.state === 'same' && !onPage) onRemove();
+        else if (e.key === 'Delete' && row.state === 'same' && !onPage && !readOnly) onRemove();
         else return;
         e.preventDefault();
       }}
@@ -518,7 +522,7 @@ function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, 
           <button className="link-button" onClick={known.go} title={`Change it on ${known.page}`}>
             {known.page}
           </button>
-        ) : row.state === 'removed' ? (
+        ) : readOnly ? null : row.state === 'removed' ? (
           <button className="link-button" onClick={onUndo}>
             Keep it
           </button>

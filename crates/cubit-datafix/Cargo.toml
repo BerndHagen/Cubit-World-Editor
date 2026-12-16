@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+cubit-chunk.workspace = true
 cubit-nbt.workspace = true
 cubit-json.workspace = true
 cubit-registry.workspace = true

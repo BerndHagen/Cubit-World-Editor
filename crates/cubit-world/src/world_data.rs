@@ -67,7 +67,8 @@ pub struct WorldData {
     pub rules: Vec<Rule>,
     /// Where the game rules are kept, relative to the world folder.
     pub rules_file: String,
-    /// False where Cubit reads the world's data only (a Bedrock world, yet).
+    /// False where Cubit reads the world's data only (a Bedrock world, yet;
+    /// a world of before 1.13).
     pub editable: bool,
 }
 
@@ -513,7 +514,9 @@ pub fn read_world_data(world: &Path) -> Result<WorldData> {
         }
     }
     rules.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(WorldData { data_version, settings, rules, rules_file, editable: true })
+    // Cubit changes nothing of a world of before 1.13 yet.
+    let editable = data_version >= cubit_chunk::FLATTENING;
+    Ok(WorldData { data_version, settings, rules, rules_file, editable })
 }
 
 /// The changes that write `edits` into the world, relative to the root of
@@ -521,6 +524,9 @@ pub fn read_world_data(world: &Path) -> Result<WorldData> {
 /// the base it had when read, so a game that changed it meanwhile makes the
 /// commit fail rather than be overwritten.
 pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change>> {
+    if crate::data_version(world)?.is_some_and(|v| v < cubit_chunk::FLATTENING) {
+        return Err(data_error("Cubit reads worlds of 1.12 and does not change them yet"));
+    }
     let mut files = Files::new(world);
     let mut touched: Vec<String> = Vec::new();
     let mut touch = |file: &str| {

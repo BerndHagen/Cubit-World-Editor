@@ -200,7 +200,11 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
             {w.edition === 'bedrock' ? (
               <Fact label="Blocks drawn as">{w.drawnAs ? `Java ${w.drawnAs}` : 'Unknown'}</Fact>
             ) : (
-              <Fact label="Data version">{w.dataVersion ?? 'Unknown'}</Fact>
+              <>
+                <Fact label="Data version">{w.dataVersion ?? 'Unknown'}</Fact>
+                {/* A world of 1.12: read as the game upgrades it, not changed. */}
+                {w.drawnAs && <Fact label="Read as">{`Java ${w.drawnAs}, read only`}</Fact>}
+              </>
             )}
             <Fact label="Size">{formatBytes(w.sizeBytes)}</Fact>
             <Fact label="Chunks">

@@ -185,7 +185,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     }
   };
   /** The game version whose files draw a world: a Bedrock world's blocks are read as a Java version's. */
-  const drawnAs = (info: WorldInfo | undefined | null) => (info?.edition === 'bedrock' ? info.drawnAs : info?.version);
+  // A Bedrock world, or a Java world of 1.12, is drawn with another version's game files.
+  const drawnAs = (info: WorldInfo | undefined | null) => info?.drawnAs ?? info?.version;
   const handle = (channel: string, fn: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) =>
     ipcMain.handle(channel, (event, ...args) => {
       trusted(event);
@@ -680,7 +681,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     held.preview = null;
     const jars = await localJarsFor(drawnAs(info));
     if (jars.length === 0) {
-      return { unavailable: `The game files for ${info.version ?? 'this version'} are not on this computer yet. Opening the world downloads them.` };
+      return { unavailable: `The game files for ${drawnAs(info) ?? 'this version'} are not on this computer yet. Opening the world downloads them.` };
     }
     const opened = await native.openViewer(folder, 'overworld', jars.map((j) => j.jar));
     let spawn: [number, number, number];

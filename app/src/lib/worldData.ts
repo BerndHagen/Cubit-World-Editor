@@ -2,7 +2,7 @@
  * World data: the page's view of a world's settings and game rules, and
  * the edits waiting to be saved. Pure, so it can be tested without the app.
  */
-import type { DataEdit, DataRule, DataValue, DetailsChange, EnchantmentLevel, ItemContainer, ItemDetails, ItemStack, PlayerData, PlayerInfo, RespawnPoint, TextLine, WorldData } from '../shared/api';
+import type { DataEdit, DataRule, DataValue, DetailsChange, EnchantmentLevel, ItemContainer, ItemDetails, ItemStack, PlayerData, PlayerInfo, RespawnPoint, TextLine, WorldData, WorldInfo } from '../shared/api';
 
 /** The groups of the game's Edit Game Rules screen, in its order. */
 export const GROUP_ORDER = ['player', 'mobs', 'spawning', 'drops', 'updates', 'chat', 'misc'];
@@ -396,3 +396,9 @@ export function lookoutFor([x, y, z]: Vec3): { position: Vec3; yaw: number; pitc
     pitch: -Math.atan2(LOOKOUT_UP, LOOKOUT_BACK),
   };
 }
+
+/** The data version of the flattening (1.13's snapshots): worlds older than it keep numeric block ids. */
+export const FLATTENING = 1451;
+
+/** Whether Cubit reads a world only: a Java world of before the flattening (1.12), shown as 1.13.2 upgrades it. */
+export const readsOnly = (w: Pick<WorldInfo, 'edition' | 'dataVersion'>) => w.edition === 'java' && w.dataVersion !== undefined && w.dataVersion < FLATTENING;

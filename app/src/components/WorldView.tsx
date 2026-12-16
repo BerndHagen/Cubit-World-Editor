@@ -60,7 +60,7 @@ import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeB
 import { Hotbar } from './Hotbar';
 import { WorldDataPage, type Marks } from './WorldDataPage';
 import { ChunkDataPage } from './ChunkDataPage';
-import { lookoutFor, markerLines, petOwnerKey, spawnOf } from '../lib/worldData';
+import { lookoutFor, markerLines, petOwnerKey, readsOnly, spawnOf } from '../lib/worldData';
 import { Icon, type IconName } from './Icon';
 import { useMaskCheck } from './useMaskCheck';
 import { DEFAULT_FORMULA, deformOperation, formulaRegion, generateOperation, revolveLines, revolveOperation, type FormulaSettings } from '../lib/formula';
@@ -2499,6 +2499,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             Bedrock {world.version ?? ''}
           </span>
         )}
+        {readsOnly(world) && (
+          <span className="badge" title="A world of 1.12, shown as the game upgrades it to 1.13 and drawn with the 1.13.2 game files. Looking, copying, counting, finding and exporting work; Cubit does not change worlds of 1.12 yet. The game upgrades the world when 1.13 or later opens it.">
+            {world.version ?? '1.12'} read only
+          </span>
+        )}
         <button className="button quiet" onClick={openData} title={bedrock ? "The world's settings, game rules and players: game mode, difficulty, spawn, time, weather" : "The world's settings and game rules: game mode, difficulty, spawn, time, weather"}>
           <Icon name="worldData" />
           World data
@@ -3026,6 +3031,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             biomes={biomes}
             recent={recent}
             ready={ready}
+            readOnly={readsOnly(world)}
             epoch={`${historyKey}:${history.length}`}
             hidden={!chunkOpen}
             onClose={() => {

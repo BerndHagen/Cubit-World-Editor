@@ -22,8 +22,9 @@ pub struct WorldInfo {
     pub folder: String,
     /// `java` or `bedrock`.
     pub edition: String,
-    /// The Java version whose blocks and game files a Bedrock world is read
-    /// and drawn as; none for a Java world.
+    /// The Java version whose blocks and game files a world is read and drawn
+    /// as when not its own: a Bedrock world's, 1.13.2 for a Java world of
+    /// before the flattening (1.12), read as that upgrade leaves it.
     pub drawn_as: Option<String>,
     pub name: String,
     pub version: Option<String>,
@@ -56,7 +57,10 @@ impl From<cubit_world::WorldSummary> for WorldInfo {
         Self {
             folder: s.folder.display().to_string(),
             edition: "java".to_owned(),
-            drawn_as: None,
+            drawn_as: s
+                .data_version
+                .filter(|v| *v < cubit_chunk::FLATTENING)
+                .map(|_| cubit_datafix::legacy::FLATTENED_VERSION.to_owned()),
             name: s.name,
             version: s.version,
             data_version: s.data_version,

@@ -21,16 +21,28 @@
 //! are counted inside the box, as the game counts them inside a chunk. Block
 //! ids above 255 (blocks of mods) have no 1.13 form and become air, named in
 //! the report.
+//!
+//! [`readable_chunk`] reads a chunk a 1.12 world stores as 1.13.2 has it
+//! after that upgrade, so the rest of Cubit reads it as any other; the
+//! world on disk is not changed by it. Shapes the game settles only later,
+//! when it updates a block (fences that join, the corners of stairs), are as
+//! the upgrade leaves them, as they are in 1.13.2 itself. A chunk 1.12 had
+//! not lit yet (`LightPopulated` 0) the game empties and makes anew; Cubit
+//! shows what 1.12 kept there. `tools/gate/flatten.mjs` compares every
+//! chunk with the 1.13.2 server's own upgrade.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use cubit_nbt::{Compound, List, Tag, TagKind};
+use cubit_chunk::{BlockState, Chunk, ChunkError, PalettedContainer};
+use cubit_nbt::{Compound, List, NamedTag, Tag, TagKind};
 
 use crate::Report;
 
 /// The data version the flattened data is in: 1.13.2's.
 pub const FLATTENED: i32 = 1631;
+/// The release of [`FLATTENED`].
+pub const FLATTENED_VERSION: &str = "1.13.2";
 
 const TABLES: &str = include_str!("../data/flattening.txt");
 
@@ -436,6 +448,192 @@ fn leaves(states: &mut [String], size: [u32; 3]) {
             );
         }
     }
+}
+
+// ----- Chunks
+
+/// The oldest data version whose chunks Cubit flattens: 1.12's release.
+/// The game fixed older ones in more steps (1.11 split horses and zombies
+/// by kind) that are not ported.
+pub const OLDEST_CHUNK: i32 = 1139;
+
+/// A block chunk as Cubit reads it: one of 1.13 on as stored, one of 1.12
+/// flattened as 1.13.2's upgrade leaves it ([`flatten_chunk`]).
+pub fn readable_chunk(doc: NamedTag) -> Result<Chunk, ChunkError> {
+    match doc.tag.as_compound().and_then(|c| c.get("DataVersion")) {
+        Some(Tag::Int(v)) if *v < cubit_chunk::FLATTENING => flatten_chunk(&doc, &mut Report::default()),
+        _ => Chunk::from_nbt(doc),
+    }
+}
+
+/// A chunk 1.12 saved, in 1.13.2's form: each section's numeric blocks as
+/// the game's `ChunkPalettedStorageFix` flattens them with the block
+/// entities and the blocks above and below, leaves as `LeavesFix` counts
+/// them in the chunk, block entities and entities in their 1.13.2 form, and
+/// the biomes as numbers. Light, ticks and the other tags are kept. The
+/// chunk is for reading: Cubit writes no chunk of 1.12.
+pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, ChunkError> {
+    let wrong = |reason: String| ChunkError::Malformed { reason };
+    let root = doc.tag.as_compound().ok_or_else(|| wrong("the chunk is not a compound".to_owned()))?;
+    let version = root.get_i64("DataVersion").unwrap_or(0);
+    if version < i64::from(OLDEST_CHUNK) {
+        return Err(ChunkError::Unsupported {
+            reason: format!("data version {version} is older than 1.12, whose chunks Cubit reads"),
+        });
+    }
+    let level = root.get_compound("Level").ok_or_else(|| wrong("the chunk has no Level".to_owned()))?;
+    let at = |key: &str| {
+        level
+            .get_i64(key)
+            .and_then(|v| i32::try_from(v).ok())
+            .ok_or_else(|| wrong(format!("the chunk has no {key}")))
+    };
+    let (cx, cz) = (at("xPos")?, at("zPos")?);
+    let sections: Vec<&Compound> = level
+        .get_list("Sections")
+        .map(List::items)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Tag::as_compound)
+        .collect();
+    let height = sections
+        .iter()
+        .filter_map(|s| s.get_i64("Y"))
+        .filter(|y| (0..16).contains(y))
+        .max()
+        .map_or(0, |y| y + 1);
+    let size = [16, u32::try_from(height * 16).unwrap_or(0), 16];
+    // Every block of the box from y 0 to the top section, as `id << 4 | metadata`; sections not stored are air.
+    let mut ids = vec![0u16; 256 * usize::try_from(height * 16).unwrap_or(0)];
+    #[allow(clippy::cast_sign_loss)] // Bytes read as unsigned, as the game stores them.
+    for s in &sections {
+        let Some(y) = s.get_i64("Y").and_then(|y| usize::try_from(y).ok()).filter(|y| *y < 16) else {
+            continue;
+        };
+        let bytes = |key: &str| match s.get(key) {
+            Some(Tag::ByteArray(b)) => Some(b.as_slice()),
+            _ => None,
+        };
+        let (Some(blocks), Some(data)) = (bytes("Blocks"), bytes("Data")) else { continue };
+        if blocks.len() != 4096 || data.len() != 2048 {
+            return Err(wrong(format!("section {y} does not hold 4096 blocks")));
+        }
+        let add = bytes("Add").filter(|a| a.len() == 2048);
+        let nibble =
+            |a: &[i8], i: usize| if i & 1 == 0 { a[i >> 1] as u8 & 15 } else { a[i >> 1] as u8 >> 4 };
+        for i in 0..4096 {
+            let high = add.map_or(0, |a| nibble(a, i));
+            ids[y * 4096 + i] =
+                (u16::from(high) << 8 | u16::from(blocks[i] as u8)) << 4 | u16::from(nibble(data, i));
+        }
+    }
+    let origin = [cx * 16, 0, cz * 16];
+    let mut block_entities: Vec<([i32; 3], Compound)> = level
+        .get_list("TileEntities")
+        .map(List::items)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Tag::as_compound)
+        .filter_map(|c| {
+            let p = [c.get_i64("x")?, c.get_i64("y")?, c.get_i64("z")?]
+                .map(|v| i32::try_from(v).unwrap_or(i32::MIN));
+            Some(([p[0] - origin[0], p[1], p[2] - origin[2]], c.clone()))
+        })
+        .collect();
+    let states = flatten_blocks(LegacyBox { size, ids: &ids, block_entities: &mut block_entities }, report);
+    let state_at = |p: [i32; 3]| -> Option<&str> {
+        let [x, y, z] = p.map(|v| usize::try_from(v).ok());
+        let (x, y, z) = (x.filter(|x| *x < 16)?, y?, z.filter(|z| *z < 16)?);
+        states.get((y * 16 + z) * 16 + x).map(String::as_str)
+    };
+    let tile_entities: Vec<Tag> = block_entities
+        .into_iter()
+        .map(|(p, mut c)| {
+            block_entity(&mut c, state_at(p), report);
+            Tag::Compound(c)
+        })
+        .collect();
+    let entities: Vec<Tag> = level
+        .get_list("Entities")
+        .map(List::items)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Tag::as_compound)
+        .map(|e| {
+            let mut e = e.clone();
+            entity(&mut e, report);
+            Tag::Compound(e)
+        })
+        .collect();
+
+    // 1.13.2's document: the tags kept, the sections with their light only (their blocks come next).
+    let mut flat = Compound::new();
+    for (key, value) in level.iter() {
+        if !matches!(key.as_str(), Some("Sections" | "TileEntities" | "Entities" | "Biomes" | "HeightMap")) {
+            flat.insert(key.clone(), value.clone());
+        }
+    }
+    let lit: Vec<Tag> = sections
+        .iter()
+        .filter(|s| s.get_i64("Y").is_some_and(|y| (0..16).contains(&y)))
+        .map(|s| {
+            let mut c = Compound::new();
+            for key in ["Y", "BlockLight", "SkyLight"] {
+                if let Some(v) = s.get(key) {
+                    c.insert(key, v.clone());
+                }
+            }
+            Tag::Compound(c)
+        })
+        .collect();
+    let compounds = |items: Vec<Tag>| {
+        if items.is_empty() {
+            Ok(List::empty(TagKind::Compound))
+        } else {
+            List::from_items(items).map_err(|e| wrong(e.to_string()))
+        }
+    };
+    flat.insert("Sections", Tag::List(compounds(lit)?));
+    #[allow(clippy::cast_sign_loss)] // Biome ids are stored as unsigned bytes.
+    if let Some(Tag::ByteArray(b)) = level.get("Biomes") {
+        flat.insert("Biomes", Tag::IntArray(b.iter().map(|&v| i32::from(v as u8)).collect()));
+    }
+    for (key, list) in [("TileEntities", tile_entities), ("Entities", entities)] {
+        flat.insert(key, Tag::List(compounds(list)?));
+    }
+    let mut top = Compound::new();
+    top.insert("DataVersion", Tag::Int(FLATTENED));
+    top.insert("Level", Tag::Compound(flat));
+    let mut chunk = Chunk::from_nbt(NamedTag::new(Tag::Compound(top)))?;
+    for sy in 0..i32::try_from(height).unwrap_or(0) {
+        let from = usize::try_from(sy).unwrap_or(0) * 4096;
+        let section = &states[from..from + 4096];
+        if section.iter().all(|s| s == "minecraft:air") && !lit_has(&sections, sy) {
+            continue;
+        }
+        let mut palette: Vec<BlockState> = Vec::new();
+        let mut seen: HashMap<&str, u16> = HashMap::new();
+        let mut indices = Vec::with_capacity(4096);
+        for s in section {
+            let i = match seen.get(s.as_str()) {
+                Some(&i) => i,
+                None => {
+                    palette.push(s.parse().map_err(|e| wrong(format!("{s}: {e}")))?);
+                    let i = u16::try_from(palette.len() - 1).unwrap_or(u16::MAX);
+                    seen.insert(s, i);
+                    i
+                }
+            };
+            indices.push(i);
+        }
+        *chunk.blocks_mut(sy * 16)? = PalettedContainer::from_parts(palette, indices)?;
+    }
+    Ok(chunk)
+}
+
+/// Whether the chunk stores section `sy`.
+fn lit_has(sections: &[&Compound], sy: i32) -> bool {
+    sections.iter().any(|s| s.get_i64("Y") == Some(i64::from(sy)))
 }
 
 // ----- Block entities, entities, items
@@ -883,6 +1081,119 @@ mod tests {
                 "minecraft:oak_leaves[distance=3,persistent=true]"
             ]
         );
+    }
+
+    fn compound(pairs: Vec<(&str, Tag)>) -> Compound {
+        let mut c = Compound::new();
+        for (k, v) in pairs {
+            c.insert(k, v);
+        }
+        c
+    }
+
+    /// A chunk 1.12 saved at x 2, z -1: grass under snow, a chest with its block entity, a pig, a mod's block.
+    fn chunk_1_12() -> NamedTag {
+        let mut blocks = vec![0i8; 4096];
+        let mut data = vec![0i8; 2048];
+        let mut add = vec![0i8; 2048];
+        let at = |x: usize, y: usize, z: usize| (y * 16 + z) * 16 + x;
+        blocks[at(1, 0, 2)] = 2;
+        blocks[at(1, 1, 2)] = 78;
+        blocks[at(3, 0, 0)] = 54;
+        data[at(3, 0, 0) >> 1] = 2; // Facing north, in the low nibble of an even index.
+        blocks[at(7, 0, 7)] = 1;
+        add[at(7, 0, 7) >> 1] = 0x10; // Odd index: block id 256 + 1, a mod's.
+        let section = compound(vec![
+            ("Y", Tag::Byte(4)),
+            ("Blocks", Tag::ByteArray(blocks)),
+            ("Data", Tag::ByteArray(data)),
+            ("Add", Tag::ByteArray(add)),
+            ("BlockLight", Tag::ByteArray(vec![0; 2048])),
+            ("SkyLight", Tag::ByteArray(vec![-1; 2048])),
+        ]);
+        let mut biomes = vec![1i8; 256];
+        biomes[0] = -56; // 200, stored as an unsigned byte.
+        let level = compound(vec![
+            ("xPos", Tag::Int(2)),
+            ("zPos", Tag::Int(-1)),
+            ("InhabitedTime", Tag::Long(90)),
+            ("Sections", Tag::List(List::from_items(vec![Tag::Compound(section)]).unwrap())),
+            ("Biomes", Tag::ByteArray(biomes)),
+            (
+                "TileEntities",
+                Tag::List(
+                    List::from_items(vec![Tag::Compound(snbt(
+                        r#"{id: "minecraft:chest", x: 35, y: 64, z: -16, Items: []}"#,
+                    ))])
+                    .unwrap(),
+                ),
+            ),
+            (
+                "Entities",
+                Tag::List(
+                    List::from_items(vec![Tag::Compound(snbt(
+                        r#"{id: "Pig", Pos: [36.5d, 65.0d, -15.5d]}"#,
+                    ))])
+                    .unwrap(),
+                ),
+            ),
+        ]);
+        NamedTag::new(Tag::Compound(compound(vec![
+            ("DataVersion", Tag::Int(1343)),
+            ("Level", Tag::Compound(level)),
+        ])))
+    }
+
+    #[test]
+    fn a_chunk_1_12_saved_reads_as_1_13_2_upgrades_it() {
+        let mut report = Report::default();
+        let chunk = flatten_chunk(&chunk_1_12(), &mut report).unwrap();
+        assert_eq!(
+            (chunk.data_version(), chunk.position(), chunk.inhabited_ticks()),
+            (FLATTENED, (2, -1), Some(90))
+        );
+        let name = |x, y, z| chunk.block(x, y, z).map(ToString::to_string).unwrap_or_default();
+        assert_eq!(name(1, 64, 2), "minecraft:grass_block[snowy=true]");
+        assert_eq!(name(1, 65, 2), "minecraft:snow[layers=1]");
+        assert!(name(3, 64, 0).starts_with("minecraft:chest[facing=north"), "{}", name(3, 64, 0));
+        assert_eq!(name(7, 64, 7), "minecraft:air", "a mod's block has no 1.13 form");
+        assert_eq!(report.lost.get("block id 257 (a mod's)"), Some(&1));
+        assert_eq!(name(0, 70, 0), "minecraft:air");
+        let chest: Vec<_> =
+            chunk.block_entities().map(|b| (b.id().map(str::to_owned), b.position())).collect();
+        assert_eq!(
+            chest,
+            [(Some("minecraft:chest".to_owned()), Some([35, 64, -16]))],
+            "kept where it is in the world"
+        );
+        let pigs: Vec<_> = chunk.entities().map(|e| e.id().map(str::to_owned)).collect();
+        assert_eq!(pigs, [Some("minecraft:pig".to_owned())]);
+        assert_eq!(chunk.legacy_biomes().map(|b| (b[0], b[1])), Some((200, 1)));
+        // Sections not stored stay out, and the light of the one stored is kept.
+        assert_eq!(chunk.sections().iter().map(|s| s.y).collect::<Vec<_>>(), [4]);
+        let light = chunk
+            .nbt()
+            .tag
+            .as_compound()
+            .and_then(|c| c.get_compound("Level"))
+            .and_then(|l| l.get_list("Sections"))
+            .map(|l| l.items()[0].clone());
+        assert!(
+            matches!(light, Some(Tag::Compound(c)) if matches!(c.get("SkyLight"), Some(Tag::ByteArray(b)) if b[0] == -1))
+        );
+    }
+
+    #[test]
+    fn chunks_of_1_13_on_read_as_stored_and_those_before_1_12_are_refused() {
+        let mut doc = chunk_1_12();
+        if let Tag::Compound(c) = &mut doc.tag {
+            c.insert("DataVersion", Tag::Int(922));
+        }
+        let refused = readable_chunk(doc).unwrap_err().to_string();
+        assert!(refused.contains("older than 1.12"), "{refused}");
+        let flat = flatten_chunk(&chunk_1_12(), &mut Report::default()).unwrap();
+        let again = readable_chunk(flat.nbt().clone()).unwrap();
+        assert_eq!(again.data_version(), FLATTENED, "a chunk of 1.13.2 is read as it is");
     }
 
     #[test]

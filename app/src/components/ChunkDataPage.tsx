@@ -45,6 +45,9 @@ const PLAIN: Record<string, [number, number, number]> = {
 
 type View = 'tags' | 'sections';
 
+/** Why a world of 1.12 is shown and not changed. */
+const READ_ONLY_WHY = 'A world of 1.12, shown as the game upgrades it to 1.13: its chunks as 1.12 stores them, their blocks by their 1.13 names. Cubit does not change worlds of 1.12 yet; the game upgrades the world when 1.13 or later opens it.';
+
 interface Props {
   world: WorldInfo;
   dimension: Dimension;
@@ -57,6 +60,8 @@ interface Props {
   recent: string[];
   /** The editor can take an operation now. */
   ready: boolean;
+  /** A world Cubit reads only (one of 1.12): every tag and kind shown, nothing offered to change. */
+  readOnly: boolean;
   /** Changes with the editor's history: the chunk is read again. */
   epoch: string;
   hidden: boolean;
@@ -76,7 +81,7 @@ function fact(root: RawNode | null, name: string): string | null {
 const unquoted = (v: string | null) => v?.replace(/^["']|["']$/g, '') ?? null;
 const sizeText = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`);
 
-export function ChunkDataPage({ world, dimension, start, opened, palette, biomes, recent, ready, epoch, hidden, onClose, onPendingChange, onApply, onShow }: Props) {
+export function ChunkDataPage({ world, dimension, start, opened, palette, biomes, recent, ready, readOnly, epoch, hidden, onClose, onPendingChange, onApply, onShow }: Props) {
   const [at, setAt] = useState<readonly [number, number]>(start ?? [0, 0]);
   const [state, setState] = useState<{ key: string; data: ChunkData | null; error: string | null } | null>(null);
   const [view, setView] = useState<View>('tags');
@@ -200,7 +205,7 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
   };
   // Ctrl+Enter applies while the page is shown.
   useEffect(() => {
-    if (hidden) return;
+    if (hidden || readOnly) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
@@ -231,20 +236,28 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
         </span>
         {data?.version && <span className="badge">{data.version}</span>}
         <span className="world-data-spacer" />
-        {count > 0 && <span className="badge warning">{count === 1 ? '1 change waiting' : `${count} changes waiting`}</span>}
-        <button className="button" disabled={count === 0 || applying} onClick={() => (setPending({}), setReplacements([]), setNotice(null))}>
-          <Icon name="trash" />
-          Discard
-        </button>
-        <button
-          className="button primary"
-          disabled={count === 0 || applying || !ready || stale.length > 0 || !editable}
-          onClick={() => void apply()}
-          title={stale.length > 0 ? 'A replacement waits on a kind no longer in its section: undo it first' : !ready ? 'Waits for the editor' : 'One step of the history (Ctrl+Enter)'}
-        >
-          <Icon name="check" />
-          {applying ? 'Applying...' : 'Apply'}
-        </button>
+        {readOnly ? (
+          <span className="badge" title={READ_ONLY_WHY}>
+            Read only
+          </span>
+        ) : (
+          <>
+            {count > 0 && <span className="badge warning">{count === 1 ? '1 change waiting' : `${count} changes waiting`}</span>}
+            <button className="button" disabled={count === 0 || applying} onClick={() => (setPending({}), setReplacements([]), setNotice(null))}>
+              <Icon name="trash" />
+              Discard
+            </button>
+            <button
+              className="button primary"
+              disabled={count === 0 || applying || !ready || stale.length > 0 || !editable}
+              onClick={() => void apply()}
+              title={stale.length > 0 ? 'A replacement waits on a kind no longer in its section: undo it first' : !ready ? 'Waits for the editor' : 'One step of the history (Ctrl+Enter)'}
+            >
+              <Icon name="check" />
+              {applying ? 'Applying...' : 'Apply'}
+            </button>
+          </>
+        )}
       </div>
       <div className="world-data-body chunk-data-body">
         <nav className="world-data-rail chunk-rail" aria-label="Chunk">
@@ -351,18 +364,19 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
                   initialFile="blocks"
                   labelHeading="What it is"
                   treeLabel="The chunk's parts"
+                  readOnly={readOnly}
                   {...rawHandlers}
                 />
               ) : (
-                <SectionsView projected={projected} replacements={replacements} palette={palette} biomes={biomes} recent={recent} onReplace={(r) => (setNotice(null), setReplacements((list) => withReplacement(list, r)))} onUndo={(r) => setReplacements((list) => list.filter((x) => replacementKey(x) !== replacementKey(r)))} />
+                <SectionsView readOnly={readOnly} projected={projected} replacements={replacements} palette={palette} biomes={biomes} recent={recent} onReplace={(r) => (setNotice(null), setReplacements((list) => withReplacement(list, r)))} onUndo={(r) => setReplacements((list) => list.filter((x) => replacementKey(x) !== replacementKey(r)))} />
               )}
             </>
           )}
         </main>
-        <aside className="world-data-changes" aria-label="Changes waiting">
-          <h2>Changes waiting</h2>
-          <p className="world-data-muted">Applied to chunk {at[0]}, {at[1]} as one step of the history, which Undo takes back. The world is written when you save in the view.</p>
-          {count === 0 ? (
+        <aside className="world-data-changes" aria-label={readOnly ? 'Read only' : 'Changes waiting'}>
+          <h2>{readOnly ? 'Read only' : 'Changes waiting'}</h2>
+          <p className="world-data-muted">{readOnly ? READ_ONLY_WHY : `Applied to chunk ${at[0]}, ${at[1]} as one step of the history, which Undo takes back. The world is written when you save in the view.`}</p>
+          {readOnly ? null : count === 0 ? (
             <p className="world-data-none">Nothing changed yet.</p>
           ) : (
             <ul className="world-data-list">
@@ -423,10 +437,12 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
               {notice.text}
             </p>
           )}
-          <div className="world-data-foot">
-            <span>Tags marked Fixed keep the chunk readable: where it is, its version and how its sections are laid out.</span>
-            <span>A change the chunk would not read after is refused, and nothing is applied.</span>
-          </div>
+          {!readOnly && (
+            <div className="world-data-foot">
+              <span>Tags marked Fixed keep the chunk readable: where it is, its version and how its sections are laid out.</span>
+              <span>A change the chunk would not read after is refused, and nothing is applied.</span>
+            </div>
+          )}
         </aside>
       </div>
       {confirm && (
@@ -545,6 +561,7 @@ function ChunkMap({ dimension, at, epoch, hidden, sheet, onGo }: MapProps) {
 }
 
 interface SectionsProps {
+  readOnly: boolean;
   projected: { section: ChunkSection; blocks: ReturnType<typeof projectSection>; biomes: ReturnType<typeof projectSection> }[];
   replacements: readonly Replacement[];
   palette: Props['palette'];
@@ -560,7 +577,7 @@ interface SectionsProps {
  * row) makes every block of a kind another: chosen from the palette, its
  * properties kept where the new block has them, or typed as a state.
  */
-function SectionsView({ projected, replacements, palette, biomes, recent, onReplace, onUndo }: SectionsProps) {
+function SectionsView({ readOnly, projected, replacements, palette, biomes, recent, onReplace, onUndo }: SectionsProps) {
   const ordered = useMemo(() => [...projected].sort((a, b) => b.section.y - a.section.y), [projected]);
   const [chosen, setChosen] = useState<number | null>(null);
   const [kind, setKind] = useState<'block' | 'biome'>('block');
@@ -580,6 +597,7 @@ function SectionsView({ projected, replacements, palette, biomes, recent, onRepl
   const total = rows.reduce((n, r) => n + r.count, 0);
   const sample = (id: string) => palette?.entries.find((e) => e.id === id)?.state ?? null;
   const start = (from: string, count: number) => {
+    if (readOnly) return;
     setError(null);
     setReplacing({ from, count, to: shownKind === 'block' ? from : '' });
   };
@@ -692,7 +710,7 @@ function SectionsView({ projected, replacements, palette, biomes, recent, onRepl
                         <button className="link-button" onClick={() => onUndo(r.replacing!)}>
                           Undo
                         </button>
-                      ) : !isReplacing ? (
+                      ) : !isReplacing && !readOnly ? (
                         <button className="link-button" onClick={() => start(r.id, r.count)} title="Every one of them becomes another kind (Enter)">
                           Replace
                         </button>

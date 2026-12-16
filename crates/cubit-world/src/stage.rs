@@ -1143,6 +1143,9 @@ pub struct Stage {
     /// Where each dimension is; region paths are relative to its root.
     layout: Layout,
     world_version: i32,
+    /// A world of before 1.13 (1.12): read as 1.13.2 has it after the
+    /// upgrade, at that version, and never changed.
+    flattened: bool,
     applied: usize,
     pending: Pending,
     /// Every recorded operation, applied or undone, oldest first.
@@ -1195,9 +1198,23 @@ impl Stage {
             return Self::open_with(dir, world, cubit_bedrock::JAVA_DOCUMENT_VERSION, None, true);
         }
         let world_version = data_version(world)?
-            .ok_or_else(|| stage_error("level.dat has no data version; Cubit edits worlds from 1.13 on"))?;
+            .ok_or_else(|| stage_error("level.dat has no data version; Cubit reads worlds from 1.12 on"))?;
+        if world_version < cubit_datafix::legacy::OLDEST_CHUNK {
+            return Err(stage_error(format!(
+                "data version {world_version} is older than 1.12; Cubit reads worlds from 1.12 on"
+            )));
+        }
         let layout = Layout::of(world)?;
-        Self::open_with(dir, world, world_version, Some(layout), false)
+        let flattened = world_version < cubit_chunk::FLATTENING;
+        let read_as = if flattened { cubit_datafix::legacy::FLATTENED } else { world_version };
+        let mut stage = Self::open_with(dir, world, read_as, Some(layout), false)?;
+        stage.flattened = flattened;
+        Ok(stage)
+    }
+
+    /// Whether the world is of before 1.13: read as 1.13.2 has it, never changed.
+    pub fn is_flattened(&self) -> bool {
+        self.flattened
     }
 
     /// [`Stage::open`] for a world of `world_version` in `layout`; a Bedrock
@@ -1229,6 +1246,7 @@ impl Stage {
             world: world.to_owned(),
             layout,
             world_version,
+            flattened: false,
             applied: 0,
             pending: Pending::None,
             history: Vec::new(),
@@ -2234,6 +2252,11 @@ impl Stage {
     fn run(&self, op: &Operation, writer: Option<&OpWriter>, progress: &Progress) -> Result<Summary> {
         let started = Instant::now();
         let mut summary = Summary { name: op.name.clone(), ..Summary::default() };
+        if self.flattened {
+            return Err(stage_error(
+                "Cubit reads worlds of 1.12 and does not change them yet; the game upgrades the world when 1.13 or later opens it",
+            ));
+        }
         if self.bedrock.is_some() {
             bedrock_refusal(op)?;
         } else {
@@ -3587,7 +3610,7 @@ impl Stage {
     pub fn chunk_data(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<ChunkData>> {
         let docs = self.chunk_parts(dimension, (cx, cz), &self.cache()?)?;
         let Some(blocks) = docs.get(&Part::Blocks) else { return Ok(None) };
-        let chunk = Chunk::from_nbt(blocks.clone());
+        let chunk = cubit_datafix::legacy::readable_chunk(blocks.clone());
         let mut parts = Vec::new();
         for (&part, doc) in &docs {
             let nbt = cubit_nbt::to_vec(doc, Flavor::Java).map_err(|e| stage_error(e.to_string()))?;
@@ -3601,7 +3624,13 @@ impl Stage {
             parts,
             sections: chunk.as_ref().map(crate::chunk_data::sections).unwrap_or_default(),
             surface: chunk.as_ref().ok().and_then(crate::chunk_data::surface),
-            data_version: chunk.as_ref().ok().map(Chunk::data_version),
+            // The version it was saved by: a chunk of 1.12 is read as 1.13.2's.
+            data_version: blocks
+                .tag
+                .as_compound()
+                .and_then(|c| c.get_i64("DataVersion"))
+                .and_then(|v| i32::try_from(v).ok())
+                .or_else(|| chunk.as_ref().ok().map(Chunk::data_version)),
             damage: chunk.err().map(|e| e.to_string()),
         }))
     }
@@ -5285,9 +5314,10 @@ fn holds_blocks(chunk: &Chunk, y: i32) -> bool {
     }
 }
 
+/// A block chunk as Cubit reads it; one of 1.12 flattened ([`cubit_datafix::legacy::readable_chunk`]).
 fn decode(nbt: &[u8], cx: i32, cz: i32) -> Result<Chunk> {
     let doc = cubit_nbt::from_slice_prefix(nbt, Flavor::Java).map_err(|e| stage_error(e.to_string()))?.0;
-    Chunk::from_nbt(doc).map_err(|e| stage_error(format!("chunk {cx}, {cz}: {e}")))
+    cubit_datafix::legacy::readable_chunk(doc).map_err(|e| stage_error(format!("chunk {cx}, {cz}: {e}")))
 }
 
 fn parse_chunk_name(path: &Path) -> Option<(i32, i32)> {

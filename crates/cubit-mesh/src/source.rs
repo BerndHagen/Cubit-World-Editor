@@ -286,8 +286,12 @@ impl WorldSource {
         let stored = region.chunk(index).ok()??;
         let raw = stored.decompress().ok()?;
         let doc = cubit_nbt::from_slice_prefix(&raw, cubit_nbt::Flavor::Java).ok()?.0;
-        let chunk = Chunk::from_nbt(doc).ok()?;
+        // A chunk of 1.12 is read flattened; its facts say the version it was saved by.
+        let saved_by =
+            doc.tag.as_compound().and_then(|c| c.get_i64("DataVersion")).and_then(|v| i32::try_from(v).ok());
+        let chunk = cubit_datafix::legacy::readable_chunk(doc).ok()?;
         Some(ChunkFacts {
+            data_version: saved_by.unwrap_or_else(|| chunk.data_version()),
             written: Some(region.timestamp(index)).filter(|&t| t > 0),
             stored_bytes: Some(stored.data.len()),
             compression: Some(format!("{:?}", stored.compression).to_lowercase()),
@@ -316,7 +320,7 @@ impl WorldSource {
         let stored = region.chunk(ChunkIndex::new(local(cx), local(cz))?).ok()??;
         let raw = stored.decompress().ok()?;
         let doc = cubit_nbt::from_slice_prefix(&raw, cubit_nbt::Flavor::Java).ok()?.0;
-        Chunk::from_nbt(doc).ok().map(|chunk| Arc::new(ViewChunk::new(&chunk)))
+        cubit_datafix::legacy::readable_chunk(doc).ok().map(|chunk| Arc::new(ViewChunk::new(&chunk)))
     }
 
     /// How many chunks and region files the caches hold, for measurements.

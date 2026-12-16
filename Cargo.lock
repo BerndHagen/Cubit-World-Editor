@@ -102,6 +102,7 @@ dependencies = [
 name = "cubit-datafix"
 version = "0.1.0"
 dependencies = [
+ "cubit-chunk",
  "cubit-json",
  "cubit-nbt",
  "cubit-registry",
@@ -126,6 +127,7 @@ dependencies = [
  "cubit-assets",
  "cubit-bedrock",
  "cubit-chunk",
+ "cubit-datafix",
  "cubit-nbt",
  "cubit-registry",
 ]
@@ -141,6 +143,7 @@ dependencies = [
  "cubit-assets",
  "cubit-bedrock",
  "cubit-chunk",
+ "cubit-datafix",
  "cubit-mesh",
  "cubit-nbt",
  "cubit-registry",

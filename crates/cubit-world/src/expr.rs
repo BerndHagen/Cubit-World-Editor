@@ -78,6 +78,9 @@ enum St {
     Empty,
 }
 
+/// A switch's cases in order, and its default.
+type Cases = (Vec<(f64, Vec<St>)>, Option<Vec<St>>);
+
 #[derive(Clone, Debug, PartialEq)]
 enum Ex {
     Number(f64),
@@ -356,10 +359,19 @@ impl Parser {
     fn switch(&mut self) -> Result<St, ExprError> {
         let target = self.condition("switch")?;
         self.need("{", "after switch")?;
-        let (mut cases, mut default): (Vec<(f64, Vec<St>)>, _) = (Vec::new(), None);
         // WorldEdit refuses a continue in a switch, whatever loop is around it.
         let loops = std::mem::take(&mut self.loops);
         self.switches += 1;
+        let held = self.cases();
+        self.switches -= 1;
+        self.loops = loops;
+        let (cases, default) = held?;
+        Ok(St::Switch(target, cases, default))
+    }
+
+    /// A switch's cases and its default, the { before them read.
+    fn cases(&mut self) -> Result<Cases, ExprError> {
+        let (mut cases, mut default): Cases = (Vec::new(), None);
         while !self.eat("}") {
             if self.eat_word("case") {
                 let Some(Tok::Num(key)) = self.peek().cloned() else {
@@ -383,9 +395,7 @@ impl Parser {
                 return fail("A switch holds cases: case 1: ... default: ...");
             }
         }
-        self.switches -= 1;
-        self.loops = loops;
-        Ok(St::Switch(target, cases, default))
+        Ok((cases, default))
     }
 
     fn expression(&mut self) -> Result<Ex, ExprError> {

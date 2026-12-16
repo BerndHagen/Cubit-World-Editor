@@ -25,7 +25,8 @@ const MAX_FILES = 5000;
 const MAX_PICTURE_BYTES = 4 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** Changes when the way pictures are drawn changes, so older pictures are drawn again. */
-const PICTURE_VERSION = 1;
+// 2: boxes too large to mesh whole are drawn smaller instead of not at all.
+const PICTURE_VERSION = 2;
 
 /** Folders where the game's mods keep schematics: Litematica, then WorldEdit for Fabric and Forge. */
 export function knownStructureFolders(): string[] {
@@ -174,5 +175,6 @@ function sanitizeInfo(value: unknown): StructurePictureInfo | null {
   if (typeof v.dataVersion !== 'number' || !Number.isInteger(v.dataVersion)) return null;
   if (typeof v.unknown !== 'number' || !Number.isInteger(v.unknown) || v.unknown < 0) return null;
   if (typeof v.tooLarge !== 'boolean' || typeof v.drawn !== 'boolean') return null;
-  return { size: [size[0]!, size[1]!, size[2]!], blocks: v.blocks, dataVersion: v.dataVersion, unknown: v.unknown, tooLarge: v.tooLarge, drawn: v.drawn };
+  if (typeof v.scale !== 'number' || !Number.isInteger(v.scale) || v.scale < 1) return null;
+  return { size: [size[0]!, size[1]!, size[2]!], blocks: v.blocks, dataVersion: v.dataVersion, unknown: v.unknown, tooLarge: v.tooLarge, drawn: v.drawn, scale: v.scale };
 }

@@ -105,6 +105,23 @@
   overflow: hidden;
 }
 
+.structure-art {
+  position: relative;
+}
+
+/* A picture of a box too large to draw block for block says how much smaller it is. */
+.structure-scale {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: rgb(21 23 25 / 80%);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
 .structure-art img {
   width: 100%;
   height: 100%;

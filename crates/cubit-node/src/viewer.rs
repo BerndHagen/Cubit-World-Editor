@@ -211,6 +211,10 @@ pub struct StructurePreview {
     pub unknown: u32,
     /// True when the box holds more than [`PREVIEW_MAX`] positions and was not meshed.
     pub too_large: bool,
+    /// How many times smaller than the file the picture's blocks are along
+    /// each axis: 1, or more for a box too large to draw whole
+    /// ([`Clipboard::reduced`]).
+    pub scale: u32,
 }
 
 #[derive(Debug)]
@@ -230,6 +234,14 @@ pub struct StructurePreviewOutput {
     data_version: i32,
     unknown: usize,
     too_large: bool,
+    scale: u32,
+}
+
+/// The smallest factor that brings a box of `size` within [`PREVIEW_MAX`] positions.
+fn reduction(size: [u32; 3]) -> u32 {
+    (1..=u32::MAX)
+        .find(|&f| size.iter().map(|&s| u64::from(s.div_ceil(f))).product::<u64>() <= PREVIEW_MAX)
+        .unwrap_or(u32::MAX)
 }
 
 impl Task for StructurePreviewTask {
@@ -243,19 +255,12 @@ impl Task for StructurePreviewTask {
         let size = clip.size();
         let (blocks, _) = clip.counts();
         let data_version = clip.data_version();
-        if size.iter().map(|&s| u64::from(s)).product::<u64>() > PREVIEW_MAX {
-            return Ok(StructurePreviewOutput {
-                mesh: None,
-                size,
-                content: None,
-                blocks,
-                data_version,
-                unknown: 0,
-                too_large: true,
-            });
-        }
+        // A box too large to mesh whole is drawn smaller: every file gets its picture.
+        let scale = reduction(size);
+        let clip = if scale > 1 { clip.reduced(scale) } else { clip };
         // In the world's version, as a paste would put it: its textures draw it.
         let (fitted, translation) = clip.for_world(self.data_version, self.bedrock, None);
+        // In the mesh's frame, which a reduced copy shrinks too.
         let content = content_bounds(&fitted);
         let mesh = (blocks > 0).then(|| {
             mesh_clip(&self.mesher, &fitted, Transform::new(Rotation::from_quarters(0), Mirror::None))
@@ -268,6 +273,7 @@ impl Task for StructurePreviewTask {
             data_version,
             unknown: translation.unknown.len(),
             too_large: false,
+            scale,
         })
     }
 
@@ -280,6 +286,7 @@ impl Task for StructurePreviewTask {
             data_version: o.data_version,
             unknown: u32::try_from(o.unknown).unwrap_or(u32::MAX),
             too_large: o.too_large,
+            scale: o.scale,
         })
     }
 }

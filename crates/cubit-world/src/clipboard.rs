@@ -179,6 +179,79 @@ impl Clipboard {
         crate::distribution::Distribution::from_tallies([(counts, empty)])
     }
 
+    /// A copy `factor` times smaller along each axis, to draw a picture of
+    /// a copy too large to mesh whole: each cube of `factor`³ positions
+    /// becomes the block other than air it holds most of, when at least a
+    /// quarter of the positions it has are such blocks, and air otherwise.
+    /// Walls and floors a block thick stay; lone blocks and thin lines may
+    /// go. Holds no block entities or entities: it is for looking at only.
+    #[must_use]
+    pub fn reduced(&self, factor: u32) -> Clipboard {
+        let factor = factor.max(1);
+        if factor == 1 {
+            return self.clone();
+        }
+        let size = self.size.map(|s| s.div_ceil(factor));
+        let air: Vec<bool> = self.palette.iter().map(is_air).collect();
+        // Air in the reduced copy: the first air of the palette, or one added.
+        let mut palette = self.palette.clone();
+        let air_index = air.iter().position(|&a| a).unwrap_or_else(|| {
+            palette.push(BlockState::new("minecraft:air"));
+            palette.len() - 1
+        });
+        let air_index = u16::try_from(air_index).unwrap_or(NOTHING);
+        let [sx, sy, sz] = self.size.map(|s| s as usize);
+        let f = factor as usize;
+        let mut indices = Vec::with_capacity(size.iter().map(|&s| s as usize).product());
+        let mut tally: Vec<(u16, u32)> = Vec::new();
+        for oy in 0..size[1] as usize {
+            for oz in 0..size[2] as usize {
+                for ox in 0..size[0] as usize {
+                    tally.clear();
+                    let (mut known, mut solid) = (0u32, 0u32);
+                    for y in oy * f..((oy + 1) * f).min(sy) {
+                        for z in oz * f..((oz + 1) * f).min(sz) {
+                            let row = (y * sz + z) * sx;
+                            for x in ox * f..((ox + 1) * f).min(sx) {
+                                let i = self.indices[row + x];
+                                if i == NOTHING {
+                                    continue;
+                                }
+                                known += 1;
+                                if air[usize::from(i)] {
+                                    continue;
+                                }
+                                solid += 1;
+                                match tally.iter_mut().find(|(k, _)| *k == i) {
+                                    Some((_, n)) => *n += 1,
+                                    None => tally.push((i, 1)),
+                                }
+                            }
+                        }
+                    }
+                    indices.push(if known == 0 {
+                        NOTHING
+                    } else if solid * 4 >= known {
+                        // Most of one kind; the first met where two tie, so the result does not depend on hashing.
+                        tally.iter().fold((NOTHING, 0), |best, &(k, n)| if n > best.1 { (k, n) } else { best }).0
+                    } else {
+                        air_index
+                    });
+                }
+            }
+        }
+        Clipboard {
+            size,
+            palette,
+            indices,
+            block_entities: Vec::new(),
+            entities: Vec::new(),
+            origin: self.origin,
+            data_version: self.data_version,
+            legacy: self.legacy,
+        }
+    }
+
     /// The distinct states copied, which [`Clipboard::palette_index`] indexes.
     pub fn palette(&self) -> &[BlockState] {
         &self.palette
@@ -673,6 +746,24 @@ mod tests {
 
     fn state(s: &str) -> BlockState {
         s.parse().unwrap()
+    }
+
+    /// A 4 x 2 x 2 copy halved: the left cube a stone floor (a quarter of
+    /// it, kept), the right cube a single glass block (an eighth, air).
+    #[test]
+    fn a_reduced_copy_keeps_what_fills_a_quarter_of_each_cube() {
+        let palette = vec![state("minecraft:air"), state("minecraft:stone"), state("minecraft:glass")];
+        // y then z then x; x fastest.
+        let mut indices = vec![0u16; 16];
+        indices[0] = 1; // (0, 0, 0)
+        indices[4] = 1; // (0, 0, 1)
+        indices[3] = 2; // (3, 0, 0)
+        let clip = Clipboard::new([4, 2, 2], palette, indices, vec![], vec![], [0, 0, 0], 4671);
+        let small = clip.reduced(2);
+        assert_eq!(small.size(), [2, 1, 1]);
+        assert_eq!(small.block([0, 0, 0]).map(ToString::to_string).as_deref(), Some("minecraft:stone"));
+        assert_eq!(small.block([1, 0, 0]).map(ToString::to_string).as_deref(), Some("minecraft:air"));
+        assert_eq!(clip.reduced(1), clip, "a factor of 1 is the copy itself");
     }
 
     #[test]

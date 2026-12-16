@@ -552,7 +552,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (!viewer) throw new Error('No world is open for viewing');
     const p = await viewer.structurePreview(structures.file(value));
     const c = p.content?.length === 6 ? (p.content as [number, number, number, number, number, number]) : null;
-    return { mesh: p.mesh ?? null, size: [p.size[0] ?? 0, p.size[1] ?? 0, p.size[2] ?? 0], content: c, blocks: p.blocks, dataVersion: p.dataVersion, unknown: p.unknown, tooLarge: p.tooLarge };
+    return { mesh: p.mesh ?? null, size: [p.size[0] ?? 0, p.size[1] ?? 0, p.size[2] ?? 0], content: c, blocks: p.blocks, dataVersion: p.dataVersion, unknown: p.unknown, tooLarge: p.tooLarge, scale: p.scale };
   });
 
   handle('viewer:mesh', (_e, value) => {

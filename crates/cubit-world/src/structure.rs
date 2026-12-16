@@ -360,9 +360,15 @@ fn read_sponge(s: &Compound) -> Result<Clipboard> {
         let i = match local.get(&v) {
             Some(&i) => i,
             None => {
-                let state = by_index
-                    .get(&v)
-                    .ok_or_else(|| bad(format!("block data names palette index {v}, which is not there")))?;
+                // Some tools write files whose block data names palette entries
+                // they left out. Those positions hold no block: a paste leaves
+                // the world as it is there, and the file's info counts them as
+                // left alone.
+                let Some(state) = by_index.get(&v) else {
+                    local.insert(v, NOTHING);
+                    indices.push(NOTHING);
+                    continue;
+                };
                 palette.push(state.clone());
                 let i = u16::try_from(palette.len() - 1)
                     .map_err(|_| bad("it has more than 65 535 kinds of block"))?;
@@ -855,13 +861,13 @@ fn read_schematic(root: &Compound) -> Result<Clipboard> {
         })
         .collect();
     let mut report = cubit_datafix::Report::default();
-    let states = cubit_datafix::legacy::flatten_blocks(
+    let flat = cubit_datafix::legacy::flatten_blocks(
         cubit_datafix::legacy::LegacyBox { size, ids: &ids, block_entities: &mut block_entities },
         &mut report,
     );
     for (p, c) in &mut block_entities {
-        let at = local_index(*p, size).and_then(|i| states.get(i));
-        cubit_datafix::legacy::block_entity(c, at.map(String::as_str), &mut report);
+        let at = local_index(*p, size).and_then(|i| flat.state(i));
+        cubit_datafix::legacy::block_entity(c, at, &mut report);
         for (k, v) in ["x", "y", "z"].into_iter().zip(*p) {
             c.insert(k, Tag::Int(v));
         }
@@ -885,17 +891,18 @@ fn read_schematic(root: &Compound) -> Result<Clipboard> {
             e
         })
         .collect();
+    // Kinds numbered as they first appear, position by position, each state parsed once.
     let mut palette: Vec<BlockState> = Vec::new();
-    let mut seen: HashMap<&str, u16> = HashMap::new();
+    let mut number: Vec<Option<u16>> = vec![None; flat.palette.len()];
     let mut indices = Vec::with_capacity(volume);
-    for s in &states {
-        let i = match seen.get(s.as_str()) {
-            Some(&i) => i,
+    for &p in &flat.indices {
+        let i = match number[p as usize] {
+            Some(i) => i,
             None => {
-                palette.push(parse_state(s)?);
+                palette.push(parse_state(&flat.palette[p as usize])?);
                 let i = u16::try_from(palette.len() - 1)
                     .map_err(|_| bad("it has more than 65 535 kinds of block"))?;
-                seen.insert(s, i);
+                number[p as usize] = Some(i);
                 i
             }
         };
@@ -1179,6 +1186,34 @@ mod tests {
         s.remove("Metadata");
         let clip = read(&bytes(&s)).unwrap();
         assert_eq!(clip.entity_positions()[0].1, [200.5, 70.0, -39.5]);
+    }
+
+    /// Files some tools write name palette entries they left out (WorldEdit
+    /// schematics of 1.20.6 in the wild); those positions hold no block.
+    #[test]
+    fn block_data_naming_a_palette_entry_the_file_lacks_leaves_that_position_alone() {
+        let mut s = Compound::new();
+        s.insert("Version", Tag::Int(2));
+        s.insert("DataVersion", Tag::Int(3953));
+        s.insert("Width", Tag::Short(3));
+        s.insert("Height", Tag::Short(1));
+        s.insert("Length", Tag::Short(1));
+        s.insert("PaletteMax", Tag::Int(3));
+        let mut pal = Compound::new();
+        pal.insert("minecraft:stone", Tag::Int(0));
+        pal.insert("minecraft:glass", Tag::Int(2));
+        s.insert("Palette", Tag::Compound(pal));
+        s.insert("BlockData", Tag::ByteArray(vec![0, 1, 2]));
+        let bytes = cubit_nbt::to_vec(
+            &NamedTag { name: NbtString::from("Schematic"), tag: Tag::Compound(s) },
+            Flavor::Java,
+        )
+        .unwrap();
+        let clip = read(&bytes).unwrap();
+        assert_eq!(clip.block([0, 0, 0]).unwrap().to_string(), "minecraft:stone");
+        assert_eq!(clip.block([1, 0, 0]), None, "palette entry 1 is not in the file");
+        assert_eq!(clip.block([2, 0, 0]).unwrap().to_string(), "minecraft:glass");
+        assert_eq!(clip.counts(), (2, 2));
     }
 
     #[test]

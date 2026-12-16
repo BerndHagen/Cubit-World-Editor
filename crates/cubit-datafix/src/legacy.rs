@@ -172,22 +172,93 @@ pub struct LegacyBox<'a> {
     pub block_entities: &'a mut Vec<([i32; 3], Compound)>,
 }
 
-/// The 1.13.2 state of each position of the box, as `minecraft:name[...]`.
-pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Vec<String> {
+/// The 1.13.2 states of a box: each position's index into `palette`, the
+/// states as `minecraft:name[...]`, each kind once. A box of millions of
+/// blocks holds a few hundred kinds, so whatever a state decides alone is
+/// worked out once per kind and not once per block.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Flattened {
+    pub palette: Vec<String>,
+    /// Per position, y then z then x (x fastest), as [`LegacyBox::ids`].
+    pub indices: Vec<u32>,
+}
+
+impl Flattened {
+    /// The state at position `i`.
+    #[must_use]
+    pub fn state(&self, i: usize) -> Option<&str> {
+        let p = *self.indices.get(i)?;
+        self.palette.get(p as usize).map(String::as_str)
+    }
+
+    /// Every position's state, in order.
+    #[must_use]
+    pub fn states(&self) -> Vec<String> {
+        self.indices.iter().map(|&p| self.palette[p as usize].clone()).collect()
+    }
+
+    /// The index of `state`, added to the palette when new.
+    fn intern(&mut self, seen: &mut HashMap<String, u32>, state: &str) -> u32 {
+        if let Some(&i) = seen.get(state) {
+            return i;
+        }
+        let i = u32::try_from(self.palette.len()).unwrap_or(u32::MAX);
+        self.palette.push(state.to_owned());
+        seen.insert(state.to_owned(), i);
+        i
+    }
+
+    /// Changes every state `change` names a new one for, kind by kind; kinds
+    /// that become the same are joined.
+    fn map(&mut self, change: impl Fn(&str) -> Option<String>) {
+        let mut palette: Vec<String> = Vec::with_capacity(self.palette.len());
+        let mut seen: HashMap<String, u32> = HashMap::with_capacity(self.palette.len());
+        let remap: Vec<u32> = std::mem::take(&mut self.palette)
+            .into_iter()
+            .map(|s| {
+                let s = change(&s).unwrap_or(s);
+                *seen.entry(s).or_insert_with_key(|s| {
+                    palette.push(s.clone());
+                    u32::try_from(palette.len() - 1).unwrap_or(u32::MAX)
+                })
+            })
+            .collect();
+        self.palette = palette;
+        for p in &mut self.indices {
+            *p = remap[*p as usize];
+        }
+    }
+}
+
+/// The 1.13.2 state of each position of the box ([`Flattened`]).
+pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Flattened {
     let t = tables();
     let [sx, sy, sz] = b.size.map(|v| v as usize);
     let index = |x: usize, y: usize, z: usize| (y * sz + z) * sx + x;
-    let mut states: Vec<String> = b
-        .ids
-        .iter()
-        .map(|&id| match t.blocks.get(usize::from(id)) {
-            Some(s) => (*s).to_owned(),
+    let mut flat = Flattened::default();
+    let mut seen: HashMap<String, u32> = HashMap::new();
+    // Each legacy id's state, looked up once: ids are `id << 4 | metadata`, at most 16 bits.
+    let mut by_id: Vec<Option<u32>> = vec![None; 1 << 16];
+    let mut unknown: HashMap<u16, u64> = HashMap::new();
+    flat.indices = Vec::with_capacity(b.ids.len());
+    for &id in b.ids {
+        let p = match by_id[usize::from(id)] {
+            Some(p) => p,
             None => {
-                report.lose(format!("block id {} (a mod's)", id >> 4));
-                "minecraft:air".to_owned()
+                let state = t.blocks.get(usize::from(id)).copied().unwrap_or("minecraft:air");
+                let p = flat.intern(&mut seen, state);
+                by_id[usize::from(id)] = Some(p);
+                p
             }
-        })
-        .collect();
+        };
+        if t.blocks.get(usize::from(id)).is_none() {
+            *unknown.entry(id >> 4).or_default() += 1;
+        }
+        flat.indices.push(p);
+    }
+    for (id, n) in unknown {
+        *report.lost.entry(format!("block id {id} (a mod's)")).or_default() += n;
+    }
     let mut at: HashMap<[i32; 3], usize> =
         b.block_entities.iter().enumerate().map(|(i, (p, _))| (*p, i)).collect();
     let mut removed: HashSet<usize> = HashSet::new();
@@ -206,8 +277,10 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Vec<String> {
     };
     let single = |k: &str| t.single.get(k).copied().unwrap_or("minecraft:air").to_owned();
     let map = |m: &str, k: &str| t.maps.get(&(m, k)).map(|s| (*s).to_owned());
+    // The state at a position, owned, as the fixes below change states as they go.
+    let state = |flat: &Flattened, i: usize| flat.state(i).unwrap_or("minecraft:air").to_owned();
     // Fixed in the game's order: section by section from the bottom, each by block id.
-    let mut order: Vec<usize> = (0..states.len()).filter(|&i| t.fix.contains(&(b.ids[i] >> 4))).collect();
+    let mut order: Vec<usize> = (0..b.ids.len()).filter(|&i| t.fix.contains(&(b.ids[i] >> 4))).collect();
     order.sort_by_key(|&i| (pos(i)[1] / 16, b.ids[i] >> 4, i));
     for i in order {
         let id = b.ids[i] >> 4;
@@ -215,7 +288,13 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Vec<String> {
         let int = |e: Option<usize>, key: &str, default: i64, entities: &Vec<([i32; 3], Compound)>| {
             e.and_then(|e| entities[e].1.get_i64(key)).unwrap_or(default)
         };
-        let up_name = above(i).map_or("minecraft:air", |a| name_of(&states[a])).to_owned();
+        let here = state(&flat, i);
+        let up_name = above(i).map_or_else(|| "minecraft:air".to_owned(), |a| name_of(&state(&flat, a)).to_owned());
+        let down_name = below(i).map_or_else(|| "minecraft:air".to_owned(), |d| name_of(&state(&flat, d)).to_owned());
+        let mut set = |flat: &mut Flattened, at: usize, s: &str| {
+            let p = flat.intern(&mut seen, s);
+            flat.indices[at] = p;
+        };
         match id {
             2 | 3 | 110 => {
                 let (block, snowy) = match id {
@@ -223,10 +302,9 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Vec<String> {
                     3 => ("minecraft:podzol", "SNOWY_PODZOL"),
                     _ => ("minecraft:mycelium", "SNOWY_MYCELIUM"),
                 };
-                if name_of(&states[i]) == block
-                    && matches!(up_name.as_str(), "minecraft:snow" | "minecraft:snow_layer")
+                if name_of(&here) == block && matches!(up_name.as_str(), "minecraft:snow" | "minecraft:snow_layer")
                 {
-                    states[i] = single(snowy);
+                    set(&mut flat, i, &single(snowy));
                 }
             }
             25 => {
@@ -234,64 +312,56 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Vec<String> {
                     let powered = int(Some(e), "powered", 0, b.block_entities) != 0;
                     let note = int(Some(e), "note", 0, b.block_entities).clamp(0, 24);
                     removed.insert(e);
-                    states[i] = map("NOTE_BLOCK_MAP", &format!("{powered}{note}"))
+                    let s = map("NOTE_BLOCK_MAP", &format!("{powered}{note}"))
                         .unwrap_or_else(|| map("NOTE_BLOCK_MAP", "false0").unwrap_or_default());
+                    set(&mut flat, i, &s);
                 }
             }
             26 => {
                 let colour = int(entity, "color", 0, b.block_entities);
                 if entity.is_some() && colour != 14 && (0..16).contains(&colour) {
-                    let s = &states[i];
                     let key = format!(
                         "{}{}{}{colour}",
-                        property(s, "facing"),
-                        property(s, "occupied"),
-                        property(s, "part")
+                        property(&here, "facing"),
+                        property(&here, "occupied"),
+                        property(&here, "part")
                     );
                     if let Some(m) = map("BED_BLOCK_MAP", &key) {
-                        states[i] = m;
+                        set(&mut flat, i, &m);
                     }
                 }
             }
             176 | 177 => {
                 let colour = int(entity, "Base", 0, b.block_entities);
                 if entity.is_some() && colour != 15 && (0..16).contains(&colour) {
-                    let side = property(&states[i], if id == 176 { "rotation" } else { "facing" });
+                    let side = property(&here, if id == 176 { "rotation" } else { "facing" });
                     if let Some(m) = map("BANNER_BLOCK_MAP", &format!("{side}_{colour}")) {
-                        states[i] = m;
+                        set(&mut flat, i, &m);
                     }
                 }
             }
             64 | 71 | 193..=197 => {
-                let s = states[i].clone();
-                let name = name_of(&s);
+                let name = name_of(&here);
                 if name.ends_with("_door")
-                    && property(&s, "half") == "lower"
-                    && let Some(a) = above(i).filter(|&a| name_of(&states[a]) == name)
+                    && property(&here, "half") == "lower"
+                    && let Some(a) = above(i).filter(|&a| name_of(&state(&flat, a)) == name)
                 {
-                    {
-                        let up = states[a].clone();
-                        let (facing, open) = (property(&s, "facing"), property(&s, "open"));
-                        let (hinge, powered) = (property(&up, "hinge"), property(&up, "powered"));
-                        if let Some(m) =
-                            map("DOOR_MAP", &format!("{name}{facing}lower{hinge}{open}{powered}"))
-                        {
-                            states[i] = m;
-                        }
-                        if let Some(m) =
-                            map("DOOR_MAP", &format!("{name}{facing}upper{hinge}{open}{powered}"))
-                        {
-                            states[a] = m;
-                        }
+                    let up = state(&flat, a);
+                    let (facing, open) = (property(&here, "facing"), property(&here, "open"));
+                    let (hinge, powered) = (property(&up, "hinge"), property(&up, "powered"));
+                    if let Some(m) = map("DOOR_MAP", &format!("{name}{facing}lower{hinge}{open}{powered}")) {
+                        set(&mut flat, i, &m);
+                    }
+                    if let Some(m) = map("DOOR_MAP", &format!("{name}{facing}upper{hinge}{open}{powered}")) {
+                        set(&mut flat, a, &m);
                     }
                 }
             }
             86 => {
-                let down = below(i).map_or("minecraft:air", |d| name_of(&states[d]));
-                if name_of(&states[i]) == "minecraft:carved_pumpkin"
-                    && matches!(down, "minecraft:grass_block" | "minecraft:dirt")
+                if name_of(&here) == "minecraft:carved_pumpkin"
+                    && matches!(down_name.as_str(), "minecraft:grass_block" | "minecraft:dirt")
                 {
-                    states[i] = single("PUMPKIN");
+                    set(&mut flat, i, &single("PUMPKIN"));
                 }
             }
             140 => {
@@ -300,15 +370,16 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Vec<String> {
                     let item = c.get_str("Item").unwrap_or("");
                     let key = format!("{item}{}", c.get_i64("Data").unwrap_or(0));
                     removed.insert(e);
-                    states[i] = map("FLOWER_POT_MAP", &key)
+                    let s = map("FLOWER_POT_MAP", &key)
                         .unwrap_or_else(|| map("FLOWER_POT_MAP", "minecraft:air0").unwrap_or_default());
+                    set(&mut flat, i, &s);
                 }
             }
             144 => {
                 if let Some(e) = entity {
                     let c = &mut b.block_entities[e].1;
                     let kind = c.get_i64("SkullType").unwrap_or(0);
-                    let facing = property(&states[i], "facing").to_owned();
+                    let facing = property(&here, "facing");
                     let key = if facing == "up" || facing == "down" {
                         format!("{kind}{}", c.get_i64("Rot").unwrap_or(0))
                     } else {
@@ -317,13 +388,12 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Vec<String> {
                     for k in ["SkullType", "facing", "Rot"] {
                         c.remove(k);
                     }
-                    states[i] = map("SKULL_MAP", &key)
-                        .unwrap_or_else(|| map("SKULL_MAP", "0north").unwrap_or_default());
+                    let s = map("SKULL_MAP", &key).unwrap_or_else(|| map("SKULL_MAP", "0north").unwrap_or_default());
+                    set(&mut flat, i, &s);
                 }
             }
-            175 if property(&states[i], "half") == "upper" => {
-                let down = below(i).map_or("minecraft:air", |d| name_of(&states[d]));
-                let upper = match down {
+            175 if property(&here, "half") == "upper" => {
+                let upper = match down_name.as_str() {
                     "minecraft:sunflower" => Some("UPPER_SUNFLOWER"),
                     "minecraft:lilac" => Some("UPPER_LILAC"),
                     "minecraft:tall_grass" => Some("UPPER_TALL_GRASS"),
@@ -333,18 +403,14 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Vec<String> {
                     _ => None,
                 };
                 if let Some(u) = upper {
-                    states[i] = single(u);
+                    set(&mut flat, i, &single(u));
                 }
             }
             _ => {}
         }
     }
     // A skull its block entity did not decide is air, as the game writes it.
-    for s in &mut states {
-        if name_of(s) == FILTER_ME {
-            "minecraft:air".clone_into(s);
-        }
-    }
+    flat.map(|s| (name_of(s) == FILTER_ME).then(|| "minecraft:air".to_owned()));
     // Block entities the flattening consumed, and those 1.13 has none for (1451).
     let mut kept = Vec::new();
     for (n, (p, c)) in std::mem::take(b.block_entities).into_iter().enumerate() {
@@ -358,47 +424,49 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Vec<String> {
     at.clear();
     *b.block_entities = kept;
     // Renames (1474, 1475, 1490), leaves (1496), then the renamening (1510).
-    for s in &mut states {
+    flat.map(|s| {
         let (name, props) = parts(s);
-        if let Some((_, to)) = BLOCK_RENAMES.iter().find(|(from, _)| *from == name) {
-            *s = join(to, &props);
-        }
-    }
-    leaves(&mut states, b.size);
-    for s in &mut states {
+        BLOCK_RENAMES.iter().find(|(from, _)| *from == name).map(|(_, to)| join(to, &props))
+    });
+    leaves(&mut flat, b.size);
+    flat.map(|s| {
         let (name, props) = parts(s);
-        if let Some(to) = t.rename_block.get(name) {
-            *s = join(to, &props);
-        }
-    }
-    states
+        t.rename_block.get(name).map(|to| join(to, &props))
+    });
+    flat
 }
+
+/// The six kinds of wood 1.12 has.
+const WOODS: [&str; 6] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"];
 
 fn is_log(name: &str) -> bool {
     let path = name.strip_prefix("minecraft:").unwrap_or(name);
-    let wood = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"];
-    wood.iter().any(|w| {
-        path == format!("{w}_log") || path == format!("stripped_{w}_log") || path == format!("{w}_bark")
-    })
+    let wood = |w: &str| WOODS.contains(&w);
+    path.strip_suffix("_log").is_some_and(|w| wood(w) || w.strip_prefix("stripped_").is_some_and(wood))
+        || path.strip_suffix("_bark").is_some_and(wood)
 }
 
 fn is_leaves(name: &str) -> bool {
     let path = name.strip_prefix("minecraft:").unwrap_or(name);
-    ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"].iter().any(|w| path == format!("{w}_leaves"))
+    path.strip_suffix("_leaves").is_some_and(|w| WOODS.contains(&w))
 }
 
 /// Leaves as 1.13 keeps them (`LeavesFix`): `persistent` where they did not
 /// decay, and `distance` from the nearest log through leaves, 7 at most.
-fn leaves(states: &mut [String], size: [u32; 3]) {
+fn leaves(flat: &mut Flattened, size: [u32; 3]) {
     let [sx, sy, sz] = size.map(|v| v as usize);
-    let mut distance: Vec<u8> = vec![u8::MAX; states.len()];
+    let logs: Vec<bool> = flat.palette.iter().map(|s| is_log(name_of(s))).collect();
+    let leafy: Vec<bool> = flat.palette.iter().map(|s| is_leaves(name_of(s))).collect();
+    if !leafy.contains(&true) {
+        return;
+    }
+    let mut distance: Vec<u8> = vec![u8::MAX; flat.indices.len()];
     let mut front: Vec<usize> = Vec::new();
-    for (i, s) in states.iter().enumerate() {
-        let name = name_of(s);
-        if is_log(name) {
+    for (i, &p) in flat.indices.iter().enumerate() {
+        if logs[p as usize] {
             front.push(i);
             distance[i] = 0;
-        } else if is_leaves(name) {
+        } else if leafy[p as usize] {
             distance[i] = 7;
         }
     }
@@ -407,27 +475,15 @@ fn leaves(states: &mut [String], size: [u32; 3]) {
         for &i in &front {
             let (y, rest) = (i / (sx * sz), i % (sx * sz));
             let (z, x) = (rest / sx, rest % sx);
-            let mut near = Vec::with_capacity(6);
-            if x > 0 {
-                near.push(i - 1);
-            }
-            if x + 1 < sx {
-                near.push(i + 1);
-            }
-            if z > 0 {
-                near.push(i - sx);
-            }
-            if z + 1 < sz {
-                near.push(i + sx);
-            }
-            if y > 0 {
-                near.push(i - sx * sz);
-            }
-            if y + 1 < sy {
-                near.push(i + sx * sz);
-            }
-            for n in near {
-                if distance[n] != u8::MAX && distance[n] > d && is_leaves(name_of(&states[n])) {
+            let mut near = [None; 6];
+            near[0] = (x > 0).then(|| i - 1);
+            near[1] = (x + 1 < sx).then(|| i + 1);
+            near[2] = (z > 0).then(|| i - sx);
+            near[3] = (z + 1 < sz).then(|| i + sx);
+            near[4] = (y > 0).then(|| i - sx * sz);
+            near[5] = (y + 1 < sy).then(|| i + sx * sz);
+            for n in near.into_iter().flatten() {
+                if distance[n] != u8::MAX && distance[n] > d && leafy[flat.indices[n] as usize] {
                     distance[n] = d;
                     next.push(n);
                 }
@@ -435,18 +491,30 @@ fn leaves(states: &mut [String], size: [u32; 3]) {
         }
         front = next;
     }
-    for (i, s) in states.iter_mut().enumerate() {
-        let name = name_of(s).to_owned();
-        if is_leaves(&name) {
-            let persistent = property(s, "decayable") == "false";
-            *s = join(
-                &name,
-                &[
-                    ("distance", &distance[i].to_string()),
-                    ("persistent", if persistent { "true" } else { "false" }),
-                ],
-            );
+    // Each kind of leaves at each distance becomes one state.
+    let mut seen: HashMap<String, u32> =
+        flat.palette.iter().enumerate().map(|(i, s)| (s.clone(), u32::try_from(i).unwrap_or(u32::MAX))).collect();
+    let mut made: HashMap<(u32, u8), u32> = HashMap::new();
+    for i in 0..flat.indices.len() {
+        let p = flat.indices[i];
+        if !leafy[p as usize] {
+            continue;
         }
+        let key = (p, distance[i]);
+        let to = if let Some(&to) = made.get(&key) {
+            to
+        } else {
+            let s = &flat.palette[p as usize];
+            let persistent = property(s, "decayable") == "false";
+            let state = join(
+                name_of(s),
+                &[("distance", &distance[i].to_string()), ("persistent", if persistent { "true" } else { "false" })],
+            );
+            let to = flat.intern(&mut seen, &state);
+            made.insert(key, to);
+            to
+        };
+        flat.indices[i] = to;
     }
 }
 
@@ -540,11 +608,11 @@ pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, Chunk
             Some(([p[0] - origin[0], p[1], p[2] - origin[2]], c.clone()))
         })
         .collect();
-    let states = flatten_blocks(LegacyBox { size, ids: &ids, block_entities: &mut block_entities }, report);
+    let blocks = flatten_blocks(LegacyBox { size, ids: &ids, block_entities: &mut block_entities }, report);
     let state_at = |p: [i32; 3]| -> Option<&str> {
         let [x, y, z] = p.map(|v| usize::try_from(v).ok());
         let (x, y, z) = (x.filter(|x| *x < 16)?, y?, z.filter(|z| *z < 16)?);
-        states.get((y * 16 + z) * 16 + x).map(String::as_str)
+        blocks.state((y * 16 + z) * 16 + x)
     };
     let tile_entities: Vec<Tag> = block_entities
         .into_iter()
@@ -607,14 +675,15 @@ pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, Chunk
     let mut chunk = Chunk::from_nbt(NamedTag::new(Tag::Compound(top)))?;
     for sy in 0..i32::try_from(height).unwrap_or(0) {
         let from = usize::try_from(sy).unwrap_or(0) * 4096;
-        let section = &states[from..from + 4096];
-        if section.iter().all(|s| s == "minecraft:air") && !lit_has(&sections, sy) {
+        let section = &blocks.indices[from..from + 4096];
+        if section.iter().all(|&p| blocks.palette[p as usize] == "minecraft:air") && !lit_has(&sections, sy) {
             continue;
         }
         let mut palette: Vec<BlockState> = Vec::new();
         let mut seen: HashMap<&str, u16> = HashMap::new();
         let mut indices = Vec::with_capacity(4096);
-        for s in section {
+        for &p in section {
+            let s = &blocks.palette[p as usize];
             let i = match seen.get(s.as_str()) {
                 Some(&i) => i,
                 None => {
@@ -1044,9 +1113,9 @@ mod tests {
         let mut be: Vec<([i32; 3], Compound)> =
             entities.into_iter().map(|(y, s)| ([0, y, 0], snbt(s))).collect();
         let size = [1, u32::try_from(ids.len()).unwrap(), 1];
-        let states =
+        let flat =
             flatten_blocks(LegacyBox { size, ids: &ids, block_entities: &mut be }, &mut Report::default());
-        (states, be)
+        (flat.states(), be)
     }
 
     #[test]

@@ -98,6 +98,7 @@ export function StructureLibrary({ draw, onImport, onBrowse, onClose }: Props) {
             unknown: preview.unknown,
             tooLarge: preview.tooLarge,
             drawn: png !== null,
+            scale: preview.scale,
           };
           // A picture the view could not draw is not kept: the next time may draw it.
           if (png || !preview.mesh) await api.structures.store(path, info, png).catch(() => undefined);
@@ -346,6 +347,7 @@ function Card({ file, picture, selected, onSelect, onOpen }: { file: StructureEn
     FORMAT_LABEL[file.format],
     info ? `${formatCount(info.blocks)} blocks, data version ${info.dataVersion}` : null,
     info && info.unknown > 0 ? `${info.unknown} kinds of block this world’s version does not have are left out` : null,
+    info && info.scale > 1 ? `Too large to draw block for block: the picture shows it ${info.scale} times smaller, each block standing for ${info.scale} × ${info.scale} × ${info.scale}` : null,
   ]
     .filter(Boolean)
     .join('\n');
@@ -367,6 +369,7 @@ function Card({ file, picture, selected, onSelect, onOpen }: { file: StructureEn
     >
       <div className="structure-art" aria-busy={picture?.kind === 'drawing'}>
         {art}
+        {info && info.scale > 1 && picture?.kind === 'done' && picture.url && <span className="structure-scale">Drawn 1:{info.scale}</span>}
       </div>
       <div className="structure-name">{file.name}</div>
       <div className="structure-facts">{facts}</div>

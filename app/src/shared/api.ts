@@ -1208,6 +1208,8 @@ export interface StructurePictureInfo {
   tooLarge: boolean;
   /** False when there is no picture: no blocks, or too large. */
   drawn: boolean;
+  /** How many times smaller than the file the picture's blocks are: 1, or more for a box too large to draw whole. */
+  scale: number;
 }
 
 export interface StructureCached {
@@ -1227,6 +1229,8 @@ export interface StructurePreview {
   dataVersion: number;
   unknown: number;
   tooLarge: boolean;
+  /** How many times smaller than the file the mesh is along each axis: 1, or more for a box too large to mesh whole. */
+  scale: number;
 }
 
 export interface CubitApi {

@@ -6,7 +6,7 @@
 // position into hover moves, and pointer lock leaves that cursor in the
 // middle of the window.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,14 +34,16 @@ export function stepDone(name) {
 }
 
 /**
- * Starts the app. With `stallSeconds`, a watchdog ends a run in which no
+ * Starts the app. `settings` is written as its settings file first. With `stallSeconds`, a watchdog ends a run in which no
  * step finished for that long: it says after which step, keeps a picture of
  * the window in the temp folder, closes the app and exits with 2, so a stall
  * is reported instead of waiting forever. A check failing with an error
  * closes the app too.
  */
-export async function launchApp({ saves, port = 9339, debug = false, env = {}, stallSeconds = 0 }) {
+export async function launchApp({ saves, port = 9339, debug = false, env = {}, stallSeconds = 0, settings = null }) {
   const userData = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-data-'));
+  // Settings to start with, such as the schematic library's folder.
+  if (settings) writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
   const backups = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-backups-'));
   const stages = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-stages-'));
   const app = spawn(electronPath, ['.', `--remote-debugging-port=${port}`], {

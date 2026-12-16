@@ -1943,14 +1943,26 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       /** The schematic library's pictures are drawn on a canvas of their own, made on first use. */
       let pictureContext: GPUCanvasContext | null = null;
       let pictureProbe: OffscreenCanvasRenderingContext2D | null = null;
+      // The columns the view streams, asked for and kept while within reach.
+      // Chunk positions as numbers, not strings, so the sets cost no garbage.
+      const OFFSET = 2 ** 21;
+      const columnKey = (x: number, z: number) => (x + OFFSET) * 2 ** 22 + (z + OFFSET);
+      const keyX = (key: number) => Math.floor(key / 2 ** 22) - OFFSET;
+      const keyZ = (key: number) => (key % 2 ** 22) - OFFSET;
+      const requested = new Set<number>();
+      /**
+       * Meshes changed columns again. Judged by what the view streams, not by
+       * what is on the GPU: a column with nothing to draw (a deleted chunk)
+       * has no mesh there, and undoing the delete must still draw it.
+       */
       const redraw = (columns: [number, number][]) => {
-        const wanted = columns.filter(([x, z]) => drawn.has(x, z));
+        const wanted = columns.filter(([x, z]) => requested.has(columnKey(x, z)));
         for (let i = 0; i < wanted.length; i += BATCH) {
           const batch = wanted.slice(i, i + BATCH);
           api.viewer
             .mesh(batch.flat())
             .then((bytes) => {
-              if (!disposed) for (const column of parseBatch(bytes)) drawn.upload(column);
+              if (!disposed) for (const column of parseBatch(bytes)) if (requested.has(columnKey(column.x, column.z))) drawn.upload(column);
             })
             .catch((e: Error) => !disposed && setPhase({ kind: 'error', message: e.message }));
         }
@@ -1965,7 +1977,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         setGhost: (bytes, at) => (bytes ? drawn.setGhost(parseBatch(bytes), at) : drawn.clearGhost()),
         moveGhost: (at) => drawn.moveGhost(at),
         redraw,
-        redrawAll: () => redraw([...drawn.keys()].map((c) => [c.x, c.z])),
+        redrawAll: () => redraw([...requested].map((key) => [keyX(key), keyZ(key)])),
         goTo: (position, yaw, pitch) => {
           [camera.x, camera.y, camera.z] = position;
           if (yaw !== undefined) camera.yaw = yaw;
@@ -2013,12 +2025,6 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       let pending = 0;
       let streamed: { cx: number; cz: number; radius: number } | null = null;
       let runAgain = false;
-      // Chunk positions as numbers, not strings, so the sets cost no garbage.
-      const OFFSET = 2 ** 21;
-      const columnKey = (x: number, z: number) => (x + OFFSET) * 2 ** 22 + (z + OFFSET);
-      const keyX = (key: number) => Math.floor(key / 2 ** 22) - OFFSET;
-      const keyZ = (key: number) => (key % 2 ** 22) - OFFSET;
-      const requested = new Set<number>();
       const stream = () => {
         if (!renderer || disposed) return;
         const radius = distanceRef.current;

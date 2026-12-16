@@ -127,7 +127,7 @@ export interface NativeViewer {
   mesh(columns: number[]): Promise<Buffer>;
   pastePreview(quarters: number, mirror: string): Promise<Buffer | null>;
   /** A structure file meshed in this world's version, without touching the clipboard. */
-  structurePreview(path: string): Promise<{ mesh?: Buffer | null; size: number[]; content?: number[] | null; blocks: number; dataVersion: number; unknown: number; tooLarge: boolean }>;
+  structurePreview(path: string): Promise<{ mesh?: Buffer | null; size: number[]; content?: number[] | null; blocks: number; dataVersion: number; unknown: number; tooLarge: boolean; scale: number }>;
   /** The world around block x, y, z as a player standing there sees it: columns within `radius` chunks, and the ground below the point. */
   panorama(x: number, y: number, z: number, radius: number): Promise<{ mesh: Buffer; ground?: number | null; nearby?: number | null; columns: number; towardLand?: number | null }>;
   /** The yaw facing the chunks within `radius` chunks of block x, z where they do not lie all around it. */

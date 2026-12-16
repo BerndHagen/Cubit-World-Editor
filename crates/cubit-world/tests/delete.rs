@@ -71,6 +71,41 @@ fn a_deleted_chunk_is_gone_until_undone_and_saving_removes_it() {
     assert!(world.join("region/r.-1.0.mca").exists(), "the other region stays");
 }
 
+/// A chunk edited and then deleted comes back on undo as the edit left it,
+/// not as the world on disk has it, and undoing the edit too leaves nothing staged.
+#[test]
+fn undoing_a_delete_brings_back_the_chunk_with_its_staged_edits() {
+    let dir = TempDir::new("delete-edited");
+    let world = world(&dir.0);
+    let stage_dir = dir.0.join("stage");
+    let mut stage = Stage::open(&stage_dir, &world).unwrap();
+
+    let glass = Operation::fill(
+        "Glass",
+        Dimension::Overworld,
+        Selection::between([1, 64, 1], [2, 64, 2]),
+        Pattern::single("glass".parse().unwrap()),
+        None,
+    );
+    stage.apply(&glass).unwrap();
+    let Some(Staged::Document(edited)) = staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap() else {
+        panic!("the fill stages the chunk");
+    };
+
+    assert_eq!(stage.apply(&delete([2, 60, 2], [4, 70, 4])).unwrap().deleted, 1);
+    assert_eq!(staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap(), Some(Staged::Gone));
+
+    stage.undo().unwrap();
+    assert_eq!(
+        staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap(),
+        Some(Staged::Document(edited)),
+        "undone, the chunk is back byte for byte as the fill left it"
+    );
+    stage.undo().unwrap();
+    assert_eq!(staged_in(&stage_dir, Dimension::Overworld, 0, 0).unwrap(), None, "both undone, nothing is staged");
+    assert!(stage.changes().unwrap().is_empty(), "and saving would write nothing");
+}
+
 #[test]
 fn chunks_of_two_regions_are_deleted_from_both() {
     let dir = TempDir::new("delete-two");

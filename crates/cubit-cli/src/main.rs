@@ -8,6 +8,8 @@ use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, Session};
 use cubit_world::clipboard::Clipboard;
 use cubit_world::edit::set_block;
+use cubit_world::expr::Expr;
+use cubit_world::formula::{Formula, Frame, Origin, REVOLVE_MAX, Revolution};
 use cubit_world::region::Region;
 use cubit_world::shape::{LineStyle, SHAPE_MAX, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{
@@ -161,6 +163,23 @@ Usage:
       trim <x1> <y1> <z1> <x2> <y2> <z2> [mask] [nether|end]
                                 the smallest box holding the box's blocks
                                 the mask matches, or every block but air
+      generate <x1> <y1> <z1> <x2> <y2> <z2> <pattern> <expression>
+               [raw|center|at=x,y,z] [hollow] [nether|end]
+                                the blocks of the box for which WorldEdit's
+                                expression is above 0; x, y and z run from -1
+                                to 1 across the box, or are the world's own
+                                (raw), or count from its center or a place
+      generate-biome <x1> <y1> <z1> <x2> <y2> <z2> <biome> <expression>
+               [raw|center|at=x,y,z] [hollow] [nether|end]
+                                the same, for the biome
+      deform <x1> <y1> <z1> <x2> <y2> <z2> <expression>
+               [raw|center|at=x,y,z] [nether|end]
+                                each block taken from where the expression
+                                leaves x, y and z, such as y-=0.2*sin(x*5)
+      revolve <x1> <y1> <z1> <x2> <y2> <z2> <count> <x> <z> [nether|end]
+                                the box repeated to count copies evenly around
+                                an upright axis; 10 is the middle of block 10,
+                                10.5 its border to the next
       fill-hole <x> <y> <z> <pattern> <radius> [depth] [around] [nether|end]
                                 fill the air of a hole from a block of air at
                                 its top, straight down (a depth of 1 without
@@ -295,9 +314,7 @@ Usage:
       save                      write the staged changes into the world
       discard                   drop them
                                 A pattern is blocks with weights, such as
-                                stone or 60%stone_bricks,40%cracked_stone_bricks;
-                                a mask lists the blocks to replace, such as
-                                stone,oak_log[axis=y].
+                                stone or 60%stone_bricks,40%cracked_stone_bricks.
   cubit biome-at <world-folder> <x> <y> <z> [nether|end]
                                 Show the biome at a block, edits staged and
                                 not saved included
@@ -1602,7 +1619,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         [
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
             | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "delete-chunks"
-            | "prune" | "drain" | "settle"),
+            | "prune" | "drain" | "settle" | "generate" | "generate-biome" | "deform" | "revolve"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -1620,7 +1637,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             "preview",
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
             | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "delete-chunks"
-            | "prune" | "drain" | "settle"),
+            | "prune" | "drain" | "settle" | "generate" | "generate-biome" | "deform" | "revolve"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -2016,6 +2033,83 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                 None,
             )
             .ok_or_else(|| "the line holds no blocks".into())
+        }
+        "generate" | "generate-biome" | "deform" => {
+            let v: [i32; 6] = whole_numbers(args)?;
+            let selection = Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
+            let deform = kind == "deform";
+            let (what, rest) =
+                if deform { (None, &args[6..]) } else { (args.get(6), args.get(7..).unwrap_or(&[])) };
+            let (Some((text, rest)), true) = (rest.split_first(), deform || what.is_some()) else {
+                return Err(match kind {
+                    "deform" => "deform needs a box and an expression",
+                    "generate" => "generate needs a box, a pattern and an expression",
+                    _ => "generate-biome needs a box, a biome and an expression",
+                }
+                .into());
+            };
+            let (mut origin, mut hollow) = (Origin::Scaled, false);
+            for w in rest.iter().filter(|w| !is_dimension(w)) {
+                match *w {
+                    "raw" => origin = Origin::World,
+                    "center" | "centre" => origin = Origin::Centre,
+                    "hollow" if !deform => hollow = true,
+                    other => {
+                        let at: Option<Vec<f64>> = other
+                            .strip_prefix("at=")
+                            .and_then(|t| t.split(',').map(|n| n.parse().ok()).collect());
+                        match at.and_then(|v| <[f64; 3]>::try_from(v).ok()) {
+                            Some(at) => origin = Origin::At(at),
+                            None => {
+                                return Err(format!("{other} is not understood here; see cubit help").into());
+                            }
+                        }
+                    }
+                }
+            }
+            let expr = Expr::parse(text).map_err(|e| e.to_string())?;
+            let dimension = dimension_in(rest)?;
+            let op = if deform {
+                Operation::deform(
+                    format!("Deform by {text}"),
+                    dimension,
+                    Region::Box(selection),
+                    expr,
+                    origin,
+                )
+            } else {
+                let what = *what.ok_or("a pattern or biome is missing")?;
+                let formula = Formula::new(expr, Frame::over(&selection, origin), hollow);
+                let region = Region::Formula(formula, Box::new(Region::Box(selection)));
+                let name = format!("Generate {what} where {text}");
+                if kind == "generate" {
+                    Operation::fill_region(name, dimension, region, parse_pattern(what)?, None)
+                } else {
+                    Operation::set_biome(name, dimension, region, what, None)
+                }
+            };
+            op.ok_or_else(|| "the box holds no blocks".into())
+        }
+        "revolve" => {
+            let v: [i32; 6] = whole_numbers(args)?;
+            let (Some(count), Some(x), Some(z)) = (args.get(6), args.get(7), args.get(8)) else {
+                return Err("revolve needs a box, how many copies, and the axis's x and z".into());
+            };
+            none_left(&args[9..], &[])?;
+            let count: u32 = count.parse().map_err(|_| format!("{count} is not a number of copies"))?;
+            let half = |t: &str| t.parse::<f64>().ok().filter(|v| (v * 2.0).fract() == 0.0);
+            let (Some(ax), Some(az)) = (half(x), half(z)) else {
+                return Err("the axis is at a whole block or a half one, such as 10 or 10.5".into());
+            };
+            let from = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+            let turn = Revolution { count, axis: [ax, az] };
+            Operation::revolve(
+                format!("Revolve to {count} around {x} {z}"),
+                dimension_in(&args[9..])?,
+                from,
+                turn,
+            )
+            .ok_or_else(|| format!("revolve makes 2 to {REVOLVE_MAX}").into())
         }
         "overlay" => {
             let v: [i32; 6] = whole_numbers(args)?;

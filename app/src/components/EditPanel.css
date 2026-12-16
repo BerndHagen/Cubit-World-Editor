@@ -64,6 +64,31 @@
   margin: 0 -6px 0 0;
 }
 
+.edit-formula {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 78px;
+  margin: 8px 0;
+  padding: 6px 8px;
+  resize: vertical;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--input);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+.edit-formula:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.edit-formula-example {
+  width: 100%;
+}
+
 .edit-head-links {
   display: flex;
   gap: 14px;

@@ -47,7 +47,7 @@ use crate::edit::{Replacement, rewrite_region};
 use crate::entity::Placer;
 use crate::place::place_in_chunk;
 use crate::region::{Region, touches};
-use crate::transform::Transform;
+use crate::transform::{Mirror, Transform};
 use crate::{Dimension, Error, Layout, Result, data_version};
 
 fn stage_error(reason: impl Into<String>) -> Error {
@@ -448,6 +448,16 @@ pub enum Edit {
     /// towards the outside, and everything it encloses becomes the pattern
     /// (WorldEdit's `//hollow`); see [`crate::hollow`].
     Hollow { thickness: u32, pattern: Pattern },
+    /// Each block of the region replaced by the one a formula takes it
+    /// from, its data with it, all read as they were before (WorldEdit's
+    /// `//deform`); see [`crate::formula`]. Above and below the world is
+    /// air; a block taken from a chunk not generated stays.
+    Deform(crate::formula::Deformation),
+    /// Copies of `from` turned about an upright axis, the region the box
+    /// they lie in (WorldEdit's `//revolve`): their air leaves what is
+    /// there, entities are not copied. Blocks are turned by the nearest
+    /// quarter.
+    Revolve { turn: crate::formula::Revolution, from: Region },
     /// The grass, dirt and stone of each column made as the ground is
     /// (WorldEdit's `//naturalize`): below the column's highest of them in
     /// the region, grass, then three of dirt, then stone. Other blocks stay,
@@ -496,6 +506,13 @@ pub struct Hole {
     /// Every way under the start's level, not only straight down.
     pub around: bool,
 }
+
+/// Names for a block the one it is taken from and how that is turned, with
+/// a test for whether a block is there and not air.
+type TakenFrom<'a> = dyn Fn([i32; 3], &dyn Fn([i32; 3]) -> bool) -> Option<([i32; 3], Transform)> + Sync + 'a;
+
+/// The most blocks a deformation or a revolution spans.
+pub const TAKEN_MAX: u64 = 16 << 20;
 
 /// What a fluid edit does to the region's water and lava (WorldEdit's
 /// `//drain`, `/fixwater`, `/fixlava`).
@@ -772,6 +789,49 @@ impl Operation {
             selection,
             region,
             edit: Edit::Fluids(fluids),
+            global_mask: None,
+        })
+    }
+
+    /// Takes each block of a region from where a formula says; `None` for a
+    /// region without blocks.
+    pub fn deform(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        expr: crate::expr::Expr,
+        origin: crate::formula::Origin,
+    ) -> Option<Self> {
+        let selection = region.bounds()?;
+        let frame = crate::formula::Frame::over(&selection, origin);
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region,
+            edit: Edit::Deform(crate::formula::Deformation { expr, frame }),
+            global_mask: None,
+        })
+    }
+
+    /// Repeats a region around an upright axis; `None` for a region without
+    /// blocks or fewer than 2 copies.
+    pub fn revolve(
+        name: impl Into<String>,
+        dimension: Dimension,
+        from: Region,
+        turn: crate::formula::Revolution,
+    ) -> Option<Self> {
+        if !(2..=crate::formula::REVOLVE_MAX).contains(&turn.count) {
+            return None;
+        }
+        let selection = turn.bounds(&from.bounds()?);
+        Some(Self {
+            name: name.into(),
+            dimension,
+            selection,
+            region: Region::Box(selection),
+            edit: Edit::Revolve { turn, from },
             global_mask: None,
         })
     }
@@ -2141,6 +2201,8 @@ impl Stage {
             | Edit::Overlay { .. }
             | Edit::Biome { .. }
             | Edit::Hollow { .. }
+            | Edit::Deform(_)
+            | Edit::Revolve { .. }
             | Edit::Naturalize
             | Edit::DeleteChunks
             | Edit::Prune { .. }
@@ -2162,6 +2224,17 @@ impl Stage {
         // A terrain brush: what it sets, worked out across the whole region first, by chunk.
         let terrain = match &op.edit {
             Edit::Terrain(t) => Some(self.terrain_plan(op, t, &regions, progress)?),
+            Edit::Deform(d) => {
+                Some(self.taken_plan(op, &regions, progress, &|p, _| {
+                    d.source(p).map(|s| (s, Transform::IDENTITY))
+                })?)
+            }
+            Edit::Revolve { turn, from } => {
+                let turned = |q| Transform::new(crate::transform::Rotation::from_quarters(q), Mirror::None);
+                Some(self.taken_plan(op, &regions, progress, &|p, solid| {
+                    turn.sources(p).find(|(s, _)| from.contains(*s) && solid(*s)).map(|(s, q)| (s, turned(q)))
+                })?)
+            }
             _ => None,
         };
         // Hollowing: the blocks it replaces, found across the whole region first.
@@ -2339,6 +2412,8 @@ impl Stage {
                             (
                                 Edit::Smooth { .. }
                                 | Edit::Terrain(_)
+                                | Edit::Deform(_)
+                                | Edit::Revolve { .. }
                                 | Edit::Overlay { .. }
                                 | Edit::Naturalize
                                 | Edit::DeleteChunks
@@ -2867,6 +2942,125 @@ impl Stage {
             by_chunk.entry((p[0].div_euclid(16), p[2].div_euclid(16))).or_default().data.push((p, d, same));
         }
         Ok(by_chunk)
+    }
+
+    /// What an edit sets whose blocks each come from elsewhere, by chunk:
+    /// `from` names for a block of the region the one it is taken from and
+    /// how that is turned, asking whether a block is there and not air.
+    /// Everything is read before anything is staged.
+    fn taken_plan(
+        &self,
+        op: &Operation,
+        regions: &RegionCache,
+        progress: &Progress,
+        from: &TakenFrom<'_>,
+    ) -> Result<HashMap<(i32, i32), crate::terrain::Planned>> {
+        /// A chunk blocks are taken from, with its blocks' data by position.
+        struct Source {
+            chunk: Chunk,
+            heights: Option<(i32, i32)>,
+            data: HashMap<[i32; 3], Compound>,
+        }
+        /// `None` where the game has not generated the chunk.
+        type Found = Option<Arc<Source>>;
+        let sel = op.selection;
+        let volume: u64 = (0..3).map(|a| u64::from((sel.max[a] - sel.min[a] + 1).unsigned_abs())).product();
+        if volume > TAKEN_MAX {
+            return Err(stage_error(format!(
+                "this reaches {volume} blocks; at most {TAKEN_MAX} are worked on at once"
+            )));
+        }
+        // A source may lie anywhere: chunks are read as they are asked for and kept for the others.
+        let read: Mutex<HashMap<(i32, i32), Found>> = Mutex::new(HashMap::new());
+        let failed: Mutex<Option<Error>> = Mutex::new(None);
+        let source = |p: [i32; 3]| -> Found {
+            let key = (p[0].div_euclid(16), p[2].div_euclid(16));
+            if let Some(found) = read.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+                return found.clone();
+            }
+            let made = match self.current_chunk(op.dimension, key.0, key.1, regions) {
+                Ok(chunk) => chunk.map(|chunk| {
+                    let data = chunk
+                        .block_entities()
+                        .filter_map(|b| Some((b.position()?, b.nbt().clone())))
+                        .collect();
+                    Arc::new(Source { heights: chunk_heights(&chunk), data, chunk })
+                }),
+                Err(e) => {
+                    *failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
+                    None
+                }
+            };
+            read.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(key).or_insert(made).clone()
+        };
+        let air = BlockState::new("minecraft:air");
+        let chunks: Vec<(i32, i32)> = sel.chunks().collect();
+        let plans = parallel(&chunks, progress, false, |&(cx, cz)| {
+            let test = op.region.chunk_test(cx, cz);
+            let mut planned = crate::terrain::Planned::default();
+            if test.is_empty() {
+                return Ok(((cx, cz), planned));
+            }
+            let Some(here) = source([cx * 16, 0, cz * 16]) else { return Ok(((cx, cz), planned)) };
+            // The last chunk taken from: neighbours mostly come from the same one.
+            let last: std::cell::RefCell<Option<((i32, i32), Found)>> = std::cell::RefCell::new(None);
+            let chunk_of = |p: [i32; 3]| {
+                let key = (p[0].div_euclid(16), p[2].div_euclid(16));
+                if let Some((k, s)) = &*last.borrow()
+                    && *k == key
+                {
+                    return s.clone();
+                }
+                let s = source(p);
+                *last.borrow_mut() = Some((key, s.clone()));
+                s
+            };
+            let block_at = |s: &Source, p: [i32; 3]| {
+                let inside = s.heights.is_some_and(|(lo, hi)| (lo..=hi).contains(&p[1]));
+                let block = inside.then(|| s.chunk.block(local(p[0]), p[1], local(p[2]))).flatten();
+                block.cloned().unwrap_or_else(|| air.clone())
+            };
+            let solid = |p: [i32; 3]| chunk_of(p).is_some_and(|s| !is_air(&block_at(&s, p)));
+            let version = here.chunk.data_version();
+            for y in sel.min[1]..=sel.max[1] {
+                if progress.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                if !holds_blocks(&here.chunk, y) {
+                    continue;
+                }
+                for z in sel.min[2].max(cz * 16)..=sel.max[2].min(cz * 16 + 15) {
+                    for x in sel.min[0].max(cx * 16)..=sel.max[0].min(cx * 16 + 15) {
+                        let p = [x, y, z];
+                        if !test.contains(p) {
+                            continue;
+                        }
+                        let Some((at, turn)) = from(p, &solid).filter(|(at, _)| *at != p) else { continue };
+                        let Some(there) = chunk_of(at) else { continue };
+                        let block = block_at(&there, at);
+                        let full = cubit_registry::complete(&block, there.chunk.data_version());
+                        let state = if turn.is_identity() { full.into_owned() } else { turn.state(&full) };
+                        let now = block_at(&here, p);
+                        let same = *cubit_registry::complete(&now, version) == state;
+                        let data = there.data.get(&at);
+                        if same && data.is_none() {
+                            continue;
+                        }
+                        if let Some(data) = data {
+                            planned.data.push((p, data.clone(), same));
+                        }
+                        if !same {
+                            planned.blocks.push((p, state));
+                        }
+                    }
+                }
+            }
+            Ok(((cx, cz), planned))
+        })?;
+        match failed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
+            Some(e) => Err(e),
+            None => Ok(plans.into_iter().collect()),
+        }
     }
 
     fn hollow_plan(

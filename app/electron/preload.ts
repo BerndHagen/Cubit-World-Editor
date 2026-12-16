@@ -90,6 +90,7 @@ const api: CubitApi = {
     blockState: (dimension, at) => invoke('editor:block-state', dimension, at),
     clipboardCount: () => invoke('editor:clipboard-count'),
     maskProblem: (text) => invoke('editor:mask-problem', text),
+    expressionProblem: (text) => invoke('editor:expression-problem', text),
     setGlobalMask: (text) => invoke('editor:set-global-mask', text),
     cut: (dimension, region) => invoke('editor:cut', dimension, region),
     selectWand: (dimension, at, exact, hole) => invoke('editor:select-wand', dimension, at, exact, hole),

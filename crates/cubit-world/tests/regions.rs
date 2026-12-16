@@ -11,6 +11,8 @@ use common::{TempDir, chunk_at, world};
 use cubit_chunk::{BlockState, Chunk};
 use cubit_nbt::Flavor;
 use cubit_world::Dimension;
+use cubit_world::expr::Expr;
+use cubit_world::formula::{Formula, Frame, Origin, Revolution};
 use cubit_world::hull::Hull;
 use cubit_world::region::{Inscribed, Region};
 use cubit_world::shape::{LineStyle, Shape, ShapeKind, Shell, line};
@@ -331,4 +333,76 @@ fn several_regions_at_once_change_each_block_once() {
     assert_eq!(name(&west, [-7, 71, 5]), "minecraft:stone");
     assert!(union.reaches_chunk(-1, 0) && union.reaches_chunk(0, 0) && !union.reaches_chunk(0, 1));
     assert!(Region::Union(Vec::new()).bounds().is_none());
+}
+
+#[test]
+fn a_formula_takes_its_blocks_of_a_region() {
+    let (_dir, world, mut stage) = setup("regions-formula");
+    let s = Selection::between([2, 66, 2], [12, 76, 12]);
+    let formula = |text: &str, origin, hollow| {
+        let f = Formula::new(Expr::parse(text).unwrap(), Frame::over(&s, origin), hollow);
+        Region::Formula(f, Box::new(Region::Box(s)))
+    };
+    // x, y and z run from -1 to 1: the ball that touches the sides, in blocks of 5.
+    let ball = formula("x*x + y*y + z*z <= 1", Origin::Scaled, false);
+    let want = blocks_of(&Region::Box(s))
+        .into_iter()
+        .filter(|[x, y, z]| (x - 7).pow(2) + (y - 71).pow(2) + (z - 7).pow(2) <= 25)
+        .count();
+    assert_eq!(fill(&mut stage, ball, "minecraft:stone"), want as u64);
+    assert_eq!(name(&staged(&stage, &world, 0), [7, 76, 7]), "minecraft:stone");
+    // Cut off by the selection a hollow shape stays open there.
+    let floor = formula("y < 70", Origin::World, true);
+    assert_eq!(blocks_of(&floor).len(), 121, "only the top, as the formula goes on below and beside");
+}
+
+#[test]
+fn a_deformation_takes_blocks_from_where_it_says_with_their_data() {
+    let (_dir, world, mut stage) = setup("regions-deform");
+    let d = Dimension::Overworld;
+    // Chests at x 1 to 3, y 64, z 0. Each block from 4 to the west, across the chunk border.
+    let s = Selection::between([-6, 64, 0], [6, 65, 0]);
+    let shift = |text: &str| {
+        Operation::deform("Deform", d, Region::Box(s), Expr::parse(text).unwrap(), Origin::World).unwrap()
+    };
+    let before = staged(&stage, &world, 0).block_entities().count();
+    let said = stage.preview(&shift("x += 4")).unwrap();
+    let done = stage.apply(&shift("x += 4")).unwrap();
+    assert_eq!((said.blocks, done.blocks), (done.blocks, 6), "three chests come, three go");
+    assert!(done.removed.is_empty(), "{:?}", done.removed);
+    let (west, c) = (staged(&stage, &world, -1), staged(&stage, &world, 0));
+    for x in [-3, -2, -1] {
+        assert_eq!(name(&west, [x, 64, 0]), "minecraft:chest");
+    }
+    assert_eq!(name(&c, [1, 64, 0]), "minecraft:air");
+    assert_eq!(west.block_entities().count(), before);
+    assert_eq!(c.block_entities().count(), 0);
+    // Nothing that has no place to come from changes.
+    assert_eq!(stage.preview(&shift("x = sqrt(0-1)")).unwrap().blocks, 0);
+}
+
+#[test]
+fn a_revolution_repeats_a_region_around_its_axis() {
+    let (_dir, world, mut stage) = setup("regions-revolve");
+    let d = Dimension::Overworld;
+    let stairs = Pattern::single("minecraft:oak_stairs[facing=north]".parse().unwrap());
+    let one = Selection::between([8, 70, 4], [8, 70, 4]);
+    stage.apply(&Operation::fill("Stairs", d, one, stairs, None)).unwrap();
+    let turn = |count| Revolution { count, axis: [8.0, 8.0] };
+    let from = Region::Box(Selection::between([7, 70, 3], [9, 70, 5]));
+    let op = Operation::revolve("Revolve", d, from.clone(), turn(4)).unwrap();
+    assert_eq!(stage.apply(&op).unwrap().blocks, 3);
+    let c = staged(&stage, &world, 0);
+    let facing = |c: &Chunk, [x, y, z]: [i32; 3]| {
+        let at = |v: i32| usize::try_from(v).unwrap();
+        c.block(at(x), y, at(z)).and_then(|b| b.property("facing").map(str::to_owned))
+    };
+    assert_eq!(facing(&c, [12, 70, 8]).as_deref(), Some("east"));
+    assert_eq!(facing(&c, [8, 70, 12]).as_deref(), Some("south"));
+    assert_eq!(facing(&c, [4, 70, 8]).as_deref(), Some("west"));
+    // Five: odd angles, each copy there all the same.
+    stage.undo().unwrap();
+    let op = Operation::revolve("Revolve", d, from.clone(), turn(5)).unwrap();
+    assert!(stage.apply(&op).unwrap().blocks >= 4);
+    assert!(Operation::revolve("Revolve", d, from, turn(1)).is_none());
 }

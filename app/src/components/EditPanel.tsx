@@ -37,6 +37,7 @@ import {
   type BoxPart,
   type ShapeSettings,
 } from '../lib/regions';
+import { FORMULA_EXAMPLES, FORMULA_MAX, ORIGIN_WORDS, REVOLVE_MAX, type FormulaSettings } from '../lib/formula';
 import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, FluidChoice, HoleChoice, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind } from '../shared/api';
 import { petOwnerKey, playerLabel } from '../lib/worldData';
 import type { Tool } from './WorldView';
@@ -101,6 +102,21 @@ interface Props {
   onGlobalMask(text: string): void;
   /** Why edits wait for the global mask, or null. */
   globalProblem: string | null;
+  /** The Formula mode's expression and what it does. */
+  formula: FormulaSettings;
+  onFormula(f: FormulaSettings): void;
+  /** How many blocks the formula's shape holds; null while counted, without one and past the size that is. */
+  formulaBlocks: number | null;
+  /** The expression a biome is held to; empty for none. */
+  biomeFormula: Pick<FormulaSettings, 'text' | 'origin'>;
+  onBiomeFormula(f: Pick<FormulaSettings, 'text' | 'origin'>): void;
+  /** Revolve: how many stand around the axis, the selection the first, and the axis, x and z. */
+  revolveCount: number;
+  onRevolveCount(n: number): void;
+  revolveAxis: [number, number] | null;
+  onRevolveAxis(axis: [number, number]): void;
+  /** The camera's block. */
+  here: Vec3 | null;
   /** Fluids: draining them to air or settling flowing ones into sources, and which. */
   fluidAction: 'drain' | 'settle';
   onFluidAction(action: 'drain' | 'settle'): void;
@@ -263,7 +279,7 @@ export function editProblem(
 ): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
   if (mode === 'smooth') return check(ground);
-  if (mode === 'stack' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore' || mode === 'terrain') return null;
+  if (mode === 'stack' || mode === 'revolve' || mode === 'formula' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore' || mode === 'terrain') return null;
   if (mode === 'fluids') return fluids && !fluids.water && !fluids.lava ? 'Choose water, lava or both.' : null;
   // A move's "Leave behind" and hollowing's "Fill the inside with" are blocks, empty for air.
   if (mode === 'move' || mode === 'hollow') return leave.trim() ? blocksProblem(leave) : null;
@@ -284,7 +300,9 @@ const MODE_TITLE: Record<Mode, [string, string]> = {
   restore: ['Restore', 'Shift R'],
   terrain: ['Terrain', 'Shift G'],
   biome: ['Biome', 'Y'],
+  formula: ['Formula', 'Shift T'],
   stack: ['Stack', 'K'],
+  revolve: ['Revolve', 'Shift K'],
   move: ['Move', 'V'],
   paste: ['Paste', 'Ctrl V'],
 };
@@ -431,6 +449,12 @@ export function EditPanel(props: Props) {
       ? props.biomeProblem
       : (props.globalProblem ?? (smoothing ? props.maskCheck(props.ground) : (props.maskCheck(mask) ?? patternProblem(rows))))
     : props.problem;
+  /** Moves the axis to a whole or half block; the other coordinate starts at the selection's corner. */
+  const setAxis = (i: number, v: number) => {
+    const now = props.revolveAxis ?? [bounds?.min[0] ?? 0, bounds?.min[2] ?? 0];
+    const half = Math.round(v * 2) / 2;
+    props.onRevolveAxis(i === 0 ? [half, now[1]!] : [now[0]!, half]);
+  };
   const setCorner = (which: 'min' | 'max', axis: number, v: number) => {
     if (!box) return;
     const next: [Vec3, Vec3] = [[...box.min], [...box.max]];
@@ -857,6 +881,116 @@ export function EditPanel(props: Props) {
     </section>
   );
 
+  const f = props.formula;
+  const originChoice = (value: FormulaSettings['origin'], onChange: (o: FormulaSettings['origin']) => void) => (
+    <>
+      <Choice
+        label="What x, y and z are"
+        className="edit-wide edit-form"
+        value={value}
+        onChange={onChange}
+        options={[
+          ['scaled', 'Scaled', 'From -1 on one side of the selection to 1 on the other'],
+          ['center', 'Center', 'Blocks from the middle of the selection'],
+          ['world', 'World', "The world's own coordinates"],
+        ]}
+      />
+      <p className="edit-meta">{ORIGIN_WORDS[value]}</p>
+    </>
+  );
+  const formulaSection = (
+    <>
+      <section className="edit-section" aria-labelledby="edit-formula">
+        <div className="edit-section-head">
+          <h3 id="edit-formula">Expression</h3>
+        </div>
+        <Choice
+          label="What the expression does"
+          className="edit-wide"
+          value={f.action}
+          onChange={(action) => props.onFormula({ ...f, action })}
+          options={[
+            ['generate', 'Generate', "Sets the blocks for which it is above 0: WorldEdit's //generate"],
+            ['deform', 'Deform', "Takes each block from where it leaves x, y and z: WorldEdit's //deform"],
+          ]}
+        />
+        <textarea
+          className="edit-formula mono"
+          aria-labelledby="edit-formula"
+          value={f.text}
+          rows={4}
+          maxLength={FORMULA_MAX}
+          spellCheck={false}
+          placeholder={f.action === 'generate' ? 'x^2 + y^2 + z^2 < 1' : 'y -= 0.2 * sin(x * 5)'}
+          onChange={(e) => props.onFormula({ ...f, text: e.target.value })}
+        />
+        <select
+          className="select edit-formula-example"
+          aria-label="Examples"
+          value=""
+          onChange={(e) => {
+            const example = FORMULA_EXAMPLES.find((x) => x.name === e.target.value);
+            if (example) props.onFormula({ ...f, text: example.text, origin: example.origin });
+          }}
+        >
+          <option value="" disabled>
+            Examples
+          </option>
+          {FORMULA_EXAMPLES.filter((x) => x.action === f.action).map((x) => (
+            <option key={x.name} value={x.name}>
+              {x.name}
+            </option>
+          ))}
+        </select>
+        {originChoice(f.origin, (origin) => props.onFormula({ ...f, origin }))}
+        {f.action === 'generate' ? (
+          <label className="checkbox edit-option">
+            <input type="checkbox" checked={f.hollow} onChange={(e) => props.onFormula({ ...f, hollow: e.target.checked })} />
+            Hollow: only its outermost blocks
+          </label>
+        ) : (
+          <p className="edit-meta">Blocks bring their data, such as a chest's items. Entities stay.</p>
+        )}
+        {f.action === 'generate' && props.formulaBlocks !== null && (
+          <p className="edit-meta">
+            {formatCount(props.formulaBlocks)} {props.formulaBlocks === 1 ? 'block' : 'blocks'}, outlined in amber
+          </p>
+        )}
+      </section>
+    </>
+  );
+
+  const axis = props.revolveAxis;
+  const revolveSection = (
+    <section className="edit-section" aria-labelledby="edit-revolve">
+      <div className="edit-section-head">
+        <h3 id="edit-revolve">Around an axis</h3>
+        <button
+          className="link-button edit-link"
+          disabled={!props.here}
+          title="Puts the axis through the camera's block"
+          onClick={() => props.here && props.onRevolveAxis([props.here[0], props.here[2]])}
+        >
+          At the camera
+        </button>
+      </div>
+      <div className="edit-field-row" title="How many stand around the axis, the selection the first">
+        <span>Copies</span>
+        <NumberField label="Copies around the axis" value={props.revolveCount} min={2} max={REVOLVE_MAX} onCommit={props.onRevolveCount} />
+      </div>
+      {(['X', 'Z'] as const).map((name, i) => (
+        <div key={name} className="edit-field-row" title="A whole number is the middle of that block, a half the border to the next">
+          <span>Axis {name}</span>
+          <NumberField label={`Axis ${name}`} value={axis?.[i] ?? (bounds ? bounds.min[i * 2]! : 0)} decimals={1} onCommit={(v) => setAxis(i, v)} />
+        </div>
+      ))}
+      <p className="edit-meta">
+        {axis ? 'Each copy is outlined in amber. Their air leaves what is there; entities are not copied.' : 'Say where the axis stands, or take the camera\'s place.'}
+        {axis && props.revolveCount % 4 !== 0 && props.revolveCount !== 2 && ' Blocks such as stairs turn to the nearest quarter.'}
+      </p>
+    </section>
+  );
+
   const partSection = box && corners?.b && !shape && props.form === 'box' && props.kept === 0 && (
     <section className="edit-section" aria-labelledby="edit-part">
       <div className="edit-section-head">
@@ -1208,6 +1342,12 @@ export function EditPanel(props: Props) {
         {!painting && <p className="edit-meta">{props.biomeCellWords}</p>}
       </section>
       {blocksField('edit-biome-only', 'Only where it is', props.biomeOnly, props.onBiomeOnly, 'any biome, or such as plains, forest')}
+      {!painting && (
+        <>
+          {blocksField('edit-biome-formula', 'Only where above 0', props.biomeFormula.text, (text) => props.onBiomeFormula({ ...props.biomeFormula, text }), 'an expression, such as x^2 + z^2 < 1')}
+          {props.biomeFormula.text.trim() && <section className="edit-section">{originChoice(props.biomeFormula.origin, (origin) => props.onBiomeFormula({ ...props.biomeFormula, origin }))}</section>}
+        </>
+      )}
     </>
   );
 
@@ -1526,9 +1666,11 @@ export function EditPanel(props: Props) {
           {mode === 'restore' && restoreSection}
           {mode === 'terrain' && terrainModeSection}
           {mode === 'biome' && biomeSection}
+          {mode === 'formula' && formulaSection}
+          {mode === 'revolve' && revolveSection}
           {mode === 'stack' && stackSection}
           {mode === 'move' && moveSection}
-          {(mode === 'fill' || mode === 'replace' || mode === 'overlay') && patternSection(mode === 'fill' ? 'Fill with' : mode === 'replace' ? 'Replace with' : 'Lay with')}
+          {(mode === 'fill' || mode === 'replace' || mode === 'overlay' || (mode === 'formula' && f.action === 'generate')) && patternSection(mode === 'formula' ? 'Generate with' : mode === 'fill' ? 'Fill with' : mode === 'replace' ? 'Replace with' : 'Lay with')}
         </>
       )}
 
@@ -1624,7 +1766,7 @@ export function EditPanel(props: Props) {
           )}
         </div>
       )}
-      {props.palette && (painting ? pencil || brush.action === 'paint' || brush.action === 'splatter' : placing || (!ruler && (mode === 'fill' || mode === 'replace' || mode === 'overlay'))) && (
+      {props.palette && (painting ? pencil || brush.action === 'paint' || brush.action === 'splatter' : placing || (!ruler && (mode === 'fill' || mode === 'replace' || mode === 'overlay' || (mode === 'formula' && f.action === 'generate')))) && (
         <BlockPalette
           entries={props.palette.entries}
           tabs={props.palette.tabs}

@@ -2,8 +2,8 @@
 //! ground and extruded between two heights (lasso), brush strokes (a brush,
 //! or with the smallest radius a pencil), an exact set of blocks (the magic
 //! wand, a line), a shape placed at a block, the sides of a box, an ellipsoid
-//! or a cylinder inscribed in a box, the convex hull of blocks, or several of
-//! these at once.
+//! or a cylinder inscribed in a box, the convex hull of blocks, several of
+//! these at once, or what a formula takes of one.
 //!
 //! An operation visits the chunks of a region's bounds and, in each, asks a
 //! [`ChunkTest`] built once for that chunk whether a block is inside, so the
@@ -16,6 +16,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::formula::Formula;
 use crate::hull::Hull;
 use crate::shape::{Shape, Shell};
 use crate::stage::Selection;
@@ -94,6 +95,8 @@ pub enum Region {
     Convex(Arc<Hull>),
     /// The blocks of any of these.
     Union(Vec<Region>),
+    /// The blocks of a region a formula takes.
+    Formula(Arc<Formula>, Box<Region>),
 }
 
 impl Region {
@@ -135,6 +138,7 @@ impl Region {
             Self::Shell(shell) => Some(shell.selection),
             Self::Inscribed(s, _) => Some(*s),
             Self::Convex(hull) => Some(hull.bounds()),
+            Self::Formula(_, within) => within.bounds(),
             Self::Union(parts) => parts.iter().filter_map(Self::bounds).reduce(|a, b| Selection {
                 min: [0, 1, 2].map(|i| a.min[i].min(b.min[i])),
                 max: [0, 1, 2].map(|i| a.max[i].max(b.max[i])),
@@ -219,6 +223,10 @@ impl Region {
             Self::Inscribed(..) => ChunkTest::Nothing,
             Self::Convex(hull) if touches(hull.bounds(), cx, cz) => ChunkTest::Convex(Arc::clone(hull)),
             Self::Convex(_) => ChunkTest::Nothing,
+            Self::Formula(formula, within) => match within.chunk_test(cx, cz) {
+                ChunkTest::Nothing => ChunkTest::Nothing,
+                test => ChunkTest::Formula(Arc::clone(formula), Box::new(test)),
+            },
             Self::Union(parts) => {
                 // Only the parts that come into the chunk.
                 let mut tests: Vec<ChunkTest> = parts
@@ -298,6 +306,7 @@ pub enum ChunkTest {
     Inscribed(Selection, Inscribed),
     Convex(Arc<Hull>),
     Any(Vec<ChunkTest>),
+    Formula(Arc<Formula>, Box<ChunkTest>),
 }
 
 impl ChunkTest {
@@ -342,6 +351,7 @@ impl ChunkTest {
             Self::Shell(shell) => shell.contains(p),
             Self::Inscribed(s, form) => form.contains(s, p),
             Self::Convex(hull) => hull.contains(p),
+            Self::Formula(formula, within) => within.contains(p) && formula.contains(p),
             Self::Any(tests) => tests.iter().any(|t| t.contains(p)),
         }
     }

@@ -314,6 +314,8 @@ export interface NativeRegion {
   hollow?: boolean;
   curved?: boolean;
   parts?: NativeRegion[];
+  expression?: string;
+  origin?: string;
 }
 
 export interface NativeOverlayOperation {
@@ -329,7 +331,11 @@ export interface NativeTerrainOperation {
   name: string;
   dimension: Dimension;
   region: NativeRegion;
-  kind: 'hollow' | 'naturalize' | 'delete' | 'prune' | 'drain' | 'settle';
+  kind: 'hollow' | 'naturalize' | 'delete' | 'prune' | 'drain' | 'settle' | 'deform' | 'revolve';
+  expression?: string;
+  origin?: string;
+  count?: number;
+  axis?: number[];
   thickness: number;
   pattern: { block: string; weight: number }[];
   inhabitedMinutes?: number;
@@ -518,6 +524,7 @@ export interface Native {
   exportStructure(path: string): Promise<void>;
   /** A lasso's outline (corners as x, z pairs), nine numbers an edge; null past 16 million columns. */
   lassoOutline(points: number[], minY: number, maxY: number): { outline: number[]; step: number } | null;
+  expressionProblem(text: string): string | null | undefined;
   regionOutline(region: NativeRegion): { outline: number[]; step: number; blocks: number; from: number[]; to: number[] } | null;
 }
 

@@ -12,6 +12,8 @@ use cubit_chunk::BlockState;
 use cubit_session::{BackupStore, CommitStep, Session};
 use cubit_world::Dimension;
 use cubit_world::clipboard::{Clipboard, Translation};
+use cubit_world::expr::Expr;
+use cubit_world::formula::{Formula, Frame, Origin, REVOLVE_MAX, Revolution};
 use cubit_world::hull::{HULL_POINTS, Hull};
 use cubit_world::region::{BrushShape, Edge, Inscribed, Region, fitted_outline, prism_outline};
 use cubit_world::shape::{LineStyle, SHAPE_MAX, Shape, ShapeKind, Shell, line};
@@ -93,8 +95,13 @@ pub struct RegionSpec {
     pub hollow: Option<bool>,
     /// A line through its points as a smooth curve, not straight segments.
     pub curved: Option<bool>,
-    /// The regions a `union` is made of; none of them a union.
+    /// The regions a `union` is made of, none of them a union; the one a
+    /// `formula` takes its blocks of.
     pub parts: Option<Vec<RegionSpec>>,
+    /// A formula: WorldEdit's expression, above 0 for its blocks.
+    pub expression: Option<String>,
+    /// What a formula's x, y and z are: `scaled`, `center` or `world`.
+    pub origin: Option<String>,
 }
 
 /// One property of a block: its value, and every value it takes.
@@ -233,6 +240,27 @@ fn masks(texts: Option<&Vec<String>>, version: i32) -> Result<Option<Mask>> {
     }
 }
 
+/// What a formula's x, y and z are, by its name.
+fn origin(name: Option<&str>) -> Result<Origin> {
+    match name {
+        Some("scaled") | None => Ok(Origin::Scaled),
+        Some("center") => Ok(Origin::Centre),
+        Some("world") => Ok(Origin::World),
+        Some(other) => Err(error(format!("{other:?} is not scaled, center or world"))),
+    }
+}
+
+fn expression(text: Option<&str>) -> Result<Expr> {
+    Expr::parse(text.unwrap_or("")).map_err(|e| error(e.to_string()))
+}
+
+/// Why a text is not a program of WorldEdit's expression language, or
+/// nothing when it is.
+#[napi]
+pub fn expression_problem(text: String) -> Option<String> {
+    Expr::parse(&text).err().map(|e| e.to_string())
+}
+
 /// The most regions selected at once.
 const UNION_PARTS: usize = 64;
 
@@ -332,6 +360,20 @@ fn region(spec: &RegionSpec, wand: &Wand) -> Result<Region> {
             }
             Region::Union(parts.iter().map(|p| region(p, wand)).collect::<Result<_>>()?)
         }
+        "formula" => {
+            let Some([within]) = spec.parts.as_deref() else {
+                return Err(error("a formula takes its blocks of one region"));
+            };
+            if within.kind == "formula" {
+                return Err(error("a formula takes its blocks of a selection, not of a formula"));
+            }
+            let within = region(within, wand)?;
+            let bounds = within.bounds().ok_or_else(|| error("the region holds no blocks"))?;
+            let frame = Frame::over(&bounds, origin(spec.origin.as_deref())?);
+            let formula =
+                Formula::new(expression(spec.expression.as_deref())?, frame, spec.hollow.unwrap_or(false));
+            Region::Formula(formula, Box::new(within))
+        }
         other => {
             return Err(error(format!("{other:?} is not a kind of region")));
         }
@@ -366,6 +408,8 @@ fn shape(spec: &RegionSpec) -> Result<Shape> {
 
 /// The most blocks a shape or line preview is outlined from.
 const OUTLINE_BLOCKS: u64 = 8_000_000;
+/// The most blocks a formula is computed for to outline it.
+const FORMULA_OUTLINE_BLOCKS: u64 = 1_000_000;
 
 /// The outline of a shape or a line, for a view to show where it goes
 /// before it is applied, or of an inscribed or convex selection: as [`lasso_outline`], with the number of blocks.
@@ -383,10 +427,12 @@ pub struct RegionOutline {
 #[napi]
 pub fn region_outline(spec: RegionSpec) -> Result<Option<RegionOutline>> {
     let set = match spec.kind.as_str() {
-        "shape" | "inscribed" | "convex" => {
+        "shape" | "inscribed" | "convex" | "formula" => {
             let shape = region(&spec, &Wand::default())?;
             let Some(b) = shape.bounds() else { return Ok(None) };
-            if Selection::volume(&b) > OUTLINE_BLOCKS {
+            // A formula is computed for each block, again as it is typed.
+            let most = if spec.kind == "formula" { FORMULA_OUTLINE_BLOCKS } else { OUTLINE_BLOCKS };
+            if Selection::volume(&b) > most {
                 return Ok(None);
             }
             let mut set = HashSet::new();
@@ -483,7 +529,9 @@ pub struct TerrainOperation {
     pub region: RegionSpec,
     /// `hollow`, `naturalize`, `delete` (every chunk the region reaches),
     /// `prune` (every chunk of the dimension it does not reach), `drain`
-    /// (fluids to air) or `settle` (flowing fluids made sources).
+    /// (fluids to air), `settle` (flowing fluids made sources), `deform`
+    /// (blocks taken from where an expression says) or `revolve` (copies
+    /// around an axis).
     pub kind: String,
     /// For hollowing: how thick a shell stays, 1 to 32.
     pub thickness: u32,
@@ -493,6 +541,14 @@ pub struct TerrainOperation {
     pub inhabited_minutes: Option<u32>,
     /// For draining and settling: which fluids, and whether a drain dries waterlogged blocks.
     pub fluids: Option<FluidChoice>,
+    /// For deforming: the expression that moves x, y and z to the block to
+    /// take, and what they are (`scaled`, `center` or `world`).
+    pub expression: Option<String>,
+    pub origin: Option<String>,
+    /// For revolving: how many stand around the axis, the region the first,
+    /// and the axis, x and z (a half is the border between two blocks).
+    pub count: Option<u32>,
+    pub axis: Option<Vec<f64>>,
 }
 
 /// The fluids a drain or a settle takes.
@@ -1855,6 +1911,26 @@ impl Editor {
                 region,
                 op.inhabited_minutes.map(|m| i64::from(m) * 1200),
             ),
+            "deform" => Operation::deform(
+                op.name.clone(),
+                dimension,
+                region,
+                expression(op.expression.as_deref())?,
+                origin(op.origin.as_deref())?,
+            ),
+            "revolve" => {
+                let count = op.count.unwrap_or(0);
+                if !(2..=REVOLVE_MAX).contains(&count) {
+                    return Err(error(format!("revolving makes 2 to {REVOLVE_MAX}")));
+                }
+                let axis = match op.axis.as_deref() {
+                    Some(&[x, z]) if [x, z].iter().all(|v| v.abs() <= 3e7 && (v * 2.0).fract() == 0.0) => {
+                        [x, z]
+                    }
+                    _ => return Err(error("the axis is at whole or half blocks, x and z")),
+                };
+                Operation::revolve(op.name.clone(), dimension, region, Revolution { count, axis })
+            }
             "drain" | "settle" => {
                 let choice = op.fluids.as_ref().ok_or_else(|| error("name the fluids to drain or settle"))?;
                 if !choice.water && !choice.lava {

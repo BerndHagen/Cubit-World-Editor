@@ -34,6 +34,8 @@ use std::fmt;
 
 use cubit_chunk::BlockState;
 
+use crate::expr::Expr;
+
 /// The blocks around the one a mask is matched at: the world as it is
 /// before the operation, staged edits included.
 pub trait Around {
@@ -125,7 +127,7 @@ fn add([a, b, c]: [i32; 3], [d, e, f]: [i32; 3]) -> [i32; 3] {
 
 /// A number from 0 to 1 for a position, the same each time.
 #[allow(clippy::cast_precision_loss)]
-fn position_noise([x, y, z]: [i32; 3], salt: u64) -> f64 {
+pub(crate) fn position_noise([x, y, z]: [i32; 3], salt: u64) -> f64 {
     let mut h = salt
         ^ (u64::from(x.cast_unsigned())).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (u64::from(y.cast_unsigned())).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
@@ -316,7 +318,7 @@ impl Parser {
             if let Some(expr) = rest.strip_prefix('=').or_else(|| expression_after_prefixes(rest)) {
                 // `=` takes the rest of the text, prefixes before it included.
                 let prefixes = &rest[..rest.len() - expr.len() - 1];
-                terms.push(self.prefixed(prefixes, Node::Expression(Expr::parse(expr)?))?);
+                terms.push(self.prefixed(prefixes, Node::Expression(condition(expr)?))?);
                 break;
             }
             let end = term_end(rest);
@@ -454,419 +456,22 @@ impl Parser {
     }
 }
 
+/// An expression that says whether a block matches, the text after its `=`.
+fn condition(text: &str) -> Result<Expr, MaskError> {
+    if text.trim().is_empty() {
+        return fail("An expression is missing after =, such as =y<64.");
+    }
+    let e = Expr::parse(text).map_err(|e| MaskError(e.0))?;
+    if e.only_sets() {
+        return fail("A mask's expression compares with ==; a single = only sets a variable.");
+    }
+    Ok(e)
+}
+
 /// The expression of a term such as `!=y<64`, `>=y<64`: its prefixes then `=`.
 fn expression_after_prefixes(text: &str) -> Option<&str> {
     let start = text.find(|c: char| !matches!(c, '!' | '>' | '<' | '~'))?;
     (start > 0).then(|| text[start..].strip_prefix('=')).flatten()
-}
-
-// ----- Expressions -------------------------------------------------------
-
-/// An expression of x, y and z, as WorldEdit's expressions write it: Java's
-/// operators with `^` for powers, `~=` for nearly equal and `!` after a
-/// number for its factorial; true is above 0.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Expr(Ex);
-
-#[derive(Clone, Debug, PartialEq)]
-enum Ex {
-    Number(f64),
-    Var(usize),
-    Unary(char, Box<Ex>),
-    Factorial(Box<Ex>),
-    Binary(&'static str, Box<Ex>, Box<Ex>),
-    Ternary(Box<Ex>, Box<Ex>, Box<Ex>),
-    Call(&'static str, Vec<Ex>),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Tok {
-    Num(f64),
-    Ident(String),
-    Op(&'static str),
-}
-
-const OPERATORS: &[&str] = &[
-    "<<", ">>", "<=", ">=", "==", "!=", "~=", "&&", "||", "+", "-", "*", "/", "%", "^", "<", ">", "!", "~",
-    "?", ":", "(", ")", ",", "=",
-];
-
-const FUNCTIONS: &[(&str, usize)] = &[
-    ("abs", 1),
-    ("acos", 1),
-    ("asin", 1),
-    ("atan2", 2),
-    ("atan", 1),
-    ("cbrt", 1),
-    ("ceil", 1),
-    ("cos", 1),
-    ("cosh", 1),
-    ("exp", 1),
-    ("floor", 1),
-    ("ln", 1),
-    ("log", 1),
-    ("log10", 1),
-    ("rint", 1),
-    ("round", 1),
-    ("sin", 1),
-    ("sinh", 1),
-    ("sqrt", 1),
-    ("tan", 1),
-    ("tanh", 1),
-    ("random", 0),
-    ("randint", 1),
-];
-
-fn tokens(text: &str) -> Result<Vec<Tok>, MaskError> {
-    let mut out = Vec::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < text.len() {
-        let c = bytes[i] as char;
-        if c.is_ascii_whitespace() {
-            i += 1;
-        } else if c.is_ascii_digit() || (c == '.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)) {
-            let start = i;
-            while i < text.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-                i += 1;
-            }
-            if i < text.len() && matches!(bytes[i], b'e' | b'E') {
-                let mut j = i + 1;
-                if j < text.len() && matches!(bytes[j], b'+' | b'-') {
-                    j += 1;
-                }
-                if j < text.len() && bytes[j].is_ascii_digit() {
-                    i = j;
-                    while i < text.len() && bytes[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                }
-            }
-            let n = text[start..i]
-                .parse()
-                .map_err(|_| MaskError(format!("\"{}\" is not a number.", &text[start..i])))?;
-            out.push(Tok::Num(n));
-        } else if c.is_ascii_alphabetic() || c == '_' {
-            let start = i;
-            while i < text.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
-            out.push(Tok::Ident(text[start..i].to_owned()));
-        } else if let Some(op) = OPERATORS.iter().find(|o| text[i..].starts_with(**o)) {
-            out.push(Tok::Op(op));
-            i += op.len();
-        } else {
-            let c = text[i..].chars().next().unwrap_or(c);
-            return fail(match c {
-                ';' | '{' | '}' => {
-                    "A mask's expression is one expression: statements and blocks are not built.".to_owned()
-                }
-                _ => format!("\"{c}\" cannot be in an expression."),
-            });
-        }
-    }
-    Ok(out)
-}
-
-struct ExprParser {
-    toks: Vec<Tok>,
-    at: usize,
-}
-
-impl ExprParser {
-    fn peek(&self) -> Option<&Tok> {
-        self.toks.get(self.at)
-    }
-
-    fn eat(&mut self, op: &str) -> bool {
-        if matches!(self.peek(), Some(Tok::Op(o)) if *o == op) {
-            self.at += 1;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn ternary(&mut self) -> Result<Ex, MaskError> {
-        let cond = self.binary(0)?;
-        if self.eat("?") {
-            let yes = self.ternary()?;
-            if !self.eat(":") {
-                return fail("A ? in an expression needs its :.");
-            }
-            let no = self.ternary()?;
-            return Ok(Ex::Ternary(Box::new(cond), Box::new(yes), Box::new(no)));
-        }
-        if self.eat("=") {
-            return fail("A mask's expression compares with ==; = would set a variable, which is not built.");
-        }
-        Ok(cond)
-    }
-
-    fn binary(&mut self, level: usize) -> Result<Ex, MaskError> {
-        const LEVELS: &[&[&str]] = &[
-            &["||"],
-            &["&&"],
-            &["==", "!=", "~="],
-            &["<", ">", "<=", ">="],
-            &["<<", ">>"],
-            &["+", "-"],
-            &["*", "/", "%"],
-        ];
-        if level == LEVELS.len() {
-            return self.unary();
-        }
-        let mut left = self.binary(level + 1)?;
-        while let Some(Tok::Op(op)) = self.peek() {
-            let op = *op;
-            if !LEVELS[level].contains(&op) {
-                break;
-            }
-            self.at += 1;
-            let right = self.binary(level + 1)?;
-            left = Ex::Binary(op, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn unary(&mut self) -> Result<Ex, MaskError> {
-        for op in ["-", "+", "!", "~"] {
-            if self.eat(op) {
-                let inner = self.unary()?;
-                return Ok(if op == "+" {
-                    inner
-                } else {
-                    Ex::Unary(op.chars().next().unwrap_or('-'), Box::new(inner))
-                });
-            }
-        }
-        self.power()
-    }
-
-    fn power(&mut self) -> Result<Ex, MaskError> {
-        let base = self.postfix()?;
-        if self.eat("^") {
-            let exponent = self.unary()?;
-            return Ok(Ex::Binary("^", Box::new(base), Box::new(exponent)));
-        }
-        Ok(base)
-    }
-
-    fn postfix(&mut self) -> Result<Ex, MaskError> {
-        let mut e = self.primary()?;
-        while self.eat("!") {
-            e = Ex::Factorial(Box::new(e));
-        }
-        Ok(e)
-    }
-
-    fn primary(&mut self) -> Result<Ex, MaskError> {
-        let tok = self.peek().cloned();
-        self.at += 1;
-        match tok {
-            Some(Tok::Num(n)) => Ok(Ex::Number(n)),
-            Some(Tok::Op("(")) => {
-                let e = self.ternary()?;
-                if !self.eat(")") {
-                    return fail("A ( in the expression is not closed.");
-                }
-                Ok(e)
-            }
-            Some(Tok::Ident(name)) => {
-                if self.eat("(") {
-                    let mut args = Vec::new();
-                    if !self.eat(")") {
-                        loop {
-                            args.push(self.ternary()?);
-                            if self.eat(")") {
-                                break;
-                            }
-                            if !self.eat(",") {
-                                return fail(format!("The arguments of {name} need commas and a closing )."));
-                            }
-                        }
-                    }
-                    return call(&name, args);
-                }
-                match name.as_str() {
-                    "x" => Ok(Ex::Var(0)),
-                    "y" => Ok(Ex::Var(1)),
-                    "z" => Ok(Ex::Var(2)),
-                    "e" => Ok(Ex::Number(std::f64::consts::E)),
-                    "pi" => Ok(Ex::Number(std::f64::consts::PI)),
-                    "true" => Ok(Ex::Number(1.0)),
-                    "false" => Ok(Ex::Number(0.0)),
-                    "if" | "while" | "for" | "do" | "return" | "break" | "continue" => fail(format!(
-                        "\"{name}\": a mask's expression is one expression; statements are not built."
-                    )),
-                    _ => fail(format!(
-                        "\"{name}\" is not known in an expression: it has x, y, z, e, pi, true and false."
-                    )),
-                }
-            }
-            Some(Tok::Op(op)) => fail(format!("\"{op}\" cannot stand here in the expression.")),
-            None => fail("The expression ends too soon."),
-        }
-    }
-}
-
-fn call(name: &str, args: Vec<Ex>) -> Result<Ex, MaskError> {
-    if let Some((f, arity)) = FUNCTIONS.iter().find(|(f, _)| *f == name) {
-        if args.len() != *arity {
-            return fail(format!(
-                "{name} takes {arity} {}.",
-                if *arity == 1 { "argument" } else { "arguments" }
-            ));
-        }
-        return Ok(Ex::Call(f, args));
-    }
-    if let Some(f) = ["max", "min"].into_iter().find(|f| *f == name) {
-        if !(2..=3).contains(&args.len()) {
-            return fail(format!("{name} takes 2 or 3 arguments."));
-        }
-        return Ok(Ex::Call(f, args));
-    }
-    fail(match name {
-        "query" | "queryAbs" | "queryRel" => {
-            format!(
-                "{name} asks for blocks by their numbers before 1.13, which these worlds do not have; use a block mask with > < or ~."
-            )
-        }
-        "perlin" | "voronoi" | "ridgedmulti" | "megabuf" | "gmegabuf" | "closest" | "gclosest" | "rotate"
-        | "swap" => {
-            format!("{name} is not built for masks.")
-        }
-        _ => format!("\"{name}\" is not a function of expressions."),
-    })
-}
-
-fn truth(v: f64) -> bool {
-    v > 0.0
-}
-
-fn flag(b: bool) -> f64 {
-    if b { 1.0 } else { 0.0 }
-}
-
-#[allow(clippy::cast_possible_truncation)]
-fn int(v: f64) -> i32 {
-    v as i32
-}
-
-impl Expr {
-    /// An expression from its text, without the `=` before it.
-    pub fn parse(text: &str) -> Result<Self, MaskError> {
-        if text.trim().is_empty() {
-            return fail("An expression is missing after =, such as =y<64.");
-        }
-        let mut p = ExprParser { toks: tokens(text)?, at: 0 };
-        let e = p.ternary()?;
-        if p.at < p.toks.len() {
-            return fail("The expression has more after its end; join parts with && or ||.");
-        }
-        Ok(Self(e))
-    }
-
-    /// Its value at a position.
-    pub fn eval(&self, at: [i32; 3]) -> f64 {
-        self.0.eval(at)
-    }
-}
-
-impl Ex {
-    #[allow(clippy::float_cmp)]
-    fn eval(&self, at: [i32; 3]) -> f64 {
-        match self {
-            Self::Number(n) => *n,
-            Self::Var(i) => f64::from(at[*i]),
-            Self::Unary(op, e) => {
-                let v = e.eval(at);
-                match op {
-                    '-' => -v,
-                    '!' => flag(!truth(v)),
-                    _ => f64::from(!int(v)),
-                }
-            }
-            Self::Factorial(e) => {
-                let v = e.eval(at).round();
-                if v < 0.0 {
-                    f64::NAN
-                } else if v > 170.0 {
-                    f64::INFINITY
-                } else {
-                    (1..=int(v)).map(f64::from).product()
-                }
-            }
-            Self::Binary(op, a, b) => {
-                let a = a.eval(at);
-                // && and || look at their right side only when it decides.
-                match *op {
-                    "&&" => return flag(truth(a) && truth(b.eval(at))),
-                    "||" => return flag(truth(a) || truth(b.eval(at))),
-                    _ => {}
-                }
-                let b = b.eval(at);
-                match *op {
-                    "+" => a + b,
-                    "-" => a - b,
-                    "*" => a * b,
-                    "/" => a / b,
-                    "%" => a % b,
-                    "^" => a.powf(b),
-                    "<<" => f64::from(int(a).wrapping_shl(int(b).cast_unsigned())),
-                    ">>" => f64::from(int(a).wrapping_shr(int(b).cast_unsigned())),
-                    "<" => flag(a < b),
-                    ">" => flag(a > b),
-                    "<=" => flag(a <= b),
-                    ">=" => flag(a >= b),
-                    // Exactly, as Java compares.
-                    "==" => flag(a == b),
-                    "!=" => flag(a != b),
-                    // WorldEdit's "near": equal to within 1e-7.
-                    _ => flag((a - b).abs() < 1e-7),
-                }
-            }
-            Self::Ternary(c, yes, no) => {
-                if truth(c.eval(at)) {
-                    yes.eval(at)
-                } else {
-                    no.eval(at)
-                }
-            }
-            Self::Call(f, args) => {
-                let v: Vec<f64> = args.iter().map(|a| a.eval(at)).collect();
-                let x = v.first().copied().unwrap_or(0.0);
-                match *f {
-                    "abs" => x.abs(),
-                    "acos" => x.acos(),
-                    "asin" => x.asin(),
-                    "atan2" => x.atan2(v[1]),
-                    "atan" => x.atan(),
-                    "cbrt" => x.cbrt(),
-                    "ceil" => x.ceil(),
-                    "cos" => x.cos(),
-                    "cosh" => x.cosh(),
-                    "exp" => x.exp(),
-                    "floor" => x.floor(),
-                    "ln" | "log" => x.ln(),
-                    "log10" => x.log10(),
-                    "rint" => x.round_ties_even(),
-                    // Java's Math.round: halves up.
-                    "round" => (x + 0.5).floor(),
-                    "sin" => x.sin(),
-                    "sinh" => x.sinh(),
-                    "sqrt" => x.sqrt(),
-                    "tan" => x.tan(),
-                    "tanh" => x.tanh(),
-                    "max" => v.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-                    "min" => v.iter().copied().fold(f64::INFINITY, f64::min),
-                    // By position, so a preview and its apply pick the same.
-                    "random" => position_noise(at, 0x5EED),
-                    _ => (position_noise(at, 0x5EED) * x.max(0.0)).floor(),
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1012,18 +617,9 @@ mod tests {
         assert!(at("air =x*x + z*z <= 25 && y == 10", &w, [3, 10, 4]));
         assert!(!at("air =x*x + z*z <= 25 && y == 10", &w, [3, 10, 5]));
         assert!(at("!=y>=0", &w, [0, -1, 0]));
-        let e = |t: &str| Expr::parse(t).unwrap().eval([2, 3, 4]);
-        assert!((e("2^3^2") - 512.0).abs() < 1e-9);
-        assert!((e("-2^2") + 4.0).abs() < 1e-9);
-        assert!((e("3! + 1") - 7.0).abs() < 1e-9);
-        assert!((e("x != 2 ? 10 : 20") - 20.0).abs() < 1e-9);
-        assert!((e("max(x, y, z) + min(1, 2)") - 5.0).abs() < 1e-9);
-        assert!((e("1 << 4 >> 1") - 8.0).abs() < 1e-9);
-        assert!((e("~0") + 1.0).abs() < 1e-9);
-        assert!((e("7 % 3 + 1.5e1") - 16.0).abs() < 1e-9);
-        assert!((e("sqrt(16) + abs(-1) + floor(2.7) + round(2.5) + rint(2.5)") - 12.0).abs() < 1e-9);
-        assert!((e("0.1 + 0.2 ~= 0.3")).abs() > 0.5);
-        assert!((0.0..1.0).contains(&e("random()")));
+        // Statements, as in WorldEdit's: the last one's value decides.
+        assert!(at("=d = x*x + z*z; d < 10", &w, [3, 0, 0]));
+        assert!(!at("=d = x*x + z*z; d < 10", &w, [3, 0, 2]));
     }
 
     #[test]

@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
-import type { GearSlot, HoleChoice, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
+import type { FormulaOrigin, GearSlot, HoleChoice, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { logError, logPath } from './log';
@@ -755,6 +755,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return d;
   };
   const coordinate = (n: unknown) => Number.isInteger(n) && Math.abs(n as number) <= MAX_SPAN;
+  const expressionOk = (t: unknown): t is string => typeof t === 'string' && t.trim().length > 0 && t.length <= 2000;
+  const originOk = (o: unknown): o is FormulaOrigin => o === 'scaled' || o === 'center' || o === 'world';
   /** A region from the page, checked, as the core takes it. */
   const regionOf = (value: unknown): NativeRegion => {
     const r = value as Partial<RegionSpec & { kind: string }> | null;
@@ -788,9 +790,16 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
         if (Array.isArray(points) && points.length >= 1 && points.length <= 64 && points.every(corner)) return { kind: 'convex', points: points.flat() };
         break;
       }
+      case 'formula': {
+        const parts = r.parts;
+        if (Array.isArray(parts) && parts.length === 1 && (parts[0] as { kind?: unknown } | null)?.kind !== 'formula' && expressionOk(r.expression) && originOk(r.origin) && typeof r.hollow === 'boolean') {
+          return { kind: 'formula', parts: [regionOf(parts[0])], expression: r.expression, origin: r.origin, hollow: r.hollow };
+        }
+        break;
+      }
       case 'union': {
         const parts = r.parts;
-        if (Array.isArray(parts) && parts.length >= 1 && parts.length <= 64 && parts.every((p) => (p as { kind?: unknown } | null)?.kind !== 'union')) return { kind: 'union', parts: parts.map(regionOf) };
+        if (Array.isArray(parts) && parts.length >= 1 && parts.length <= 64 && parts.every((p) => !['union', 'formula'].includes((p as { kind?: string } | null)?.kind ?? ''))) return { kind: 'union', parts: parts.map(regionOf) };
         break;
       }
       case 'shell':
@@ -866,15 +875,19 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   };
   const terrainOf = (value: unknown): NativeTerrainOperation => {
     const v = value as Partial<TerrainOperation> | null;
-    const kinds: readonly string[] = ['hollow', 'naturalize', 'delete', 'prune', 'drain', 'settle'];
+    const kinds: readonly string[] = ['hollow', 'naturalize', 'delete', 'prune', 'drain', 'settle', 'deform', 'revolve'];
     if (!v || typeof v.name !== 'string' || v.name.length > 200 || !kinds.includes(v.kind as string) || !Number.isInteger(v.thickness) || (v.thickness as number) < 1 || (v.thickness as number) > 32) {
-      throw new Error('Hollowing, naturalizing, deleting or pruning chunks, draining or settling needs a name, the kind and a shell 1 to 32 thick');
+      throw new Error('Hollowing, naturalizing, deleting or pruning chunks, draining, settling, deforming or revolving needs a name, the kind and a shell 1 to 32 thick');
     }
     const minutes = v.inhabitedMinutes;
     if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > 100000)) throw new Error('Chunks played in are kept for 1 to 100,000 minutes');
     const f = v.fluids;
     const fluids = f === undefined ? undefined : { water: f?.water === true, lava: f?.lava === true, waterlogged: f?.waterlogged === true };
     if ((v.kind === 'drain' || v.kind === 'settle') && !(fluids && (fluids.water || fluids.lava))) throw new Error('Draining or settling needs water, lava or both');
+    if (v.kind === 'deform' && !(expressionOk(v.expression) && originOk(v.origin))) throw new Error('Deforming needs an expression of up to 2,000 characters and what its x, y and z are');
+    const axis = v.axis;
+    const axisOk = Array.isArray(axis) && axis.length === 2 && axis.every((n) => Number.isFinite(n) && Number.isInteger(n * 2) && Math.abs(n) <= MAX_SPAN);
+    if (v.kind === 'revolve' && !(Number.isInteger(v.count) && v.count! >= 2 && v.count! <= 360 && axisOk)) throw new Error('Revolving needs 2 to 360 copies and the axis at whole or half blocks');
     return {
       name: v.name,
       dimension: dimensionOf(v.dimension),
@@ -884,6 +897,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       pattern: patternOf(v.pattern, true),
       ...(minutes !== undefined ? { inhabitedMinutes: minutes } : {}),
       ...(fluids ? { fluids } : {}),
+      ...(v.kind === 'deform' ? { expression: v.expression!, origin: v.origin! } : {}),
+      ...(v.kind === 'revolve' ? { count: v.count!, axis: axis! } : {}),
     };
   };
   /** A terrain brush stroke as the page sends it: each number in its range; the core checks the rest. */
@@ -1113,6 +1128,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:mask-problem', (_event, text) => {
     if (typeof text !== 'string' || text.length > 1024) throw new Error('A mask is up to 1,024 characters');
     return requireEditor().maskProblem(text) ?? null;
+  });
+  handle('editor:expression-problem', (_event, text) => {
+    if (typeof text !== 'string' || text.length > 2000) throw new Error('An expression is up to 2,000 characters');
+    return native.expressionProblem(text) ?? null;
   });
   handle('editor:set-global-mask', (_event, text) => {
     if (text !== null && (typeof text !== 'string' || text.length > 1024)) throw new Error('A mask is up to 1,024 characters');

@@ -3,14 +3,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { MaskCheck } from '../lib/edit';
 
+const askMask = (text: string) => api.editor.maskProblem(text);
+
 /**
  * Checks mask texts with the open world's editor, which reads WorldEdit's
  * mask language for the world's game version (its blocks, tags and
  * biomes). `check` answers from what the editor said, null while it is
  * asked; `known` says whether it has answered for a text. Each text is
- * asked once; texts asked for while drawing are sent after it.
+ * asked once; texts asked for while drawing are sent after it. `ask`, the
+ * same function each time, asks another question of the kind, such as of
+ * expressions.
  */
-export function useMaskCheck(ready: boolean): { check: MaskCheck; known(text: string): boolean } {
+export function useMaskCheck(ready: boolean, ask: (text: string) => Promise<string | null> = askMask): { check: MaskCheck; known(text: string): boolean } {
   const [answers, setAnswers] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   const asked = useRef(new Set<string>());
   const wanted = useRef(new Set<string>());
@@ -36,8 +40,7 @@ export function useMaskCheck(ready: boolean): { check: MaskCheck; known(text: st
     for (const t of wanted.current) {
       if (asked.current.has(t)) continue;
       asked.current.add(t);
-      api.editor
-        .maskProblem(t)
+      ask(t)
         .then((problem) => setAnswers((m) => new Map(m).set(t, problem)))
         .catch((e: unknown) => setAnswers((m) => new Map(m).set(t, (e as Error).message)));
     }

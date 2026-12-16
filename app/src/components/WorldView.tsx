@@ -62,6 +62,7 @@ import { WorldDataPage, type Marks } from './WorldDataPage';
 import { lookoutFor, markerLines, petOwnerKey, spawnOf } from '../lib/worldData';
 import { Icon, type IconName } from './Icon';
 import { useMaskCheck } from './useMaskCheck';
+import { DEFAULT_FORMULA, deformOperation, formulaRegion, generateOperation, revolveLines, revolveOperation, type FormulaSettings } from '../lib/formula';
 import './WorldView.css';
 
 const VIEW_DISTANCES = [8, 12, 16, 24, 32];
@@ -122,6 +123,8 @@ export type Tool = 'look' | 'select' | 'lasso' | 'wand' | 'inspect' | 'pencil' |
 const PAINTING = (t: Tool) => t === 'pencil' || t === 'brush';
 /** Tools that place what the inspector describes where blocks are clicked. */
 const PLACING = (t: Tool) => t === 'shape' || t === 'line';
+/** The tools the inspector shows instead of the operation on the selection. */
+const OWN_PANEL = (t: Tool) => PAINTING(t) || PLACING(t) || t === 'ruler' || t === 'inspect';
 
 const RECENT_KEY = 'cubit.recentBlocks';
 const RECENT_MAX = 8;
@@ -205,6 +208,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [editorReady, setEditorReady] = useState(false);
   const masks = useMaskCheck(editorReady);
+  const expressions = useMaskCheck(editorReady, api.editor.expressionProblem);
   /** The global mask as typed, and as the editor last took it. */
   const [globalMask, setGlobalMask] = useState('');
   const [globalSent, setGlobalSent] = useState('');
@@ -346,6 +350,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [overlayOn, setOverlayOn] = useState('');
   const [moveBy, setMoveBy] = useState<Vec3>([0, 0, 0]);
   const [moveAir, setMoveAir] = useState(true);
+  /** The Formula mode's expression; the one a biome is held to; and the axis and copies of Revolve. */
+  const [formula, setFormula] = useState<FormulaSettings>(DEFAULT_FORMULA);
+  const [biomeFormula, setBiomeFormula] = useState<Pick<FormulaSettings, 'text' | 'origin'>>({ text: '', origin: 'scaled' });
+  const [revolveCount, setRevolveCount] = useState(4);
+  const [revolveAxis, setRevolveAxis] = useState<[number, number] | null>(null);
   const [fluidAction, setFluidAction] = useState<'drain' | 'settle'>('drain');
   const [fluids, setFluids] = useState<FluidChoice>({ water: true, lava: false, waterlogged: false });
   const [moveLeave, setMoveLeave] = useState('');
@@ -723,7 +732,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       ? { kind: 'shape', ...shapeSpec(shapeSettings, shapeAt) }
       : tool === 'line' && linePoints.length > 0
         ? { kind: 'line', points: linePoints, radius: lineThickness, ...(lineCurved ? { curved: true } : {}), ...(lineHollow && lineThickness > 0 ? { hollow: true } : {}) }
-        : null;
+        : !OWN_PANEL(tool) && mode === 'formula' && formula.action === 'generate' && region && formula.text.trim() && expressions.known(formula.text) && !expressions.check(formula.text)
+          ? formulaRegion(region, formula.text, formula.origin, formula.hollow)
+          : null;
   const placedKey = placedRegion ? JSON.stringify(placedRegion) : '';
   // `key` names the region it was made for: the outline may lag a step behind, its count may not.
   const [placed, setPlaced] = useState<{ key: string; points: Vec3[] | null; blocks: number; bounds: Box | null } | null>(null);
@@ -733,12 +744,16 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return;
     }
     let stale = false;
-    api.editor
-      .regionOutline(placedRegion)
-      .then((r) => !stale && setPlaced(r ? { key: placedKey, points: outlinePoints(r.outline, OUTLINE_PAD), blocks: r.blocks, bounds: { min: r.from, max: r.to } } : { key: placedKey, points: null, blocks: 0, bounds: null }))
-      .catch(() => !stale && setPlaced(null));
+    const ask = () =>
+      api.editor
+        .regionOutline(placedRegion)
+        .then((r) => !stale && setPlaced(r ? { key: placedKey, points: outlinePoints(r.outline, OUTLINE_PAD), blocks: r.blocks, bounds: { min: r.from, max: r.to } } : { key: placedKey, points: null, blocks: 0, bounds: null }))
+        .catch(() => !stale && setPlaced(null));
+    // A formula is computed for every block: once it is typed, not at each letter.
+    const timer = setTimeout(() => void ask(), placedRegion.kind === 'formula' ? 200 : 0);
     return () => {
       stale = true;
+      clearTimeout(timer);
     };
     // The key stands for the region.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -774,8 +789,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       REACH_COLOR,
     );
     // What a shape or line places: its outline, or past the size the core outlines, its box (below).
-    c.setLines('placed', PLACING(tool) ? (placed?.points ?? null) : null, PASTE_COLOR);
     const onSelection = bounds && !PAINTING(tool) && !PLACING(tool) && tool !== 'ruler';
+    // So does a formula's shape, and each copy of a revolved selection.
+    const around = onSelection && mode === 'revolve' && revolveAxis ? revolveLines(bounds, revolveCount, revolveAxis, OUTLINE_PAD) : null;
+    c.setLines('placed', PLACING(tool) || (onSelection && mode === 'formula') ? (placed?.points ?? null) : around, PASTE_COLOR);
     c.setPasteBox(
       mode === 'paste' && clipboard && pasteAt
         ? pasteBox(pasteAt, clipboard.size, quarters)
@@ -824,7 +841,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, form, parts, lassoOutline, formOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, dimension, find.result, tool, nearby, picked, pickedView, draft]);
+  useEffect(drawOverlays, [corners, shape, form, parts, lassoOutline, formOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, revolveCount, revolveAxis, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, dimension, find.result, tool, nearby, picked, pickedView, draft]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -858,7 +875,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setPreview(null);
     setEditNote(null);
     setRestoreNotes([]);
-  }, [terrainAction, brush, restoreBackup, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
+  }, [terrainAction, brush, restoreBackup, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, formula, biomeFormula, revolveCount, revolveAxis, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -997,13 +1014,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       .then(() => setGlobalSent(globalText))
       .catch((e: unknown) => setNotice({ text: (e as Error).message, error: true }));
   }, [editorReady, globalText, masks]);
+  const formulaProblem = !formula.text.trim() ? 'Write an expression, or choose an example.' : (expressions.check(formula.text) ?? (formula.action === 'generate' ? patternProblem(rows) : null));
   // Biomes and whole chunks are not held to it, so they do not wait for it.
   const unmasked = !PLACING(tool) && (mode === 'biome' || mode === 'delete');
   const problem = (unmasked ? null : globalProblem) ?? (PLACING(tool)
     ? placingProblem()
     : mode === 'paste'
       ? pasteProblem(clipboard, pasteAt)
-      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave, fluids, masks.check) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'biome' ? biomeTrouble : mode === 'restore' ? restoreProblem : null)));
+      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave, fluids, masks.check) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'formula' ? formulaProblem : mode === 'revolve' ? (revolveAxis ? null : 'Say where the axis is: X and Z.') : mode === 'biome' ? (biomeTrouble ?? (biomeFormula.text.trim() ? expressions.check(biomeFormula.text) : null)) : mode === 'restore' ? restoreProblem : null)));
   const canRun = ready && problem === null;
   /** The operation the inspector describes, as the step that previews it and the one that applies it, and what follows applying it. */
   const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult>; after?(): void } | null => {
@@ -1034,8 +1052,17 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return { name: op.name, preview: () => api.editor.previewStack(op), apply: () => api.editor.stack(op) };
     }
     if (mode === 'biome') {
-      const op = biomeOperation(dimension, region, biome, biomeOnly);
+      const held = biomeFormula.text.trim() ? formulaRegion(region, biomeFormula.text, biomeFormula.origin, false) : region;
+      const op = biomeOperation(dimension, held, biome, biomeOnly);
       return { name: op.name, preview: () => api.editor.previewBiome(op), apply: () => api.editor.setBiome(op) };
+    }
+    if (mode === 'formula' && formula.action === 'generate') {
+      const op = generateOperation(dimension, bounds, region, formula, rows);
+      return { name: op.name, preview: () => api.editor.preview(op), apply: () => api.editor.apply(op) };
+    }
+    if (mode === 'formula' || (mode === 'revolve' && revolveAxis)) {
+      const op = mode === 'revolve' && revolveAxis ? revolveOperation(dimension, region, revolveCount, revolveAxis) : deformOperation(dimension, region, formula);
+      return { name: op.name, preview: () => api.editor.previewTerrain(op), apply: () => api.editor.terrain(op) };
     }
     if (mode === 'overlay') {
       const op = overlayOperation(dimension, region, rows, overlayLayers, overlayOn);
@@ -1219,9 +1246,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     }
   };
   /** The painting and placing tools and the ruler have their own inspector; the modes work on the selection. */
-  const inspectsTool = PAINTING(tool) || PLACING(tool) || tool === 'ruler' || tool === 'inspect';
+  const inspectsTool = OWN_PANEL(tool);
   /** The tool or operation places blocks from the pattern, so the hotbar shows. */
-  const usesBlocks = (tool === 'pencil' || PLACING(tool) || (tool === 'brush' && (brush.action === 'paint' || brush.action === 'splatter')) || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay')));
+  const usesBlocks = (tool === 'pencil' || PLACING(tool) || (tool === 'brush' && (brush.action === 'paint' || brush.action === 'splatter')) || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay' || (mode === 'formula' && formula.action === 'generate'))));
   /** A mode for the selection, leaving a tool whose inspector would hide it. */
   const chooseMode = (m: Mode) => {
     setMode(m);
@@ -1767,8 +1794,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'r' && !e.shiftKey) chooseMode('replace');
     else if (key === 'g' && e.shiftKey) chooseMode('terrain');
     else if (key === 'g') chooseMode('smooth');
-    else if (key === 'k') chooseMode('stack');
-    else if (key === 't') chooseMode('overlay');
+    else if (key === 'k') chooseMode(e.shiftKey ? 'revolve' : 'stack');
+    else if (key === 't') chooseMode(e.shiftKey ? 'formula' : 'overlay');
     else if (key === 'y') chooseMode('biome');
     else if (key === 'v') chooseMode('move');
     else if (e.key === 'Backspace' && tool === 'lasso' && shape && shape.kind !== 'wand') setShape(lassoUndo(shape));
@@ -2454,7 +2481,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="terrain" label="Terrain" keys="Shift+G" detail="Gives the whole selection one of the brush's terrain actions: erode, dilate, morph, raise, lower, gravity, snow, thaw or green." pressed={!inspectsTool && mode === 'terrain'} onClick={() => chooseMode('terrain')} />
         <ToolButton icon="restore" label="Restore" keys="Shift+R" detail="Puts the selection back as one of the world's backups holds it: blocks, their data and entities." pressed={!inspectsTool && mode === 'restore'} onClick={() => chooseMode('restore')} />
         <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
+        <ToolButton icon="formula" label="Formula" keys="Shift+T" detail="Makes a shape from an expression of x, y and z, or deforms the selection by one." pressed={!inspectsTool && mode === 'formula'} onClick={() => chooseMode('formula')} />
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
+        <ToolButton icon="revolve" label="Revolve" keys="Shift+K" detail="Repeats the selection evenly around an upright axis." pressed={!inspectsTool && mode === 'revolve'} onClick={() => chooseMode('revolve')} />
         <ToolButton icon="move" label="Move" keys="V" detail="Moves the selection's blocks, block data and entities." pressed={!inspectsTool && mode === 'move'} onClick={() => chooseMode('move')} />
         <span className="world-view-tools-sep" />
         <ToolButton icon="copy" label="Copy" keys="Ctrl+C" disabled={!canCopy} onClick={() => void doCopy(false)} />
@@ -2775,6 +2804,16 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         globalMask={globalMask}
         onGlobalMask={setGlobalMask}
         globalProblem={globalProblem}
+        formula={formula}
+        onFormula={setFormula}
+        formulaBlocks={placed?.key === placedKey && placed.points ? placed.blocks : null}
+        biomeFormula={biomeFormula}
+        onBiomeFormula={setBiomeFormula}
+        revolveCount={revolveCount}
+        onRevolveCount={setRevolveCount}
+        revolveAxis={revolveAxis}
+        onRevolveAxis={setRevolveAxis}
+        here={hereBlock}
         fluidAction={fluidAction}
         onFluidAction={setFluidAction}
         fluids={fluids}

@@ -570,6 +570,8 @@ export type RegionSpec =
   | { kind: 'inscribed'; from: [number, number, number]; to: [number, number, number]; shape: 'ellipsoid' | 'cylinder' }
   /** The convex hull of up to 64 blocks. */
   | { kind: 'convex'; points: [number, number, number][] }
+  /** The blocks of one region (`parts`) for which WorldEdit's expression is above 0, or with `hollow` its outside only. */
+  | { kind: 'formula'; parts: RegionSpec[]; expression: string; origin: FormulaOrigin; hollow: boolean }
   /** The blocks of any of up to 64 regions, none of them a union. */
   | { kind: 'union'; parts: RegionSpec[] }
   /** The four walls of a box, or with `faces` all six sides, `thickness` blocks deep. */
@@ -825,17 +827,26 @@ export interface FluidChoice {
  * pruning (every chunk of the dimension it does not reach), draining
  * fluids to air or settling flowing fluids into sources.
  */
+/** What x, y and z are in a formula: -1 to 1 across the selection's box, blocks from its middle, or the world's coordinates. */
+export type FormulaOrigin = 'scaled' | 'center' | 'world';
+
 export interface TerrainOperation {
   name: string;
   dimension: Dimension;
   region: RegionSpec;
-  kind: 'hollow' | 'naturalize' | 'delete' | 'prune' | 'drain' | 'settle';
+  kind: 'hollow' | 'naturalize' | 'delete' | 'prune' | 'drain' | 'settle' | 'deform' | 'revolve';
   thickness: number;
   pattern: PatternEntry[];
   /** For pruning: chunks players spent at least this many minutes in are kept too. */
   inhabitedMinutes?: number;
   /** For draining and settling. */
   fluids?: FluidChoice;
+  /** For deforming: the expression that moves x, y and z to the block to take, and what they are. */
+  expression?: string;
+  origin?: FormulaOrigin;
+  /** For revolving: how many stand around the axis (2 to 360), and the axis, x and z; a half is the border between two blocks. */
+  count?: number;
+  axis?: [number, number];
 }
 
 /** The terrain brushes, as WorldEdit's of these names. */
@@ -1260,6 +1271,8 @@ export interface CubitApi {
     clipboardCount(): Promise<CountResult | null>;
     /** Why a mask's text (WorldEdit's mask language) is not a mask of the open world; null when it is. */
     maskProblem(text: string): Promise<string | null>;
+    /** Why a text is not a program of WorldEdit's expression language; null when it is. */
+    expressionProblem(text: string): Promise<string | null>;
     /** Holds every edit from now on to a mask (WorldEdit's //gmask); null frees them. Biomes, entities and whole chunks are not held to it. */
     setGlobalMask(text: string | null): Promise<void>;
     /** Copies a region into the clipboard and clears it (air, entities removed), as one operation. */

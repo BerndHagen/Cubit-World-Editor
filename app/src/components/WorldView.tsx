@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { boxSize, columnsToRedraw, maskLabel, maskList, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
-import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, strokeLines, strokeRegion, selectionTerrainOperation, terrainStroke, TERRAIN_ACTIONS, tipAt, tipLines, tipName, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
+import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, strokeLines, strokeRegion, selectionTerrainOperation, terrainStroke, TERRAIN_ACTIONS, treeAt, tipAt, tipLines, tipName, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
 import { boxHint, convexAdd, DEFAULT_HOLE, growingBox, HULL_POINTS, joinedBounds, joinedRegion, lassoAdd, lassoAs, lassoLines, lassoReach, lassoUndo, outlinePoints, PARTS_MAX, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type BoxForm, type SelectionPart, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
 import {
@@ -38,7 +38,7 @@ import { formatBytes, formatCount, formatDate } from '../lib/format';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
-import type { BackupInfo, BlockStateView, EditOperation, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, FluidChoice, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo } from '../shared/api';
+import type { BackupInfo, BlockStateView, EditOperation, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, CopyResult, Dimension, EditResult, EditSummary, FluidChoice, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo, TreeKind } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { drawnBounds } from '../view/picture';
@@ -272,6 +272,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   // Painting, smoothing, stacking, measuring.
   const [brush, setBrush] = useState<BrushSettings>(DEFAULT_BRUSH);
   /** The heightmap brush's picture, chosen in the panel. */
+  /** The kinds of tree this world's version has, for the forest. */
+  const [treeKinds, setTreeKinds] = useState<TreeKind[]>([]);
   const [heightmapPicture, setHeightmapPicture] = useState<HeightmapPicture | null>(null);
   const [ground, setGround] = useState('');
   const [smoothPasses, setSmoothPasses] = useState(2);
@@ -814,7 +816,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     );
     // A heightmap covers the square around the block: its tip is a cube.
     const tip = brush.action === 'heightmap' ? { ...brush, shape: 'cube' as const } : brush;
-    c.setLines('brush', PAINTING(tool) && hover ? tipLines(tipAt([...hover.block] as Vec3, hover.face, brush.place), tip, tool === 'pencil') : null, TIP_COLOR);
+    // One tree: the block it grows on.
+    const oneTree = tool === 'brush' && brush.action === 'tree';
+    c.setLines('brush', PAINTING(tool) && hover ? tipLines(tipAt([...hover.block] as Vec3, hover.face, oneTree ? 'on' : brush.place), tip, tool === 'pencil' || oneTree) : null, TIP_COLOR);
     c.setLines('handle', grab && handleBox ? faceLines(handleBox, grab, OUTLINE_PAD * 2) : null, HANDLE_COLOR);
     const grid = chunkGrid && cameraChunk ? gridLines(cameraChunk[0], cameraChunk[1], GRID_RADIUS, gridRange[0], gridRange[1] + 1) : null;
     c.setLines('grid', grid?.chunks ?? null, GRID_COLOR);
@@ -1344,6 +1348,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       clear();
       return;
     }
+    if (!pencil && brush.action === 'tree') {
+      const op = treeAt(dimension, points[0]!, brush, Math.floor(Math.random() * 2 ** 48));
+      await run('apply', op.name, () => api.editor.brush(op), undefined, 'No tree has room there.');
+      clear();
+      return;
+    }
     if (!pencil && brush.action === 'clipboard') {
       if (!clipboard) setEditError('Copy something first: the brush stamps the copy.');
       else {
@@ -1616,6 +1626,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const named = { ...op, name: `Remove ${total} ${total === 1 ? 'entity' : 'entities'}` };
     void run('apply', named.name, () => api.editor.removeEntities(named), () => setRemovalCounts(null));
   };
+  // The kinds of tree, once something can grow one.
+  const plantsTrees = tool === 'brush' ? brush.action === 'forest' || brush.action === 'tree' : mode === 'terrain';
+  useEffect(() => {
+    if (!plantsTrees || !ready || treeKinds.length > 0) return;
+    api.editor.treeKinds().then(setTreeKinds, (e: Error) => setEditError(e.message));
+  }, [plantsTrees, ready, treeKinds.length]);
   // The items of the world's version and their pictures, for a container's slots.
   useEffect(() => {
     // A Bedrock world's items and enchantments are Bedrock's, named as Java's where Java has them.
@@ -2297,7 +2313,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       pickAtClick(e)
         .then((hit) => {
           if (disposed || !hit || stroke !== s) return;
-          s.points = addPoint(s.points, tipAt([...hit.block] as Vec3, hit.face, brushRef.current.place));
+          s.points = addPoint(s.points, tipAt([...hit.block] as Vec3, hit.face, brushRef.current.action === 'tree' ? 'on' : brushRef.current.place));
           drawStroke(s.points);
         })
         .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }))
@@ -2478,7 +2494,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="naturalize" label="Naturalize" keys="Shift+N" detail="Makes the grass, dirt and stone of the selection as the ground is: grass, three of dirt, stone." pressed={!inspectsTool && mode === 'naturalize'} onClick={() => chooseMode('naturalize')} />
         <ToolButton icon="fluids" label="Fluids" keys="Shift+L" detail="Drains the water or lava of the selection, or settles flowing water and lava into sources." pressed={!inspectsTool && mode === 'fluids'} onClick={() => chooseMode('fluids')} />
         <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, or every chunk outside it, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />
-        <ToolButton icon="terrain" label="Terrain" keys="Shift+G" detail="Gives the whole selection one of the brush's terrain actions: erode, dilate, morph, raise, lower, gravity, snow, thaw, green or flora." pressed={!inspectsTool && mode === 'terrain'} onClick={() => chooseMode('terrain')} />
+        <ToolButton icon="terrain" label="Terrain" keys="Shift+G" detail="Gives the whole selection one of the brush's terrain actions: erode, dilate, morph, raise, lower, gravity, snow, thaw, green, flora or forest." pressed={!inspectsTool && mode === 'terrain'} onClick={() => chooseMode('terrain')} />
         <ToolButton icon="restore" label="Restore" keys="Shift+R" detail="Puts the selection back as one of the world's backups holds it: blocks, their data and entities." pressed={!inspectsTool && mode === 'restore'} onClick={() => chooseMode('restore')} />
         <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
         <ToolButton icon="formula" label="Formula" keys="Shift+T" detail="Makes a shape from an expression of x, y and z, or deforms the selection by one." pressed={!inspectsTool && mode === 'formula'} onClick={() => chooseMode('formula')} />
@@ -2539,7 +2555,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         )}
         {viewing && tool !== 'look' && (
           <div className={`world-view-hint${tool === 'select' && mode !== 'paste' && corners && !corners.b ? ' waiting' : ''}`} role="status">
-            {tool === 'select' && mode !== 'paste' && !shape ? boxHint(corners, form) : toolHint(tool, mode)}
+            {tool === 'select' && mode !== 'paste' && !shape ? boxHint(corners, form) : tool === 'brush' && brush.action === 'tree' ? 'Click the ground to grow a tree there.' : toolHint(tool, mode)}
           </div>
         )}
         {mapOpen && viewing && (
@@ -2754,6 +2770,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         hole={hole}
         onHole={setHole}
         brush={brush}
+        treeKinds={treeKinds}
         onBrush={setBrush}
         heightmap={heightmapPicture}
         onHeightmap={setHeightmapPicture}

@@ -887,11 +887,11 @@ export interface TerrainOperation {
 }
 
 /** The terrain brushes, as WorldEdit's of these names. */
-export type TerrainBrush = 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'flora' | 'splatter' | 'heightmap';
+export type TerrainBrush = 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'flora' | 'forest' | 'tree' | 'splatter' | 'heightmap';
 
 /**
  * A terrain brush stroke: morph (erode and dilate are its presets), raise,
- * lower, gravity, snow, thaw, green, flora, splatter, or a heightmap stamped at a point.
+ * lower, gravity, snow, thaw, green, flora, forest, one tree, splatter, or a heightmap stamped at a point.
  */
 export interface BrushOperation {
   name: string;
@@ -906,8 +906,10 @@ export interface BrushOperation {
   stack?: boolean;
   /** Green: coarse dirt turns to grass too. */
   coarse?: boolean;
-  /** Flora: the share of columns that get a plant, in percent. */
+  /** Flora and forest: the share of columns that get a plant or a tree, in percent. */
   density?: number;
+  /** Forest and tree: the kinds, by id. */
+  trees?: string[];
   /** Splatter: the blocks, how fast the chance falls off (0 to 10), the draws' seed, the stroke and the tip's radius. */
   pattern?: PatternEntry[];
   decay?: number;
@@ -923,6 +925,13 @@ export interface BrushOperation {
   flatten?: boolean;
   centre?: [number, number, number];
   size?: number;
+}
+
+/** A kind of tree: its id, its name, and the block its crown is of. */
+export interface TreeKind {
+  id: string;
+  name: string;
+  crown: string;
 }
 
 export interface MoveOperation {
@@ -1361,6 +1370,8 @@ export interface CubitApi {
     move(op: MoveOperation): Promise<EditResult>;
     /** The lowest and highest heights blocks can be at where x, z is, as the world stores them; null where the game has not generated it. */
     heightRange(dimension: Dimension, x: number, z: number): Promise<[number, number] | null>;
+    /** The kinds of tree the world's version has the blocks of, in the order to list them. */
+    treeKinds(): Promise<TreeKind[]>;
     /** The outline of a shape or line before it is applied; null past 8 million blocks. */
     regionOutline(region: RegionSpec): Promise<RegionOutline | null>;
     /** Counts what a paste would change. */

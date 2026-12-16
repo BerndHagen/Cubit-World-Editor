@@ -38,7 +38,7 @@ import {
   type ShapeSettings,
 } from '../lib/regions';
 import { FORMULA_EXAMPLES, FORMULA_MAX, ORIGIN_WORDS, REVOLVE_MAX, type FormulaSettings } from '../lib/formula';
-import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, FluidChoice, HoleChoice, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind } from '../shared/api';
+import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, FluidChoice, HoleChoice, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind, TreeKind } from '../shared/api';
 import { petOwnerKey, playerLabel } from '../lib/worldData';
 import type { Tool } from './WorldView';
 import type { IconSheet } from '../view/icons';
@@ -224,6 +224,8 @@ interface Props {
   /** The one chosen (petOwnerKey), or null for nobody. */
   petOwner: string | null;
   onPetOwner(player: string | null): void;
+  /** The kinds of tree the world's version has. */
+  treeKinds: TreeKind[];
   /** The open world's game version, such as `1.21.11`, when its files name it. */
   worldVersion: string | null;
   /** The pasted box's lowest corner. */
@@ -1367,6 +1369,51 @@ export function EditPanel(props: Props) {
       props.onHeightmap(null);
     }
   };
+  /** The trees of a forest or of one tree: the kinds, and for a forest how thick and which of its arrangements. */
+  const treeSection = (forest: boolean) =>
+    actionSection(
+      forest ? 'Forest' : 'Tree',
+      <>
+        <div className="edit-rows" role="group" aria-label="Kinds of tree">
+          {brush.trees.map((id) => {
+            const kind = props.treeKinds.find((k) => k.id === id);
+            return (
+              <div key={id} className="edit-row edit-tree-row">
+                <BlockIcon id={kind?.crown ?? ''} sheet={props.palette?.sheet ?? null} size={22} />
+                <span className={kind ? '' : 'edit-muted'}>{kind?.name ?? `${id.replace(/_/g, ' ')}: not in this version`}</span>
+                <button className="icon-button" aria-label={`Remove ${kind?.name ?? id}`} title="Remove" disabled={brush.trees.length === 1} onClick={() => setBrush({ trees: brush.trees.filter((t) => t !== id) })}>
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <select className="select edit-wide" aria-label="Add a kind of tree" value="" onChange={(e) => e.target.value && setBrush({ trees: [...brush.trees, e.target.value] })}>
+          <option value="">Add a kind</option>
+          {props.treeKinds
+            .filter((k) => !brush.trees.includes(k.id))
+            .map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.name}
+              </option>
+            ))}
+        </select>
+        {forest ? (
+          <>
+            <div className="edit-field-row edit-tree-density" title="How many of 100 columns a tree is tried at. Fewer grow: each needs room.">
+              <span>Density, %</span>
+              <NumberField label="Forest density in percent" value={brush.treeDensity} min={0} max={100} onCommit={(treeDensity) => setBrush({ treeDensity })} />
+            </div>
+            <button className="link-button edit-link" title="The same place always grows the same trees; this draws others." onClick={() => setBrush({ treeSeed: brush.treeSeed + 1 })}>
+              Draw other trees
+            </button>
+            <p className="edit-meta">{brush.trees.length > 1 ? 'A place gets one of the kinds that grow on its ground.' : 'Trees grow on the ground the game grows them on.'}</p>
+          </>
+        ) : (
+          <p className="edit-meta">{brush.trees.length > 1 ? 'Each click grows one of these, on any ground with room for it.' : 'Each click grows one, on any ground with room for it.'}</p>
+        )}
+      </>,
+    );
   /** The options of a terrain action, as the brush and the Terrain mode show them; null for one without. */
   const terrainOptions = (action: BrushAction): React.ReactNode =>
     action === 'morph'
@@ -1411,6 +1458,8 @@ export function EditPanel(props: Props) {
                 <NumberField label="Density in percent" value={brush.density} min={0} max={100} onCommit={(density) => setBrush({ density })} />
               </div>,
             )
+          : action === 'forest' || action === 'tree'
+          ? treeSection(action === 'forest')
           : null;
   /** The Terrain mode: one of the brush's terrain actions over the whole selection, with the brush's options. */
   const terrainModeSection = (
@@ -1449,7 +1498,7 @@ export function EditPanel(props: Props) {
   const terrainSection: React.ReactNode =
     pencil || brush.action === 'paint' || brush.action === 'smooth' || brush.action === 'biome'
       ? null
-      : brush.action === 'morph' || brush.action === 'snow' || brush.action === 'green' || brush.action === 'flora'
+      : brush.action === 'morph' || brush.action === 'snow' || brush.action === 'green' || brush.action === 'flora' || brush.action === 'forest' || brush.action === 'tree'
         ? terrainOptions(brush.action)
         : brush.action === 'splatter'
             ? (
@@ -1537,6 +1586,7 @@ export function EditPanel(props: Props) {
           <p className="edit-meta">{BRUSH_ACTIONS.flatMap(([, a]) => a).find(([k]) => k === brush.action)?.[2]}</p>
         </section>
       )}
+      {(pencil || brush.action !== 'tree') && (
       <section className="edit-section" aria-labelledby="edit-tip">
         <div className="edit-section-head">
           <h3 id="edit-tip">Tip</h3>
@@ -1587,6 +1637,7 @@ export function EditPanel(props: Props) {
           />
         )}
       </section>
+      )}
       {biomeStroke ? (
         biomeSection
       ) : smoothing ? (

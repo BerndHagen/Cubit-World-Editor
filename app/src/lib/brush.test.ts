@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, selectionTerrainOperation, smoothStroke, strokeBounds, strokeLines, terrainStroke, tipAt, tipLines, type BrushSettings } from './brush.ts';
+import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, selectionTerrainOperation, smoothStroke, strokeBounds, strokeLines, terrainStroke, tipAt, tipLines, treeAt, type BrushSettings } from './brush.ts';
 
 const brush: BrushSettings = { ...DEFAULT_BRUSH, radius: 2 };
 
@@ -74,4 +74,14 @@ test('flora takes its density along, as a stroke and over a selection', () => {
   assert.match(stroke.name, /^Flora, brush .*, 12%$/);
   const all = selectionTerrainOperation('overworld', { kind: 'box', from: [0, 60, 0], to: [9, 70, 9] }, 'flora', DEFAULT_BRUSH);
   assert.deepEqual([all.kind, all.density, all.name], ['flora', 5, 'Flora, the selection, 5%']);
+});
+
+test('a forest names its kinds and keeps its seed; one tree stands where it was clicked', () => {
+  const s: BrushSettings = { ...brush, action: 'forest', trees: ['oak', 'large_spruce'], treeDensity: 8, treeSeed: 3 };
+  const op = selectionTerrainOperation('overworld', { kind: 'box', from: [0, 60, 0], to: [9, 70, 9] }, 'forest', s);
+  assert.deepEqual([op.kind, op.trees, op.density, op.seed], ['forest', ['oak', 'large_spruce'], 8, 3]);
+  assert.equal(op.name, 'Forest, the selection of oak and large spruce, 8%');
+  const one = treeAt('overworld', [1, 64, 2], { ...s, trees: ['oak', 'birch', 'pine'] }, 7);
+  assert.equal(one.name, 'Tree: 3 kinds at 1 64 2');
+  assert.deepEqual(one.region, { kind: 'box', from: [1, 64, 2], to: [1, 64, 2] });
 });

@@ -129,6 +129,7 @@ const api: CubitApi = {
     previewMove: (op) => invoke('editor:preview-move', op),
     move: (op) => invoke('editor:move', op),
     heightRange: (dimension, x, z) => invoke('editor:height-range', dimension, x, z),
+    treeKinds: () => invoke('editor:tree-kinds'),
     regionOutline: (region) => invoke('editor:region-outline', region),
     previewPaste: (op) => invoke('editor:preview-paste', op),
     paste: (op) => invoke('editor:paste', op),

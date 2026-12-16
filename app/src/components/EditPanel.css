@@ -47,6 +47,14 @@
 }
 
 /* The pattern heading shares the rows' columns, so Weight sits over the weights. */
+.edit-row.edit-tree-row {
+  grid-template-columns: 22px minmax(0, 1fr) 22px;
+}
+
+.edit-tree-density {
+  margin-top: 8px;
+}
+
 .edit-row.edit-section-head {
   display: grid;
 }

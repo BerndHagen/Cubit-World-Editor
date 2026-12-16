@@ -360,6 +360,7 @@ export interface NativeBrushOperation {
   stack?: boolean;
   coarse?: boolean;
   density?: number;
+  trees?: string[];
   pattern?: { block: string; weight: number }[];
   decay?: number;
   seed?: number;
@@ -446,6 +447,8 @@ export interface NativeEditor {
   moveRegion(op: NativeMoveOperation): Promise<NativeEditResult>;
   /** The lowest and highest heights blocks can be at in the chunk holding x, z; null where it is not generated. */
   heightRange(dimension: Dimension, x: number, z: number): number[] | null;
+  /** The kinds of tree the world's version has the blocks of. */
+  treeKinds(): { id: string; name: string; crown: string }[];
   apply(op: NativeEditOperation): Promise<NativeEditResult>;
   undo(): Promise<NativeEditResult>;
   redo(): Promise<NativeEditResult>;

@@ -53,6 +53,7 @@ Cubit is in early development and has no release yet; build it from source as de
 - **Shapes, lines and curves** (hollow when thick), stacking, smoothing, hollow and naturalize, filling holes, draining and settling water and lava, and a ruler
 - **Formulas**: generate shapes and biomes and deform the land with WorldEdit's expressions, the shape outlined as you type; **revolve** a selection around an axis
 - **Terrain brushes**: erode, dilate, morph, raise, lower, gravity, snow, thaw, green, flora, splatter and heightmap, and all but the last two on a **whole selection** at once
+- **Trees**: 28 kinds grown as the game grows them, one at a click or a whole forest of mixed kinds on a selection or under the brush
 - **Biomes**: set, replace and paint them, and see them on the map
 - **Delete chunks** for the game to generate them anew, or **prune** a world down to an area and the chunks players spent time in
 - **Find blocks** in the world by name and state, nearest first, marked in the view, and **count** every block of a selection or the copy

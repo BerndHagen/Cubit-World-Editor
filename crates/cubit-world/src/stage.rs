@@ -1021,6 +1021,27 @@ impl Operation {
         })
     }
 
+    /// Trees over a region, which may reach beyond it: the operation covers
+    /// the region and as far around it as a tree grows.
+    pub fn forest(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        kinds: Vec<crate::tree::Kind>,
+        density: f64,
+        seed: u64,
+        single: bool,
+    ) -> Option<Self> {
+        let Selection { min, max } = region.bounds()?;
+        let [side, above, below] = crate::tree::REACH;
+        let around = Region::Box(Selection {
+            min: [min[0] - side, min[1] - below, min[2] - side],
+            max: [max[0] + side, max[1] + above, max[2] + side],
+        });
+        let forest = crate::tree::Forest { kinds, density, seed, ground: region, single };
+        Self::terrain(name, dimension, around, crate::terrain::Terrain::Forest(forest))
+    }
+
     /// Smooths the ground of a region; `None` for a region without blocks.
     pub fn smooth(
         name: impl Into<String>,
@@ -2914,7 +2935,11 @@ impl Stage {
             let Some(chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else {
                 return Ok((Vec::new(), Vec::new()));
             };
-            let test = op.region.chunk_test(cx, cz);
+            let within = match terrain {
+                crate::terrain::Terrain::Forest(f) => &f.ground,
+                _ => &op.region,
+            };
+            let test = within.chunk_test(cx, cz);
             let air = BlockState::new("minecraft:air");
             let mut cells = Vec::new();
             for y in min[1]..=max[1] {
@@ -2948,6 +2973,7 @@ impl Stage {
                 if let Some(i) = blocks.slot(p) {
                     blocks.states[i] = s;
                     blocks.inside[i] = inside;
+                    blocks.known[i] = true;
                 }
             }
             blocks.data.extend(data);

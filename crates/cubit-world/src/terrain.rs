@@ -47,6 +47,8 @@
 //!   lava at its sides; elsewhere nothing grows. The draws go by the column
 //!   alone: the same place always gives the same plants, so strokes that
 //!   overlap never plant thicker than asked.
+//! - **Forest** (`//forest`, `/tool tree`): trees as the game grows them, on
+//!   a share of the region's columns; see [`crate::tree`].
 //! - **Splatter** (`/brush splatter`): each block of the region becomes the
 //!   pattern by chance, sure at the stroke's line and rarer away from it:
 //!   kept when a draw from 0 to 1 is at most `(d / r)² × decay / 5`, `d` the
@@ -95,6 +97,8 @@ pub enum Terrain {
     Flora {
         density: f64,
     },
+    /// Trees; made by [`crate::stage::Operation::forest`], as they reach beyond the region.
+    Forest(crate::tree::Forest),
     /// `decay` from 0 to 10, as WorldEdit's; `points` the stroke's line, `radius` its tip.
     Splatter {
         pattern: Pattern,
@@ -153,6 +157,8 @@ pub(crate) struct Blocks {
     pub index: HashMap<BlockState, u16>,
     pub states: Vec<u16>,
     pub inside: Vec<bool>,
+    /// Which were read: not above or below the world, nor in a chunk the game has not made.
+    pub known: Vec<bool>,
     pub data: HashMap<[i32; 3], Compound>,
     /// Per palette entry: air, liquid, something to stand on, and its
     /// collision, worked out once.
@@ -200,6 +206,7 @@ impl Blocks {
             index: HashMap::new(),
             states: vec![0; n],
             inside: vec![false; n],
+            known: vec![false; n],
             data: HashMap::new(),
             kinds: Vec::new(),
             data_version,
@@ -256,7 +263,7 @@ impl Blocks {
     }
 
     /// The region's columns, each with the heights it holds, bottom first.
-    fn columns(&self) -> Vec<([i32; 2], Vec<i32>)> {
+    pub(crate) fn columns(&self) -> Vec<([i32; 2], Vec<i32>)> {
         let mut cols: HashMap<[i32; 2], Vec<i32>> = HashMap::new();
         for p in self.region() {
             cols.entry([p[0], p[2]]).or_default().push(p[1]);
@@ -290,6 +297,7 @@ pub(crate) fn plan(terrain: &Terrain, b: &mut Blocks) -> Planned {
         Terrain::Thaw => thaw(b),
         Terrain::Green { coarse } => green(b, *coarse),
         Terrain::Flora { density } => flora(b, *density),
+        Terrain::Forest(f) => crate::tree::forest(f, b),
         Terrain::Splatter { pattern, decay, seed, points, radius } => {
             splatter(b, pattern, *decay, *seed, points, *radius)
         }
@@ -603,7 +611,7 @@ fn snow_layers(n: u8) -> BlockState {
 }
 
 /// A draw from 0 to 1 for a block, the same for the same seed and block.
-fn draw(seed: u64, p: [i32; 3]) -> f64 {
+pub(crate) fn draw(seed: u64, p: [i32; 3]) -> f64 {
     let mut h = seed ^ 0x9E37_79B9_7F4A_7C15;
     for v in p {
         h ^= u64::from(v.cast_unsigned());

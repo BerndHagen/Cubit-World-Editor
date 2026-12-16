@@ -73,7 +73,7 @@ try {
   const action = page.getByRole('combobox', { name: 'Terrain action' });
   await action.waitFor({ timeout: 10000 });
   const offered = await action.locator('option').evaluateAll((os) => os.map((o) => o.value));
-  check('Shift+G opens Terrain with the actions a selection can take', offered.join(' ') === 'erode dilate morph raise lower gravity snow thaw green flora' && (await action.inputValue()) === 'erode', offered.join(' '));
+  check('Shift+G opens Terrain with the actions a selection can take', offered.join(' ') === 'erode dilate morph raise lower gravity snow thaw green flora forest' && (await action.inputValue()) === 'erode', offered.join(' '));
 
   await action.selectOption('snow');
   check('Snow shows its option', (await page.getByRole('checkbox', { name: /^Stack/ }).count()) === 1);
@@ -103,6 +103,26 @@ try {
   const again = await preview();
   check('Over the same ground again it plants nothing more', again === 0, `${again}`);
 
+  // A forest of two kinds on the same ground, its crowns beyond the box; other trees on asking.
+  await action.selectOption('forest');
+  const kinds = page.getByRole('group', { name: 'Kinds of tree' });
+  const add = page.getByRole('combobox', { name: 'Add a kind of tree' });
+  await page.waitForFunction(() => document.querySelectorAll('select[aria-label="Add a kind of tree"] option').length > 10, null, { timeout: 10000 }).catch(() => {});
+  const listed = await add.locator('option').allInnerTexts();
+  check('The forest lists the kinds this version has', listed.includes('Pale oak') && listed.includes('Cherry') && !listed.some((t) => /poplar/i.test(t)), `${listed.length - 1} to add`);
+  await add.selectOption('birch');
+  check('Two kinds chosen', /Oak\s+Birch/.test(await kinds.innerText()), (await kinds.innerText()).replace(/\s+/g, ' '));
+  const trees = await preview();
+  check('A preview counts the trees\' blocks', trees > 200, `${trees}`);
+  const repeated = await preview();
+  await page.getByRole('button', { name: 'Draw other trees' }).click();
+  const others = await preview();
+  check('The same trees twice, others on asking', repeated === trees && others !== trees, `${trees}, ${repeated}, then ${others}`);
+  const afterForest = await applied(4);
+  check('The forest applied as one step', /Forest, the selection of oak and birch, 5%/.test(afterForest), afterForest.slice(0, 120));
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(out, 'forest.png') });
+
   await action.selectOption('morph');
   check('Morph shows the brush\'s own numbers', (await page.getByRole('textbox', { name: 'Erode faces' }).inputValue()) === '3');
   await action.selectOption('raise');
@@ -119,7 +139,18 @@ try {
   check('The brush\'s raise shows no options section, Extinguish\'s or another', actionHead.length === 0 && !/Takes fire/.test(await panel()), actionHead.join(' | '));
 
   await canvas.focus();
-  for (const left of [2, 1, 0]) {
+  // One tree at a click, on open ground beside the selection.
+  await page.getByRole('combobox', { name: 'A stroke' }).selectOption('tree');
+  check('One tree asks for no tip', (await page.locator('#edit-tip').count()) === 0 && (await page.getByText('Click the ground to grow a tree there.').count()) === 1);
+  await page.mouse.click(view.x + view.width * 0.2, view.y + view.height * 0.8);
+  const planted = await page
+    .waitForFunction(() => /^5 staged/.test(document.querySelector('.history-count')?.textContent ?? ''), null, { timeout: 30000 })
+    .then(() => true, () => false);
+  check('A click grows one tree', planted && /Tree: oak or birch at/.test(await page.locator('.activity, .history').first().innerText().catch(() => '') || (await page.locator('body').innerText())), await status());
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(out, 'tree.png') });
+  await canvas.focus();
+  for (const left of [4, 3, 2, 1, 0]) {
     await page.keyboard.press('Control+z');
     await page.waitForFunction((n) => (n === 0 ? /Nothing staged/ : new RegExp(`^${n} staged`)).test(document.querySelector('.history-count')?.textContent ?? ''), left, { timeout: 60000 }).catch(() => {});
   }

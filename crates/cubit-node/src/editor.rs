@@ -167,9 +167,19 @@ pub struct SmoothOperation {
     pub mask: Option<Vec<String>>,
 }
 
+/// A kind of tree: its id, its name, and the block its crown is of.
+#[napi(object)]
+#[derive(Debug)]
+pub struct TreeKind {
+    pub id: String,
+    pub name: String,
+    pub crown: String,
+}
+
 /// A terrain brush over a region: `kind` `morph` (with the four numbers),
 /// `raise`, `lower`, `gravity`, `snow` (with `stack`), `thaw`, `green` (with
-/// `coarse`), `flora` (with `density`), `splatter` (with the
+/// `coarse`), `flora` (with `density`), `forest` (with
+/// `trees`, `density` and `seed`), `tree` (one, with `trees` and `seed`), `splatter` (with the
 /// pattern, `decay`, `seed`, the stroke's `points` and `radius`) or
 /// `heightmap` (with the picture and its settings, `centre` and `size`).
 #[napi(object)]
@@ -186,8 +196,10 @@ pub struct BrushOperation {
     pub stack: Option<bool>,
     /// Green: coarse dirt turns to grass too.
     pub coarse: Option<bool>,
-    /// Flora: the share of columns that get a plant, 0 to 100.
+    /// Flora and forest: the share of columns that get a plant or a tree, 0 to 100.
     pub density: Option<u32>,
+    /// Forest and tree: the kinds of tree, by the ids `tree_kinds` gives.
+    pub trees: Option<Vec<String>>,
     pub pattern: Option<Vec<PatternEntry>>,
     /// Splatter's decay, 0 to 10.
     pub decay: Option<u32>,
@@ -1797,6 +1809,30 @@ impl Editor {
         let small = |v: Option<u32>, default: u8, max: u8| {
             u8::try_from(v.unwrap_or(u32::from(default)).min(u32::from(max))).unwrap_or(default)
         };
+        if matches!(op.kind.as_str(), "forest" | "tree") {
+            let kinds = op
+                .trees
+                .iter()
+                .flatten()
+                .map(|id| {
+                    cubit_world::tree::Kind::parse(id)
+                        .ok_or_else(|| error(format!("{id} is no kind of tree")))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if kinds.is_empty() {
+                return Err(error("a forest names its trees"));
+            }
+            return Operation::forest(
+                op.name.clone(),
+                dimension(&op.dimension)?,
+                region(&op.region, &self.wand)?,
+                kinds,
+                f64::from(op.density.unwrap_or(5).min(100)) / 100.0,
+                op.seed.unwrap_or(0.0).abs() as u64,
+                op.kind == "tree",
+            )
+            .ok_or_else(|| error("the region holds no blocks"));
+        }
         let terrain = match op.kind.as_str() {
             "morph" => Terrain::Morph {
                 erode_faces: small(op.erode_faces, 3, 6),
@@ -2106,6 +2142,20 @@ impl Editor {
     #[napi]
     pub fn stack(&self, op: StackOperation) -> Result<AsyncTask<EditTask>> {
         Ok(self.task(Step::Stack { spec: self.stack_spec(&op)?, apply: true }))
+    }
+
+    /// The kinds of tree whose blocks the world's version has, in the order to list them.
+    #[napi]
+    pub fn tree_kinds(&self) -> Vec<TreeKind> {
+        cubit_world::tree::KINDS
+            .iter()
+            .filter(|k| k.kind.in_version(self.version))
+            .map(|k| TreeKind {
+                id: k.id.to_owned(),
+                name: k.name.to_owned(),
+                crown: format!("minecraft:{}", k.crown),
+            })
+            .collect()
     }
 
     /// The lowest and highest heights blocks can be at in the chunk that

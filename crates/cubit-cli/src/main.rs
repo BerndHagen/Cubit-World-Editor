@@ -1,5 +1,6 @@
 //! `cubit`: command-line tools for Minecraft worlds.
 
+use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -276,6 +277,7 @@ Usage:
       brush thaw <x> <y> <z> <radius> [nether|end]
       brush green <x> <y> <z> <radius> [coarse] [nether|end]
       brush flora <x> <y> <z> <radius> <percent> [nether|end]
+      brush forest <x> <y> <z> <radius> <kind>,<kind>... <percent> [<seed>] [nether|end]
       brush splatter <x> <y> <z> <radius> <decay> <seed> <pattern> [nether|end]
       brush heightmap <x> <y> <z> <size> <intensity> <picture.pgm>
             [erase] [flatten] [nether|end]
@@ -297,6 +299,13 @@ Usage:
                                 given), a plant on the ground: grass and
                                 flowers on grass blocks, dead bushes and
                                 cacti on sand, as WorldEdit's //flora
+      forest <x1> <y1> <z1> <x2> <y2> <z2> <kind>,<kind>... [<percent>] [<seed>] [nether|end]
+                                trees as the game grows them, tried at that
+                                share of the box's columns (5 unless given),
+                                as WorldEdit's //forest
+      tree <x> <y> <z> <kind>,<kind>... [<seed>] [nether|end]
+                                one tree on that block, on any ground;
+                                `cubit tree-kinds` lists the kinds
       drain <x1> <y1> <z1> <x2> <y2> <z2> [water|lava|both] [waterlogged] [nether|end]
                                 water (by default) or lava to air, with the
                                 bubble columns, kelp and seagrass water holds;
@@ -392,6 +401,13 @@ fn main() -> ExitCode {
         }
         ["structure", file] => structure_info(Path::new(file)),
         ["structure", file, out] => structure_convert(Path::new(file), Path::new(out)),
+        ["tree-kinds"] => {
+            for k in &cubit_world::tree::KINDS {
+                println!("{}\t{}", k.id, k.name);
+            }
+            Ok(true)
+        }
+        ["tree-samples", kind, count] => tree_samples(kind, count).map(|()| true),
         ["verify", world] => verify(Path::new(world), MAX_LISTED),
         ["verify", "--all", world] => verify(Path::new(world), usize::MAX),
         ["set-block", world, "-"] if cubit_bedrock::is_bedrock_world(Path::new(world)) => {
@@ -1695,8 +1711,8 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         }
         [
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
-            | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "flora"
-            | "delete-chunks" | "prune" | "drain" | "settle" | "generate" | "generate-biome"
+            | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "flora" | "forest"
+            | "tree" | "delete-chunks" | "prune" | "drain" | "settle" | "generate" | "generate-biome"
             | "deform" | "revolve"),
             rest @ ..,
         ] => {
@@ -1714,8 +1730,8 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         [
             "preview",
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
-            | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "flora"
-            | "delete-chunks" | "prune" | "drain" | "settle" | "generate" | "generate-biome"
+            | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "flora" | "forest"
+            | "tree" | "delete-chunks" | "prune" | "drain" | "settle" | "generate" | "generate-biome"
             | "deform" | "revolve"),
             rest @ ..,
         ] => {
@@ -1842,6 +1858,44 @@ impl PasteOptions {
     }
 }
 
+/// Trees of a kind on open ground, one a line as JSON: `[[x, y, z, "state"], ...]`
+/// around the foot, or `null` for one that did not grow. What `tools/gate/trees.mjs`
+/// compares with the game's; not in the usage text.
+fn tree_samples(kind: &str, count: &str) -> Result<()> {
+    let kind = cubit_world::tree::Kind::parse(kind).ok_or_else(|| format!("{kind} is not a kind of tree"))?;
+    let count: u64 = count.parse().map_err(|_| "how many trees is a whole number")?;
+    let mut out = std::io::stdout().lock();
+    for seed in 0..count {
+        let Some(blocks) = cubit_world::tree::sample(kind, seed, 5023) else {
+            writeln!(out, "null")?;
+            continue;
+        };
+        let blocks: Vec<String> = blocks
+            .iter()
+            .map(|([x, y, z], s)| {
+                format!("[{x},{y},{z},\"{}\"]", s.to_string().trim_start_matches("minecraft:"))
+            })
+            .collect();
+        writeln!(out, "[{}]", blocks.join(","))?;
+    }
+    Ok(())
+}
+
+/// Kinds of tree by their ids, between commas.
+fn tree_kinds(words: &str) -> Result<Vec<cubit_world::tree::Kind>> {
+    words
+        .split(',')
+        .map(|id| {
+            cubit_world::tree::Kind::parse(id)
+                .ok_or_else(|| format!("{id} is no kind of tree; cubit tree-kinds lists them").into())
+        })
+        .collect()
+}
+
+fn seed_of(word: &str) -> Result<u64> {
+    word.parse().map_err(|_| "the seed is a whole number".into())
+}
+
 /// A share given in percent, 0 to 100, as a number from 0 to 1.
 fn percent(word: Option<&str>) -> Result<f64> {
     let share = word.and_then(|w| w.trim_end_matches('%').parse::<f64>().ok());
@@ -1903,6 +1957,14 @@ fn parse_brush(stage: &Stage, kind: &str, args: &[&str]) -> Result<Operation> {
         "thaw" => ("Thaw", sphere, Terrain::Thaw),
         "green" => ("Green", sphere, Terrain::Green { coarse: rest.contains(&"coarse") }),
         "flora" => ("Flora", sphere, Terrain::Flora { density: percent(rest.first().copied())? }),
+        "forest" => {
+            let kinds = tree_kinds(rest.first().ok_or("name the kinds of tree, such as oak,birch")?)?;
+            let density = percent(rest.get(1).copied())?;
+            let seed = rest.get(2).map_or(Ok(0), |s| seed_of(s))?;
+            let name = format!("Forest, brush {radius}");
+            return Operation::forest(name, dimension, sphere, kinds, density, seed, false)
+                .ok_or_else(|| "the brush holds no blocks".into());
+        }
         "splatter" => {
             let decay = small(0, "decay")?;
             if decay > 10 {
@@ -2292,6 +2354,34 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
             };
             let rest: Vec<&str> = args[6..].iter().copied().filter(|w| *w != "coarse").collect();
             Operation::terrain(name, dimension_in(&rest)?, region, terrain)
+                .ok_or_else(|| "the box holds no blocks".into())
+        }
+        "forest" | "tree" => {
+            let single = kind == "tree";
+            let region = if single {
+                let at: [i32; 3] = whole_numbers(args)?;
+                Region::Box(Selection::between(at, at))
+            } else {
+                let v: [i32; 6] = whole_numbers(args)?;
+                Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]))
+            };
+            let words = &args[if single { 3 } else { 6 }..];
+            let kinds = tree_kinds(words.first().ok_or("name the kinds of tree, such as oak,birch")?)?;
+            let numbers: Vec<&str> = words[1..]
+                .iter()
+                .copied()
+                .take_while(|w| !matches!(*w, "overworld" | "nether" | "end"))
+                .collect();
+            let (density, seed) = match (single, numbers.as_slice()) {
+                (_, []) => (0.05, 0),
+                (true, [s]) => (1.0, seed_of(s)?),
+                (false, [d]) => (percent(Some(d))?, 0),
+                (false, [d, s]) => (percent(Some(d))?, seed_of(s)?),
+                _ => return Err("too many numbers; see cubit help".into()),
+            };
+            let dimension = dimension_in(&words[1 + numbers.len()..])?;
+            let name = if single { "Tree" } else { "Forest" };
+            Operation::forest(name, dimension, region, kinds, density, seed, single)
                 .ok_or_else(|| "the box holds no blocks".into())
         }
         "flora" => {

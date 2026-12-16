@@ -956,7 +956,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   /** A terrain brush stroke as the page sends it: each number in its range; the core checks the rest. */
   const brushOf = (value: unknown): NativeBrushOperation => {
     const v = value as Partial<BrushOperation> | null;
-    const kinds = ['morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora', 'splatter', 'heightmap'];
+    const kinds = ['morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora', 'forest', 'tree', 'splatter', 'heightmap'];
     if (!v || typeof v.name !== 'string' || v.name.length > 200 || !kinds.includes(v.kind as string)) throw new Error('A brush stroke needs a name and a kind of brush');
     const whole = (n: unknown, lo: number, hi: number): number | undefined => {
       if (n === undefined) return undefined;
@@ -977,6 +977,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     set('size', whole(v.size, 1, 64));
     set('width', whole(v.width, 1, 4096));
     set('height', whole(v.height, 1, 4096));
+    if (v.trees !== undefined) {
+      if (!Array.isArray(v.trees) || v.trees.length === 0 || v.trees.length > 64 || !v.trees.every((t) => typeof t === 'string' && /^[a-z_]{1,40}$/.test(t))) throw new Error('A forest names its trees');
+      op.trees = [...v.trees];
+    }
     if (typeof v.stack === 'boolean') op.stack = v.stack;
     if (typeof v.coarse === 'boolean') op.coarse = v.coarse;
     if (typeof v.erase === 'boolean') op.erase = v.erase;
@@ -1454,6 +1458,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const r = requireEditor().heightRange(dimensionOf(dimension), x as number, z as number);
     return r ? [r[0], r[1]] : null;
   });
+  handle('editor:tree-kinds', () => requireEditor().treeKinds());
   handle('editor:region-outline', (_e, region) => {
     const r = native.regionOutline(regionOf(region));
     return r ? { outline: r.outline, step: r.step, blocks: r.blocks, from: r.from as [number, number, number], to: r.to as [number, number, number] } : null;

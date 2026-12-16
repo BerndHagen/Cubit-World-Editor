@@ -35,6 +35,7 @@ pub mod substitutes;
 mod summary;
 pub mod terrain;
 pub mod transform;
+pub mod tree;
 mod verify;
 pub mod world_data;
 

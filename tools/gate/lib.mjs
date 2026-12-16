@@ -41,7 +41,7 @@ export function parseArgs(argv = process.argv.slice(2)) {
 
 /** Cubit's command line, with the stage and backups kept in the gate's folder. */
 export function cubit(args, env = {}) {
-  const r = spawnSync(cubitExe, args, { encoding: 'utf8', env: { ...process.env, ...env } });
+  const r = spawnSync(cubitExe, args, { encoding: 'utf8', maxBuffer: 1 << 30, env: { ...process.env, ...env } });
   if (r.error) throw new Error(`${cubitExe} did not run (${r.error.message}); build it with cargo build --release -p cubit-cli`);
   return { ok: r.status === 0, out: `${r.stdout}${r.stderr}`.trim() };
 }

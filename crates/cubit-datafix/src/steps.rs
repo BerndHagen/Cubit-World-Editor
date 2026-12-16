@@ -8,12 +8,19 @@ use crate::{Report, Span, list, string, text};
 /// First data versions of releases that changed how data is stored.
 pub const V1_14: i32 = 1952;
 pub const V1_16: i32 = 2566;
+pub const V1_19: i32 = 3105;
+pub const V1_19_4: i32 = 3337;
 pub const V1_20: i32 = 3463;
+/// The schema of 1.20.2's snapshots that named effects.
+pub const V1_20_2: i32 = 3568;
 pub const V1_20_5: i32 = 3837;
 pub const V1_21: i32 = 3953;
 pub const V1_21_2: i32 = 4080;
 pub const V1_21_4: i32 = 4189;
 pub const V1_21_5: i32 = 4325;
+pub const V1_21_6: i32 = 4435;
+pub const V1_21_11: i32 = 4671;
+pub const V26_2: i32 = 4903;
 /// The 26.3 snapshot whose DataFixer (`SignsOpFlagFix`) marks every sign it
 /// upgrades as allowed to use operator features.
 pub const V26_3_SIGN_OPS: i32 = 5002;
@@ -249,22 +256,366 @@ fn map_text_list(c: &mut Compound, key: &str, f: fn(&Tag) -> Tag) {
 // ----- entities -------------------------------------------------------------
 
 pub(crate) fn entity(data: &mut Compound, span: Span, report: &mut Report) {
+    if span.to < span.from {
+        attributes_of(data, span, report);
+    }
     run(
         data,
         span,
         report,
         &[
             (V1_16, entity_1_16_up, entity_1_16_down),
+            (V1_16, uuids_up, uuids_down),
+            (V1_19, keep, darkness_down),
+            (V1_19_4, keep, endless_down),
             (V1_20, drop_listener, drop_listener),
+            (V1_20_2, effects_up, effects_down),
             (V1_20_5, jump_strength_up, jump_strength_down),
+            (V1_20_5, keep, effects_1_20_5_down),
+            (V1_20_5, animal_gear_up, animal_gear_down),
+            (V1_20_5, wolf_health_up, wolf_health_down),
             (V1_21, attributes_up, attributes_down),
             (V1_21_2, attribute_prefix_up, attribute_prefix_down),
             (V1_21_2, boat_up, boat_down),
             (V1_21_5, entity_1_21_5_up, entity_1_21_5_down),
             (V1_21_5, potion_up, potion_down),
+            (V1_21_11, keep, effects_1_21_11_down),
             (V26_3, keep, state_names_down),
         ],
     );
+}
+
+/// Attributes that came after 1.16, by their name since 1.21.2: the first
+/// data version with them, and what most entities have, which an entity of
+/// an older version has without saying so.
+const ATTRIBUTES_SINCE: [(&str, i32, f64); 28] = [
+    ("max_absorption", V1_20_2, 0.0),
+    ("block_break_speed", V1_20_5, 1.0),
+    ("block_interaction_range", V1_20_5, 4.5),
+    ("entity_interaction_range", V1_20_5, 3.0),
+    ("fall_damage_multiplier", V1_20_5, 1.0),
+    ("gravity", V1_20_5, 0.08),
+    ("safe_fall_distance", V1_20_5, 3.0),
+    ("scale", V1_20_5, 1.0),
+    ("step_height", V1_20_5, 0.6),
+    ("burning_time", V1_21, 1.0),
+    ("explosion_knockback_resistance", V1_21, 0.0),
+    ("mining_efficiency", V1_21, 0.0),
+    ("movement_efficiency", V1_21, 0.0),
+    ("oxygen_bonus", V1_21, 0.0),
+    ("sneaking_speed", V1_21, 0.3),
+    ("submerged_mining_speed", V1_21, 0.2),
+    ("sweeping_damage_ratio", V1_21, 0.0),
+    ("water_movement_efficiency", V1_21, 0.0),
+    ("tempt_range", V1_21_2, 10.0),
+    ("camera_distance", V1_21_6, 4.0),
+    ("waypoint_transmit_range", V1_21_6, 60_000_000.0),
+    ("waypoint_receive_range", V1_21_6, 60_000_000.0),
+    ("air_drag_modifier", V26_2, 1.0),
+    ("below_name_distance", V26_2, 10.0),
+    ("bounciness", V26_2, 0.0),
+    ("friction_modifier", V26_2, 1.0),
+    ("name_tag_distance", V26_2, 64.0),
+    // Before 1.20.5 only a horse had one: see `HORSES`.
+    ("jump_strength", V1_20_5, 0.42),
+];
+
+/// Those that had a jump strength before 1.20.5, as `horse.jump_strength`.
+const HORSES: [&str; 5] = [
+    "minecraft:donkey",
+    "minecraft:horse",
+    "minecraft:mule",
+    "minecraft:skeleton_horse",
+    "minecraft:zombie_horse",
+];
+
+/// Takes out the attributes the target version does not have, which it
+/// would warn of; each is named where it says more than most entities have.
+fn attributes_of(data: &mut Compound, span: Span, report: &mut Report) {
+    let horse = data.get_str("id").is_some_and(|id| HORSES.contains(&id));
+    for (key, name_key, base_key) in [("Attributes", "Name", "Base"), ("attributes", "id", "base")] {
+        let Some(attrs) = data.get_list(key) else { continue };
+        let newer = |a: &Tag| -> Option<(String, bool)> {
+            let a = a.as_compound()?;
+            let name = a.get_str(name_key)?;
+            let plain = name.trim_start_matches("minecraft:");
+            let short = ["generic.", "player.", "zombie."].iter().find_map(|g| plain.strip_prefix(g));
+            let (_, _, usual) = ATTRIBUTES_SINCE
+                .iter()
+                .find(|(n, since, _)| (*n == plain || Some(*n) == short) && span.down(*since))?;
+            if plain.ends_with("jump_strength") && horse {
+                return None;
+            }
+            let base = match a.get(base_key) {
+                Some(Tag::Double(d)) => *d,
+                Some(Tag::Float(f)) => f64::from(*f),
+                _ => *usual,
+            };
+            Some((format!("minecraft:{}", short.unwrap_or(plain)), (base - usual).abs() > 1e-6))
+        };
+        let mut kept = Vec::with_capacity(attrs.len());
+        for a in attrs.iter() {
+            match newer(a) {
+                None => kept.push(a.clone()),
+                Some((name, said)) if said => report.lose(format!("attribute {name}")),
+                Some(_) => {}
+            }
+        }
+        data.insert(key, list(kept));
+    }
+}
+
+/// Effects by the number each had before 1.20.2, the first being 1.
+const EFFECTS: [&str; 33] = [
+    "speed",
+    "slowness",
+    "haste",
+    "mining_fatigue",
+    "strength",
+    "instant_health",
+    "instant_damage",
+    "jump_boost",
+    "nausea",
+    "regeneration",
+    "resistance",
+    "fire_resistance",
+    "water_breathing",
+    "invisibility",
+    "blindness",
+    "night_vision",
+    "hunger",
+    "weakness",
+    "poison",
+    "wither",
+    "health_boost",
+    "absorption",
+    "saturation",
+    "glowing",
+    "levitation",
+    "luck",
+    "unluck",
+    "slow_falling",
+    "conduit_power",
+    "dolphins_grace",
+    "bad_omen",
+    "hero_of_the_village",
+    "darkness",
+];
+/// Effects of 1.20.5.
+const EFFECTS_1_20_5: [&str; 6] =
+    ["trial_omen", "raid_omen", "wind_charged", "weaving", "oozing", "infested"];
+
+const EFFECT_KEYS: [(&str, &str); 6] = [
+    ("Amplifier", "amplifier"),
+    ("Duration", "duration"),
+    ("Ambient", "ambient"),
+    ("ShowParticles", "show_particles"),
+    ("ShowIcon", "show_icon"),
+    ("HiddenEffect", "hidden_effect"),
+];
+
+/// 1.20.2 named effects, and their fields in snake case.
+fn effects_up(data: &mut Compound, report: &mut Report) {
+    let Some(Tag::List(effects)) = data.remove("ActiveEffects") else { return };
+    let converted: Vec<Tag> =
+        effects.iter().filter_map(|e| effect_up(e.as_compound()?, report)).map(Tag::Compound).collect();
+    if !converted.is_empty() {
+        data.insert("active_effects", list(converted));
+    }
+}
+
+fn effect_up(e: &Compound, report: &mut Report) -> Option<Compound> {
+    let number = e.get_i64("Id").unwrap_or(0);
+    let name = usize::try_from(number - 1).ok().and_then(|i| EFFECTS.get(i));
+    let Some(name) = name else {
+        report.lose(format!("effect number {number}"));
+        return None;
+    };
+    let mut c = Compound::new();
+    c.insert("id", string(format!("minecraft:{name}")));
+    for (old, new) in EFFECT_KEYS {
+        match e.get(old) {
+            Some(Tag::Compound(hidden)) => {
+                if let Some(h) = effect_up(hidden, report) {
+                    c.insert(new, Tag::Compound(h));
+                }
+            }
+            Some(v) => {
+                c.insert(new, v.clone());
+            }
+            None => {}
+        }
+    }
+    Some(c)
+}
+
+fn effects_down(data: &mut Compound, report: &mut Report) {
+    let Some(Tag::List(effects)) = data.remove("active_effects") else { return };
+    let converted: Vec<Tag> =
+        effects.iter().filter_map(|e| effect_down(e.as_compound()?, report)).map(Tag::Compound).collect();
+    if !converted.is_empty() {
+        data.insert("ActiveEffects", list(converted));
+    }
+}
+
+fn effect_down(e: &Compound, report: &mut Report) -> Option<Compound> {
+    let id = e.get_str("id").unwrap_or_default();
+    let place = EFFECTS.iter().position(|n| id.strip_prefix("minecraft:") == Some(n));
+    let Some(number) = place.and_then(|i| i8::try_from(i + 1).ok()) else {
+        report.lose(format!("effect {id}"));
+        return None;
+    };
+    let mut c = Compound::new();
+    c.insert("Id", Tag::Byte(number));
+    // What the newer form leaves out where it is the usual.
+    for (key, usual) in [
+        ("Amplifier", Tag::Byte(0)),
+        ("Duration", Tag::Int(0)),
+        ("Ambient", Tag::Byte(0)),
+        ("ShowParticles", Tag::Byte(1)),
+        ("ShowIcon", Tag::Byte(1)),
+    ] {
+        c.insert(key, usual);
+    }
+    for (old, new) in EFFECT_KEYS {
+        match e.get(new) {
+            Some(Tag::Compound(hidden)) => {
+                if let Some(h) = effect_down(hidden, report) {
+                    c.insert(old, Tag::Compound(h));
+                }
+            }
+            Some(v) => {
+                c.insert(old, v.clone());
+            }
+            None => {}
+        }
+    }
+    Some(c)
+}
+
+/// Takes the effects `newer` names out of `active_effects`.
+fn drop_effects(data: &mut Compound, report: &mut Report, newer: &[&str]) {
+    let Some(Tag::List(effects)) = data.get("active_effects") else { return };
+    let mut kept = Vec::with_capacity(effects.len());
+    for e in effects.iter() {
+        let id = e.as_compound().and_then(|c| c.get_str("id")).unwrap_or_default();
+        if newer.contains(&id.trim_start_matches("minecraft:")) {
+            report.lose(format!("effect {id}"));
+        } else {
+            kept.push(e.clone());
+        }
+    }
+    data.insert("active_effects", list(kept));
+}
+
+fn effects_1_20_5_down(data: &mut Compound, report: &mut Report) {
+    drop_effects(data, report, &EFFECTS_1_20_5);
+}
+
+fn effects_1_21_11_down(data: &mut Compound, report: &mut Report) {
+    drop_effects(data, report, &["breath_of_the_nautilus"]);
+}
+
+/// 1.19 brought darkness.
+fn darkness_down(data: &mut Compound, report: &mut Report) {
+    let Some(Tag::List(effects)) = data.get("ActiveEffects") else { return };
+    let dark = |e: &Tag| e.as_compound().and_then(|c| c.get_i64("Id")) == Some(33);
+    if effects.iter().any(dark) {
+        report.lose("effect minecraft:darkness");
+        let kept = effects.iter().filter(|e| !dark(e)).cloned().collect();
+        data.insert("ActiveEffects", list(kept));
+    }
+}
+
+/// Since 1.19.4 an effect without end lasts -1; before, as long as a number can say.
+fn endless_down(data: &mut Compound, _: &mut Report) {
+    let Some(Tag::List(effects)) = data.get("ActiveEffects") else { return };
+    let timed = effects
+        .iter()
+        .map(|e| {
+            let mut e = e.clone();
+            if let Tag::Compound(c) = &mut e
+                && c.get_i64("Duration") == Some(-1)
+            {
+                c.insert("Duration", Tag::Int(i32::MAX));
+            }
+            e
+        })
+        .collect();
+    data.insert("ActiveEffects", list(timed));
+}
+
+/// Animals whose owner is `OwnerUUID`, text, before 1.16 and `Owner` since.
+const OWNED: [&str; 11] = [
+    "minecraft:cat",
+    "minecraft:donkey",
+    "minecraft:horse",
+    "minecraft:llama",
+    "minecraft:mule",
+    "minecraft:ocelot",
+    "minecraft:parrot",
+    "minecraft:skeleton_horse",
+    "minecraft:trader_llama",
+    "minecraft:wolf",
+    "minecraft:zombie_horse",
+];
+
+/// The four ints of a UUID, most significant first, as one number.
+fn uuid_of(t: Option<&Tag>) -> Option<u128> {
+    match t? {
+        Tag::IntArray(v) if v.len() == 4 => {
+            Some(v.iter().fold(0, |n, w| (n << 32) | u128::from(w.cast_unsigned())))
+        }
+        _ => None,
+    }
+}
+
+/// A UUID as four ints, as 1.16 keeps one.
+#[allow(clippy::cast_possible_truncation)] // The words of the number are the point.
+fn uuid_ints(n: u128) -> Tag {
+    Tag::IntArray([96, 64, 32, 0].map(|shift| ((n >> shift) as u32).cast_signed()).to_vec())
+}
+
+/// `<key>Most` and `<key>Least`, two longs, as `key`, four ints.
+pub(crate) fn uuid_up(data: &mut Compound, key: &str) {
+    let halves = [format!("{key}Most"), format!("{key}Least")];
+    let [Some(most), Some(least)] = [0, 1].map(|i| data.get_i64(&halves[i])) else { return };
+    for half in &halves {
+        data.remove(half);
+    }
+    data.insert(key, uuid_ints((u128::from(most.cast_unsigned()) << 64) | u128::from(least.cast_unsigned())));
+}
+
+/// [`uuid_up`] the other way.
+pub(crate) fn uuid_down(data: &mut Compound, key: &str) {
+    let Some(n) = uuid_of(data.get(key)) else { return };
+    data.remove(key);
+    #[allow(clippy::cast_possible_truncation)]
+    let half = |shift: u32| Tag::Long(((n >> shift) as u64).cast_signed());
+    data.insert(format!("{key}Most").as_str(), half(64));
+    data.insert(format!("{key}Least").as_str(), half(0));
+}
+
+/// 1.16 keeps UUIDs as four ints: an entity's own, two longs before, and its owner's, text before.
+fn uuids_up(data: &mut Compound, _: &mut Report) {
+    uuid_up(data, "UUID");
+    if let Some(text) = data.get_str("OwnerUUID").map(str::to_owned) {
+        data.remove("OwnerUUID");
+        if let Ok(n) = u128::from_str_radix(&text.replace('-', ""), 16) {
+            data.insert("Owner", uuid_ints(n));
+        }
+    }
+}
+
+fn uuids_down(data: &mut Compound, _: &mut Report) {
+    uuid_down(data, "UUID");
+    let owned = data.get_str("id").is_some_and(|id| OWNED.contains(&id));
+    if let Some(n) = uuid_of(data.get("Owner")).filter(|_| owned) {
+        data.remove("Owner");
+        let h = format!("{n:032x}");
+        let text = format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]);
+        data.insert("OwnerUUID", string(text));
+    }
 }
 
 fn map_attribute_names(data: &mut Compound, list_key: &str, name_key: &str, f: fn(&str) -> String) {
@@ -446,6 +797,110 @@ fn jump_strength_down(data: &mut Compound, _: &mut Report) {
     });
 }
 
+/// Where an animal's armour or carpet was before 1.20.5 named it `body_armor_item`.
+fn body_key(data: &Compound) -> Option<&'static str> {
+    match data.get_str("id")? {
+        "minecraft:horse" => Some("ArmorItem"),
+        "minecraft:llama" | "minecraft:trader_llama" => Some("DecorItem"),
+        _ => None,
+    }
+}
+
+/// Moves the slots of a donkey's or llama's chest by `by`: before 1.20.5 they began at 2.
+fn move_chest(data: &mut Compound, by: i8) {
+    const CHESTED: [&str; 4] =
+        ["minecraft:donkey", "minecraft:llama", "minecraft:mule", "minecraft:trader_llama"];
+    if !data.get_str("id").is_some_and(|id| CHESTED.contains(&id)) {
+        return;
+    }
+    let Some(Tag::List(items)) = data.get("Items") else { return };
+    let moved = items
+        .iter()
+        .map(|item| {
+            let mut item = item.clone();
+            if let Tag::Compound(c) = &mut item
+                && let Some(Tag::Byte(slot)) = c.get("Slot")
+            {
+                let slot = slot.saturating_add(by);
+                c.insert("Slot", Tag::Byte(slot));
+            }
+            item
+        })
+        .collect();
+    data.insert("Items", list(moved));
+}
+
+/// 1.20.5 gave a horse's armour and a llama's carpet one name, and counts the slots of a chest from 0.
+fn animal_gear_up(data: &mut Compound, _: &mut Report) {
+    move_chest(data, -2);
+    if let Some(item) = body_key(data).and_then(|key| data.remove(key)) {
+        data.insert("body_armor_item", item);
+        data.insert("body_armor_drop_chance", Tag::Float(2.0));
+        // It was kept a second time where others wear their chestplate.
+        for (key, none) in
+            [("ArmorItems", Tag::Compound(Compound::new())), ("ArmorDropChances", Tag::Float(DEFAULT_DROP))]
+        {
+            if let Some(Tag::List(l)) = data.get_mut(key)
+                && let Some(mut chest) = l.get_mut(2)
+            {
+                let _ = chest.set(none);
+            }
+        }
+    }
+}
+
+fn animal_gear_down(data: &mut Compound, report: &mut Report) {
+    move_chest(data, 2);
+    data.remove("body_armor_drop_chance");
+    let Some(item) = data.remove("body_armor_item") else { return };
+    match body_key(data) {
+        Some(key) => {
+            data.insert(key, item);
+        }
+        None => report.lose("armor of an animal that wears none before 1.20.5"),
+    }
+}
+
+/// 1.20.5 doubled the health of a tamed wolf, from 20 to 40.
+fn wolf_health_up(data: &mut Compound, _: &mut Report) {
+    wolf_health(data, 20.0, 40.0);
+}
+
+fn wolf_health_down(data: &mut Compound, _: &mut Report) {
+    wolf_health(data, 40.0, 20.0);
+}
+
+fn wolf_health(data: &mut Compound, from: f64, to: f64) {
+    if data.get_str("id") != Some("minecraft:wolf") {
+        return;
+    }
+    let Some(Tag::List(attrs)) = data.get("Attributes") else { return };
+    let mut found = false;
+    let attrs = attrs
+        .iter()
+        .map(|a| {
+            let mut a = a.clone();
+            if let Tag::Compound(c) = &mut a
+                && c.get_str("Name") == Some("minecraft:generic.max_health")
+                && matches!(c.get("Base"), Some(Tag::Double(b)) if (b - from).abs() < 1e-6)
+            {
+                c.insert("Base", Tag::Double(to));
+                found = true;
+            }
+            a
+        })
+        .collect();
+    if !found {
+        return;
+    }
+    data.insert("Attributes", list(attrs));
+    if let Some(Tag::Float(health)) = data.get("Health") {
+        // Twice or half.
+        let health = if to > from { health * 2.0 } else { health / 2.0 };
+        data.insert("Health", Tag::Float(health));
+    }
+}
+
 /// 1.21: `Attributes [{Name, Base}]` became `attributes [{id, base}]`.
 fn attributes_up(data: &mut Compound, report: &mut Report) {
     let Some(Tag::List(attrs)) = data.remove("Attributes") else { return };
@@ -534,6 +989,21 @@ fn entity_1_21_5_up(data: &mut Compound, _: &mut Report) {
     map_text(data, "CustomName", text::to_nbt);
     let mut equipment = Compound::new();
     let mut chances = Compound::new();
+    // A saddle, an item or a flag before, always drops.
+    let saddle = match (data.remove("SaddleItem"), data.remove("Saddle")) {
+        (Some(Tag::Compound(item)), _) if !item.is_empty() => Some(item),
+        (_, Some(Tag::Byte(1))) => {
+            let mut item = Compound::new();
+            item.insert("id", string("minecraft:saddle"));
+            item.insert("count", Tag::Int(1));
+            Some(item)
+        }
+        _ => None,
+    };
+    if let Some(saddle) = saddle {
+        equipment.insert("saddle", Tag::Compound(saddle));
+        chances.insert("saddle", Tag::Float(2.0));
+    }
     for (items_key, chances_key, slots) in
         [("ArmorItems", "ArmorDropChances", &ARMOR[..]), ("HandItems", "HandDropChances", &HANDS[..])]
     {
@@ -612,6 +1082,13 @@ fn entity_1_21_5_down(data: &mut Compound, _: &mut Report) {
     }
     if let Some(body) = equipment.get("body") {
         data.insert("body_armor_item", body.clone());
+    }
+    if let Some(saddle) = equipment.get("saddle") {
+        if matches!(data.get_str("id"), Some("minecraft:pig" | "minecraft:strider")) {
+            data.insert("Saddle", Tag::Byte(1));
+        } else {
+            data.insert("SaddleItem", saddle.clone());
+        }
     }
     if let Some(Tag::Double(d)) = data.remove("fall_distance") {
         // Fall distances are a few hundred blocks at most.

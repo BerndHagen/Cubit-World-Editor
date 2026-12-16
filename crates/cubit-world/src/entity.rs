@@ -100,7 +100,7 @@ fn set_uuid(c: &mut Compound, uuid: u128) {
 }
 
 /// A random version 4 UUID.
-fn random_uuid() -> u128 {
+pub(crate) fn random_uuid() -> u128 {
     let mut out = 0u128;
     for _ in 0..2 {
         // Each RandomState is seeded afresh from the operating system.

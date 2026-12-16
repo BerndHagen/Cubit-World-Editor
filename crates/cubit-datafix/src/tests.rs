@@ -259,6 +259,63 @@ fn entities_go_back_past_their_new_names_and_forms() {
     let pigman = compound(&[("id", s("minecraft:zombified_piglin"))]);
     let (old, same) = there_and_back(pigman, V1_19_4, V1_15_2);
     assert!(old.get_str("id") == Some("minecraft:zombie_pigman") && same);
+    let gold = compound(&[("id", s("minecraft:gold_ingot")), ("Slot", Tag::Byte(0)), ("count", Tag::Int(2))]);
+    let item = |id: &str| Tag::Compound(compound(&[("id", s(id)), ("count", Tag::Int(1))]));
+    let gear = |slots: &[(&str, &str)]| {
+        let items: Vec<(&str, Tag)> = slots.iter().map(|(slot, id)| (*slot, item(id))).collect();
+        let sure: Vec<(&str, Tag)> = slots.iter().map(|(slot, _)| (*slot, Tag::Float(2.0))).collect();
+        (Tag::Compound(compound(&items)), Tag::Compound(compound(&sure)))
+    };
+    for (id, slots, chest, kept) in [
+        (
+            "minecraft:horse",
+            &[("saddle", "minecraft:saddle"), ("body", "minecraft:iron_horse_armor")][..],
+            false,
+            &["SaddleItem", "ArmorItem"][..],
+        ),
+        ("minecraft:pig", &[("saddle", "minecraft:saddle")], false, &["Saddle"]),
+        ("minecraft:llama", &[("body", "minecraft:red_carpet")], true, &["DecorItem", "Items"]),
+    ] {
+        let (equipment, sure) = gear(slots);
+        let mut animal = compound(&[("id", s(id)), ("equipment", equipment), ("drop_chances", sure)]);
+        if chest {
+            animal.insert("Items", list(vec![Tag::Compound(gold.clone())]));
+        }
+        let (old, _) = there_and_back(animal.clone(), V1_21_11, V1_19_4);
+        assert!(kept.iter().all(|k| old.contains_key(k)), "{id}: {old:?}");
+        if let Some(items) = old.get_list("Items") {
+            assert_eq!(items.iter().next().and_then(|i| i.as_compound()?.get_i64("Slot")), Some(2));
+        }
+        let mut back = old;
+        super::entity(&mut back, V1_19_4, V1_21_11, &mut Report::default());
+        for key in ["equipment", "drop_chances", "Items"] {
+            let parts = |c: &Compound| match c.get(key) {
+                Some(Tag::Compound(c)) => {
+                    let mut all: Vec<_> =
+                        c.iter().map(|(k, v)| (k.to_string_lossy().into_owned(), v.clone())).collect();
+                    all.sort_by(|a, b| a.0.cmp(&b.0));
+                    format!("{all:?}")
+                }
+                other => format!("{other:?}"),
+            };
+            assert_eq!(parts(&back), parts(&animal), "{id} {key}");
+        }
+    }
+    let max = compound(&[("id", s("minecraft:max_health")), ("base", Tag::Double(40.0))]);
+    let wolf = compound(&[
+        ("id", s("minecraft:wolf")),
+        ("Health", Tag::Float(30.0)),
+        ("attributes", list(vec![Tag::Compound(max)])),
+    ]);
+    let (old, _) = there_and_back(wolf.clone(), V1_21_11, V1_19_4);
+    assert!(matches!(old.get("Health"), Some(Tag::Float(h)) if *h == 15.0), "{old:?}");
+    let mut back = old;
+    super::entity(&mut back, V1_19_4, V1_21_11, &mut Report::default());
+    assert_eq!(
+        (back.get("Health"), back.get("attributes")),
+        (wolf.get("Health"), wolf.get("attributes")),
+        "a tamed wolf has twice the health since 1.20.5"
+    );
     let raft = compound(&[("id", s("minecraft:bamboo_chest_raft"))]);
     let (old, same) = there_and_back(raft, V1_21_4, V1_20_6);
     assert!(old.get_str("id") == Some("minecraft:chest_boat") && old.get_str("Type") == Some("bamboo"));

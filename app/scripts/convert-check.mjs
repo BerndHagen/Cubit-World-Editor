@@ -7,14 +7,19 @@
 // at its version, opens in the 3D view, and reads back whole from the command
 // line. The source is the same, byte for byte, as before.
 //
+// Two players are in the source, as on a server: both go along to the older
+// Java version; for Bedrock the panel asks who does, and that one is the new
+// world's host, where they stood and with what they carried.
+//
 //   node scripts/convert-check.mjs [output folder]
 //
 // Needs the corpus's 26.3 world and `cargo build --release -p cubit-cli`.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 import { launchApp, repoDir, resize } from './harness.mjs';
 
@@ -33,6 +38,33 @@ const place = mkdtempSync(path.join(os.tmpdir(), 'cubit-convert-place-'));
 const world = path.join(saves, 'World 26.3');
 cpSync(path.join(corpus, 'worlds', '26.3'), world, { recursive: true });
 rmSync(path.join(world, 'session.lock'), { force: true });
+// ----- Two players, in the form of 26.3
+const named = (id, name, payload) => Buffer.concat([Buffer.from([id, 0, name.length]), Buffer.from(name), payload]);
+const number = (size, write, v) => {
+  const b = Buffer.alloc(size);
+  b[write](v);
+  return b;
+};
+const int = (name, v) => named(3, name, number(4, 'writeInt32BE', v));
+const text = (name, v) => named(8, name, Buffer.concat([number(2, 'writeUInt16BE', v.length), Buffer.from(v)]));
+const listOf = (name, id, items) => named(9, name, Buffer.concat([Buffer.from([id]), number(4, 'writeInt32BE', items.length), ...items]));
+const compound = (...entries) => Buffer.concat([...entries, Buffer.from([0])]);
+const ANNA = '0f6e1c3a-1111-4abc-8def-0123456789ab';
+const BEN = '7c0b1e5a-1111-4a6b-8c9d-0e1f2a3b4c55';
+mkdirSync(path.join(world, 'players', 'data'), { recursive: true });
+for (const [uuid, x, item] of [[ANNA, -240.5, 'minecraft:diamond'], [BEN, -230.5, 'minecraft:emerald']]) {
+  const stack = compound(named(1, 'Slot', Buffer.from([2])), text('id', item), int('count', 5));
+  const player = compound(
+    int('DataVersion', 5023),
+    listOf('Pos', 6, [x, 150, 0.5].map((v) => number(8, 'writeDoubleBE', v))),
+    listOf('Rotation', 5, [90, 0].map((v) => number(4, 'writeFloatBE', v))),
+    text('Dimension', 'minecraft:overworld'),
+    int('playerGameType', 0),
+    named(5, 'Health', number(4, 'writeFloatBE', 14)),
+    listOf('Inventory', 10, [stack]),
+  );
+  writeFileSync(path.join(world, 'players', 'data', `${uuid}.dat`), gzipSync(Buffer.concat([Buffer.from([10, 0, 0]), player])));
+}
 /** Every file of a folder with its contents, in one digest. */
 const digest = (folder) => {
   const h = createHash('sha256');
@@ -51,10 +83,10 @@ const before = digest(world);
 const harness = await launchApp({ saves, env: { CUBIT_TEST_CONVERT_FOLDER: place } });
 const { page, consoleErrors } = harness;
 const panel = page.locator('.convert');
-const text = async () => (await panel.innerText().catch(() => '')).replace(/\s+/g, ' ');
+const shownText = async () => (await panel.innerText().catch(() => '')).replace(/\s+/g, ' ');
 const says = async (re, timeout) => {
   await page.waitForFunction((src) => new RegExp(src).test((document.querySelector('.convert')?.textContent ?? '').replace(/\s+/g, ' ')), re.source, { timeout }).catch(() => {});
-  return text();
+  return shownText();
 };
 
 try {
@@ -68,8 +100,16 @@ try {
   check('It offers Bedrock and each older Java version, newest first', /^Bedrock/.test(offered[0] ?? '') && offered[1] === 'Java 26.2' && offered.at(-1) === 'Java 1.14.4' && !offered.includes('Java 26.3'), offered.join(', '));
   const name = page.getByRole('textbox', { name: 'Name of the new world' });
   const first = await name.inputValue();
+  const who = page.getByRole('combobox', { name: 'Who goes along' });
+  await who.waitFor({ timeout: 10000 }).catch(() => {});
+  const people = await who.locator('option').allInnerTexts();
+  check('For Bedrock it asks which of the two players goes along, nobody unless chosen', people.includes(ANNA) && people.includes(BEN) && people.at(-1) === 'Nobody' && (await who.inputValue()) === 'none' && /No player goes along/.test(await shownText()), people.join(', '));
+  await who.selectOption({ label: ANNA });
+  check('With one chosen it says that one goes along', /One player goes along, as the host/.test(await shownText()));
+  await page.screenshot({ path: path.join(out, '1-player.png') });
   await to.selectOption({ label: 'Java 1.16.5' });
   check('The name says what it becomes, and follows the choice', /\(Bedrock\)$/.test(first) && /\(1\.16\.5\)$/.test(await name.inputValue()), `${first}, then ${await name.inputValue()}`);
+  check('For an older Java version it does not: every player goes along', (await who.count()) === 0 && /Players keep their place and what they carry/.test(await shownText()));
   await page.getByRole('button', { name: 'Change', exact: true }).click();
   await page.waitForFunction((p) => document.querySelector('.convert-place')?.textContent === p, place, { timeout: 10000 }).catch(() => {});
   check('The folder chosen is where it goes', (await page.locator('.convert-place').innerText()) === place);
@@ -87,7 +127,7 @@ try {
   // Run through.
   await page.getByRole('button', { name: 'Convert to Java 1.16.5' }).click();
   const made = await says(/Made for Java 1\.16\.5/, 180000);
-  check('It says what it made', /Made for Java 1\.16\.5: 3[.,]888 chunks, [\d.,]+ blocks with data, such as chests, and [\d.,]+ entities/.test(made), made.slice(0, 200));
+  check('It says what it made', /Made for Java 1\.16\.5: 3[.,]888 chunks, [\d.,]+ blocks with data, such as chests, [\d.,]+ entities and 2 players/.test(made), made.slice(0, 200));
   const part = panel.getByRole('button', { name: /kinds of block replaced/ });
   await part.click();
   const rows = await panel.locator('.convert-table tbody tr').allInnerTexts();
@@ -104,6 +144,22 @@ try {
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(out, '4-opened.png') });
   check('It opens in the 3D view', faces);
+
+  // To Bedrock, with one of the two.
+  await page.locator('.world-view').getByRole('button', { name: /^(Back|Library|Close)/ }).first().click().catch(() => {});
+  await page.locator(`[data-world="${world.replace(/\\/g, '\\\\')}"]`).first().click({ timeout: 15000 });
+  // The panel still shows what was made: closed and opened it starts anew.
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Convert', exact: true }).click();
+  await who.waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Change', exact: true }).click();
+  await name.fill('Bedrock World');
+  await who.selectOption({ label: BEN });
+  await panel.getByRole('button', { name: /^Convert to Bedrock/ }).click();
+  const bedrock = await says(/Made for Bedrock/, 240000);
+  const host = spawnSync(cubit, ['player', path.join(place, 'Bedrock World'), '~local_player'], { encoding: 'utf8' }).stdout;
+  check('The player chosen is the host of the Bedrock world, where they stood, with their emeralds', /and 1 player\./.test(bedrock) && /^feet\t-230\.5 150\S* 0\.5/m.test(host) && /Count: 5b[^}]*"minecraft:emerald"/.test(host) && !/minecraft:diamond/.test(host), (host.match(/^feet.*/m) ?? [''])[0]);
+  await page.screenshot({ path: path.join(out, '5-bedrock.png') });
   check('No errors in the console', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 } catch (error) {
   await page.screenshot({ path: path.join(out, 'convert-error.png') }).catch(() => {});

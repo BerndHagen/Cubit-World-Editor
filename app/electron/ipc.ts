@@ -420,17 +420,18 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     places.add(folder);
     return folder;
   });
-  handle('world:convert', async (event, value, target, name, place): Promise<ConvertResult> => {
+  handle('world:convert', async (event, value, target, name, place, player): Promise<ConvertResult> => {
     const folder = world(value);
     if (converting) throw new Error('A world is being converted already');
     if (typeof target !== 'string' || typeof name !== 'string' || !name.trim() || name.length > 100) throw new Error('A conversion needs what to convert to and a name');
     // Only folders this window offered or the user chose are written to.
     if (typeof place !== 'string' || !places.has(place)) throw new Error('Choose the folder for the new world');
+    if (player !== null && typeof player !== 'string') throw new Error('A player is named by their file');
     await refuseInUse(folder);
     const stem = name.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '') || 'World';
     let out = path.join(place, stem);
     for (let n = 2; existsSync(out); n++) out = path.join(place, `${stem} ${n}`);
-    const job = new native.ConvertJob(folder, out, target, name.trim());
+    const job = new native.ConvertJob(folder, out, target, name.trim(), player);
     converting = job;
     const timer = setInterval(() => {
       if (!event.sender.isDestroyed()) event.sender.send('world:convert-progress', { folder, ...job.progress() });

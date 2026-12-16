@@ -27,7 +27,7 @@ interface Props {
   convert: ConvertState | undefined;
   convertOpen: boolean;
   onConvertOpen(open: boolean): void;
-  onConvert(target: ConvertTarget, name: string, place: string): void;
+  onConvert(target: ConvertTarget, name: string, place: string, player: string | null): void;
   onCancelConvert(): void;
   onShowWorld(folder: string): void;
   onShowInFolder(): void;

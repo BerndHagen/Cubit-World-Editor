@@ -4,17 +4,18 @@
 // which then gets the source world's name, seed, spawn, time and rules.
 //
 // Java: level.dat, and since 26.1 the settings files it is split into.
-// Bedrock: the dedicated server's level.dat. Each file is named by its path
-// with `__` for `/`.
+// Bedrock: the dedicated server's level.dat, and as player.snbt the host of a
+// world the game made. Each file is named by its path with `__` for `/`.
 //
 //   node tools/registry/world-templates.mjs
 //
-// Needs the corpus's worlds (tools/corpus/build.mjs, and for Bedrock 1.26.70).
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+// Needs the corpus's worlds (tools/corpus/build.mjs, and for Bedrock 1.26.70
+// and game-1.26.70) and the release build of the command line.
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
-import { corpus, repo } from '../gate/lib.mjs';
+import { corpus, cubit, repo } from '../gate/lib.mjs';
 
 const out = path.join(repo, 'crates', 'cubit-world', 'data', 'templates');
 rmSync(out, { recursive: true, force: true });
@@ -41,4 +42,7 @@ for (const name of readdirSync(path.join(corpus, 'worlds'))) {
 }
 mkdirSync(path.join(out, 'bedrock'), { recursive: true });
 copyFileSync(path.join(corpus, 'bedrock', 'worlds', '1.26.70', 'level.dat'), path.join(out, 'bedrock', 'level.dat'));
+// The host of a world the game itself made, as a new player's record; its storage key is bytes, which Cubit makes from the id.
+const host = cubit(['player', path.join(corpus, 'bedrock', 'worlds', 'game-1.26.70'), '~local_player']).out.match(/^record\t(.*)$/m)[1];
+writeFileSync(path.join(out, 'bedrock', 'player.snbt'), `${host.replace(/internalComponents: \{EntityStorageKeyComponent: \{[^}]*\}\}, /, '')}\n`);
 console.log('bedrock  1.26.70');

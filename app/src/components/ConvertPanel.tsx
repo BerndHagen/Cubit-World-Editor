@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '../api';
-import { convertedName, convertReportText, madeText, words, type ConvertState } from '../lib/convert';
+import { convertedName, convertReportText, madeText, playerChoice, playersText, words, type ConvertState } from '../lib/convert';
 import { formatCount, formatQuantity } from '../lib/format';
-import type { ConvertResult, ConvertTarget, LibraryEntry } from '../shared/api';
+import type { ConvertResult, ConvertTarget, LibraryEntry, PlayerInfo } from '../shared/api';
 import { Icon } from './Icon';
 import { ProgressBar } from './ProgressBar';
 import './CheckPanel.css';
@@ -12,7 +12,8 @@ import './ConvertPanel.css';
 interface Props {
   entry: LibraryEntry;
   state: ConvertState | undefined;
-  onConvert(target: ConvertTarget, name: string, place: string): void;
+  /** `player` is who becomes the host of a world of the other edition: their file, `none`, or null for the usual. */
+  onConvert(target: ConvertTarget, name: string, place: string, player: string | null): void;
   onCancel(): void;
   /** Selects the world that was made. */
   onShow(folder: string): void;
@@ -105,9 +106,29 @@ export function ConvertPanel({ entry, state, onConvert, onCancel, onShow, onClos
   const [typed, setTyped] = useState<string | null>(null);
   /** The folder chosen; null for the one each edition's worlds are in. */
   const [chosen, setChosen] = useState<string | null>(null);
+  const [players, setPlayers] = useState<PlayerInfo[]>([]);
+  /** Who goes along to the other edition; null for the usual. */
+  const [player, setPlayer] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
+    api.world.players(entry.folder).then(
+      (list) => {
+        if (!live) return;
+        setPlayers(list.players);
+        // Names the world does not keep, from the players' accounts; only a choice between several needs them.
+        const unnamed = list.players.filter((p) => !p.name && p.uuid).map((p) => p.uuid as string);
+        if (list.players.length < 2 || unnamed.length === 0) return;
+        void api.world.faces(entry.folder, unnamed.slice(0, 1000)).then(
+          (faces) => {
+            const names = new Map(unnamed.map((uuid, i) => [uuid, faces[i]?.name ?? null]));
+            if (live) setPlayers(list.players.map((p) => ({ ...p, name: p.name ?? (p.uuid ? (names.get(p.uuid) ?? null) : null) })));
+          },
+          () => undefined, // Without names their UUIDs stand.
+        );
+      },
+      (e: Error) => live && setProblem(e.message),
+    );
     api.world.convertTargets(entry.folder).then(
       (list) => {
         if (!live) return;
@@ -124,6 +145,9 @@ export function ConvertPanel({ entry, state, onConvert, onCancel, onShow, onClos
   const to = targets?.find((t) => t.id === target) ?? null;
   const name = typed ?? (to ? convertedName(entry.world?.name ?? '', to.name) : '');
   const place = chosen ?? to?.place ?? '';
+  const otherEdition = to !== null && (to.id === 'bedrock') !== (entry.world?.edition === 'bedrock');
+  const { usual, choices } = playerChoice(players);
+  const who = player ?? usual ?? 'none';
   const running = state?.status === 'running';
   const made = state?.status === 'done' && !state.result.report.cancelled ? state : null;
   const trouble = state?.status === 'error' ? state.message : problem;
@@ -172,6 +196,19 @@ export function ConvertPanel({ entry, state, onConvert, onCancel, onShow, onClos
                 <span>Name</span>
                 <input className="convert-input" aria-label="Name of the new world" value={name} maxLength={100} spellCheck={false} onChange={(e) => setTyped(e.target.value)} />
               </label>
+              {otherEdition && choices.length > 1 && (
+                <label className="convert-row">
+                  <span>Player</span>
+                  <select className="select" aria-label="Who goes along" value={who} onChange={(e) => setPlayer(e.target.value)}>
+                    {choices.map((c) => (
+                      <option key={c.file} value={c.file}>
+                        {c.label}
+                      </option>
+                    ))}
+                    <option value="none">Nobody</option>
+                  </select>
+                </label>
+              )}
               <div className="convert-row convert-row-place">
                 <span>Folder</span>
                 <span className="convert-place mono" title={place}>
@@ -182,10 +219,10 @@ export function ConvertPanel({ entry, state, onConvert, onCancel, onShow, onClos
                 </button>
               </div>
               <p className="check-meta">
-                Makes a new world; this one is only read. Blocks the new game does not have become the closest it has. Players are not converted.
+                Makes a new world; this one is only read. Blocks the new game does not have become the closest it has. {playersText(players.length, otherEdition, who !== 'none')}
                 {(entry.staged?.names.length ?? 0) > 0 && ' Changes not saved yet are not in it.'}
               </p>
-              <button className="button primary" disabled={!to || !name.trim() || !place} onClick={() => to && onConvert(to, name.trim(), place)}>
+              <button className="button primary" disabled={!to || !name.trim() || !place} onClick={() => to && onConvert(to, name.trim(), place, otherEdition ? player : null)}>
                 Convert to {to?.name ?? '...'}
               </button>
             </>

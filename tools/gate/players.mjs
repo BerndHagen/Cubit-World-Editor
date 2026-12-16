@@ -35,74 +35,27 @@
 // loaded by a dedicated server; that form is covered by the core's tests.
 //
 //   node tools/gate/players.mjs <version>... [--negative] [--out <folder>]
-import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import { joinServer, offlineUuid, packetIds, protocolOf } from './bot.mjs';
-import { cubit, parseArgs, prepare, problemsIn, runGates } from './lib.mjs';
+import { offlineUuid } from './bot.mjs';
+import { cubit, parseArgs, problemsIn, runGates } from './lib.mjs';
+import { prepareOpen, session, sleep, stackText } from './player-session.mjs';
 
 const { versions, negative, out } = parseArgs();
 const PORT = 25617;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/**
- * Runs the server; once it is up, the bot logs in and `withPlayer(say)`
- * runs, `say` sending console commands; then the server stops, saving the
- * player. Resolves with the server's log.
- */
-function session(dir, java, version, withPlayer) {
-  return new Promise((resolve, reject) => {
-    const heap = process.env.CUBIT_GATE_HEAP ?? '4G';
-    const server = spawn(java, [`-Xmx${heap}`, '-jar', 'server.jar', 'nogui'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
-    let log = '';
-    let started = false;
-    const say = (c) => server.stdin.write(`${c}\n`);
-    const onData = (d) => {
-      log += d;
-      if (started || !/Done \(/.test(log)) return;
-      started = true;
-      (async () => {
-        const protocol = protocolOf(version);
-        const ids = protocol >= 764 ? packetIds(version, java) : null;
-        const bot = await joinServer({ port: PORT, protocol, ids, log: (l) => console.log(`  bot: ${l}`) });
-        // The server places the player a moment after the login.
-        await sleep(2500);
-        await withPlayer(say);
-        await sleep(1500);
-        say('stop');
-        await sleep(500);
-        bot.close();
-      })().catch((e) => {
-        log += `\nGATE: ${e.message}\n`;
-        say('stop');
-      });
-    };
-    server.stdout.on('data', onData);
-    server.stderr.on('data', onData);
-    const timer = setTimeout(() => server.kill(), 300000);
-    server.on('exit', (code) => {
-      clearTimeout(timer);
-      writeFileSync(path.join(dir, `run-${Date.now()}.log`), log);
-      code === 0 ? resolve(log) : reject(new Error(`server exited ${code}`));
-    });
-  });
-}
-
 /** What the player's data says about a key in the server's SNBT, such as `Health: 7.5f`. */
 const snbtValue = (text, key) => text.match(new RegExp(`[{,\\s]${key}: ?(-?[\\d.]+[bsLfd]?|"[^"]*")`))?.[1] ?? null;
 const near = (said, want, tolerance = 0.01) => said !== null && Math.abs(parseFloat(said) - want) <= tolerance;
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'players', version, PORT);
-  // No monsters to hurt the player; the difficulty stays easy, as peaceful would heal and feed them.
-  appendFileSync(path.join(dir, 'server.properties'), 'spawn-monsters=false\nwhite-list=false\nenforce-whitelist=false\n');
+  const { dir, world, java, env } = prepareOpen(out, 'players', version, PORT);
   const [major, minor] = version.split('.').map(Number);
   const itemCommand = major === 1 && minor < 17 ? (slot, item) => `replaceitem entity Cubit ${slot} ${item}` : (slot, item) => `item replace entity Cubit ${slot} with ${item}`;
   const uuid = offlineUuid('Cubit');
 
   // 1. The first visit: items to keep and to take away.
-  const first = await session(dir, java, version, async (say) => {
+  const first = await session({ dir, java, version, port: PORT }, async (say) => {
     say('give Cubit minecraft:diamond 5');
     say(itemCommand('hotbar.3', 'minecraft:diamond_sword'));
     say(itemCommand('armor.head', 'minecraft:iron_helmet'));
@@ -181,7 +134,7 @@ await runGates(versions, async (version) => {
   }
 
   // 3. The second visit: what the game loaded.
-  const second = await session(dir, java, version, async (say) => {
+  const second = await session({ dir, java, version, port: PORT }, async (say) => {
     say('data get entity Cubit');
     await sleep(1000);
     say('enchant Cubit minecraft:smite 1');
@@ -202,48 +155,9 @@ await runGates(versions, async (version) => {
     const part = '(?:[^{}]|\\{[^{}]*\\})*';
     return [...data.matchAll(new RegExp(`\\{${part}"minecraft:${id}"${part}\\}`, 'g'))].some((m) => new RegExp(`[{,] ?[cC]ount: ?${count}b?[,}]`).test(m[0]));
   };
-  /**
-   * The stack of `id` the server printed, as text with everything nested in
-   * it: the braces after the `{` that holds `id: "minecraft:<id>"` at its
-   * own level, quotes respected. Found by its `id:` key, as the recipe book
-   * names items too.
-   */
-  const stackText = (id) => {
-    const at = data.search(new RegExp(`\\bid: ?"minecraft:${id}"`));
-    if (at < 0) return '';
-    let depth = 0;
-    let quote = null;
-    let start = -1;
-    for (let i = at; i >= 0; i--) {
-      const ch = data[i];
-      if (ch === '}') depth++;
-      else if (ch === '{') {
-        if (depth === 0) {
-          start = i;
-          break;
-        }
-        depth--;
-      }
-    }
-    if (start < 0) return '';
-    depth = 0;
-    for (let i = start; i < data.length; i++) {
-      const ch = data[i];
-      if (quote) {
-        if (ch === '\\') i++;
-        else if (ch === quote) quote = null;
-      } else if (ch === '"' || ch === "'") quote = ch;
-      else if (ch === '{' || ch === '[') depth++;
-      else if (ch === '}' || ch === ']') {
-        depth--;
-        if (depth === 0) return data.slice(start, i + 1);
-      }
-    }
-    return '';
-  };
-  const sword = stackText('diamond_sword');
-  const book = stackText('enchanted_book');
-  const elytra = stackText('elytra');
+  const sword = stackText(data, 'diamond_sword');
+  const book = stackText(data, 'enchanted_book');
+  const elytra = stackText(data, 'elytra');
   /**
    * An enchantment at a level, in the form of either era: `{id: "minecraft:x", lvl: 5s}`
    * (older servers print `lvl` first) or `"minecraft:x": 5`.

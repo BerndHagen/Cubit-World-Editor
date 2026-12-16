@@ -42,7 +42,7 @@ Cubit is in early development and has no release yet; build it from source as de
 
 **Converting**
 
-- **Whole worlds** to an older Java version (from 1.14.4) or between Java and Bedrock, as a new world: blocks, chests and signs, mobs, biomes and settings, with every replaced block named
+- **Whole worlds** to an older Java version (from 1.14.4) or between Java and Bedrock, as a new world: blocks, chests and signs, mobs, biomes, settings and players with what they carry, with every replaced block named
 
 **Editing**
 

@@ -9,7 +9,9 @@
 //    named, potions, books, fireworks, dyed armour, a shulker box and a
 //    banner with their contents, renamed items), a furnace burning, a sign,
 //    a shulker box, an armor stand with equipment, a name and an attribute,
-//    and an item frame holding a compass. Cubit exports the box.
+//    an item frame holding a compass, a saddled and armoured horse, a donkey
+//    with a chest, a saddled pig under an effect and a wolf with an owner.
+//    Cubit exports the box.
 // 2. The newer server opens that world with --forceUpgrade: its DataFixer
 //    rewrites every chunk, the box included. Cubit imports its export of the
 //    older box into the now newer world, 20 blocks south.
@@ -25,6 +27,11 @@
 // the newer game's upgrade turns into the word "null". Cubit leaves such a
 // line empty. The sign is then compared with the game's "null" lines read
 // as empty, and the box without the sign's column.
+//
+// One of the game's: the upgrade to 1.21.5 moves the slots of a donkey's
+// chest twice, and loses what that puts below the first. 1.20.6 and 26.3
+// move them once, as Cubit does. There the donkey is compared with Cubit's
+// slots moved as often.
 import { cpSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { cubit, forceload, parseArgs, prepare, problemsIn, runServer, saidIn, verify } from './lib.mjs';
@@ -93,12 +100,30 @@ function build(v) {
     `setblock ${xyz(at([4, 1, 0]))} minecraft:white_banner[rotation=0]{Patterns:[{Pattern:"bs",Color:11},{Pattern:"mc",Color:4}],CustomName:${text('Flag')}}`,
     `setblock ${xyz(at([5, 1, 1]))} minecraft:stone`,
     `summon minecraft:armor_stand ${P[0] + 4.5} ${P[1] + 1} ${P[2] + 1.5} {NoGravity:1b,ShowArms:1b,CustomName:${text('Stand')},ArmorItems:[{},{},{},{id:"minecraft:iron_helmet",Count:1b,tag:{Damage:3}}],HandItems:[{id:"minecraft:stick",Count:1b},{}],Attributes:[{Name:"${attribute}",Base:15.0d}]}`,
+    ...Object.entries(ANIMALS(v)).map(([name, data]) => {
+      const [type, d] = ENTITIES[name];
+      return `summon minecraft:${type} ${P[0] + d[0] + 0.5} ${P[1] + d[1]} ${P[2] + d[2] + 0.5} {NoAI:1b,NoGravity:1b,Silent:1b,PersistenceRequired:1b,${data}}`;
+    }),
     `summon minecraft:item_frame ${frame[0]} ${frame[1]} ${frame[2]} {Pos:[${frame[0] + 0.5}d,${frame[1] + 0.5}d,${frame[2] + 0.97}d],Facing:2b,TileX:${frame[0]},TileY:${frame[1]},TileZ:${frame[2]},Item:{id:"minecraft:compass",Count:1b,tag:{display:{Name:${text('North')}}}}}`,
   ];
 }
 
 const BLOCK_ENTITIES = { CHEST: [0, 1, 0], FURNACE: [1, 1, 0], SIGN: [2, 1, 0], SHULKER: [3, 1, 0], BANNER: [4, 1, 0] };
-const ENTITIES = { STAND: ['armor_stand', [4, 1, 1]], FRAME: ['item_frame', [5, 1, 0]] };
+const ENTITIES = {
+  STAND: ['armor_stand', [4, 1, 1]],
+  FRAME: ['item_frame', [5, 1, 0]],
+  HORSE: ['horse', [0, 1, 2]],
+  DONKEY: ['donkey', [2, 1, 2]],
+  PIG: ['pig', [3, 1, 2]],
+  WOLF: ['wolf', [1, 1, 1]],
+};
+/** The animals' own data in an older version. */
+const ANIMALS = (v) => ({
+  HORSE: 'Tame:1b,SaddleItem:{id:"minecraft:saddle",Count:1b},ArmorItem:{id:"minecraft:iron_horse_armor",Count:1b}',
+  DONKEY: 'Tame:1b,ChestedHorse:1b,Items:[{Slot:2b,id:"minecraft:apple",Count:3b},{Slot:5b,id:"minecraft:diamond",Count:1b}]',
+  PIG: 'Saddle:1b,ActiveEffects:[{Id:1b,Amplifier:1b,Duration:100000,ShowParticles:0b}]',
+  WOLF: atLeast(v, '1.16') ? 'Owner:[I;1,2,3,4],CollarColor:3b' : 'OwnerUUID:"00000001-0000-0002-0000-000300000004",CollarColor:3b',
+});
 
 /** Reads the SNBT the game prints for `data get`: compounds, lists, typed arrays, strings and numbers. */
 function parseSnbt(text) {
@@ -165,8 +190,8 @@ function parseSnbt(text) {
   return value();
 }
 
-/** Keys that differ between the copies only by where they are and who they are. */
-const PLACE_KEYS = new Set(['UUID', 'Pos', 'Motion', 'TileX', 'TileY', 'TileZ', 'block_pos', 'x', 'y', 'z']);
+/** Keys that differ between the copies only by where they are, who they are, and how long each has been loaded. */
+const PLACE_KEYS = new Set(['duration', 'anger_end_time', 'UUID', 'Pos', 'Motion', 'TileX', 'TileY', 'TileZ', 'block_pos', 'x', 'y', 'z']);
 
 /** A comparable form: keys sorted, place keys gone, attribute lists as sets. */
 function canonical(v, key = '') {
@@ -260,7 +285,10 @@ for (const pair of pairs) {
     const blockPairs = Object.keys(BLOCK_ENTITIES).length;
     for (const [i, name] of Object.keys(ENTITIES).entries()) {
       const [game, ours] = [data[2 * blockPairs + 2 * i], data[2 * blockPairs + 2 * i + 1]];
-      results.push([`SAME-${name}`, Boolean(game) && Boolean(ours) && normalize(game) === normalize(ours)]);
+      // 1.21.5 moves a chest's slots twice (see above).
+      const twice = (snbt) => snbt.replace(/Items: \[.*?\](?=[,}])/, (m) => `Items: [${[...m.matchAll(/\{[^{}]*\}/g)].map(([i]) => i.replace(/Slot: (\d+)b/, (_, n) => `Slot: ${n - 2}b`)).filter((i) => !/Slot: -/.test(i)).join(', ')}]`);
+      const compared = ours && to === '1.21.5' && name === 'DONKEY' ? twice(ours) : ours;
+      results.push([`SAME-${name}`, Boolean(game) && Boolean(ours) && normalize(game) === normalize(compared)]);
     }
     const passed = results.filter(([, ok]) => ok).map(([w]) => w);
     const missing = results.filter(([, ok]) => !ok).map(([w]) => w);

@@ -319,12 +319,18 @@ Usage:
                                 Show the biome at a block, edits staged and
                                 not saved included
   cubit convert <world-folder> <new-folder> <java-version|bedrock> [name]
+                                [player=<player>] [account=<uuid>]
                                 Make the world anew, in a folder that must not
                                 exist, for an older Java version (from 1.14.4)
                                 or the other edition: blocks, what they hold,
-                                entities, biomes and settings. Blocks the new
-                                game does not have become the closest it has,
-                                each named. The world itself is only read
+                                entities, biomes, settings and players. Blocks
+                                the new game does not have become the closest
+                                it has, each named. The other edition gets one
+                                player, its host: the world's host or only
+                                player, or the one named (none: nobody);
+                                account is the Java account they play with,
+                                else that of the Java worlds beside the new
+                                one. The world itself is only read
   cubit recover <world-folder>  Finish or discard a change that was interrupted
   cubit backups <world-folder>  List the world's backups
   cubit restore <world-folder> <backup>
@@ -394,8 +400,8 @@ fn main() -> ExitCode {
             set_block_command(Path::new(world), [x, y, z], block, rest.first().copied())
         }
         ["stage", world, rest @ ..] => stage_command(Path::new(world), rest),
-        ["convert", world, out, target, rest @ ..] if rest.len() <= 1 => {
-            convert_command(Path::new(world), Path::new(out), target, rest.first().copied())
+        ["convert", world, out, target, rest @ ..] if rest.len() <= 3 => {
+            convert_command(Path::new(world), Path::new(out), target, rest)
         }
         ["recover", world] => recover(Path::new(world)),
         ["backups", world] => backups(Path::new(world)),
@@ -1410,8 +1416,8 @@ fn print_summary(verb: &str, s: &Summary) {
 const FOUND_SHOWN: usize = 50;
 
 /// Makes a world anew for another version or edition and says what became of it.
-fn convert_command(world: &Path, out: &Path, target: &str, name: Option<&str>) -> Result<bool> {
-    use cubit_world::convert::{Target, convert_world, java_targets};
+fn convert_command(world: &Path, out: &Path, target: &str, rest: &[&str]) -> Result<bool> {
+    use cubit_world::convert::{Options, Target, convert_world, java_targets};
     let version = |v: i32| cubit_registry::version_name(v).unwrap_or("?");
     let to = match target {
         "bedrock" => Target::Bedrock,
@@ -1420,14 +1426,27 @@ fn convert_command(world: &Path, out: &Path, target: &str, name: Option<&str>) -
             format!("{v} is not a version Cubit converts to: {} or bedrock", known.join(", "))
         })?),
     };
+    let mut options = Options::default();
+    for arg in rest {
+        if let Some(who) = arg.strip_prefix("player=") {
+            options.player = Some(who);
+        } else if let Some(uuid) = arg.strip_prefix("account=") {
+            let uuid =
+                cubit_world::players::parse_uuid(uuid).ok_or_else(|| format!("{uuid} is not a UUID"))?;
+            options.account = Some(uuid);
+        } else if options.name.replace(arg).is_some() {
+            return Err(format!("{arg}: a new world has one name").into());
+        }
+    }
     let started = std::time::Instant::now();
-    let r = convert_world(world, out, to, name, &cubit_world::stage::Progress::new())?;
+    let r = convert_world(world, out, to, &options, &cubit_world::stage::Progress::new())?;
     println!(
-        "Converted to {}: {} chunks, {} block entities, {} entities ({} ms).",
+        "Converted to {}: {} chunks, {} block entities, {} entities, {} players ({} ms).",
         to.name(),
         r.chunks,
         r.block_entities,
         r.entities,
+        r.players,
         started.elapsed().as_millis()
     );
     if r.unfinished > 0 {

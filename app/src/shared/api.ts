@@ -85,6 +85,8 @@ export interface ConvertReport {
   /** Stopped before its end; nothing was made. */
   cancelled: boolean;
   chunks: number;
+  /** Players brought along. */
+  players: number;
   /** Chunks the game had not finished, left for the new one to make. */
   unfinished: number;
   entities: number;
@@ -1196,8 +1198,8 @@ export interface CubitApi {
     cancelVerify(): Promise<void>;
     /** What the world can be converted to, the other edition first, then Java versions from the newest; none where only its game upgrades it. */
     convertTargets(folder: string): Promise<ConvertTarget[]>;
-    /** Makes the world anew as `target` under `name`, in a new folder inside `place`; the world itself is only read. Progress arrives through `onConvertProgress`. Fails while the game has the world open. */
-    convert(folder: string, target: string, name: string, place: string): Promise<ConvertResult>;
+    /** Makes the world anew as `target` under `name`, in a new folder inside `place`; the world itself is only read. `player` is who becomes the host of a world of the other edition: a player's `file`, `none` for nobody, null for the world's own host or only player. Progress arrives through `onConvertProgress`. Fails while the game has the world open. */
+    convert(folder: string, target: string, name: string, place: string, player: string | null): Promise<ConvertResult>;
     cancelConvert(): Promise<void>;
     /** Asks for the folder to put a converted world in; null when none was chosen. */
     chooseConvertPlace(): Promise<string | null>;

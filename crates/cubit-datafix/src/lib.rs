@@ -12,8 +12,9 @@
 //! say is dropped and reported in [`Report::lost`].
 //!
 //! Steps, oldest first:
-//! - 1.16: attribute names (`generic.maxHealth` to `minecraft:generic.max_health`).
+//! - 1.16: attribute names (`generic.maxHealth` to `minecraft:generic.max_health`), UUIDs as four ints.
 //! - 1.20: sign text on two sides (`Text1`..`Text4` to `front_text` and `back_text`).
+//! - 1.20.2: effects by name (`ActiveEffects` to `active_effects`).
 //! - 1.20.3: `grass` became `short_grass` (with the other item renames, by release).
 //! - 1.20.5: items carry components instead of a tag; banner block entities' patterns.
 //! - 26.3 (data version 5002): signs written before are allowed operator features.
@@ -24,9 +25,11 @@ use std::collections::BTreeMap;
 use cubit_nbt::{Compound, List, Tag, TagKind};
 
 pub mod legacy;
+mod player;
 mod steps;
 mod text;
 
+pub use player::player;
 pub use steps::{V1_14, V1_16, V1_20, V1_20_5};
 
 /// What converting data did.

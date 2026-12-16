@@ -463,7 +463,7 @@ export interface Native {
   discardStaged(folder: string): Promise<void>;
   readWorld(folder: string): Promise<NativeWorldInfo>;
   VerifyJob: new (folder: string) => NativeVerifyJob;
-  ConvertJob: new (source: string, out: string, target: string, name: string) => NativeConvertJob;
+  ConvertJob: new (source: string, out: string, target: string, name: string, player?: string | null) => NativeConvertJob;
   convertTargets(dataVersion: number, bedrock: boolean): { id: string; name: string }[];
   listBackups(folder: string): Promise<NativeBackup[]>;
   backUp(folder: string): Promise<NativeBackup[]>;

@@ -359,7 +359,7 @@ const FIELDS: &[Field] = &[
     shown("fly_speed", Kept::Ability("flySpeed")),
 ];
 
-fn dimension_name(id: i64) -> String {
+pub(crate) fn dimension_name(id: i64) -> String {
     match id {
         1 => "minecraft:the_nether",
         2 => "minecraft:the_end",
@@ -576,7 +576,7 @@ fn set_element(c: &mut Compound, list: &str, i: usize, v: f64) -> Result<()> {
 }
 
 /// Sets one of a player's values, in the kind it is kept as.
-fn set_value(p: &mut BedrockPlayer, key: &str, value: &Value) -> Result<()> {
+pub(crate) fn set_value(p: &mut BedrockPlayer, key: &str, value: &Value) -> Result<()> {
     let f = FIELDS
         .iter()
         .find(|f| f.key == key)
@@ -868,7 +868,7 @@ pub(crate) fn set_stack_details(stack: &mut Compound, edit: &DetailsEdit) -> Res
 /// Sets a player's respawn point as `/spawnpoint` keeps one, or with
 /// `None` clears it as the game keeps none: every coordinate `i32::MIN`
 /// and the dimension 3.
-fn set_respawn(p: &mut BedrockPlayer, respawn: Option<&crate::respawn::Respawn>) -> Result<()> {
+pub(crate) fn set_respawn(p: &mut BedrockPlayer, respawn: Option<&crate::respawn::Respawn>) -> Result<()> {
     let c = p.compound_mut().ok_or_else(|| data_error("the player's record is not a compound"))?;
     let (at, dimension) = match respawn {
         Some(r) => {

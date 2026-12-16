@@ -17,9 +17,12 @@
 //!   to any Java version from 1.14. To a newer Java version the game
 //!   upgrades a world itself when it opens it, and better: before 1.18 it
 //!   makes the land below 0 as well.
-//! - Players, maps, statistics, advancements, scoreboards, data packs and
-//!   structures in the making (what `/locate` finds) are not converted;
-//!   [`Report::notes`] says so.
+//! - Players go along with what they carry: all of them to an older Java
+//!   version, one as the host of a world of the other edition
+//!   ([`Options::player`]).
+//! - Maps, statistics, advancements, learned recipes, scoreboards, data
+//!   packs and structures in the making (what `/locate` finds) are not
+//!   converted; [`Report::notes`] says so.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -36,6 +39,11 @@ use crate::region::Region;
 use crate::stage::{Progress, RegionCache, RegionChunks, Selection, Stage, parallel};
 use crate::world_data::{DataEdit, Value, WorldData};
 use crate::{Dimension, Error, Layout, Result, substitutes};
+
+mod players;
+
+pub use players::Options;
+use players::People;
 
 /// What a world is converted to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +170,8 @@ pub fn refusal(data_version: i32, is_bedrock: bool, target: Target) -> Option<St
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     pub chunks: u64,
+    /// Players brought along.
+    pub players: u64,
     /// Chunks the source's game had not finished, left for the new one to make.
     pub unfinished: u64,
     pub entities: u64,
@@ -200,13 +210,12 @@ struct Tally {
 }
 
 /// Makes the world in `source` anew in the folder `out`, which must not
-/// exist, for `target`. `name` is the new world's name; without one it
-/// keeps the source's. Stopped or failed, it leaves nothing behind.
+/// exist, for `target`. Stopped or failed, it leaves nothing behind.
 pub fn convert_world(
     source: &Path,
     out: &Path,
     target: Target,
-    name: Option<&str>,
+    options: &Options<'_>,
     progress: &Progress,
 ) -> Result<Report> {
     if out.exists() {
@@ -232,7 +241,7 @@ pub fn convert_world(
         if let Some(why) = refusal(stage.world_version(), stage.is_bedrock(), target) {
             return Err(error(why));
         }
-        let report = Conversion { stage: &stage, target, progress }.run(source, &world, name)?;
+        let report = Conversion { stage: &stage, target, progress }.run(source, &world, out, options)?;
         std::fs::rename(&world, out).map_err(|e| Error::io(out, e))?;
         Ok(report)
     })();
@@ -257,28 +266,39 @@ struct Converted {
 }
 
 impl Conversion<'_> {
-    fn run(&self, source: &Path, world: &Path, name: Option<&str>) -> Result<Report> {
+    /// Makes the world in `world`, to be moved to `out`.
+    fn run(&self, source: &Path, world: &Path, out: &Path, options: &Options<'_>) -> Result<Report> {
         let tally = Mutex::new(Tally::default());
-        let mut notes = self.settings(source, world, name)?;
+        let from = if self.stage.is_bedrock() {
+            crate::bedrock_data::read_world_data(source)?
+        } else {
+            crate::world_data::read_world_data(source)?
+        };
+        let mut notes = self.settings(&from, world, options.name)?;
+        let people = self.people(source, &from, out, options)?;
         let all = self.stage.finished_regions()?;
         self.progress.begin(all.iter().map(|(_, r)| r.iter().map(|(_, c)| c.len()).sum::<usize>()).sum());
         match self.target {
             Target::Java(version) => {
                 for (dimension, regions) in &all {
                     for (_, chunks) in regions {
-                        self.java_region(world, version, *dimension, chunks, &tally)?;
+                        self.java_region(world, version, *dimension, chunks, &people, &tally)?;
                     }
                 }
             }
-            Target::Bedrock => self.bedrock(world, &all, &tally)?,
+            Target::Bedrock => self.bedrock(world, &all, &people, &tally)?,
         }
-        let t = tally.into_inner().unwrap_or_else(poisoned);
+        people.write(world)?;
+        let mut t = tally.into_inner().unwrap_or_else(poisoned);
         if t.chunks == 0 {
             return Err(error("the world holds no finished chunks to convert"));
         }
+        for (what, n) in people.lost {
+            *t.lost.entry(what).or_default() += n;
+        }
+        notes.extend(people.notes);
         notes.push(
-            "Players, maps, statistics, advancements, scoreboards and data packs are not converted: \
-             whoever joins starts at the spawn with nothing."
+            "Maps, statistics, advancements, learned recipes, scoreboards and data packs are not converted."
                 .to_owned(),
         );
         notes.push(
@@ -289,6 +309,7 @@ impl Conversion<'_> {
         replaced.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
         Ok(Report {
             chunks: t.chunks,
+            players: people.count,
             unfinished: t.unfinished,
             entities: t.entities,
             block_entities: t.block_entities,
@@ -303,12 +324,7 @@ impl Conversion<'_> {
     // ----- Settings
 
     /// Writes the new world's settings files; returns notes on what was not taken over.
-    fn settings(&self, source: &Path, world: &Path, name: Option<&str>) -> Result<Vec<String>> {
-        let from = if self.stage.is_bedrock() {
-            crate::bedrock_data::read_world_data(source)?
-        } else {
-            crate::world_data::read_world_data(source)?
-        };
+    fn settings(&self, from: &WorldData, world: &Path, name: Option<&str>) -> Result<Vec<String>> {
         let seed = match from.setting("seed").map(|s| &s.value) {
             Some(Value::Int(n)) => *n,
             Some(Value::Text(t)) => t.parse().unwrap_or(0),
@@ -325,7 +341,7 @@ impl Conversion<'_> {
                 for (path, bytes) in files.ok_or_else(|| error("no settings for that version"))? {
                     write_template(&world.join(path), bytes, seed, now)?;
                 }
-                let edits = edits(&from, &crate::world_data::read_world_data(world)?, name, false);
+                let edits = edits(from, &crate::world_data::read_world_data(world)?, name, false);
                 let mut refused = Vec::new();
                 for edit in edits {
                     // One by one: a value the version does not take is left as a new world has it.
@@ -340,7 +356,7 @@ impl Conversion<'_> {
                 let path = world.join("level.dat");
                 std::fs::write(&path, BEDROCK_LEVEL).map_err(|e| Error::io(&path, e))?;
                 bedrock_error(bedrock::db_create(&world.join("db")))?;
-                let edits = edits(&from, &crate::bedrock_data::read_world_data(world)?, name, true);
+                let edits = edits(from, &crate::bedrock_data::read_world_data(world)?, name, true);
                 let mut made = bedrock_error(bedrock::World::open(world))?;
                 let (mut level, refused) = crate::bedrock_data::level_with(&made.level, &edits);
                 if let Some(root) = level.nbt.tag.as_compound_mut() {
@@ -372,13 +388,11 @@ impl Conversion<'_> {
         cx: i32,
         cz: i32,
         regions: &RegionCache,
+        people: &People,
         tally: &Mutex<Tally>,
     ) -> Result<Option<Converted>> {
         let Some(chunk) = self.stage.current_chunk(dimension, cx, cz, regions)? else { return Ok(None) };
-        let finished = chunk.status().is_none_or(|s| {
-            matches!(s.trim_start_matches("minecraft:"), "full" | "fullchunk" | "postprocessed")
-        });
-        if !finished {
+        if !finished(&chunk) {
             tally.lock().unwrap_or_else(poisoned).unfinished += 1;
             return Ok(None);
         }
@@ -397,8 +411,12 @@ impl Conversion<'_> {
         let region = Region::Box(Selection::between([x, low, z], [x + 15, high, z + 15]));
         let clip = self.stage.copy_region_from(dimension, &region, regions, &Progress::new())?;
         let clip = self.fitted(clip, dimension, &mut own);
-        let owner = None;
-        let (clip, translated) = clip.for_world(self.target.form(), self.target == Target::Bedrock, owner);
+        let clip = match people.beside.get(&(dimension, cx, cz)) {
+            Some(entities) => clip.and_entities(entities),
+            None => clip,
+        };
+        let (clip, translated) =
+            clip.for_world(self.target.form(), self.target == Target::Bedrock, people.owner);
         for (what, n) in translated.unknown.into_iter().chain(translated.data_lost) {
             *own.lost.entry(what).or_default() += n;
         }
@@ -497,12 +515,13 @@ impl Conversion<'_> {
         version: i32,
         dimension: Dimension,
         chunks: &[(i32, i32)],
+        people: &People,
         tally: &Mutex<Tally>,
     ) -> Result<()> {
         let Some(&(cx, cz)) = chunks.first() else { return Ok(()) };
         let regions = self.stage.cache()?;
         let made = parallel(chunks, self.progress, true, |&(cx, cz)| {
-            let Some(c) = self.chunk(dimension, cx, cz, &regions, tally)? else { return Ok(None) };
+            let Some(c) = self.chunk(dimension, cx, cz, &regions, people, tally)? else { return Ok(None) };
             let (blocks, entities) = self.java_chunk(version, dimension, cx, cz, &c)?;
             let store = |doc: &NamedTag| -> Result<StoredChunk<'static>> {
                 let nbt = cubit_nbt::to_vec(doc, Flavor::Java).map_err(|e| error(e.to_string()))?;
@@ -657,6 +676,7 @@ impl Conversion<'_> {
         &self,
         world: &Path,
         all: &[(Dimension, Vec<RegionChunks>)],
+        people: &People,
         tally: &Mutex<Tally>,
     ) -> Result<()> {
         let mut made = bedrock_error(bedrock::World::open(world))?;
@@ -673,7 +693,7 @@ impl Conversion<'_> {
                 // A part of a region at a time: its blocks are held until they are written.
                 for part in chunks.chunks(128) {
                     let converted = parallel(part, self.progress, true, |&(cx, cz)| {
-                        Ok(self.chunk(*dimension, cx, cz, &cache, tally)?.map(|c| ((cx, cz), c)))
+                        Ok(self.chunk(*dimension, cx, cz, &cache, people, tally)?.map(|c| ((cx, cz), c)))
                     })?;
                     let converted: Vec<((i32, i32), Converted)> = converted.into_iter().flatten().collect();
                     let ground = substitutes::biome("", *dimension, &|n| {
@@ -722,6 +742,13 @@ impl Conversion<'_> {
         }
         bedrock_error(made.db.write(&entities.changes))
     }
+}
+
+/// Whether the game has finished making the chunk.
+fn finished(chunk: &Chunk) -> bool {
+    chunk
+        .status()
+        .is_none_or(|s| matches!(s.trim_start_matches("minecraft:"), "full" | "fullchunk" | "postprocessed"))
 }
 
 /// An entity or block entity without the kinds of mobs and items a Java
@@ -947,10 +974,7 @@ fn reseed(tag: &mut Tag, seed: i64) {
 
 /// Writes one settings file of a new Java world.
 fn write_template(path: &Path, bytes: &[u8], seed: i64, now: i64) -> Result<()> {
-    use std::io::{Read, Write};
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
-    }
+    use std::io::Read;
     let mut nbt = Vec::new();
     flate2::read::GzDecoder::new(bytes).read_to_end(&mut nbt).map_err(|e| Error::io(path, e))?;
     let nbt_error = |source| Error::Nbt { path: path.to_owned(), source };
@@ -961,10 +985,20 @@ fn write_template(path: &Path, bytes: &[u8], seed: i64, now: i64) -> Result<()> 
     {
         data.insert("LastPlayed", Tag::Long(now));
     }
+    write_gz(path, &doc)
+}
+
+/// Writes a Java data file, with the folders it lies in.
+fn write_gz(path: &Path, doc: &NamedTag) -> Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+    }
+    let nbt = cubit_nbt::to_vec(doc, Flavor::Java)
+        .map_err(|source| Error::Nbt { path: path.to_owned(), source })?;
     let file = std::fs::File::create(path).map_err(|e| Error::io(path, e))?;
     let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
-    gz.write_all(&cubit_nbt::to_vec(&doc, Flavor::Java).map_err(nbt_error)?)
-        .map_err(|e| Error::io(path, e))?;
+    gz.write_all(&nbt).map_err(|e| Error::io(path, e))?;
     gz.finish().map_err(|e| Error::io(path, e))?;
     Ok(())
 }

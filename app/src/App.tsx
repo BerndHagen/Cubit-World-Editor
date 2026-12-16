@@ -147,9 +147,9 @@ export function App() {
       ),
     [],
   );
-  const runConvert = (folder: string, target: ConvertTarget, name: string, place: string) => {
+  const runConvert = (folder: string, target: ConvertTarget, name: string, place: string, player: string | null) => {
     setConverts((c) => ({ ...c, [folder]: { status: 'running', done: 0, total: 0, target: target.name } }));
-    api.world.convert(folder, target.id, name, place).then(
+    api.world.convert(folder, target.id, name, place, player).then(
       (result) => {
         setConverts((c) => ({ ...c, [folder]: { status: 'done', result, target: target.name } }));
         if (result.library) applyLibrary(result.library);
@@ -340,7 +340,7 @@ export function App() {
               // A finished conversion read and closed: the panel starts anew.
               if (!show && selected && converts[selected]?.status !== 'running') setConverts(({ [selected]: _, ...rest }) => rest);
             }}
-            onConvert={(target, name, place) => selected && runConvert(selected, target, name, place)}
+            onConvert={(target, name, place, player) => selected && runConvert(selected, target, name, place, player)}
             onCancelConvert={() => void api.world.cancelConvert()}
             onShowWorld={(folder) => {
               setSource(null);

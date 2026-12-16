@@ -141,7 +141,8 @@ fn player(data: &Compound, uuid: Option<u128>, host: bool, fallback: Option<i64>
     }
 }
 
-fn read_compound(path: &Path) -> Option<Compound> {
+/// A compressed data file's root; `None` where it does not read.
+pub(crate) fn read_compound(path: &Path) -> Option<Compound> {
     let bytes = read_nbt_bytes(path).ok()?;
     let doc = cubit_nbt::from_slice_prefix(&bytes, Flavor::Java).ok()?.0;
     match doc.tag {
@@ -153,6 +154,11 @@ fn read_compound(path: &Path) -> Option<Compound> {
 fn modified_millis(path: &Path) -> Option<i64> {
     let since = std::fs::metadata(path).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     i64::try_from(since.as_millis()).ok()
+}
+
+/// The UUID of the host `level.dat` (its `Data`) names.
+pub(crate) fn host_uuid(level: &Compound) -> Option<u128> {
+    uuid_from_ints(level.get("singleplayer_uuid")).or_else(|| entity_uuid(level.get_compound("Player")?))
 }
 
 /// Every player the world has saved, read-only.

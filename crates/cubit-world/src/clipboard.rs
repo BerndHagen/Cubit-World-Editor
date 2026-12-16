@@ -313,6 +313,13 @@ impl Clipboard {
         self
     }
 
+    /// The copy with more entities, each in the copy's version's form, where
+    /// its `Pos` says.
+    pub(crate) fn and_entities(mut self, entities: &[Compound]) -> Self {
+        self.entities.extend_from_slice(entities);
+        self
+    }
+
     /// The copy with each state of its palette replaced by the one at its
     /// place in `palette`, which is as long.
     pub(crate) fn with_palette(mut self, palette: Vec<BlockState>) -> Self {

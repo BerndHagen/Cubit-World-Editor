@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cubit_world::convert::{Report, Target, convert_world, java_targets, refusal};
+use cubit_world::convert::{Options, Report, Target, convert_world, java_targets, refusal};
 use cubit_world::stage::Progress;
 use napi::bindgen_prelude::AsyncTask;
 use napi::{Env, Error, Result, Status, Task};
@@ -66,6 +66,8 @@ pub struct ConvertReport {
     /// Stopped by [`ConvertJob::cancel`]; nothing was made.
     pub cancelled: bool,
     pub chunks: f64,
+    /// Players brought along.
+    pub players: f64,
     pub unfinished: f64,
     pub entities: f64,
     pub block_entities: f64,
@@ -85,6 +87,7 @@ fn report(made: Option<Report>) -> ConvertReport {
     ConvertReport {
         cancelled,
         chunks: r.chunks as f64,
+        players: r.players as f64,
         unfinished: r.unfinished as f64,
         entities: r.entities as f64,
         block_entities: r.block_entities as f64,
@@ -102,6 +105,7 @@ pub struct ConvertTask {
     out: PathBuf,
     target: Target,
     name: String,
+    player: Option<String>,
     progress: Arc<Progress>,
 }
 
@@ -110,7 +114,8 @@ impl Task for ConvertTask {
     type JsValue = ConvertReport;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        match convert_world(&self.source, &self.out, self.target, Some(&self.name), &self.progress) {
+        let options = Options { name: Some(&self.name), player: self.player.as_deref(), account: None };
+        match convert_world(&self.source, &self.out, self.target, &options, &self.progress) {
             Ok(made) => Ok(report(Some(made))),
             Err(cubit_world::Error::Cancelled) => Ok(report(None)),
             Err(e) => Err(Error::new(Status::GenericFailure, e.to_string())),
@@ -133,9 +138,17 @@ pub struct ConvertJob {
 
 #[napi]
 impl ConvertJob {
-    /// `target` as [`ConvertTarget::id`]; `out` a folder that does not exist.
+    /// `target` as [`ConvertTarget::id`]; `out` a folder that does not
+    /// exist; `player` who becomes the host of a world of the other edition
+    /// ([`Options::player`]).
     #[napi(constructor)]
-    pub fn new(source: String, out: String, target: String, name: String) -> Result<Self> {
+    pub fn new(
+        source: String,
+        out: String,
+        target: String,
+        name: String,
+        player: Option<String>,
+    ) -> Result<Self> {
         let target = match target.as_str() {
             "bedrock" => Some(Target::Bedrock),
             v => v.parse().ok().and_then(|v: i32| java_targets().find(|t| *t == v)).map(Target::Java),
@@ -143,7 +156,7 @@ impl ConvertJob {
         let target = target
             .ok_or_else(|| Error::new(Status::InvalidArg, "that is not a version Cubit converts to"))?;
         let progress = Arc::new(Progress::new());
-        let task = ConvertTask { source: source.into(), out: out.into(), target, name, progress };
+        let task = ConvertTask { source: source.into(), out: out.into(), target, name, player, progress };
         Ok(Self { task, started: AtomicBool::new(false) })
     }
 

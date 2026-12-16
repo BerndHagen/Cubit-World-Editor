@@ -17,6 +17,8 @@ pub const V1_21_5: i32 = 4325;
 /// The 26.3 snapshot whose DataFixer (`SignsOpFlagFix`) marks every sign it
 /// upgrades as allowed to use operator features.
 pub const V26_3_SIGN_OPS: i32 = 5002;
+/// The first version that stores default block states by name alone (`cubit_chunk::ID_PALETTE`).
+pub const V26_3: i32 = 5009;
 
 /// Items renamed by a release, other than blocks (whose renames the block
 /// registry knows): old id, new id, the release's data version.
@@ -108,10 +110,12 @@ pub(crate) fn block_entity(data: &mut Compound, span: Span, report: &mut Report)
         report,
         &[
             (V1_20, sign_up, sign_down),
+            (V1_20, drop_listener, drop_listener),
             (V1_20_5, banner_up, banner_down),
             (V1_21_4, furnace_up, furnace_down),
             (V1_21_5, block_entity_text_up, block_entity_text_down),
             (V26_3_SIGN_OPS, sign_ops_up, sign_ops_down),
+            (V26_3, keep, state_names_down),
         ],
     );
 }
@@ -250,10 +254,15 @@ pub(crate) fn entity(data: &mut Compound, span: Span, report: &mut Report) {
         span,
         report,
         &[
-            (V1_16, attribute_names_up, attribute_names_down),
+            (V1_16, entity_1_16_up, entity_1_16_down),
+            (V1_20, drop_listener, drop_listener),
+            (V1_20_5, jump_strength_up, jump_strength_down),
             (V1_21, attributes_up, attributes_down),
             (V1_21_2, attribute_prefix_up, attribute_prefix_down),
+            (V1_21_2, boat_up, boat_down),
             (V1_21_5, entity_1_21_5_up, entity_1_21_5_down),
+            (V1_21_5, potion_up, potion_down),
+            (V26_3, keep, state_names_down),
         ],
     );
 }
@@ -307,6 +316,133 @@ fn attribute_names_down(data: &mut Compound, _: &mut Report) {
             }
         }
         out
+    });
+}
+
+/// 1.16: attribute names, the zombified piglin's name, and each memory of a
+/// mob (a villager's bed and workplace) under `value`.
+fn entity_1_16_up(data: &mut Compound, report: &mut Report) {
+    attribute_names_up(data, report);
+    if data.get_str("id") == Some("minecraft:zombie_pigman") {
+        data.insert("id", string("minecraft:zombified_piglin"));
+    }
+    map_memories(data, |_, memory| {
+        let mut c = Compound::new();
+        c.insert("value", memory.clone());
+        Some(Tag::Compound(c))
+    });
+}
+
+fn entity_1_16_down(data: &mut Compound, report: &mut Report) {
+    attribute_names_down(data, report);
+    if data.get_str("id") == Some("minecraft:zombified_piglin") {
+        data.insert("id", string("minecraft:zombie_pigman"));
+    }
+    // A memory the game does not know stops it from loading the mob.
+    const KNOWN: [&str; 6] =
+        ["home", "job_site", "meeting_point", "last_slept", "last_woken", "last_worked_at_poi"];
+    map_memories(data, |name, memory| {
+        let known = name.strip_prefix("minecraft:").is_some_and(|n| KNOWN.contains(&n));
+        memory.as_compound().filter(|_| known).and_then(|c| c.get("value")).cloned()
+    });
+    // Before 1.16 the game warns of an attack damage on a mob that does not attack;
+    // one that does has its usual one without.
+    if let Some(Tag::List(attrs)) = data.get("Attributes").cloned() {
+        let damage =
+            |a: &Tag| a.as_compound().and_then(|c| c.get_str("Name")) == Some("generic.attackDamage");
+        data.insert("Attributes", list(attrs.iter().filter(|a| !damage(a)).cloned().collect()));
+    }
+}
+
+fn map_memories(data: &mut Compound, f: impl Fn(&str, &Tag) -> Option<Tag>) {
+    let Some(Tag::Compound(brain)) = data.get_mut("Brain") else { return };
+    let Some(Tag::Compound(memories)) = brain.get_mut("memories") else { return };
+    let mut out = Compound::new();
+    for (k, v) in memories.iter() {
+        if let Some(v) = f(&k.to_string_lossy(), v) {
+            out.insert(k.clone(), v);
+        }
+    }
+    *memories = out;
+}
+
+/// 1.20 stores what a sculk block, a warden or an allay is listening to in
+/// another form; it lasts a moment, and the game starts it anew.
+fn drop_listener(data: &mut Compound, _: &mut Report) {
+    data.remove("listener");
+}
+
+/// Nothing to change: the version reads the older form.
+fn keep(_: &mut Compound, _: &mut Report) {}
+
+/// Since 26.3 a block in its default state is stored by its name alone,
+/// also where an entity carries one; before, each is a compound.
+fn state_names_down(data: &mut Compound, _: &mut Report) {
+    for key in
+        ["BlockState", "carriedBlockState", "block_state", "DisplayState", "inBlockState", "blockState"]
+    {
+        if let Some(name) = data.get_str(key).map(str::to_owned) {
+            let mut c = Compound::new();
+            c.insert("Name", string(name));
+            data.insert(key, Tag::Compound(c));
+        }
+    }
+}
+
+/// Boats before 1.21.2 are one kind, their wood a `Type`.
+fn boat_up(data: &mut Compound, _: &mut Report) {
+    let chest = match data.get_str("id") {
+        Some("minecraft:boat") => "",
+        Some("minecraft:chest_boat") => "chest_",
+        _ => return,
+    };
+    let wood = data.get_str("Type").unwrap_or("oak").to_owned();
+    data.remove("Type");
+    let hull = if wood == "bamboo" { "raft" } else { "boat" };
+    data.insert("id", string(format!("minecraft:{wood}_{chest}{hull}")));
+}
+
+fn boat_down(data: &mut Compound, _: &mut Report) {
+    let Some(id) = data.get_str("id").and_then(|i| i.strip_prefix("minecraft:")) else { return };
+    let Some(rest) = id.strip_suffix("_boat").or_else(|| id.strip_suffix("_raft")) else { return };
+    let (wood, kind) = match rest.strip_suffix("_chest") {
+        Some(wood) => (wood, "minecraft:chest_boat"),
+        None => (rest, "minecraft:boat"),
+    };
+    // Woods newer than the split sail on as birch.
+    let wood = if matches!(wood, "pale_oak" | "poplar") { "birch" } else { wood }.to_owned();
+    data.insert("Type", string(wood));
+    data.insert("id", string(kind));
+}
+
+/// 1.21.5 made a thrown potion two kinds, splash and lingering.
+fn potion_up(data: &mut Compound, _: &mut Report) {
+    if data.get_str("id") == Some("minecraft:potion") {
+        let lingers =
+            data.get_compound("Item").and_then(|i| i.get_str("id")) == Some("minecraft:lingering_potion");
+        data.insert(
+            "id",
+            string(if lingers { "minecraft:lingering_potion" } else { "minecraft:splash_potion" }),
+        );
+    }
+}
+
+fn potion_down(data: &mut Compound, _: &mut Report) {
+    if matches!(data.get_str("id"), Some("minecraft:splash_potion" | "minecraft:lingering_potion")) {
+        data.insert("id", string("minecraft:potion"));
+    }
+}
+
+/// 1.20.5 gave every living entity a jump strength, which only horses had.
+fn jump_strength_up(data: &mut Compound, _: &mut Report) {
+    map_attribute_names(data, "Attributes", "Name", |name| {
+        name.replace("minecraft:horse.jump_strength", "minecraft:generic.jump_strength")
+    });
+}
+
+fn jump_strength_down(data: &mut Compound, _: &mut Report) {
+    map_attribute_names(data, "Attributes", "Name", |name| {
+        name.replace("minecraft:generic.jump_strength", "minecraft:horse.jump_strength")
     });
 }
 
@@ -379,7 +515,6 @@ fn attribute_prefix_down(data: &mut Compound, _: &mut Report) {
             | "submerged_mining_speed"
             | "sweeping_damage_ratio" => "player.",
             "spawn_reinforcements" => "zombie.",
-            "jump_strength" => "horse.",
             _ if rest.contains('.') => "",
             _ => "generic.",
         };

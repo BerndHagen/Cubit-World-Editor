@@ -40,6 +40,10 @@ Cubit is in early development and has no release yet; build it from source as de
 - **Flight like the game's** creative flight, with its speeds; go to coordinates, the spawn or a player; bookmarks, a map, the chunk grid and a cut-away to see inside
 - **Moves** up and down a floor, through a wall and onto the block under the cursor
 
+**Converting**
+
+- **Whole worlds** to an older Java version (from 1.14.4) or between Java and Bedrock, as a new world: blocks, chests and signs, mobs, biomes and settings, with every replaced block named
+
 **Editing**
 
 - **Selections** by box, ellipsoid or cylinder (typed corners or drag handles), lasso, convex hull and magic wand, several at once, with expand, contract and shift

@@ -73,6 +73,33 @@ pub fn entity(data_version: i32, id: &str) -> Option<&'static EntityInfo> {
     find(&tables()[at], id).or_else(|| next.and_then(|n| find(&tables()[n], id)))
 }
 
+/// Types a release before the oldest table lacks, with the data version that
+/// brought each. (The zombified piglin of 1.16 is the zombie pigman of before.)
+const LATER: &[(&str, i32)] = &[
+    ("minecraft:bee", 2225),
+    ("minecraft:hoglin", 2566),
+    ("minecraft:piglin", 2566),
+    ("minecraft:piglin_brute", 2566),
+    ("minecraft:strider", 2566),
+    ("minecraft:zoglin", 2566),
+    ("minecraft:zombified_piglin", 2566),
+];
+
+/// Whether a world at `data_version` has this entity type: one of a mod is
+/// taken to be there, as only the mod knows.
+pub fn has_entity(data_version: i32, id: &str) -> bool {
+    if !id.starts_with("minecraft:") {
+        return true;
+    }
+    if id == "minecraft:zombie_pigman" {
+        return data_version < 2566;
+    }
+    match LATER.iter().find(|(later, _)| *later == id) {
+        Some((_, since)) => data_version >= *since,
+        None => entity(data_version, id).is_some(),
+    }
+}
+
 /// Every entity type [`entity`] finds for a world at `data_version`, by id.
 pub fn entities_of_world(data_version: i32) -> Vec<&'static EntityInfo> {
     let (at, next) = table_at(ENTITY_TABLES, data_version);

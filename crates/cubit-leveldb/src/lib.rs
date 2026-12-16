@@ -527,6 +527,34 @@ fn stamp(dir: &Path) -> Result<Stamp> {
 }
 
 impl Db {
+    /// Makes an empty database in `dir`, which must not hold one, as LevelDB
+    /// makes one: a manifest that names no table, and `CURRENT` naming it.
+    pub fn create(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir).map_err(io(dir))?;
+        let name = "MANIFEST-000001";
+        let mut edit = Vec::new();
+        put_varint(&mut edit, 1);
+        let comparator = b"leveldb.BytewiseComparator";
+        put_varint(&mut edit, comparator.len() as u64);
+        edit.extend_from_slice(comparator);
+        // The log number, the next file number and the last sequence number.
+        for (tag, value) in [(2, 0), (3, 2), (4, 0)] {
+            put_varint(&mut edit, tag);
+            put_varint(&mut edit, value);
+        }
+        let mut bytes = Vec::new();
+        log_append(&mut bytes, 0, &edit);
+        let write = |name: &str, bytes: &[u8]| -> Result<()> {
+            let path = dir.join(name);
+            let mut file =
+                std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(io(&path))?;
+            file.write_all(bytes).map_err(io(&path))
+        };
+        write(name, &bytes)?;
+        write("CURRENT", format!("{name}\n").as_bytes())?;
+        Self::open(dir)
+    }
+
     /// Reads the database in `dir` (a world's `db` folder). It does not
     /// lock it: reading while the game runs may meet files it is replacing.
     pub fn open(dir: &Path) -> Result<Self> {

@@ -7,6 +7,7 @@
 
 pub mod bedrock_data;
 pub mod clipboard;
+pub mod convert;
 pub mod distribution;
 pub mod edit;
 mod entity;
@@ -30,6 +31,7 @@ pub mod respawn;
 pub mod shape;
 pub mod stage;
 pub mod structure;
+pub mod substitutes;
 mod summary;
 pub mod terrain;
 pub mod transform;

@@ -164,6 +164,12 @@ pub struct World {
     pub db: Db,
 }
 
+/// An empty database for a new world, in its `db` folder.
+pub fn db_create(dir: &Path) -> Result<()> {
+    Db::create(dir)?;
+    Ok(())
+}
+
 impl World {
     pub fn open(folder: &Path) -> Result<Self> {
         let path = folder.join("level.dat");

@@ -304,6 +304,23 @@ pub fn state_for_version(state: &BlockState, target: i32) -> Option<BlockState> 
 }
 
 impl Clipboard {
+    /// The copy with each entity (`true`) and block entity passed through
+    /// `f`, left out where that gives none.
+    pub(crate) fn with_things(mut self, mut f: impl FnMut(Compound, bool) -> Option<Compound>) -> Self {
+        self.entities = self.entities.into_iter().filter_map(|c| f(c, true)).collect();
+        self.block_entities =
+            self.block_entities.into_iter().filter_map(|(p, c)| Some((p, f(c, false)?))).collect();
+        self
+    }
+
+    /// The copy with each state of its palette replaced by the one at its
+    /// place in `palette`, which is as long.
+    pub(crate) fn with_palette(mut self, palette: Vec<BlockState>) -> Self {
+        debug_assert_eq!(palette.len(), self.palette.len());
+        self.palette = palette;
+        self
+    }
+
     /// The copy for pasting into a world of version `target`, a Bedrock
     /// world where `bedrock` is true, and what changed: entities converted
     /// between the editions where the copy comes from the other one

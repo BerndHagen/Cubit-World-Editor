@@ -906,6 +906,27 @@ pub struct Saved {
     pub players: usize,
 }
 
+/// `level` with those of `edits` that set settings and rules, for a world
+/// Cubit writes itself, and the keys of those Bedrock does not take.
+pub(crate) fn level_with(
+    level: &cubit_bedrock::LevelDat,
+    edits: &[DataEdit],
+) -> (cubit_bedrock::LevelDat, Vec<String>) {
+    let (mut level, mut refused) = (level.clone(), Vec::new());
+    let Some(root) = level.nbt.tag.as_compound_mut() else { return (level, refused) };
+    for edit in edits {
+        let (key, done) = match edit {
+            DataEdit::Setting { key, value } => (key, set_setting(root, key, value)),
+            DataEdit::Rule { id, value } => (id, set_rule(root, id, value)),
+            _ => continue,
+        };
+        if done.is_err() {
+            refused.push(key.clone());
+        }
+    }
+    (level, refused)
+}
+
 /// Writes `edits` into a Bedrock world: refused while the game has the
 /// world open, and with nothing written where an edit is refused; else
 /// after a backup of the whole world into `backups`, `level.dat` replaced

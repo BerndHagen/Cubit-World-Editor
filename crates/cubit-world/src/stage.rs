@@ -327,7 +327,7 @@ impl Progress {
         self.done.store(done, Ordering::Relaxed);
     }
 
-    fn begin(&self, total: usize) {
+    pub(crate) fn begin(&self, total: usize) {
         self.done.store(0, Ordering::Relaxed);
         self.total.store(total as u64, Ordering::Relaxed);
     }
@@ -1487,6 +1487,17 @@ impl Stage {
         region: &Region,
         progress: &Progress,
     ) -> Result<Clipboard> {
+        self.copy_region_from(dimension, region, &self.cache()?, progress)
+    }
+
+    /// [`Stage::copy_region`] through `regions`, for many copies in a row.
+    pub(crate) fn copy_region_from(
+        &self,
+        dimension: Dimension,
+        region: &Region,
+        regions: &RegionCache,
+        progress: &Progress,
+    ) -> Result<Clipboard> {
         let selection = region.bounds().ok_or_else(|| stage_error("the selection holds no blocks"))?;
         let volume = selection.volume();
         if volume > MAX_BLOCKS {
@@ -1496,7 +1507,6 @@ impl Stage {
         }
         let span = |i: usize| u32::try_from(selection.max[i] - selection.min[i] + 1).unwrap_or(0);
         let size = [span(0), span(1), span(2)];
-        let regions = self.cache()?;
         let chunks: Vec<(i32, i32)> = selection.chunks().collect();
         progress.begin(chunks.len());
         // Each chunk's part of the box, y then z then x, with its own palette.
@@ -1507,7 +1517,7 @@ impl Stage {
             let z0 = selection.min[2].max(cz * 16);
             let z1 = selection.max[2].min(cz * 16 + 15);
             let test = region.chunk_test(cx, cz);
-            let chunk = if test.is_empty() { None } else { self.current_chunk(dimension, cx, cz, &regions)? };
+            let chunk = if test.is_empty() { None } else { self.current_chunk(dimension, cx, cz, regions)? };
             let Some(chunk) = chunk else {
                 let n = (selection.max[1] - selection.min[1] + 1) * (z1 - z0 + 1) * (x1 - x0 + 1);
                 return Ok((
@@ -1557,7 +1567,7 @@ impl Stage {
             // before 1.17, in its entity chunk since.
             let mut mobs: Vec<Compound> =
                 chunk.entities().filter(|e| in_region(e, region)).map(|e| e.nbt().clone()).collect();
-            if let Some(entity_chunk) = self.current_entities(dimension, cx, cz, &regions)? {
+            if let Some(entity_chunk) = self.current_entities(dimension, cx, cz, regions)? {
                 mobs.extend(
                     entity_chunk.entities().filter(|e| in_region(e, region)).map(|e| e.nbt().clone()),
                 );
@@ -1964,7 +1974,7 @@ impl Stage {
     /// read again first where its files changed since it was read, by the
     /// game or by a save, so an operation never starts from the world as it
     /// was.
-    fn cache(&self) -> Result<RegionCache> {
+    pub(crate) fn cache(&self) -> Result<RegionCache> {
         let bedrock = match &self.bedrock {
             None => None,
             Some(store) => {
@@ -2711,9 +2721,18 @@ impl Stage {
         Ok(BiomeTarget { stored, only: only.map(|o| o.iter().cloned().collect()), table })
     }
 
+    /// Every chunk the world keeps, by dimension and region file.
+    pub(crate) fn finished_regions(&self) -> Result<Vec<(Dimension, Vec<RegionChunks>)>> {
+        let cache = self.cache()?;
+        Dimension::ALL
+            .into_iter()
+            .map(|d| Ok((d, cache.chunk_positions(self.layout.root(), &self.layout.region_folder(d), d)?)))
+            .collect()
+    }
+
     /// The chunk as the stage has it now: staged, else from the world;
     /// `None` when the game has not generated it.
-    fn current_chunk(
+    pub(crate) fn current_chunk(
         &self,
         dimension: Dimension,
         cx: i32,
@@ -4107,7 +4126,7 @@ struct OpWriter {
 type ChunkPos = (i32, i32);
 
 /// A region file's path in the world, as the stage names it, with the chunks it holds.
-type RegionChunks = (String, Vec<ChunkPos>);
+pub(crate) type RegionChunks = (String, Vec<ChunkPos>);
 
 /// A paste being run: the paste, its states turned, and the copied block
 /// entities by position.
@@ -4149,7 +4168,7 @@ type LoadedRegion = std::result::Result<Option<(RegionFile, Digest)>, String>;
 /// threads ask for it, with the digest of the very bytes its chunks are
 /// read from.
 #[derive(Default)]
-struct RegionCache {
+pub(crate) struct RegionCache {
     regions: Mutex<HashMap<String, Arc<OnceLock<LoadedRegion>>>>,
     /// For a Bedrock world, where its chunks are read instead of region files.
     bedrock: Option<BedrockStore>,
@@ -4238,7 +4257,12 @@ impl RegionCache {
     /// the world, as the stage names it): read from each file's header
     /// alone, a chunk counted where it has sectors; a Bedrock world's from
     /// its database.
-    fn chunk_positions(&self, world: &Path, folder: &str, dimension: Dimension) -> Result<Vec<RegionChunks>> {
+    pub(crate) fn chunk_positions(
+        &self,
+        world: &Path,
+        folder: &str,
+        dimension: Dimension,
+    ) -> Result<Vec<RegionChunks>> {
         let mut by: BTreeMap<String, Vec<ChunkPos>> = BTreeMap::new();
         if let Some(store) = &self.bedrock {
             for (cx, cz) in store.world.chunk_positions(bedrock_dimension(dimension)) {
@@ -4571,7 +4595,7 @@ fn bedrock_differences(
 /// one fails or `progress` is cancelled, and reports the failure of the
 /// earliest item, or [`Error::Cancelled`]. With `count`, each finished item
 /// is a step of `progress`.
-fn parallel<T: Sync, R: Send>(
+pub(crate) fn parallel<T: Sync, R: Send>(
     items: &[T],
     progress: &Progress,
     count: bool,

@@ -223,64 +223,94 @@ fn is_air(state: &NamedTag) -> bool {
     state_parts(state).0 == "minecraft:air"
 }
 
-/// A sub-chunk being edited: each layer as a state per position.
+/// A sub-chunk being edited: each state it holds once, and each layer as
+/// the state of every position.
 struct Blocks {
-    layers: [Vec<NamedTag>; 2],
+    states: Vec<NamedTag>,
+    /// The place in `states` of each, by its bytes.
+    places: HashMap<Vec<u8>, u16>,
+    layers: [Vec<u16>; 2],
 }
 
 impl Blocks {
     fn of(sub: Option<&SubChunk>) -> Self {
-        let expand = |layer: Option<&Layer>| -> Vec<NamedTag> {
-            match layer {
-                Some(l) => l.indices.iter().map(|&i| l.palette[usize::from(i)].clone()).collect(),
-                None => vec![air(); storage::VOLUME],
-            }
-        };
-        Self {
-            layers: [expand(sub.and_then(|s| s.layers.first())), expand(sub.and_then(|s| s.layers.get(1)))],
+        let mut blocks =
+            Self { states: Vec::new(), places: HashMap::new(), layers: [Vec::new(), Vec::new()] };
+        let air = blocks.place(&air());
+        for n in 0..2 {
+            blocks.layers[n] = match sub.and_then(|s| s.layers.get(n)) {
+                Some(l) => {
+                    let places: Vec<u16> = l.palette.iter().map(|s| blocks.place(s)).collect();
+                    l.indices.iter().map(|&i| places[usize::from(i)]).collect()
+                }
+                None => vec![air; storage::VOLUME],
+            };
         }
+        blocks
+    }
+
+    /// The place of a state, added where it is new. A sub-chunk has 4096
+    /// positions in each layer, so places fit.
+    fn place(&mut self, state: &NamedTag) -> u16 {
+        let key = cubit_nbt::to_vec(state, Flavor::Bedrock).unwrap_or_default();
+        let next = u16::try_from(self.states.len()).unwrap_or(u16::MAX);
+        *self.places.entry(key).or_insert_with(|| {
+            self.states.push(state.clone());
+            next
+        })
+    }
+
+    fn state(&self, layer: usize, i: usize) -> &NamedTag {
+        &self.states[usize::from(self.layers[layer][i])]
     }
 
     /// The sub-chunk, version 9: each layer with only the states it uses, in
     /// the order first used, and the fewest bits; an all-air second layer left out.
     fn to_sub_chunk(&self, y: i8) -> SubChunk {
-        let layer = |states: &[NamedTag]| {
+        let layer = |cells: &[u16]| {
             let mut palette: Vec<NamedTag> = Vec::new();
-            let mut seen: HashMap<Vec<u8>, u16> = HashMap::new();
-            let indices = states
+            let mut seen: Vec<Option<u16>> = vec![None; self.states.len()];
+            let indices = cells
                 .iter()
-                .map(|s| {
-                    let key = cubit_nbt::to_vec(s, Flavor::Bedrock).unwrap_or_default();
-                    *seen.entry(key).or_insert_with(|| {
-                        palette.push(s.clone());
+                .map(|&c| {
+                    let c = usize::from(c);
+                    *seen[c].get_or_insert_with(|| {
+                        palette.push(self.states[c].clone());
                         u16::try_from(palette.len() - 1).unwrap_or(u16::MAX)
                     })
                 })
                 .collect();
             Layer { bits: storage::bits_for(palette.len()), runtime: false, indices, palette }
         };
+        let air: Vec<bool> = self.states.iter().map(is_air).collect();
         let mut layers = vec![layer(&self.layers[0])];
-        if !self.layers[1].iter().all(is_air) {
+        if !self.layers[1].iter().all(|&c| air[usize::from(c)]) {
             layers.push(layer(&self.layers[1]));
         }
         SubChunk { version: 9, y: Some(y), layers }
     }
 }
 
-/// A sub-chunk's layers, as edited or as stored.
-enum Layers<'a> {
-    Edited(&'a Blocks),
-    Stored(&'a SubChunk),
+/// Which positions of a sub-chunk count for a column's height: by the
+/// block, or by water in its second layer, as the game counts them.
+fn counted(layers: [(&[NamedTag], &[u16]); 2]) -> Vec<bool> {
+    let verdicts = |states: &[NamedTag], test: &dyn Fn(&NamedTag) -> bool| -> Vec<bool> {
+        states.iter().map(test).collect()
+    };
+    let solid = verdicts(layers[0].0, &|s| table::counts_for_height(&state_parts(s).0));
+    let wet = verdicts(layers[1].0, &is_water);
+    let hit = |of: &[bool], cells: &[u16], i: usize| cells.get(i).is_some_and(|&c| of[usize::from(c)]);
+    (0..storage::VOLUME).map(|i| hit(&solid, layers[0].1, i) || hit(&wet, layers[1].1, i)).collect()
 }
 
-impl Layers<'_> {
-    /// The state of layer `layer` at index `i`; `None` where the layer is not stored.
-    fn at(&self, layer: usize, i: usize) -> Option<&NamedTag> {
-        match self {
-            Self::Edited(blocks) => Some(&blocks.layers[layer][i]),
-            Self::Stored(sub) => sub.layers.get(layer).map(|l| &l.palette[usize::from(l.indices[i])]),
-        }
-    }
+/// A sub-chunk and what both its layers hold at a position, as places in [`Blocks::states`].
+type Cell = (i8, u16, u16);
+
+/// A Java state to set, made ready once however many blocks are set to it.
+struct Ready {
+    wanted: BlockState,
+    /// Whether Bedrock keeps part of it in a block entity.
+    in_entity: bool,
 }
 
 impl World {
@@ -298,6 +328,18 @@ impl World {
     /// Refused, with nothing changed, as [`World::set_blocks`] is, and for a
     /// biome Bedrock does not have or a chunk with no `Data3D` record.
     pub fn edit(&self, edits: &Edits) -> Result<Vec<Change>> {
+        self.edit_with(edits, &|_, _| None)
+    }
+
+    /// [`World::edit`] while other chunks are still to be written:
+    /// `elsewhere` gives the Java state that will be at a block outside the
+    /// edits, for a chest there to be the other half of one here; where it
+    /// gives none, the world's own counts.
+    pub fn edit_with(
+        &self,
+        edits: &Edits,
+        elsewhere: &dyn Fn(Dimension, [i32; 3]) -> Option<BlockState>,
+    ) -> Result<Vec<Change>> {
         let mut by_chunk: BTreeMap<(i32, i32, i32), ChunkEdits<'_>> = BTreeMap::new();
         let check = |dimension: Dimension, y: i32| -> Result<()> {
             let (low, high) = (
@@ -347,6 +389,8 @@ impl World {
         let finally: HashMap<(i32, [i32; 3]), BlockState> = edits
             .blocks
             .iter()
+            // A half and a piston's head, for `paired` to find: the rest is never asked for.
+            .filter(|b| block_data::may_complete(&b.state))
             .map(|b| {
                 (
                     (b.dimension.0, b.at),
@@ -354,13 +398,21 @@ impl World {
                 )
             })
             .collect();
+        // A block edited to something else is no other half, whatever the world holds there.
+        // Gathered when first asked for: most edits hold no block with another half.
+        let edited: std::cell::OnceCell<std::collections::HashSet<(i32, [i32; 3])>> =
+            std::cell::OnceCell::new();
+        let is_edited = |dimension: Dimension, p: [i32; 3]| {
+            edited
+                .get_or_init(|| edits.blocks.iter().map(|b| (b.dimension.0, b.at)).collect())
+                .contains(&(dimension.0, p))
+        };
         let paired = |dimension: Dimension, at: [i32; 3], java: &BlockState| -> bool {
             block_data::other_part(java, at).is_some_and(|p| match finally.get(&(dimension.0, p)) {
                 Some(other) => block_data::completes(java, other),
-                None => self
-                    .java_block_at(dimension, p)
-                    .ok()
-                    .flatten()
+                None if is_edited(dimension, p) => false,
+                None => elsewhere(dimension, p)
+                    .or_else(|| self.java_block_at(dimension, p).ok().flatten())
                     .is_some_and(|other| block_data::completes(java, &other)),
             })
         };
@@ -391,9 +443,17 @@ impl World {
             )));
         }
         let mut subs: BTreeMap<i8, (Blocks, bool)> = BTreeMap::new();
-        let mut columns: Vec<(usize, usize)> = Vec::new();
+        let mut columns: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new();
         let mut changed_at: Vec<[i32; 3]> = Vec::new();
+        // The changed blocks a block entity goes with: those whose state is in one, and those given one.
         let mut changed_to: HashMap<[i32; 3], BlockState> = HashMap::new();
+        let given: std::collections::HashSet<[i32; 3]> = edits.block_entities.iter().map(|p| p.at).collect();
+        let mut ready: Vec<Ready> = Vec::new();
+        let mut ready_at: HashMap<&BlockState, usize> = HashMap::new();
+        // What each pair of layers reads as, by sub-chunk: most of a chunk is the same few states.
+        let mut reads: HashMap<Cell, BlockState> = HashMap::new();
+        // And what each state set over such a pair is written as.
+        let mut written: HashMap<(usize, Cell), (u16, u16)> = HashMap::new();
         for b in list.iter() {
             let [x, y, z] = b.at;
             let sy = i8::try_from(y.div_euclid(16)).map_err(|_| refused(format!("y {y} is out of range")))?;
@@ -405,16 +465,38 @@ impl World {
             };
             let local = |v: i32| v.rem_euclid(16).unsigned_abs() as usize;
             let i = storage::index(local(x), local(y), local(z));
-            let wanted = cubit_registry::complete(&b.state, table::JAVA_DATA_VERSION).into_owned();
-            let read = java_at(&blocks.layers[0][i], Some(&blocks.layers[1][i]));
-            let read = match entity_at(b.at) {
-                Some(e) => block_data::java_with_entity(read, e, b.at),
-                None => read,
+            let n = *ready_at.entry(&b.state).or_insert_with(|| {
+                let wanted = cubit_registry::complete(&b.state, table::JAVA_DATA_VERSION).into_owned();
+                let in_entity = block_data::block_entity(&wanted, b.at, None, false).is_some();
+                ready.push(Ready { wanted, in_entity });
+                ready.len() - 1
+            });
+            let Ready { wanted, in_entity } = &ready[n];
+            let cell = (sy, blocks.layers[0][i], blocks.layers[1][i]);
+            let mut note = || {
+                columns.insert((local(x), local(z)));
+                changed_at.push(b.at);
+                if *in_entity || given.contains(&b.at) {
+                    changed_to.insert(b.at, wanted.clone());
+                }
             };
+            let entity = entity_at(b.at);
+            if entity.is_none()
+                && let Some(&(first, second)) = written.get(&(n, cell))
+            {
+                (blocks.layers[0][i], blocks.layers[1][i]) = (first, second);
+                *dirty = true;
+                note();
+                continue;
+            }
+            let read =
+                reads.entry(cell).or_insert_with(|| java_at(blocks.state(0, i), Some(blocks.state(1, i))));
+            let with_entity = entity.map(|e| block_data::java_with_entity(read.clone(), e, b.at));
+            let read = with_entity.as_ref().unwrap_or(read);
             if read == wanted {
                 continue;
             }
-            let bedrock = table::bedrock_state(&wanted)
+            let bedrock = table::bedrock_state(wanted)
                 .ok_or_else(|| refused(format!("{wanted} has no Bedrock form Cubit knows")))?;
             if !table::in_game(bedrock.name) {
                 return Err(refused(format!(
@@ -423,13 +505,14 @@ impl World {
                     table::BEDROCK_VERSION
                 )));
             }
-            blocks.layers[1][i] =
-                second_layer(&wanted, bedrock.name, &blocks.layers[0][i], &blocks.layers[1][i]);
-            blocks.layers[0][i] = bedrock_tag(bedrock.name, &bedrock.properties);
+            let second = second_layer(wanted, bedrock.name, blocks.state(0, i), blocks.state(1, i));
+            blocks.layers[1][i] = blocks.place(&second);
+            blocks.layers[0][i] = blocks.place(&bedrock_tag(bedrock.name, &bedrock.properties));
+            if entity.is_none() {
+                written.insert((n, cell), (blocks.layers[0][i], blocks.layers[1][i]));
+            }
             *dirty = true;
-            columns.push((local(x), local(z)));
-            changed_at.push(b.at);
-            changed_to.insert(b.at, wanted);
+            note();
         }
         let mut changes = Vec::new();
         for (sy, (blocks, dirty)) in &subs {
@@ -493,7 +576,7 @@ impl World {
         cx: i32,
         cz: i32,
         edited: &BTreeMap<i8, (Blocks, bool)>,
-        columns: &[(usize, usize)],
+        columns: &std::collections::BTreeSet<(usize, usize)>,
     ) -> Result<bool> {
         let (low, high) = (lowest_sub_chunk(dimension), highest_sub_chunk(dimension));
         // The first layer of each sub-chunk, top down: as edited, else as stored.
@@ -505,29 +588,22 @@ impl World {
                 stored.insert(sy, sub);
             }
         }
-        let subs: Vec<(i8, Layers<'_>)> = (low..=high)
+        let subs: Vec<(i8, Vec<bool>)> = (low..=high)
             .rev()
             .filter_map(|sy| match edited.get(&sy) {
-                Some((blocks, _)) => Some((sy, Layers::Edited(blocks))),
-                None => stored.get(&sy).map(|s| (sy, Layers::Stored(s))),
+                Some((b, _)) => Some((sy, counted([(&b.states, &b.layers[0]), (&b.states, &b.layers[1])]))),
+                None => stored.get(&sy).map(|s| {
+                    let layer = |n: usize| {
+                        s.layers.get(n).map_or((&[][..], &[][..]), |l| (&l.palette[..], &l.indices[..]))
+                    };
+                    (sy, counted([layer(0), layer(1)]))
+                }),
             })
             .collect();
-        let mut verdicts: HashMap<Vec<u8>, bool> = HashMap::new();
-        let mut counts = |state: &NamedTag| -> bool {
-            let key = cubit_nbt::to_vec(state, Flavor::Bedrock).unwrap_or_default();
-            *verdicts.entry(key).or_insert_with(|| table::counts_for_height(&state_parts(state).0))
-        };
         let before = data.heights;
         for &(x, z) in columns {
-            // A position counts by its block, or by water in its second layer, as the game counts it.
-            let top = subs.iter().find_map(|(sy, layers)| {
-                (0..16usize)
-                    .rev()
-                    .find(|&y| {
-                        let i = storage::index(x, y, z);
-                        layers.at(0, i).is_some_and(&mut counts) || layers.at(1, i).is_some_and(is_water)
-                    })
-                    .map(|y| (*sy, y))
+            let top = subs.iter().find_map(|(sy, counts)| {
+                (0..16usize).rev().find(|&y| counts[storage::index(x, y, z)]).map(|y| (*sy, y))
             });
             data.heights[z * 16 + x] =
                 top.map_or(0, |(sy, y)| i16::from(sy - low) * 16 + i16::try_from(y).unwrap_or(0) + 1);
@@ -622,8 +698,9 @@ mod tests {
         let stone = bedrock_tag("minecraft:stone", &[]);
         // A sub-chunk of air and stone with water in its second layer at one position.
         let mut blocks = Blocks::of(None);
-        blocks.layers[0][storage::index(1, 2, 3)] = stone.clone();
-        blocks.layers[1][storage::index(1, 2, 3)] = water();
+        let stone_at = blocks.place(&stone);
+        blocks.layers[0][storage::index(1, 2, 3)] = stone_at;
+        blocks.layers[1][storage::index(1, 2, 3)] = blocks.place(&water());
         let sub = blocks.to_sub_chunk(-2);
         assert_eq!((sub.version, sub.y, sub.layers.len()), (9, Some(-2), 2));
         assert_eq!((sub.layers[0].bits, sub.layers[0].palette.len()), (1, 2));
@@ -632,8 +709,8 @@ mod tests {
         // It reads back as written.
         assert_eq!(SubChunk::read(&sub.write().unwrap()).unwrap(), sub);
         // The water gone, the second layer is left out; all stone takes no bits.
-        blocks.layers[1][storage::index(1, 2, 3)] = air();
-        blocks.layers[0] = vec![stone.clone(); storage::VOLUME];
+        blocks.layers[1][storage::index(1, 2, 3)] = blocks.place(&air());
+        blocks.layers[0] = vec![stone_at; storage::VOLUME];
         let sub = blocks.to_sub_chunk(0);
         assert_eq!(sub.layers.len(), 1);
         assert_eq!((sub.layers[0].bits, sub.layers[0].palette.len()), (0, 1));

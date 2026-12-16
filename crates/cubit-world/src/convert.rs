@@ -1,0 +1,1072 @@
+//! A whole world made anew for another game version or the other edition.
+//!
+//! The converted world is a new folder; the source is only read. It starts
+//! from the settings files of a new world of its version
+//! (`data/templates/`, taken from worlds the game's own servers made) and
+//! gets the source's name, seed, spawn, time, weather, mode, difficulty and
+//! game rules. Every chunk the source's game has finished is copied as a
+//! paste would copy it ([`Clipboard::for_world`]): blocks in the target's
+//! form, their data, entities with what they carry, and biomes.
+//!
+//! - A block the target does not have becomes the closest it has
+//!   ([`crate::substitutes`]), counted in the [`Report`] under both names.
+//!   What lies above or below the target's heights is left out and counted.
+//! - Light and height maps are left for the game, which computes them when
+//!   it loads a chunk. 1.13 never does, so 1.14 is the oldest target.
+//! - Java worlds go to an older Java version or to Bedrock, Bedrock worlds
+//!   to any Java version from 1.14. To a newer Java version the game
+//!   upgrades a world itself when it opens it, and better: before 1.18 it
+//!   makes the land below 0 as well.
+//! - Players, maps, statistics, advancements, scoreboards, data packs and
+//!   structures in the making (what `/locate` finds) are not converted;
+//!   [`Report::notes`] says so.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::Mutex;
+
+use cubit_anvil::{ChunkIndex, Compression, RegionBuilder, StoredChunk};
+use cubit_bedrock as bedrock;
+use cubit_chunk::{BlockState, Chunk, Encode, EntityChunk, PalettedContainer, StoredBiome};
+use cubit_nbt::{Compound, Flavor, List, NamedTag, Tag, TagKind};
+use cubit_registry::{Collision, PlacedBlockEntity};
+
+use crate::clipboard::{Clipboard, NOTHING, is_air, state_for_version};
+use crate::region::Region;
+use crate::stage::{Progress, RegionCache, RegionChunks, Selection, Stage, parallel};
+use crate::world_data::{DataEdit, Value, WorldData};
+use crate::{Dimension, Error, Layout, Result, substitutes};
+
+/// What a world is converted to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// Java Edition at this data version, one of [`java_targets`].
+    Java(i32),
+    /// Bedrock Edition at [`cubit_registry::bedrock::BEDROCK_VERSION`].
+    Bedrock,
+}
+
+impl Target {
+    /// Such as `Java 1.20.6`.
+    pub fn name(self) -> String {
+        match self {
+            Self::Java(v) => format!("Java {}", cubit_registry::version_name(v).unwrap_or("?")),
+            Self::Bedrock => format!("Bedrock {}", cubit_registry::bedrock::BEDROCK_VERSION),
+        }
+    }
+
+    /// The data version of the Java form its blocks are worked out in.
+    fn form(self) -> i32 {
+        match self {
+            Self::Java(v) => v,
+            Self::Bedrock => bedrock::JAVA_DOCUMENT_VERSION,
+        }
+    }
+
+    /// The lowest and highest block of a dimension.
+    fn heights(self, dimension: Dimension) -> (i32, i32) {
+        match (self, dimension) {
+            (Self::Java(v), Dimension::Overworld) if v >= TALL => (-64, 319),
+            (Self::Bedrock, Dimension::Overworld) => (-64, 319),
+            (Self::Bedrock, Dimension::Nether) => (0, 127),
+            _ => (0, 255),
+        }
+    }
+}
+
+/// Since 1.18 a chunk is stored without its `Level` compound, its biomes by
+/// name in its sections, and the Overworld is 384 blocks high.
+const TALL: i32 = 2825;
+/// Since 1.17 entities are stored in files of their own.
+const ENTITY_FILES: i32 = 2681;
+/// Biomes in cells of 4 x 4 x 4 rather than by column, since 1.15.
+const BIOME_CELLS: i32 = 2203;
+
+type Files = &'static [(&'static str, &'static [u8])];
+
+macro_rules! template {
+    ($version:literal) => {
+        &[("level.dat", include_bytes!(concat!("../data/templates/", $version, "/level.dat")))]
+    };
+    ($version:literal, split) => {
+        &[
+            ("level.dat", include_bytes!(concat!("../data/templates/", $version, "/level.dat"))),
+            (
+                "data/minecraft/game_rules.dat",
+                include_bytes!(concat!("../data/templates/", $version, "/data__minecraft__game_rules.dat")),
+            ),
+            (
+                "data/minecraft/weather.dat",
+                include_bytes!(concat!("../data/templates/", $version, "/data__minecraft__weather.dat")),
+            ),
+            (
+                "data/minecraft/world_clocks.dat",
+                include_bytes!(concat!("../data/templates/", $version, "/data__minecraft__world_clocks.dat")),
+            ),
+            (
+                "data/minecraft/world_gen_settings.dat",
+                include_bytes!(concat!(
+                    "../data/templates/",
+                    $version,
+                    "/data__minecraft__world_gen_settings.dat"
+                )),
+            ),
+        ]
+    };
+}
+
+/// The settings files of a new world, by data version, oldest first; by
+/// `tools/registry/world-templates.mjs`.
+const TEMPLATES: &[(i32, Files)] = &[
+    (1976, template!("1976")),
+    (2230, template!("2230")),
+    (2586, template!("2586")),
+    (2730, template!("2730")),
+    (2975, template!("2975")),
+    (3337, template!("3337")),
+    (3839, template!("3839")),
+    (3955, template!("3955")),
+    (4082, template!("4082")),
+    (4189, template!("4189")),
+    (4325, template!("4325")),
+    (4671, template!("4671")),
+    (4790, template!("4790", split)),
+    (4903, template!("4903", split)),
+    (5023, template!("5023", split)),
+];
+/// The seed the templates' worlds were made with; every place that keeps it gets the source's.
+const TEMPLATE_SEED: i64 = 1_747_564_154;
+const BEDROCK_LEVEL: &[u8] = include_bytes!("../data/templates/bedrock/level.dat");
+
+/// The Java versions a world can be converted to, oldest first, as data versions.
+pub fn java_targets() -> impl Iterator<Item = i32> {
+    TEMPLATES.iter().map(|(v, _)| *v)
+}
+
+/// Why a world of this kind is not converted to `target`; `None` where it is.
+pub fn refusal(data_version: i32, is_bedrock: bool, target: Target) -> Option<String> {
+    match target {
+        Target::Bedrock if is_bedrock => Some("The world is a Bedrock world already.".to_owned()),
+        Target::Java(v) if !java_targets().any(|t| t == v) => {
+            Some("Cubit does not write worlds of that version.".to_owned())
+        }
+        Target::Java(v) if !is_bedrock && v >= data_version => Some(format!(
+            "{} upgrades the world itself when it opens it: copy the world and open the copy.",
+            target.name()
+        )),
+        _ => None,
+    }
+}
+
+/// What a conversion made, and what it could not bring along.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    pub chunks: u64,
+    /// Chunks the source's game had not finished, left for the new one to make.
+    pub unfinished: u64,
+    pub entities: u64,
+    pub block_entities: u64,
+    /// Blocks the target does not have, what stands in for each, and how many.
+    pub replaced: Vec<(String, String, u64)>,
+    /// The same for biomes, by name only.
+    pub biomes: Vec<(String, String)>,
+    /// Blocks above or below the target's heights.
+    pub outside: u64,
+    /// Parts of block data, entities and items the target cannot hold.
+    pub lost: Vec<(String, u64)>,
+    /// What a conversion does not bring along, as sentences.
+    pub notes: Vec<String>,
+}
+
+fn error(reason: impl Into<String>) -> Error {
+    Error::Edit { reason: reason.into() }
+}
+
+fn poisoned<T>(e: std::sync::PoisonError<T>) -> T {
+    e.into_inner()
+}
+
+/// Counts gathered from many threads.
+#[derive(Default)]
+struct Tally {
+    replaced: BTreeMap<(String, String), u64>,
+    biomes: BTreeMap<(String, String), ()>,
+    lost: BTreeMap<String, u64>,
+    chunks: u64,
+    unfinished: u64,
+    entities: u64,
+    block_entities: u64,
+    outside: u64,
+}
+
+/// Makes the world in `source` anew in the folder `out`, which must not
+/// exist, for `target`. `name` is the new world's name; without one it
+/// keeps the source's. Stopped or failed, it leaves nothing behind.
+pub fn convert_world(
+    source: &Path,
+    out: &Path,
+    target: Target,
+    name: Option<&str>,
+    progress: &Progress,
+) -> Result<Report> {
+    if out.exists() {
+        return Err(error(format!("{} exists already; a converted world gets a new folder", out.display())));
+    }
+    let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    if !parent.is_dir() {
+        return Err(error(format!("there is no folder {}", parent.display())));
+    }
+    let stem = out.file_name().and_then(|n| n.to_str()).ok_or_else(|| error("the new folder has no name"))?;
+    // Made beside its place and moved there when it is whole.
+    let work = parent.join(format!(".{stem}.cubit-part"));
+    let clean = || match std::fs::remove_dir_all(&work) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::io(&work, e)),
+        _ => Ok(()),
+    };
+    clean()?;
+    let made = (|| {
+        let world = work.join("world");
+        std::fs::create_dir_all(&world).map_err(|e| Error::io(&world, e))?;
+        // A stage that holds nothing: the source as its game saved it.
+        let stage = Stage::open(&work.join("stage"), source)?;
+        if let Some(why) = refusal(stage.world_version(), stage.is_bedrock(), target) {
+            return Err(error(why));
+        }
+        let report = Conversion { stage: &stage, target, progress }.run(source, &world, name)?;
+        std::fs::rename(&world, out).map_err(|e| Error::io(out, e))?;
+        Ok(report)
+    })();
+    let cleaned = clean();
+    let report = made?;
+    cleaned?;
+    Ok(report)
+}
+
+struct Conversion<'a> {
+    stage: &'a Stage,
+    target: Target,
+    progress: &'a Progress,
+}
+
+/// A source chunk in the target's form.
+struct Converted {
+    clip: Clipboard,
+    /// The biome of each 4 x 4 x 4 cell of the target's heights, by name: y, then z, then x.
+    biomes: Vec<String>,
+    inhabited: i64,
+}
+
+impl Conversion<'_> {
+    fn run(&self, source: &Path, world: &Path, name: Option<&str>) -> Result<Report> {
+        let tally = Mutex::new(Tally::default());
+        let mut notes = self.settings(source, world, name)?;
+        let all = self.stage.finished_regions()?;
+        self.progress.begin(all.iter().map(|(_, r)| r.iter().map(|(_, c)| c.len()).sum::<usize>()).sum());
+        match self.target {
+            Target::Java(version) => {
+                for (dimension, regions) in &all {
+                    for (_, chunks) in regions {
+                        self.java_region(world, version, *dimension, chunks, &tally)?;
+                    }
+                }
+            }
+            Target::Bedrock => self.bedrock(world, &all, &tally)?,
+        }
+        let t = tally.into_inner().unwrap_or_else(poisoned);
+        if t.chunks == 0 {
+            return Err(error("the world holds no finished chunks to convert"));
+        }
+        notes.push(
+            "Players, maps, statistics, advancements, scoreboards and data packs are not converted: \
+             whoever joins starts at the spawn with nothing."
+                .to_owned(),
+        );
+        notes.push(
+            "Where no chunk was, the new game makes land by its own rules, so the edges may not meet."
+                .to_owned(),
+        );
+        let mut replaced: Vec<_> = t.replaced.into_iter().map(|((a, b), n)| (a, b, n)).collect();
+        replaced.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        Ok(Report {
+            chunks: t.chunks,
+            unfinished: t.unfinished,
+            entities: t.entities,
+            block_entities: t.block_entities,
+            replaced,
+            biomes: t.biomes.into_keys().collect(),
+            outside: t.outside,
+            lost: t.lost.into_iter().collect(),
+            notes,
+        })
+    }
+
+    // ----- Settings
+
+    /// Writes the new world's settings files; returns notes on what was not taken over.
+    fn settings(&self, source: &Path, world: &Path, name: Option<&str>) -> Result<Vec<String>> {
+        let from = if self.stage.is_bedrock() {
+            crate::bedrock_data::read_world_data(source)?
+        } else {
+            crate::world_data::read_world_data(source)?
+        };
+        let seed = match from.setting("seed").map(|s| &s.value) {
+            Some(Value::Int(n)) => *n,
+            Some(Value::Text(t)) => t.parse().unwrap_or(0),
+            _ => 0,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .unwrap_or(0);
+        let refused = match self.target {
+            Target::Java(version) => {
+                let files = TEMPLATES.iter().find(|(v, _)| *v == version).map(|(_, f)| *f);
+                for (path, bytes) in files.ok_or_else(|| error("no settings for that version"))? {
+                    write_template(&world.join(path), bytes, seed, now)?;
+                }
+                let edits = edits(&from, &crate::world_data::read_world_data(world)?, name, false);
+                let mut refused = Vec::new();
+                for edit in edits {
+                    // One by one: a value the version does not take is left as a new world has it.
+                    match crate::world_data::world_data_changes(world, std::slice::from_ref(&edit)) {
+                        Ok(changes) => write_changes(world, &changes)?,
+                        Err(_) => refused.push(key_of(&edit)),
+                    }
+                }
+                refused
+            }
+            Target::Bedrock => {
+                let path = world.join("level.dat");
+                std::fs::write(&path, BEDROCK_LEVEL).map_err(|e| Error::io(&path, e))?;
+                bedrock_error(bedrock::db_create(&world.join("db")))?;
+                let edits = edits(&from, &crate::bedrock_data::read_world_data(world)?, name, true);
+                let mut made = bedrock_error(bedrock::World::open(world))?;
+                let (mut level, refused) = crate::bedrock_data::level_with(&made.level, &edits);
+                if let Some(root) = level.nbt.tag.as_compound_mut() {
+                    root.insert("RandomSeed", Tag::Long(seed));
+                    root.insert("LastPlayed", Tag::Long(now / 1000));
+                }
+                bedrock_error(made.write_level(level))?;
+                let title = crate::bedrock_data::read_world_data(world)?;
+                if let Some(Value::Text(t)) = title.setting("name").map(|s| &s.value) {
+                    let path = world.join("levelname.txt");
+                    std::fs::write(&path, t).map_err(|e| Error::io(&path, e))?;
+                }
+                refused
+            }
+        };
+        let mut notes = Vec::new();
+        if !refused.is_empty() {
+            notes.push(format!("Settings left as a new world has them: {}.", refused.join(", ")));
+        }
+        Ok(notes)
+    }
+
+    // ----- Chunks
+
+    /// A source chunk in the target's form; `None` where the game has not finished it.
+    fn chunk(
+        &self,
+        dimension: Dimension,
+        cx: i32,
+        cz: i32,
+        regions: &RegionCache,
+        tally: &Mutex<Tally>,
+    ) -> Result<Option<Converted>> {
+        let Some(chunk) = self.stage.current_chunk(dimension, cx, cz, regions)? else { return Ok(None) };
+        let finished = chunk.status().is_none_or(|s| {
+            matches!(s.trim_start_matches("minecraft:"), "full" | "fullchunk" | "postprocessed")
+        });
+        if !finished {
+            tally.lock().unwrap_or_else(poisoned).unfinished += 1;
+            return Ok(None);
+        }
+        let mut own = Tally { chunks: 1, ..Tally::default() };
+        let (low, high) = self.target.heights(dimension);
+        let sections: Vec<i32> =
+            chunk.sections().iter().filter(|s| s.blocks.is_some()).map(|s| s.y).collect();
+        let from = sections.iter().min().map_or(low, |s| s * 16);
+        let to = sections.iter().max().map_or(high, |s| s * 16 + 15);
+        for y in (from..=to).filter(|y| !(low..=high).contains(y)) {
+            for i in 0..256usize {
+                own.outside += u64::from(chunk.block(i % 16, y, i / 16).is_some_and(|b| !is_air(b)));
+            }
+        }
+        let (x, z) = (cx * 16, cz * 16);
+        let region = Region::Box(Selection::between([x, low, z], [x + 15, high, z + 15]));
+        let clip = self.stage.copy_region_from(dimension, &region, regions, &Progress::new())?;
+        let clip = self.fitted(clip, dimension, &mut own);
+        let owner = None;
+        let (clip, translated) = clip.for_world(self.target.form(), self.target == Target::Bedrock, owner);
+        for (what, n) in translated.unknown.into_iter().chain(translated.data_lost) {
+            *own.lost.entry(what).or_default() += n;
+        }
+        let clip = match self.target {
+            Target::Java(version) => clip.with_things(|c, entity| known(c, entity, version, &mut own.lost)),
+            Target::Bedrock => clip,
+        };
+        let biomes = self.biomes(&chunk, dimension, (low, high), &mut own);
+        own.entities = clip.entities().len() as u64;
+        own.block_entities = clip.block_entity_list().len() as u64;
+        let inhabited = chunk.inhabited_ticks().unwrap_or(0);
+        merge(&mut tally.lock().unwrap_or_else(poisoned), own);
+        Ok(Some(Converted { clip, biomes, inhabited }))
+    }
+
+    /// A state the target has for `state`, and the name of one it does not.
+    fn fit(&self, state: &BlockState, dimension: Dimension) -> (BlockState, bool) {
+        let (from, to) = (self.stage.world_version(), self.target.form());
+        if state_for_version(state, to).is_some() {
+            return (state.clone(), true);
+        }
+        let whole = cubit_registry::collision(state, from) == Collision::Full;
+        (substitutes::block(state, to, dimension, whole), false)
+    }
+
+    /// The copy with every block the target does not have replaced.
+    fn fitted(&self, clip: Clipboard, dimension: Dimension, own: &mut Tally) -> Clipboard {
+        let fits: Vec<(BlockState, bool)> = clip.palette().iter().map(|s| self.fit(s, dimension)).collect();
+        if fits.iter().all(|(_, same)| *same) {
+            return clip;
+        }
+        let mut counts: HashMap<u16, u64> = HashMap::new();
+        for i in clip.raw_indices() {
+            *counts.entry(*i).or_default() += 1;
+        }
+        for (i, (with, same)) in fits.iter().enumerate() {
+            let n = u16::try_from(i).ok().and_then(|i| counts.get(&i)).copied().unwrap_or(0);
+            if !same && n > 0 {
+                let key = (clip.palette()[i].name.clone(), with.name.clone());
+                *own.replaced.entry(key).or_default() += n;
+            }
+        }
+        clip.with_palette(fits.into_iter().map(|(s, _)| s).collect())
+    }
+
+    /// The biome of each cell of the target's heights, by its name there.
+    fn biomes(
+        &self,
+        chunk: &Chunk,
+        dimension: Dimension,
+        (low, high): (i32, i32),
+        own: &mut Tally,
+    ) -> Vec<String> {
+        let from = cubit_registry::biomes(chunk.data_version());
+        let to = cubit_registry::biomes(self.target.form());
+        let is_bedrock = self.target == Target::Bedrock;
+        let knows = |n: &str| {
+            if is_bedrock { cubit_registry::bedrock::bedrock_biome(n).is_some() } else { to.knows(n) }
+        };
+        let mut known: HashMap<String, String> = HashMap::new();
+        let ground = substitutes::biome("", dimension, &knows).0;
+        let mut out: Vec<String> = Vec::with_capacity(1536);
+        for y in (low..=high).step_by(4) {
+            for z in (0..16).step_by(4) {
+                for x in (0..16).step_by(4) {
+                    let stored = match chunk.stored_biome(x, y, z) {
+                        Some(StoredBiome::Name(n)) => Some(n),
+                        Some(StoredBiome::Id(id)) => from.name_of(id),
+                        None => None,
+                    };
+                    let Some(name) = stored else {
+                        // Below or above what the source keeps: as the cell under it, else the ground's.
+                        let under = out.len().checked_sub(16).map(|i: usize| out[i].clone());
+                        out.push(under.unwrap_or_else(|| ground.clone()));
+                        continue;
+                    };
+                    let found = known.entry(name.to_owned()).or_insert_with(|| {
+                        let (found, same) = substitutes::biome(name, dimension, &knows);
+                        if !same {
+                            own.biomes.insert((name.to_owned(), found.clone()), ());
+                        }
+                        found
+                    });
+                    out.push(found.clone());
+                }
+            }
+        }
+        out
+    }
+
+    // ----- Java
+
+    fn java_region(
+        &self,
+        world: &Path,
+        version: i32,
+        dimension: Dimension,
+        chunks: &[(i32, i32)],
+        tally: &Mutex<Tally>,
+    ) -> Result<()> {
+        let Some(&(cx, cz)) = chunks.first() else { return Ok(()) };
+        let regions = self.stage.cache()?;
+        let made = parallel(chunks, self.progress, true, |&(cx, cz)| {
+            let Some(c) = self.chunk(dimension, cx, cz, &regions, tally)? else { return Ok(None) };
+            let (blocks, entities) = self.java_chunk(version, dimension, cx, cz, &c)?;
+            let store = |doc: &NamedTag| -> Result<StoredChunk<'static>> {
+                let nbt = cubit_nbt::to_vec(doc, Flavor::Java).map_err(|e| error(e.to_string()))?;
+                let data = Compression::Zlib.compress(&nbt).map_err(|e| error(e.to_string()))?;
+                Ok(StoredChunk {
+                    compression: Compression::Zlib,
+                    external: false,
+                    data: data.into(),
+                    timestamp: 0,
+                })
+            };
+            Ok(Some((cx, cz, store(&blocks)?, entities.as_ref().map(store).transpose()?)))
+        })?;
+        let (mut blocks, mut entities) = (RegionBuilder::new(), RegionBuilder::new());
+        let (mut any, mut any_entities) = (false, false);
+        for (cx, cz, block, entity) in made.into_iter().flatten() {
+            let local = |v: i32| usize::try_from(v.rem_euclid(32)).unwrap_or(0);
+            let Some(index) = ChunkIndex::new(local(cx), local(cz)) else { continue };
+            blocks.insert(index, block);
+            any = true;
+            if let Some(e) = entity {
+                entities.insert(index, e);
+                any_entities = true;
+            }
+        }
+        let layout = Layout::single(world, version);
+        let (rx, rz) = (cx.div_euclid(32), cz.div_euclid(32));
+        let write = |folder: &str, builder: &RegionBuilder| -> Result<()> {
+            let dir = world.join(layout.folder(dimension, folder));
+            std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+            let built = builder.build().map_err(|e| error(e.to_string()))?;
+            let path = dir.join(format!("r.{rx}.{rz}.mca"));
+            std::fs::write(&path, built.region).map_err(|e| Error::io(&path, e))?;
+            for (index, bytes) in built.external {
+                let at = |r: i32, i: usize| r * 32 + i32::try_from(i).unwrap_or(0);
+                let path = dir.join(format!("c.{}.{}.mcc", at(rx, index.x()), at(rz, index.z())));
+                std::fs::write(&path, bytes).map_err(|e| Error::io(&path, e))?;
+            }
+            Ok(())
+        };
+        if any {
+            write("region", &blocks)?;
+        }
+        if any_entities {
+            write("entities", &entities)?;
+        }
+        Ok(())
+    }
+
+    /// A chunk's document, and its entities' where the version keeps them apart.
+    fn java_chunk(
+        &self,
+        version: i32,
+        dimension: Dimension,
+        cx: i32,
+        cz: i32,
+        c: &Converted,
+    ) -> Result<(NamedTag, Option<NamedTag>)> {
+        let chunk_error = |e: cubit_chunk::ChunkError| error(format!("chunk {cx} {cz}: {e}"));
+        let (low, high) = self.target.heights(dimension);
+        let mut chunk =
+            Chunk::from_nbt(empty_chunk(version, (low, high), cx, cz, c.inhabited)?).map_err(chunk_error)?;
+        let palette = c.clip.palette();
+        let stored: Vec<BlockState> =
+            palette.iter().map(|s| cubit_registry::for_storage(s, version)).collect();
+        let air: Vec<bool> = palette.iter().map(is_air).collect();
+        // Blocks whose form follows their neighbours, for the game to fit: where it does not come from the source.
+        let replaced = |s: &BlockState| self.stage.is_bedrock() && joins(s);
+        let fit: Vec<bool> = palette.iter().map(replaced).collect();
+        let mut fitted = Vec::new();
+        let indices = c.clip.raw_indices();
+        for (n, y) in (low..=high).step_by(16).enumerate() {
+            let cells = &indices[n * 4096..(n + 1) * 4096];
+            if cells.iter().all(|&i| i == NOTHING || air[usize::from(i)]) {
+                continue;
+            }
+            let mut own: Vec<BlockState> = Vec::new();
+            let mut slots: HashMap<u16, u16> = HashMap::new();
+            let mut values = Vec::with_capacity(4096);
+            for (at, &i) in cells.iter().enumerate() {
+                let slot = *slots.entry(i).or_insert_with(|| {
+                    let state = match stored.get(usize::from(i)) {
+                        Some(s) if i != NOTHING => s.clone(),
+                        _ => BlockState::new("minecraft:air"),
+                    };
+                    let found = own.iter().position(|s| *s == state).unwrap_or_else(|| {
+                        own.push(state);
+                        own.len() - 1
+                    });
+                    u16::try_from(found).unwrap_or(0)
+                });
+                values.push(slot);
+                if i != NOTHING && fit[usize::from(i)] {
+                    let at = i32::try_from(at).unwrap_or(0);
+                    fitted.push([cx * 16 + at % 16, y + at / 256, cz * 16 + at / 16 % 16]);
+                }
+            }
+            *chunk.blocks_mut(y).map_err(chunk_error)? =
+                PalettedContainer::from_parts(own, values).map_err(chunk_error)?;
+        }
+        let table = cubit_registry::biomes(version);
+        for (i, name) in c.biomes.iter().enumerate() {
+            let (x, z) = (i % 4 * 4, i / 4 % 4 * 4);
+            let y = low + i32::try_from(i / 16).unwrap_or(0) * 4;
+            if !table.numeric() {
+                chunk.set_biome(x, y, z, StoredBiome::Name(name));
+                continue;
+            }
+            let Some(id) = table.id_of(name) else { continue };
+            if version >= BIOME_CELLS {
+                chunk.set_biome(x, y, z, StoredBiome::Id(id));
+            } else if y == 64 {
+                // By column, as the land is at sea level.
+                for (dx, dz) in (0..16).map(|n| (n % 4, n / 4)) {
+                    chunk.set_biome(x + dx, y, z + dz, StoredBiome::Id(id));
+                }
+            }
+        }
+        let mut data = Vec::new();
+        for (local, entity) in c.clip.block_entity_list() {
+            let at = [cx * 16 + local[0], low + local[1], cz * 16 + local[2]];
+            // A block that stands in for another may keep other data, or none.
+            let wanted = c.clip.block(*local).map(|s| cubit_registry::placed_block_entity(version, &s.name));
+            let fits = match wanted {
+                Some(PlacedBlockEntity::Of(kind)) => entity.get_str("id") == Some(kind),
+                Some(PlacedBlockEntity::Unknown) => true,
+                _ => false,
+            };
+            if fits {
+                data.push(Clipboard::placed_entity(entity, at));
+            }
+        }
+        chunk.put_block_entities(data).map_err(chunk_error)?;
+        chunk.request_shape_updates(fitted).map_err(chunk_error)?;
+        let entities = c.clip.entities().to_vec();
+        let mut apart = None;
+        if version >= ENTITY_FILES {
+            if !entities.is_empty() {
+                let mut e = EntityChunk::empty(version, cx, cz);
+                e.push_entities(entities).map_err(chunk_error)?;
+                apart = Some(e.nbt().clone());
+            }
+        } else {
+            chunk.push_entities(entities).map_err(chunk_error)?;
+        }
+        Ok((chunk.to_nbt(Encode::All).map_err(chunk_error)?, apart))
+    }
+
+    // ----- Bedrock
+
+    fn bedrock(
+        &self,
+        world: &Path,
+        all: &[(Dimension, Vec<RegionChunks>)],
+        tally: &Mutex<Tally>,
+    ) -> Result<()> {
+        let mut made = bedrock_error(bedrock::World::open(world))?;
+        let mut entity_chunks = Vec::new();
+        for (dimension, regions) in all {
+            let bd = match dimension {
+                Dimension::Overworld => bedrock::Dimension::OVERWORLD,
+                Dimension::Nether => bedrock::Dimension::NETHER,
+                Dimension::End => bedrock::Dimension::END,
+            };
+            let low = self.target.heights(*dimension).0;
+            for (_, chunks) in regions {
+                let cache = self.stage.cache()?;
+                // A part of a region at a time: its blocks are held until they are written.
+                for part in chunks.chunks(128) {
+                    let converted = parallel(part, self.progress, true, |&(cx, cz)| {
+                        Ok(self.chunk(*dimension, cx, cz, &cache, tally)?.map(|c| ((cx, cz), c)))
+                    })?;
+                    let converted: Vec<((i32, i32), Converted)> = converted.into_iter().flatten().collect();
+                    let ground = substitutes::biome("", *dimension, &|n| {
+                        cubit_registry::bedrock::bedrock_biome(n).is_some()
+                    });
+                    let ground = cubit_registry::bedrock::bedrock_biome(&ground.0).unwrap_or(1);
+                    let fresh: Vec<_> = converted
+                        .iter()
+                        .flat_map(|((cx, cz), _)| bedrock::fresh::new_chunk(bd, *cx, *cz, ground))
+                        .collect();
+                    bedrock_error(made.db.write(&fresh))?;
+                    // Half of a double chest may lie in a chunk not written yet: the source says what is there.
+                    let elsewhere = |d: bedrock::Dimension, at: [i32; 3]| -> Option<BlockState> {
+                        let key = (at[0].div_euclid(16), at[2].div_euclid(16));
+                        let chunk = self.stage.current_chunk(*dimension, key.0, key.1, &cache).ok()??;
+                        let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
+                        let state = chunk.block(local(at[0]), at[1], local(at[2])).filter(|_| d == bd)?;
+                        let state = cubit_registry::complete(state, chunk.data_version());
+                        let state = state_for_version(&state, self.target.form())?;
+                        Some(cubit_registry::complete(&state, self.target.form()).into_owned())
+                    };
+                    let made_ref = &made;
+                    let changes = parallel(&converted, self.progress, false, |((cx, cz), c)| {
+                        let edits = bedrock_edits(bd, low, *cx, *cz, c);
+                        bedrock_error(made_ref.edit_with(&edits, &elsewhere))
+                    })?;
+                    let changes: Vec<_> = changes.into_iter().flatten().collect();
+                    bedrock_error(made.db.write(&changes))?;
+                    for ((cx, cz), c) in converted {
+                        if !c.clip.entities().is_empty() {
+                            entity_chunks.push(bedrock::EntityChunkEdit {
+                                dimension: bd,
+                                cx,
+                                cz,
+                                entities: c.clip.entities().to_vec(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let entities = bedrock_error(made.entity_edit(&entity_chunks))?;
+        if let Some(count) = entities.world_start_count {
+            let level = bedrock_error(bedrock::with_world_start_count(&made.level, count))?;
+            bedrock_error(made.write_level(level))?;
+        }
+        bedrock_error(made.db.write(&entities.changes))
+    }
+}
+
+/// An entity or block entity without the kinds of mobs and items a Java
+/// version does not have, each named in `lost`; `None` for an entity that is one.
+fn known(mut c: Compound, entity: bool, version: i32, lost: &mut BTreeMap<String, u64>) -> Option<Compound> {
+    if entity && let Some(id) = c.get_str("id").filter(|id| !cubit_registry::has_entity(version, id)) {
+        *lost.entry(format!("{id}, which that version does not have")).or_default() += 1;
+        return None;
+    }
+    strip(&mut c, version, lost);
+    Some(c)
+}
+
+/// The item a compound is a stack of, where the version does not have it.
+fn unknown_item(t: &Tag, version: i32) -> Option<String> {
+    let c = t.as_compound()?;
+    let id = c.get_str("id").filter(|_| c.contains_key("Count") || c.contains_key("count"))?;
+    let mine = id.starts_with("minecraft:") && id != "minecraft:air";
+    (mine && cubit_registry::item(version, id).is_none()).then(|| id.to_owned())
+}
+
+fn strip(c: &mut Compound, version: i32, lost: &mut BTreeMap<String, u64>) {
+    let mut lose =
+        |id: String| *lost.entry(format!("item {id}, which that version does not have")).or_default() += 1;
+    let keys: Vec<String> = c.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+    let mut gone = Vec::new();
+    for key in &keys {
+        let Some(tag) = c.get_mut(key) else { continue };
+        if let Some(id) = unknown_item(tag, version) {
+            lose(id);
+            gone.push(key.clone());
+            continue;
+        }
+        let Tag::List(l) = tag else { continue };
+        let mut kept = Vec::with_capacity(l.len());
+        for item in l.iter() {
+            // A trade lives by all it names; equipment by its place in the list.
+            let trade = key == "Recipes";
+            let named = match item.as_compound() {
+                Some(r) if trade => ["buy", "buyB", "sell"]
+                    .iter()
+                    .find_map(|k| r.get(k).and_then(|t| unknown_item(t, version))),
+                _ => unknown_item(item, version),
+            };
+            match named {
+                None => kept.push(item.clone()),
+                Some(id) => {
+                    lose(id);
+                    if matches!(key.as_str(), "ArmorItems" | "HandItems") {
+                        kept.push(Tag::Compound(Compound::new()));
+                    }
+                }
+            }
+        }
+        if let Ok(kept) = List::from_items(kept) {
+            *l = kept;
+        }
+    }
+    for key in gone {
+        c.remove(&key);
+    }
+    for key in keys {
+        match c.get_mut(&key) {
+            Some(Tag::Compound(inner)) => strip(inner, version, lost),
+            Some(Tag::List(l)) => {
+                let riders = key == "Passengers";
+                let mut items: Vec<Tag> = Vec::with_capacity(l.len());
+                for item in l.iter() {
+                    match item {
+                        Tag::Compound(inner) => {
+                            items.extend(known(inner.clone(), riders, version, lost).map(Tag::Compound));
+                        }
+                        other => items.push(other.clone()),
+                    }
+                }
+                if let Ok(items) = List::from_items(items) {
+                    *l = items;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn bedrock_error<T, E: std::fmt::Display>(r: std::result::Result<T, E>) -> Result<T> {
+    r.map_err(|e| error(e.to_string()))
+}
+
+/// A converted chunk as edits of a Bedrock chunk of air.
+fn bedrock_edits(dimension: bedrock::Dimension, low: i32, cx: i32, cz: i32, c: &Converted) -> bedrock::Edits {
+    let (x, z) = (cx * 16, cz * 16);
+    let palette = c.clip.palette();
+    let air: Vec<bool> = palette.iter().map(is_air).collect();
+    let mut edits = bedrock::Edits::default();
+    for (at, &i) in c.clip.raw_indices().iter().enumerate() {
+        if i == NOTHING || air[usize::from(i)] {
+            continue;
+        }
+        let n = i32::try_from(at).unwrap_or(0);
+        edits.blocks.push(bedrock::SetBlock {
+            dimension,
+            at: [x + n % 16, low + n / 256, z + n / 16 % 16],
+            state: palette[usize::from(i)].clone(),
+        });
+    }
+    for (local, data) in c.clip.block_entity_list() {
+        if let Some(record) = data.get_compound("bedrock") {
+            edits.block_entities.push(bedrock::PutBlockEntity {
+                dimension,
+                at: [x + local[0], low + local[1], z + local[2]],
+                data: record.clone(),
+            });
+        }
+    }
+    // Runs of one biome up a column of cells, each one box.
+    let layers = c.biomes.len() / 16;
+    for cell in 0..16 {
+        let mut start = 0;
+        while start < layers {
+            let name = &c.biomes[start * 16 + cell];
+            let end =
+                (start..layers).take_while(|l| c.biomes[l * 16 + cell] == *name).last().unwrap_or(start);
+            let at = |v: usize| i32::try_from(v).unwrap_or(0) * 4;
+            let from = [x + at(cell % 4), low + at(start), z + at(cell / 4)];
+            edits.biomes.push(bedrock::SetBiome {
+                dimension,
+                from,
+                to: [from[0] + 3, low + at(end) + 3, from[2] + 3],
+                biome: name.clone(),
+            });
+            start = end + 1;
+        }
+    }
+    edits
+}
+
+/// Whether a block's state says what it is joined to.
+fn joins(s: &BlockState) -> bool {
+    s.property("north").is_some() || (s.property("shape").is_some() && s.property("half").is_some())
+}
+
+fn merge(into: &mut Tally, from: Tally) {
+    for (k, n) in from.replaced {
+        *into.replaced.entry(k).or_default() += n;
+    }
+    for (k, n) in from.lost {
+        *into.lost.entry(k).or_default() += n;
+    }
+    into.biomes.extend(from.biomes);
+    into.chunks += from.chunks;
+    into.entities += from.entities;
+    into.block_entities += from.block_entities;
+    into.outside += from.outside;
+}
+
+/// The edits that give the new world the source's settings and rules, as
+/// far as it has them. A rule whose usual value differs between the
+/// editions (`randomTickSpeed` is 3 in Java, 1 in Bedrock) stays.
+fn edits(from: &WorldData, to: &WorldData, name: Option<&str>, to_bedrock: bool) -> Vec<DataEdit> {
+    let other_edition = to_bedrock || from.rules.iter().any(|r| r.id == "showCoordinates");
+    let mut out = Vec::new();
+    for s in &from.settings {
+        if matches!(s.key, "seed" | "last_played" | "game_time" | "spawn_angle")
+            || to.setting(s.key).is_none()
+        {
+            continue;
+        }
+        let value = match (s.key, name) {
+            ("name", Some(n)) => Value::Text(n.to_owned()),
+            _ => s.value.clone(),
+        };
+        if to.setting(s.key).is_some_and(|t| t.value != value) {
+            out.push(DataEdit::Setting { key: s.key.to_owned(), value });
+        }
+    }
+    for r in &to.rules {
+        let (key, opposite) = substitutes::rule(&r.id);
+        if other_edition
+            && matches!(key.as_str(), "randomtickspeed" | "spawnradius" | "maxcommandchainlength")
+        {
+            continue;
+        }
+        let Some((found, was)) = from.rules.iter().find_map(|f| {
+            let (k, o) = substitutes::rule(&f.id);
+            (k == key).then_some((f, o))
+        }) else {
+            continue;
+        };
+        let value = match &found.value {
+            Value::Bool(b) => Value::Bool(*b != (was != opposite)),
+            v => v.clone(),
+        };
+        if value != r.value && std::mem::discriminant(&value) == std::mem::discriminant(&r.value) {
+            out.push(DataEdit::Rule { id: r.id.clone(), value });
+        }
+    }
+    out
+}
+
+fn key_of(edit: &DataEdit) -> String {
+    match edit {
+        DataEdit::Setting { key, .. } => key.replace('_', " "),
+        DataEdit::Rule { id, .. } => id.clone(),
+        _ => String::new(),
+    }
+}
+
+/// Every long that is the template's seed made the source's.
+fn reseed(tag: &mut Tag, seed: i64) {
+    match tag {
+        Tag::Long(v) if *v == TEMPLATE_SEED => *v = seed,
+        Tag::Compound(c) => {
+            let keys: Vec<String> = c.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+            for k in keys {
+                if let Some(t) = c.get_mut(&k) {
+                    reseed(t, seed);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Writes one settings file of a new Java world.
+fn write_template(path: &Path, bytes: &[u8], seed: i64, now: i64) -> Result<()> {
+    use std::io::{Read, Write};
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+    }
+    let mut nbt = Vec::new();
+    flate2::read::GzDecoder::new(bytes).read_to_end(&mut nbt).map_err(|e| Error::io(path, e))?;
+    let nbt_error = |source| Error::Nbt { path: path.to_owned(), source };
+    let mut doc = cubit_nbt::from_slice_prefix(&nbt, Flavor::Java).map_err(nbt_error)?.0;
+    reseed(&mut doc.tag, seed);
+    if let Some(Tag::Compound(data)) = doc.tag.as_compound_mut().and_then(|c| c.get_mut("Data"))
+        && data.contains_key("LastPlayed")
+    {
+        data.insert("LastPlayed", Tag::Long(now));
+    }
+    let file = std::fs::File::create(path).map_err(|e| Error::io(path, e))?;
+    let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    gz.write_all(&cubit_nbt::to_vec(&doc, Flavor::Java).map_err(nbt_error)?)
+        .map_err(|e| Error::io(path, e))?;
+    gz.finish().map_err(|e| Error::io(path, e))?;
+    Ok(())
+}
+
+fn write_changes(world: &Path, changes: &[cubit_session::Change]) -> Result<()> {
+    for c in changes {
+        let path = world.join(&c.path);
+        if let Some(cubit_session::Contents::Bytes(b)) = &c.contents {
+            std::fs::write(&path, b).map_err(|e| Error::io(&path, e))?;
+        }
+    }
+    Ok(())
+}
+
+/// A finished chunk of air as the version stores one, its light for the game to compute.
+fn empty_chunk(version: i32, (low, high): (i32, i32), cx: i32, cz: i32, inhabited: i64) -> Result<NamedTag> {
+    let list = |items: Vec<Tag>| List::from_items(items).map(Tag::List).map_err(|e| error(e.to_string()));
+    let compounds = || Tag::List(List::empty(TagKind::Compound));
+    let compound = |entries: Vec<(&str, Tag)>| {
+        let mut c = Compound::new();
+        for (k, v) in entries {
+            c.insert(k, v);
+        }
+        Tag::Compound(c)
+    };
+    let text = |t: &str| Tag::String(t.into());
+    let mut shared = vec![
+        ("xPos", Tag::Int(cx)),
+        ("zPos", Tag::Int(cz)),
+        ("LastUpdate", Tag::Long(0)),
+        ("InhabitedTime", Tag::Long(inhabited)),
+        ("Heightmaps", compound(vec![])),
+        ("isLightOn", Tag::Byte(0)),
+    ];
+    let root = if version >= TALL {
+        let mut sections = Vec::new();
+        for y in (low..=high).step_by(16) {
+            let single = |item: Tag| Ok::<_, Error>(compound(vec![("palette", list(vec![item])?)]));
+            sections.push(compound(vec![
+                ("Y", Tag::Byte(i8::try_from(y / 16).unwrap_or(0))),
+                ("block_states", single(BlockState::new("minecraft:air").to_nbt(version))?),
+                ("biomes", single(text("minecraft:plains"))?),
+            ]));
+        }
+        shared.extend([
+            ("DataVersion", Tag::Int(version)),
+            ("yPos", Tag::Int(low / 16)),
+            ("Status", text(if version >= 3454 { "minecraft:full" } else { "full" })),
+            ("sections", list(sections)?),
+            ("block_entities", compounds()),
+            ("block_ticks", compounds()),
+            ("fluid_ticks", compounds()),
+            ("structures", compound(vec![("References", compound(vec![])), ("starts", compound(vec![]))])),
+        ]);
+        compound(shared)
+    } else {
+        let biomes = if version >= BIOME_CELLS { 1024 } else { 256 };
+        shared.extend([
+            ("Status", text("full")),
+            ("Sections", compounds()),
+            ("Biomes", Tag::IntArray(vec![1; biomes])),
+            ("TileEntities", compounds()),
+            ("TileTicks", compounds()),
+            ("LiquidTicks", compounds()),
+            ("Structures", compound(vec![("References", compound(vec![])), ("Starts", compound(vec![]))])),
+        ]);
+        if version < ENTITY_FILES {
+            shared.push(("Entities", compounds()));
+        }
+        compound(vec![("DataVersion", Tag::Int(version)), ("Level", compound(shared))])
+    };
+    Ok(NamedTag::new(root))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_template_is_there_and_made_with_the_seed_it_is_said_to_be() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/data/templates");
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), TEMPLATES.len() + 1);
+        for (version, files) in TEMPLATES {
+            assert!(cubit_registry::version_name(*version).is_some(), "{version} has a name");
+            let seeded = files.iter().any(|(_, bytes)| {
+                use std::io::Read;
+                let mut nbt = Vec::new();
+                flate2::read::GzDecoder::new(*bytes).read_to_end(&mut nbt).unwrap();
+                nbt.windows(8).any(|w| w == TEMPLATE_SEED.to_be_bytes())
+            });
+            assert!(seeded, "{version}");
+        }
+    }
+
+    #[test]
+    fn what_the_game_does_better_is_refused() {
+        assert!(refusal(2586, false, Target::Java(5023)).unwrap().contains("upgrades the world itself"));
+        assert!(refusal(5023, false, Target::Java(5023)).is_some());
+        assert!(refusal(5023, true, Target::Bedrock).is_some());
+        assert!(refusal(5023, false, Target::Java(1631)).unwrap().contains("does not write"));
+        assert_eq!(refusal(5023, false, Target::Java(1976)), None);
+        assert_eq!(refusal(1631, false, Target::Bedrock), None);
+        assert_eq!(refusal(5023, true, Target::Java(5023)), None);
+    }
+}

@@ -231,3 +231,36 @@ fn text_converts_both_ways() {
     assert_eq!(text::to_json(&s("a")), s(r#""a""#));
     assert_eq!(text::to_nbt(&text::to_json(&rich)), rich);
 }
+
+#[test]
+fn entities_go_back_past_their_new_names_and_forms() {
+    const V1_15_2: i32 = 2230;
+    const V1_21_4: i32 = 4189;
+    let there_and_back = |mut e: Compound, from: i32, to: i32| {
+        let before = e.clone();
+        let mut r = Report::default();
+        super::entity(&mut e, from, to, &mut r);
+        let old = e.clone();
+        super::entity(&mut e, to, from, &mut r);
+        (old, e == before)
+    };
+    let value = |v: Tag| Tag::Compound(compound(&[("value", v)]));
+    let memories = compound(&[
+        ("minecraft:last_slept", value(Tag::Long(21))),
+        ("minecraft:golem_detected_recently", value(Tag::Byte(1))),
+    ]);
+    let villager = compound(&[
+        ("id", s("minecraft:villager")),
+        ("Brain", Tag::Compound(compound(&[("memories", Tag::Compound(memories))]))),
+    ]);
+    let (old, _) = there_and_back(villager, V1_19_4, V1_15_2);
+    let kept = old.get_compound("Brain").unwrap().get_compound("memories").unwrap();
+    assert_eq!((kept.len(), kept.get("minecraft:last_slept")), (1, Some(&Tag::Long(21))));
+    let pigman = compound(&[("id", s("minecraft:zombified_piglin"))]);
+    let (old, same) = there_and_back(pigman, V1_19_4, V1_15_2);
+    assert!(old.get_str("id") == Some("minecraft:zombie_pigman") && same);
+    let raft = compound(&[("id", s("minecraft:bamboo_chest_raft"))]);
+    let (old, same) = there_and_back(raft, V1_21_4, V1_20_6);
+    assert!(old.get_str("id") == Some("minecraft:chest_boat") && old.get_str("Type") == Some("bamboo"));
+    assert!(same);
+}

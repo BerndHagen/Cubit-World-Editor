@@ -15,6 +15,7 @@ pub mod data_3d;
 pub mod delete;
 pub mod edit;
 pub mod entity_edit;
+pub mod fresh;
 pub mod java;
 pub mod key;
 pub mod looks;
@@ -35,6 +36,6 @@ pub use key::{ChunkKey, Dimension, tag};
 pub use sub_chunk::{Layer, SubChunk, SubChunkError, state_command, state_text};
 pub use verify::{Report, verify};
 pub use world::{
-    BlockEntities, Error, LevelDat, Result, Summary, World, game_mode_label, highest_sub_chunk, in_use,
-    is_bedrock_world, lowest_sub_chunk,
+    BlockEntities, Error, LevelDat, Result, Summary, World, db_create, game_mode_label, highest_sub_chunk,
+    in_use, is_bedrock_world, lowest_sub_chunk,
 };

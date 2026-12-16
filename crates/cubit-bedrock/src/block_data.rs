@@ -219,6 +219,11 @@ pub fn other_part(java: &BlockState, at: [i32; 3]) -> Option<[i32; 3]> {
     }
 }
 
+/// Whether a state may be the other part of some block ([`completes`]).
+pub fn may_complete(state: &BlockState) -> bool {
+    state.name == "minecraft:piston_head" || matches!(kind(&state.name), Some(Kind::Chest))
+}
+
 /// Whether `other` is the other part `java` needs ([`other_part`]): the
 /// chest's other half, or the piston's head, facing the same way, sticky
 /// for a sticky piston.

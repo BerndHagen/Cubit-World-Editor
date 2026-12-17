@@ -34,6 +34,11 @@ const api: CubitApi = {
   },
   copyText: (text) => invoke('clipboard:write-text', text),
   editCommand: (command) => invoke('edit:command', command),
+  about: {
+    info: () => invoke('about:info'),
+    openSource: () => invoke('about:open-source'),
+    showLog: () => invoke('about:show-log'),
+  },
   reportError: (report) => ipcRenderer.send('diagnostics:report', report),
   logFile: () => invoke('diagnostics:log-file'),
   world: {

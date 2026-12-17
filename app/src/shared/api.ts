@@ -1248,6 +1248,14 @@ export interface CubitApi {
   };
   /** Puts text on the system clipboard. */
   copyText(text: string): Promise<void>;
+  about: {
+    /** What the About window shows: the versions Cubit runs on, the log file, and the third-party notices (null in a build without them). */
+    info(): Promise<{ electron: string; chrome: string; node: string; logFile: string; notices: string | null; source: string }>;
+    /** Opens Cubit's source code in the browser. */
+    openSource(): Promise<void>;
+    /** Shows the log file in Explorer. */
+    showLog(): Promise<void>;
+  };
   /** A text editing command on what has focus, as its keyboard shortcut would do it: for the context menus of text fields. */
   editCommand(command: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll'): Promise<void>;
   /** Writes an error the page met into Cubit's log file, so a failure can be traced afterwards. */

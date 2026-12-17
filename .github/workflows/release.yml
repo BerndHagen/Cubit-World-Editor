@@ -1,0 +1,76 @@
+name: Release
+
+# A tag v<version> builds the release from that commit: the tests first, then
+# the Windows installer and portable zip of the app and a zip of the command
+# line, with their SHA-256 sums, as a draft release whose notes are the
+# version's section of CHANGELOG.md. The draft is published by hand once its
+# files have been tried.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: The tag names the version the app and the crates carry
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          app=$(node -p "require('./app/package.json').version")
+          crates=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "tag $tag, app $app, crates $crates"
+          [ "$tag" = "$app" ] && [ "$tag" = "$crates" ]
+          grep -q "^## $tag " CHANGELOG.md || { echo "CHANGELOG.md has no section for $tag"; exit 1; }
+          echo "VERSION=$tag" >> "$GITHUB_ENV"
+
+      - name: Tests
+        shell: bash
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: App
+        working-directory: app
+        shell: bash
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          node ../tools/notices/make-notices.mjs
+          npm run build
+          npm run package
+
+      - name: Command line
+        shell: bash
+        run: |
+          cargo build --release -p cubit-cli
+          mkdir -p cli
+          cp target/release/cubit.exe LICENSE README.md app/resources/THIRD-PARTY-NOTICES.txt cli/
+          7z a "app/release/Cubit-CLI-$VERSION-win-x64.zip" ./cli/*
+
+      - name: Draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd app/release
+          files=(Cubit-$VERSION-win-x64-setup.exe Cubit-$VERSION-win-x64.zip Cubit-CLI-$VERSION-win-x64.zip)
+          ls -l "${files[@]}"
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          # The version's section of the changelog, without its heading.
+          awk -v v="## $VERSION " 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' ../../CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --title "Cubit $VERSION" --notes-file notes.md "${files[@]}" SHA256SUMS.txt

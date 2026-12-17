@@ -22,7 +22,23 @@
 
 Every change is staged first, with undo and redo, and is only written when you save. Before the first change Cubit backs the world up, it refuses to write while the game has the world open, and each save is journalled, so a crash or power cut never leaves a world half written.
 
-Cubit is in early development and has no release yet; build it from source as described below. Bedrock Edition worlds can be opened, explored and edited too: blocks, biomes, entities, settings, game rules and players. Cubit is an independent project: it is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
+Cubit is young: version 0.1 is its first release, for Windows. Bedrock Edition worlds can be opened, explored and edited too: blocks, biomes, entities, settings, game rules and players. Cubit is an independent project: it is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
+
+## Download
+
+Download the latest version from the [Releases](https://github.com/BerndHagen/Cubit-World-Editor/releases) page:
+
+- **`Cubit-<version>-win-x64-setup.exe`** installs Cubit for your Windows account (or for every account, if you choose), with a Start menu entry; it uninstalls from Windows' Settings.
+- **`Cubit-<version>-win-x64.zip`** is the same app to unpack anywhere and run as `Cubit.exe`, without installing.
+- **`Cubit-CLI-<version>-win-x64.zip`** holds `cubit.exe`, the command line, for checking, converting and editing worlds from scripts.
+
+`SHA256SUMS.txt` beside them lists each file's SHA-256, to check a download with `Get-FileHash`. The installer is not code-signed yet, so Windows SmartScreen may say it does not recognise it: choose **More info**, then **Run anyway**.
+
+**Needs** Windows 10 or 11 (64-bit) and a graphics card with DirectX 12 (the 3D view runs on WebGPU). The 3D view draws with the textures of the Minecraft Java Edition you have installed; without it, Cubit fetches the game's files from Mojang once, the first time a world of that version is opened.
+
+**Where Cubit keeps things:** backups in `%LOCALAPPDATA%\Cubit\backups`, unsaved edits in `%LOCALAPPDATA%\Cubit\stages`, settings, pictures and the log in `%APPDATA%\Cubit`. Uninstalling leaves them, so no backup is lost; delete the folders to remove them.
+
+Before editing a world you care about, it is still wise to keep a copy of your own: Cubit backs a world up before its first change, but it is new software.
 
 ## Features
 
@@ -111,7 +127,7 @@ The screenshots below show Cubit on a test world. Cubit is in development, so wh
 
 ## Building
 
-Cubit needs [Rust](https://rustup.rs/) 1.89 or newer.
+To build Cubit yourself, it needs [Rust](https://rustup.rs/) 1.89 or newer.
 
 ```sh
 cargo build --release
@@ -128,7 +144,11 @@ npm run build     # builds the core, checks types and bundles the app
 npm start
 npm run dev       # hot reload while working on the interface
 npm test          # unit tests of the interface's logic, run by Node
+npm run notices   # the third-party notices a build ships, checked for licences the GPL can take
+npm run package   # the installer and the portable zip, in app/release
 ```
+
+A release is made by pushing a tag `v<version>` that matches the version in `Cargo.toml`, `app/package.json` and a section of [CHANGELOG.md](CHANGELOG.md): the Release workflow runs the tests, builds the installer, the zip and the command line, and leaves them in a draft release to try before publishing it.
 
 `npm run ui-check` drives the built app and checks the library, the world check and the 3D view end to end. `node scripts/edit-check.mjs [world]` edits a fresh copy of a world through the app (palette, select, preview, apply, undo, redo, discard, save) and finds the saved block after a restart. `node scripts/view-bench.mjs <world name> [distance]` measures how long the 3D view takes to fill, its frame times standing and flying, and the app's memory by process, with the GPU memory the GPU process holds. Set `CUBIT_SAVES` to a folder holding copies of worlds (the check expects BuildMuseum, BuildMuseum2, New World and the corpus world 26.3); it never touches the real saves folder. `node scripts/readme-shots.mjs` takes this README's screenshots from the built app on copies of worlds, and `node scripts/icon/make-icon.mjs` draws the app icon and `images/cubit-logo.svg` from the mark's geometry.
 

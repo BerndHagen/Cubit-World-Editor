@@ -1,0 +1,101 @@
+/* About Cubit: a dialog like the confirmations, a little wider. */
+.about {
+  width: 560px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+  padding: 20px 22px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 45%);
+  line-height: 18px;
+}
+
+.about-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.about-head h2 {
+  margin: 0;
+  font-family: var(--font-pixel);
+  font-size: 24px;
+  line-height: 28px;
+  letter-spacing: 0.02em;
+}
+
+.about-head span {
+  color: var(--text-muted);
+}
+
+.about p {
+  margin: 0 0 10px;
+}
+
+.about-muted {
+  color: var(--text-soft);
+}
+
+.about-facts {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 12px 0;
+}
+
+.about-facts dt {
+  color: var(--text-muted);
+}
+
+.about-facts dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.about-error {
+  color: var(--danger);
+}
+
+.about-notices summary {
+  cursor: pointer;
+  color: var(--text-soft);
+}
+
+.about-notices pre {
+  max-height: 260px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 15px;
+  white-space: pre-wrap;
+}
+
+.about .confirm-actions {
+  align-items: center;
+}
+
+.about-gap {
+  flex: 1;
+}
+
+.statusbar-about {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  color: inherit;
+}
+
+.statusbar-about:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}

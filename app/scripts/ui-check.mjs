@@ -481,8 +481,9 @@ try {
   await page.locator('[data-world]').filter({ has: page.locator('.world-card-name, .world-name', { hasText: /^BuildMuseum$/ }) }).first().click();
   await page.waitForFunction(() => document.querySelector('.details-name h2')?.textContent === 'BuildMuseum', null, { timeout: 10000 }).catch(() => {});
   const said = await page.waitForSelector('.world-preview.unavailable', { timeout: 30000 }).then(() => true, () => false);
-  // The cards' pictures need game files too: without them a card shows the world's icon.
-  await page.waitForFunction(() => document.querySelectorAll('.world-card-fallback span').length >= 1, null, { timeout: 30000 }).catch(() => {});
+  // The cards' pictures need game files too: without them a card shows the world's icon,
+  // once each card has tried (they are tried one at a time; until then a card shows it is being drawn).
+  await page.waitForFunction(() => document.querySelectorAll('.world-card').length > 0 && document.querySelectorAll('.world-card .picture-loading').length === 0, null, { timeout: 60000 }).catch(() => {});
   const pictures = await page.locator('.world-card-picture > img').count();
   const fallbacks = await page.locator('.world-card-fallback').count();
   check('Without game files the cards show the world\'s icon, not a picture', pictures === 0 && fallbacks >= 3, `${pictures} pictures, ${fallbacks} icons`);

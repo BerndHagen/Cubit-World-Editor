@@ -13,7 +13,9 @@
     "test": "node --test \"src/**/*.test.ts\"",
     "build": "npm run native && npm run typecheck && vite build && tsc -p tsconfig.node.json",
     "start": "electron .",
-    "ui-check": "node scripts/ui-check.mjs"
+    "ui-check": "node scripts/ui-check.mjs",
+    "notices": "node ../tools/notices/make-notices.mjs",
+    "package": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",
@@ -28,8 +30,76 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "playwright-core": "^1.65.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"
+  },
+  "author": "Bernd Hagen",
+  "homepage": "https://github.com/BerndHagen/Cubit-World-Editor",
+  "build": {
+    "appId": "io.github.berndhagen.cubit",
+    "productName": "Cubit",
+    "copyright": "Copyright © 2026 Bernd Hagen",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "package.json",
+      "dist/**/*",
+      "dist-electron/**/*",
+      "resources/icon.ico",
+      "resources/icon.png",
+      "!**/*.map",
+      "!**/node_modules/**"
+    ],
+    "extraResources": [
+      {
+        "from": "native/cubit_node.node",
+        "to": "native/cubit_node.node"
+      },
+      {
+        "from": "resources/THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
+      },
+      {
+        "from": "../LICENSE",
+        "to": "LICENSE.txt"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/icon.ico",
+      "artifactName": "Cubit-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "artifactName": "Cubit-${version}-win-${arch}-setup.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "license": "../LICENSE",
+      "installerIcon": "resources/icon.ico",
+      "uninstallerIcon": "resources/icon.ico",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Cubit",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

@@ -6,7 +6,7 @@
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
 import type { ConvertResult, ConvertTarget, FormulaOrigin, GearSlot, HoleChoice, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ChunkData, ChunkOperation, ChunkPart, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
@@ -215,6 +215,16 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (typeof value !== 'string' || value.length > MAX_CLIPBOARD_CHARS) throw new Error('text must be a string');
     clipboard.writeText(value);
   });
+
+  // About Cubit: versions, where the log is, and the notices the build ships with.
+  const SOURCE_URL = 'https://github.com/BerndHagen/Cubit-World-Editor';
+  handle('about:info', async () => {
+    const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..', '..', 'resources');
+    const notices = await fs.readFile(path.join(resources, 'THIRD-PARTY-NOTICES.txt'), 'utf8').catch(() => null);
+    return { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, logFile: logPath(), notices, source: SOURCE_URL };
+  });
+  handle('about:open-source', () => shell.openExternal(SOURCE_URL));
+  handle('about:show-log', () => shell.showItemInFolder(logPath()));
 
   // The text editing commands of the context menus, done as the keyboard's would be, on what has focus.
   const EDIT_COMMANDS = ['undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll'] as const;

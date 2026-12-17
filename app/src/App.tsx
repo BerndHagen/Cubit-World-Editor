@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from './api';
+import { AboutDialog } from './components/AboutDialog';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { useContextMenu } from './components/ContextMenu';
 import { DropOverlay, useFileDrop } from './components/FileDrop';
@@ -62,6 +63,7 @@ export function App() {
   const [discarding, setDiscarding] = useState<LibraryEntry | null>(null);
   const filterInput = useRef<HTMLInputElement>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   /** The details pane's width, as the user drags it; kept between sessions. */
   const detailsSize = usePanelSize('details', 384, 300, 640);
   const pictures = useWorldPictures(viewing === null && dataOf === null);
@@ -396,6 +398,7 @@ export function App() {
         )}
       </div>
       {shortcutsOpen && <ShortcutsDialog groups={LIBRARY_SHORTCUTS} onClose={() => setShortcutsOpen(false)} />}
+      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
       {dragging && <DropOverlay title="Drop to add to the library" detail="A world folder, a folder of worlds such as a backup, or a server's folder. Nothing is copied or moved." />}
       {discarding && (
         <ConfirmDialog title={`Discard the unsaved changes in ${entryName(discarding)}?`} confirm="Discard" danger onConfirm={discard} onCancel={() => setDiscarding(null)}>
@@ -407,7 +410,9 @@ export function App() {
         {running && <span>Checking a world…</span>}
         <span className="statusbar-spacer" />
         <span>Drop a world folder anywhere to add it</span>
-        <span>Cubit {api.version}</span>
+        <button className="statusbar-about" onClick={() => setAboutOpen(true)} title="About Cubit: version, licence, log file and notices">
+          Cubit {api.version}
+        </button>
       </footer>
     </div>
   );

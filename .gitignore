@@ -4,3 +4,6 @@
 /app/dist
 /app/dist-electron
 /app/native
+/app/release
+# Written by tools/notices/make-notices.mjs for each build.
+/app/resources/THIRD-PARTY-NOTICES.txt

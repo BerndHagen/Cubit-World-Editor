@@ -118,7 +118,11 @@ try {
   await page.waitForTimeout(300);
   const marked = await shot();
   const markedPixels = await differingPixels(page, plain, marked);
-  check('The clicked block is marked in the view', markedPixels > 40, `${markedPixels} pixels changed`);
+  // 40 pixels in a view 609 px high, where this was first measured; a block's
+  // picture scales with the view's height (the field of view is vertical), so
+  // a shorter view (a taller panel under it) needs fewer.
+  const markNeeded = 40 * (canvas.height / 609) ** 2;
+  check('The clicked block is marked in the view', markedPixels > markNeeded, `${markedPixels} pixels changed, ${Math.round(markNeeded)} needed in a view ${Math.round(canvas.height)} px high`);
   await page.mouse.move(at(0.57).x, at(0.57).y, { steps: 6 });
   await page.waitForTimeout(400);
   const grown = await shot();

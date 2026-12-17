@@ -32,6 +32,9 @@ const check = (name, ok, detail = '') => {
 async function openWorld(page) {
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
   await resize(page, 1440, 900);
+  // The check clicks and measures at fractions of the view, worked out with
+  // the panel under it 150 px high: that panel is pinned, whatever its default.
+  await page.evaluate(() => localStorage.setItem('cubit.layout.activity', '150'));
   await page.locator('[data-world]').first().click();
   await page.locator('.details-open').click();
   await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
@@ -351,7 +354,8 @@ try {
   await press('Control+z');
   await waitChanges(page, 1);
   await page.waitForTimeout(500);
-  check('Undoing leaves the brushed glass', (await blockAt(page, 0.5, 0.5)) === brushed);
+  const afterUndo = await blockAt(page, 0.5, 0.5);
+  check('Undoing leaves the brushed glass', afterUndo === brushed, `${afterUndo || 'nothing under the cursor'}; brushed ${brushed}`);
 
   // The smallest window, with the brush's inspector and with the selection's.
   await resize(page, 1080, 660);

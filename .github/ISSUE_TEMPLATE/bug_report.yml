@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in Cubit does not work, or a world reads or saves wrongly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting. If a world reads or saves wrongly, keep a copy of it as it was before anything else: Cubit's backups are in `%LOCALAPPDATA%\Cubit\backups`.
+  - type: input
+    id: version
+    attributes:
+      label: Cubit version
+      description: The library's status bar shows it; click it for the About window.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: world
+    attributes:
+      label: World
+      description: Edition and game version of the world, and whether it is a singleplayer world or a server's.
+      placeholder: "Java 1.21.11, singleplayer"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The steps, one per line, from opening the world.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file
+      description: The About window shows the log file and opens its folder (`%APPDATA%\Cubit\logs\cubit.log`). Paste the entries from around the time it happened.
+      render: text
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and graphics card
+      placeholder: "Windows 11 24H2, NVIDIA GeForce RTX 3070"

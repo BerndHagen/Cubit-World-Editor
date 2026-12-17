@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { addPoint, DEFAULT_BRUSH, linesRelative, nextRadius, paintOperation, selectionTerrainOperation, smoothStroke, strokeBounds, strokeLines, terrainStroke, tipAt, tipLines, treeAt, type BrushSettings } from './brush.ts';
+import { addPoint, DEFAULT_BRUSH, StrokeCover, surfaceLines, linesRelative, nextRadius, paintOperation, selectionTerrainOperation, smoothStroke, strokeBounds, strokeLines, terrainStroke, tipAt, tipLines, treeAt, type BrushSettings } from './brush.ts';
 
 const brush: BrushSettings = { ...DEFAULT_BRUSH, radius: 2 };
 
@@ -9,6 +9,36 @@ test('the tip sits on the block hit, or against the face hit', () => {
   assert.deepEqual(tipAt([4, 64, 4], 'up', 'on'), [4, 64, 4]);
   assert.deepEqual(tipAt([4, 64, 4], 'up', 'against'), [4, 65, 4]);
   assert.deepEqual(tipAt([4, 64, 4], 'west', 'against'), [3, 64, 4]);
+});
+
+test("a stroke's cover is the core's brush region: blocks whose centres are within reach of a segment", () => {
+  // The pencil from 0,0,0 to 3,0,0: the four blocks of the row and none beside them.
+  const pencil = new StrokeCover(brush, true);
+  pencil.add([0, 0, 0]);
+  pencil.add([3, 0, 0]);
+  assert.deepEqual([...pencil.keys].sort(), ['0,0,0', '1,0,0', '2,0,0', '3,0,0']);
+  // A sphere of radius 2 at one point: 33 blocks (centres within 2 of the centre).
+  const sphere = new StrokeCover({ ...brush, shape: 'sphere', radius: 2 }, false);
+  sphere.add([10, 10, 10]);
+  assert.equal(sphere.blocks.length, 33);
+  // A cube of radius 1: 27 blocks; a cylinder of radius 1, height 3: 5 columns of 3.
+  const cube = new StrokeCover({ ...brush, shape: 'cube', radius: 1 }, false);
+  cube.add([0, 0, 0]);
+  assert.equal(cube.blocks.length, 27);
+  const cylinder = new StrokeCover({ ...brush, shape: 'cylinder', radius: 1, height: 3 }, false);
+  cylinder.add([0, 0, 0]);
+  assert.equal(cylinder.blocks.length, 15);
+});
+
+test('the outline of a cover is its outer faces, an edge two faces of one side share drawn once', () => {
+  const one = new StrokeCover(brush, true);
+  one.add([0, 0, 0]);
+  assert.equal(surfaceLines(one).length / 2, 24, 'each face draws its own four, a hair outside it');
+  const two = new StrokeCover(brush, true);
+  two.add([0, 0, 0]);
+  two.add([1, 0, 0]);
+  // Ten faces outside, four edges each, less the one edge each of the four long sides shares.
+  assert.equal(surfaceLines(two).length / 2, 36);
 });
 
 test('a stroke keeps each block once in a row', () => {

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { api } from '../api';
 import { baseName, formatCount } from '../lib/format';
 import type { Library, WorldSource } from '../shared/api';
+import { useContextMenu } from './ContextMenu';
 import { Icon } from './Icon';
 import './SourceTabs.css';
 
@@ -31,6 +33,7 @@ export function sourceLabel(s: Pick<WorldSource, 'path' | 'isDefault' | 'edition
 export function SourceTabs({ library, source, onSource, onRemove }: Props) {
   const count = (path: string | null) => (path === null ? library.entries.length : library.entries.filter((e) => e.source === path).length);
   const strip = useRef<HTMLElement>(null);
+  const openMenu = useContextMenu();
   const [more, setMore] = useState({ before: false, after: false });
   const measure = useCallback(() => {
     const el = strip.current;
@@ -65,7 +68,20 @@ export function SourceTabs({ library, source, onSource, onRemove }: Props) {
       </button>
       {library.sources.map((s) => (
         <span key={s.path} className="source-tab-wrap">
-          <button className="source-tab" aria-pressed={source === s.path} onClick={() => onSource(s.path)} title={s.error ? `${s.path}\n${s.error}` : s.path}>
+          <button
+            className="source-tab"
+            aria-pressed={source === s.path}
+            onClick={() => onSource(s.path)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              openMenu(e, [
+                { label: 'Show its worlds', run: () => onSource(s.path) },
+                { label: 'Copy folder path', run: () => void api.copyText(s.path) },
+                ...(s.isDefault ? [] : (['separator', { label: 'Remove from the library', run: () => onRemove(s.path) }] as const)),
+              ]);
+            }}
+            title={s.error ? `${s.path}\n${s.error}` : s.path}
+          >
             <Icon name="folder" size={14} />
             <span className="source-label">{sourceLabel(s)}</span>
             {s.available ? <span className="source-count">{formatCount(count(s.path))}</span> : <span className="badge warning">Missing</span>}

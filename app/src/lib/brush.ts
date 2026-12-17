@@ -377,6 +377,101 @@ export function tipLines(at: Vec3, s: BrushSettings, pencil: boolean): Vec3[] {
   return [...circle(bottom, r, 1), ...circle(top, r, 1), ...uprights];
 }
 
+/**
+ * The blocks a stroke covers so far, as the core's brush region takes
+ * them: every block whose centre is within the tip's reach of a segment
+ * between two of the stroke's points (one point alone: of that point). Grown
+ * a segment at a time, so a long stroke costs no more per point than a short one.
+ */
+export class StrokeCover {
+  readonly keys = new Set<string>();
+  readonly blocks: Vec3[] = [];
+  private last: Vec3 | null = null;
+  private readonly s: BrushSettings;
+  private readonly pencil: boolean;
+
+  constructor(s: BrushSettings, pencil: boolean) {
+    this.s = s;
+    this.pencil = pencil;
+  }
+
+  /** Adds the stroke's next point, and the segment from the one before it. */
+  add(p: Vec3): void {
+    const a = this.last ?? p;
+    this.last = p;
+    const radius = this.pencil ? 0.5 : this.s.radius;
+    const shape = this.pencil ? 'sphere' : this.s.shape;
+    const r = Math.ceil(radius);
+    const ry = shape === 'cylinder' ? Math.floor(this.s.height / 2) : r;
+    const reach = [r, ry, r];
+    const lo = [0, 1, 2].map((i) => Math.min(a[i]!, p[i]!) - reach[i]!);
+    const hi = [0, 1, 2].map((i) => Math.max(a[i]!, p[i]!) + reach[i]!);
+    const ca: Vec3 = [a[0] + 0.5, a[1] + 0.5, a[2] + 0.5];
+    const ab: Vec3 = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+    const len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    for (let x = lo[0]!; x <= hi[0]!; x++) {
+      for (let y = lo[1]!; y <= hi[1]!; y++) {
+        for (let z = lo[2]!; z <= hi[2]!; z++) {
+          const key = `${x},${y},${z}`;
+          if (this.keys.has(key)) continue;
+          // The segment's point nearest the block's centre, as the core finds it.
+          const c = [x + 0.5, y + 0.5, z + 0.5];
+          const t = len2 === 0 ? 0 : Math.min(1, Math.max(0, ((c[0]! - ca[0]) * ab[0] + (c[1]! - ca[1]) * ab[1] + (c[2]! - ca[2]) * ab[2]) / len2));
+          const d = [0, 1, 2].map((i) => c[i]! - (ca[i]! + ab[i]! * t));
+          const inside =
+            shape === 'sphere'
+              ? d[0]! * d[0]! + d[1]! * d[1]! + d[2]! * d[2]! <= radius * radius + 1e-9
+              : shape === 'cylinder'
+                ? d[0]! * d[0]! + d[2]! * d[2]! <= radius * radius + 1e-9 && Math.abs(d[1]!) <= this.s.height / 2
+                : d.every((v) => Math.abs(v) <= radius + 1e-9);
+          if (inside) {
+            this.keys.add(key);
+            this.blocks.push([x, y, z]);
+          }
+        }
+      }
+    }
+  }
+}
+
+/** How far outlines stand off the faces they lie on, so the blocks' own faces do not hide them. */
+const SURFACE_PAD = 0.01;
+
+/**
+ * The outer surface of a set of blocks as line segments: the edges of
+ * every face that has no block of the set beyond it, each drawn a hair
+ * outside its face. What a stroke will change, seen while it is drawn.
+ */
+export function surfaceLines(cover: StrokeCover): Vec3[] {
+  const out: Vec3[] = [];
+  const seen = new Set<string>();
+  const faces: { n: Vec3; corners: Vec3[] }[] = [
+    { n: [1, 0, 0], corners: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]] },
+    { n: [-1, 0, 0], corners: [[0, 0, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1]] },
+    { n: [0, 1, 0], corners: [[0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1]] },
+    { n: [0, -1, 0], corners: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]] },
+    { n: [0, 0, 1], corners: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]] },
+    { n: [0, 0, -1], corners: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] },
+  ];
+  for (const b of cover.blocks) {
+    for (const f of faces) {
+      if (cover.keys.has(`${b[0] + f.n[0]},${b[1] + f.n[1]},${b[2] + f.n[2]}`)) continue;
+      for (let i = 0; i < 4; i++) {
+        const p = f.corners[i]!;
+        const q = f.corners[(i + 1) % 4]!;
+        const from: Vec3 = [b[0] + p[0] + f.n[0] * SURFACE_PAD, b[1] + p[1] + f.n[1] * SURFACE_PAD, b[2] + p[2] + f.n[2] * SURFACE_PAD];
+        const to: Vec3 = [b[0] + q[0] + f.n[0] * SURFACE_PAD, b[1] + q[1] + f.n[1] * SURFACE_PAD, b[2] + q[2] + f.n[2] * SURFACE_PAD];
+        // An edge two faces of one side share is drawn once.
+        const key = from < to ? `${from}|${to}` : `${to}|${from}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(from, to);
+      }
+    }
+  }
+  return out;
+}
+
 /** The path of a stroke through its blocks' centres, as line segments. */
 export function strokeLines(points: readonly Vec3[]): Vec3[] {
   const out: Vec3[] = [];

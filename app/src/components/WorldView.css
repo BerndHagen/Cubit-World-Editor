@@ -91,6 +91,10 @@
   border-bottom: 1px solid var(--line);
 }
 
+.world-view-tools-gap {
+  flex: 1;
+}
+
 .world-view-tools-sep {
   width: 1px;
   height: 20px;

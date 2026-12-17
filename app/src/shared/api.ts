@@ -1248,6 +1248,8 @@ export interface CubitApi {
   };
   /** Puts text on the system clipboard. */
   copyText(text: string): Promise<void>;
+  /** A text editing command on what has focus, as its keyboard shortcut would do it: for the context menus of text fields. */
+  editCommand(command: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll'): Promise<void>;
   /** Writes an error the page met into Cubit's log file, so a failure can be traced afterwards. */
   reportError(report: { kind: string; message: string; stack?: string }): void;
   /** Where the log file is, for showing to the user. */

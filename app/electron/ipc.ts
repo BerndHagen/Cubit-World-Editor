@@ -216,6 +216,14 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     clipboard.writeText(value);
   });
 
+  // The text editing commands of the context menus, done as the keyboard's would be, on what has focus.
+  const EDIT_COMMANDS = ['undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll'] as const;
+  handle('edit:command', (_e, value) => {
+    const command = EDIT_COMMANDS.find((c) => c === value);
+    if (!command) throw new Error('not an editing command');
+    win.webContents[command]();
+  });
+
   handle('library:add-source', async () => {
     // Automated checks name the folder instead of answering the dialog.
     const testAdd = process.env['CUBIT_TEST_ADD_FOLDER'];

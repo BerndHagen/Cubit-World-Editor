@@ -17,6 +17,8 @@ const paths = {
   arrowDown: 'M8 3v10M4 9l4 4 4-4',
   chevron: 'M6 4l4 4-4 4',
   chevronLeft: 'M10 4 6 8l4 4',
+  /** A keyboard: the shortcut list. */
+  keyboard: 'M1.5 4.5h13v7h-13zM4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M4.5 9.5h7',
   arrowLeft: 'M13 8H3M7 4 3 8l4 4',
   cube: 'M8 1.8 14 5v6l-6 3.2L2 11V5zM2 5l6 3.2L14 5M8 8.2v6',
   /** A chunk: a column of the world, a section's edge across it. */

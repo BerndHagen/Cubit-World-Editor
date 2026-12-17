@@ -11,6 +11,7 @@ import './styles/base.css';
 
 import { api } from './api';
 import { App } from './App';
+import { ContextMenuProvider } from './components/ContextMenu';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 // Errors outside drawing (handlers, promises) go to the log file too.
@@ -25,7 +26,9 @@ if (!root) throw new Error('The page has no #root element');
 createRoot(root).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      <ContextMenuProvider>
+        <App />
+      </ContextMenuProvider>
     </ErrorBoundary>
   </StrictMode>,
 );

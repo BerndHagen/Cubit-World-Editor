@@ -19,6 +19,8 @@ interface Props {
   want(e: LibraryEntry): void;
   /** The folder a world is in, as its tab names it. */
   sourceLabel(e: LibraryEntry): string;
+  /** A world's context menu. */
+  onMenu(event: React.MouseEvent, e: LibraryEntry): void;
 }
 
 const cardId = (folder: string) => `world-card-${encodeURIComponent(folder)}`;
@@ -30,7 +32,7 @@ const cardId = (folder: string) => `world-card-${encodeURIComponent(folder)}`;
  * the grid, Enter opens the world. The grid ends with a tile to add worlds,
  * which also takes drops.
  */
-export function WorldGrid({ entries, selected, onSelect, onOpen, onAdd, picture, want, sourceLabel }: Props) {
+export function WorldGrid({ entries, selected, onSelect, onOpen, onAdd, picture, want, sourceLabel, onMenu }: Props) {
   const grid = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -81,6 +83,11 @@ export function WorldGrid({ entries, selected, onSelect, onOpen, onAdd, picture,
       tabIndex={0}
       aria-activedescendant={selected ? cardId(selected) : undefined}
       onKeyDown={onKeyDown}
+      onContextMenu={(event) => {
+        // The menu key on the list itself: the chosen world's commands.
+        const e = entries.find((x) => x.folder === selected);
+        if (event.target === event.currentTarget && e) onMenu(event, e);
+      }}
     >
       {entries.map((e) => {
         const w = e.world;
@@ -95,6 +102,10 @@ export function WorldGrid({ entries, selected, onSelect, onOpen, onAdd, picture,
             role="option"
             aria-selected={e.folder === selected}
             onMouseDown={() => onSelect(e.folder)}
+            onContextMenu={(event) => {
+              onSelect(e.folder);
+              onMenu(event, e);
+            }}
             onDoubleClick={() => w && onOpen(e.folder)}
           >
             <div className="world-card-picture" aria-busy={p?.kind === 'drawing' || p?.kind === 'waiting'}>

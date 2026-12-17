@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from './api';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { useContextMenu } from './components/ContextMenu';
 import { DropOverlay, useFileDrop } from './components/FileDrop';
 import { Icon } from './components/Icon';
 import { LibraryWelcome } from './components/LibraryWelcome';
 import { SourceTabs, sourceLabel } from './components/SourceTabs';
+import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Splitter, usePanelSize } from './components/Splitter';
+import { LIBRARY_SHORTCUTS } from './lib/shortcuts';
 import { TitleBar } from './components/TitleBar';
 import { useWorldPictures } from './components/useWorldPictures';
 import { WorldDataPage } from './components/WorldDataPage';
@@ -58,6 +61,7 @@ export function App() {
   /** The world whose unsaved edits are about to be discarded, while the user is asked. */
   const [discarding, setDiscarding] = useState<LibraryEntry | null>(null);
   const filterInput = useRef<HTMLInputElement>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   /** The details pane's width, as the user drags it; kept between sessions. */
   const detailsSize = usePanelSize('details', 384, 300, 640);
   const pictures = useWorldPictures(viewing === null && dataOf === null);
@@ -97,6 +101,9 @@ export function App() {
       } else if (e.key === 'F5') {
         e.preventDefault();
         reload();
+      } else if (e.key === 'F1') {
+        e.preventDefault();
+        setShortcutsOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -209,6 +216,24 @@ export function App() {
     );
   };
 
+  const openMenu = useContextMenu();
+  /** A world's commands, on its card or row: the same as the details pane's buttons. */
+  const worldMenu = (event: React.MouseEvent, e: LibraryEntry) => {
+    event.preventDefault();
+    const w = e.world;
+    const staged = e.staged?.names.length ?? 0;
+    openMenu(event, [
+      { label: w ? `Open ${entryName(e)}` : 'Open', keys: 'Enter', disabled: !w, run: () => open(e.folder) },
+      { label: 'World data', disabled: !w, run: () => w && setDataOf({ folder: e.folder, world: w }) },
+      'separator',
+      { label: 'Check world', disabled: !w || e.inUse || running !== null, run: () => runCheck(e.folder) },
+      { label: 'Convert…', disabled: !w || e.inUse, run: () => setConvertOpen(e.folder) },
+      'separator',
+      { label: 'Show in folder', run: () => void api.world.showInFolder(e.folder) },
+      { label: 'Copy folder path', run: () => void api.copyText(e.folder) },
+      ...(staged > 0 ? (['separator', { label: `Discard ${staged} unsaved ${staged === 1 ? 'change' : 'changes'}…`, danger: true, run: () => setDiscarding(e) }] as const) : []),
+    ]);
+  };
   const sourceCount = library?.sources.length ?? 0;
   if (viewing) {
     return (
@@ -301,6 +326,9 @@ export function App() {
               <span className="app-count" role="status">
                 {entries.length === library.entries.length ? '' : `${formatCount(entries.length)} of ${formatQuantity(library.entries.length, 'world')} shown`}
               </span>
+              <button className="icon-button" onClick={() => setShortcutsOpen(true)} title="Keyboard and mouse  F1" aria-label="Keyboard and mouse">
+                <Icon name="keyboard" />
+              </button>
             </div>
           )}
           {note && (
@@ -325,10 +353,10 @@ export function App() {
               <p>{query.trim() ? `No world's name, folder or version has “${query.trim()}” in it.` : 'This folder has no worlds.'}</p>
             </div>
           ) : view === 'grid' ? (
-            <WorldGrid entries={entries} selected={selected} onSelect={setSelected} onOpen={(f) => open(f)} onAdd={addSource} picture={pictures.get} want={pictures.want} sourceLabel={sourceOf} />
+            <WorldGrid entries={entries} selected={selected} onSelect={setSelected} onOpen={(f) => open(f)} onAdd={addSource} picture={pictures.get} want={pictures.want} sourceLabel={sourceOf} onMenu={worldMenu} />
           ) : (
             <div className="app-list">
-              <WorldTable entries={entries} selected={selected} onSelect={setSelected} sort={sort} onSort={onSort} onOpen={(f) => open(f)} picture={pictures.get} want={pictures.want} />
+              <WorldTable entries={entries} selected={selected} onSelect={setSelected} sort={sort} onSort={onSort} onOpen={(f) => open(f)} picture={pictures.get} want={pictures.want} onMenu={worldMenu} />
             </div>
           )}
         </main>
@@ -367,6 +395,7 @@ export function App() {
           />
         )}
       </div>
+      {shortcutsOpen && <ShortcutsDialog groups={LIBRARY_SHORTCUTS} onClose={() => setShortcutsOpen(false)} />}
       {dragging && <DropOverlay title="Drop to add to the library" detail="A world folder, a folder of worlds such as a backup, or a server's folder. Nothing is copied or moved." />}
       {discarding && (
         <ConfirmDialog title={`Discard the unsaved changes in ${entryName(discarding)}?`} confirm="Discard" danger onConfirm={discard} onCancel={() => setDiscarding(null)}>

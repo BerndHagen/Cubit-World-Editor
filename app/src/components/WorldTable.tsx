@@ -18,6 +18,8 @@ interface Props {
   onOpen(folder: string): void;
   picture(e: LibraryEntry): WorldPicture | undefined;
   want(e: LibraryEntry): void;
+  /** A world's context menu. */
+  onMenu(event: React.MouseEvent, e: LibraryEntry): void;
 }
 
 const COLUMNS: { key: SortKey | null; label: string; className: string }[] = [
@@ -35,7 +37,7 @@ const rowId = (folder: string) => `world-${encodeURIComponent(folder)}`;
  * The world list. It is one focus stop: arrow keys, Home and End move the
  * selection, and the selected row is announced through aria-activedescendant.
  */
-export function WorldTable({ entries, selected, onSelect, sort, onSort, onOpen, picture, want }: Props) {
+export function WorldTable({ entries, selected, onSelect, sort, onSort, onOpen, picture, want, onMenu }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const index = entries.findIndex((e) => e.folder === selected);
 
@@ -114,6 +116,11 @@ export function WorldTable({ entries, selected, onSelect, sort, onSort, onOpen, 
         role="rowgroup"
         aria-activedescendant={selected ? rowId(selected) : undefined}
         onKeyDown={onKeyDown}
+        onContextMenu={(event) => {
+          // The menu key on the list itself: the chosen world's commands.
+          const e = entries.find((x) => x.folder === selected);
+          if (event.target === event.currentTarget && e) onMenu(event, e);
+        }}
       >
         {entries.map((e) => {
           const w = e.world;
@@ -126,6 +133,10 @@ export function WorldTable({ entries, selected, onSelect, sort, onSort, onOpen, 
               role="row"
               aria-selected={e.folder === selected}
               onMouseDown={() => onSelect(e.folder)}
+              onContextMenu={(event) => {
+                onSelect(e.folder);
+                onMenu(event, e);
+              }}
               onDoubleClick={() => w && onOpen(e.folder)}
             >
               <span className="col-icon" role="gridcell">

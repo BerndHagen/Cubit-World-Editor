@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { boxSize, columnsToRedraw, maskLabel, maskList, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
-import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, strokeLines, strokeRegion, selectionTerrainOperation, terrainStroke, TERRAIN_ACTIONS, treeAt, tipAt, tipLines, tipName, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
+import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, StrokeCover, strokeLines, surfaceLines, strokeRegion, selectionTerrainOperation, terrainStroke, TERRAIN_ACTIONS, treeAt, tipAt, tipLines, tipName, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
 import { boxHint, convexAdd, DEFAULT_HOLE, growingBox, HULL_POINTS, joinedBounds, joinedRegion, lassoAdd, lassoAs, lassoLines, lassoReach, lassoUndo, outlinePoints, PARTS_MAX, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type BoxForm, type SelectionPart, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
 import {
@@ -60,6 +60,9 @@ import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_W
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
 import { Splitter, usePanelSize } from './Splitter';
+import { useContextMenu } from './ContextMenu';
+import { ShortcutsDialog } from './ShortcutsDialog';
+import { VIEW_SHORTCUTS } from '../lib/shortcuts';
 import { WorldDataPage, type Marks } from './WorldDataPage';
 import { ChunkDataPage } from './ChunkDataPage';
 import { lookoutFor, markerLines, petOwnerKey, readsOnly, spawnOf } from '../lib/worldData';
@@ -91,6 +94,8 @@ const PASTE_COLOR = [0xf2 / 255, 0xb8 / 255, 0x4b / 255, 1];
 /** The brush's tip under the cursor, and the stroke drawn so far. */
 const TIP_COLOR = [0.92, 0.94, 0.96, 0.9];
 const STROKE_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
+/** Past this many blocks a stroke's outline would cost more than it shows: its path is drawn instead. */
+const STROKE_OUTLINE_MAX = 60_000;
 /** The ruler's line: cool blue, apart from the selection and the paste. */
 const MEASURE_COLOR = [0x6c / 255, 0xb8 / 255, 0xf0 / 255, 1];
 /** The chunk grid as the game's chunk borders show it: chunk corners red, sections blue; region file borders yellow. */
@@ -349,6 +354,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [chunkGrid, setChunkGrid] = useState(false);
   const [gridRange, setGridRange] = useState<[number, number]>([-64, 320]);
   const [mapOpen, setMapOpen] = useState(false);
+  /** The list of every shortcut, F1. */
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   /** The inspector's width and the activity panel's height, as the user drags them; kept between sessions. */
   const inspectorSize = usePanelSize('inspector', 300, 260, 640);
   const activitySize = usePanelSize('activity', 200, 96, 640);
@@ -1383,6 +1390,49 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     }
   };
   /** Paste mode, starting beside the selection when no place is set. */
+  /** Del: the selected blocks become air, as one operation that can be undone (WorldEdit's //set air). */
+  const doDeleteBlocks = () => {
+    if (!ready || !dimension || !region || !bounds || globalProblem) return;
+    const op = { ...operation('fill', dimension, bounds, [{ block: 'minecraft:air', weight: '1' }], '', region), name: 'Delete the selected blocks' };
+    void run('apply', op.name, () => api.editor.apply(op));
+  };
+  const openMenu = useContextMenu();
+  /** The view's commands at a right click: for the selection, the copy and the block under the cursor. */
+  const viewMenuRef = useRef<(e: MouseEvent, hit: PickHit | null) => void>(() => {});
+  viewMenuRef.current = (e, hit) => {
+    const name = hit ? hit.state.replace(/^minecraft:/, '').replace(/\[.*$/, '') : '';
+    const selected = region !== null && bounds !== null;
+    openMenu(e, [
+      { label: 'Copy', keys: 'Ctrl+C', disabled: !canCopy, run: () => void doCopy(false) },
+      { label: 'Cut', keys: 'Ctrl+X', disabled: !canCopy, run: () => void doCopy(true) },
+      { label: 'Paste', keys: 'Ctrl+V', disabled: !clipboard, run: startPaste },
+      { label: 'Delete the selected blocks', keys: 'Del', disabled: !selected || !ready || globalProblem !== null, run: doDeleteBlocks },
+      'separator',
+      { label: 'Fill the selection…', keys: 'Shift+F', disabled: !selected, run: () => chooseMode('fill') },
+      { label: 'Replace in the selection…', keys: 'R', disabled: !selected, run: () => chooseMode('replace') },
+      {
+        label: 'Count its blocks',
+        disabled: !selected || !ready,
+        run: () => {
+          setActivityTab('count');
+          setCount((c) => ({ ...c, source: 'selection' }));
+          void doCount();
+        },
+      },
+      { label: 'Clear the selection', keys: 'Esc', disabled: !selected && parts.length === 0, run: clearSelection },
+      'separator',
+      ...(hit
+        ? ([
+            { label: `Select ${name} at ${hit.block.join(' ')}`, run: () => { setTool('select'); setShape(null); setParts([]); setCorners({ a: hit.block as Vec3, b: hit.block as Vec3 }); } },
+            { label: `Use ${name} as the block`, keys: 'Middle click', run: () => pickBlock(hit.state) },
+            { label: 'Go onto this block', keys: 'J', disabled: phase.kind !== 'ready', run: () => void doMove('onto') },
+            { label: 'Copy its coordinates', run: () => void api.copyText(hit.block.join(' ')) },
+            'separator',
+          ] as const)
+        : []),
+      { label: 'Bookmark this place', keys: 'Ctrl+D', disabled: phase.kind !== 'ready', run: bookmarkHere },
+    ]);
+  };
   const startPaste = () => {
     if (!clipboard) return;
     chooseMode('paste');
@@ -1804,7 +1854,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   // Shortcuts, as the prototype lists them; never while typing or looking around.
   const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
   shortcuts.current = (e: KeyboardEvent) => {
-    if (confirmDiscard || libraryOpen || dataOpen || chunkOpen || confirmLeave) return;
+    if (confirmDiscard || libraryOpen || dataOpen || chunkOpen || confirmLeave || shortcutsOpen) return;
+    if (e.key === 'F1') {
+      e.preventDefault();
+      if (document.pointerLockElement) document.exitPointerLock();
+      setShortcutsOpen(true);
+      return;
+    }
     const target = e.target as HTMLElement | null;
     const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
     const ctrl = e.ctrlKey || e.metaKey;
@@ -1880,6 +1936,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'n' && e.shiftKey) chooseMode('naturalize');
     else if (key === 'l' && e.shiftKey) chooseMode('fluids');
     else if (e.key === 'Delete' && e.shiftKey) chooseMode('delete');
+    else if (e.key === 'Delete' && region && bounds) doDeleteBlocks();
     else if (key === 'r' && e.shiftKey) chooseMode('restore');
     else if (key === 'h') setTool('shape');
     else if (key === 'n') setTool('line');
@@ -2381,8 +2438,15 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     // A stroke: the blocks the cursor passes over while the left button is
     // held, picked one at a time (the latest move waits for the pick before
     // it), drawn as it grows, and one operation once the button is let go.
-    let stroke: { points: Vec3[]; picking: boolean; next: MouseEvent | null; ending: boolean } | null = null;
-    const drawStroke = (points: Vec3[]) => control.current?.setLines('stroke', points.length > 1 ? strokeLines(points) : tipLines(points[0]!, DEFAULT_BRUSH, true), STROKE_COLOR);
+    // While held, the stroke shows every block it will change: the outer
+    // surface of what the tip has covered, grown with each block passed over.
+    // A tree, a heightmap or a stamp acts at one place: its tip shows there.
+    let stroke: { points: Vec3[]; picking: boolean; next: MouseEvent | null; ending: boolean; cover: StrokeCover | null } | null = null;
+    const drawStroke = (s: NonNullable<typeof stroke>, added: Vec3 | null) => {
+      if (s.cover && added) s.cover.add(added);
+      const lines = s.cover && s.cover.blocks.length <= STROKE_OUTLINE_MAX ? surfaceLines(s.cover) : s.points.length > 1 ? strokeLines(s.points) : tipLines(s.points[0]!, DEFAULT_BRUSH, true);
+      control.current?.setLines('stroke', lines, STROKE_COLOR);
+    };
     const finishStroke = () => {
       const points = stroke?.points ?? [];
       stroke = null;
@@ -2399,8 +2463,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       pickAtClick(e)
         .then((hit) => {
           if (disposed || !hit || stroke !== s) return;
+          const before = s.points.length;
           s.points = addPoint(s.points, tipAt([...hit.block] as Vec3, hit.face, brushRef.current.action === 'tree' ? 'on' : brushRef.current.place));
-          drawStroke(s.points);
+          drawStroke(s, s.points.length > before ? s.points[s.points.length - 1]! : null);
         })
         .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }))
         .finally(() => {
@@ -2412,6 +2477,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           else if (s.ending) finishStroke();
         });
     };
+    let rightPress: { x: number; y: number; at: number } | null = null;
     const onDown = (e: MouseEvent) => {
       // Focus for the movement keys, without the keyboard focus ring a click does not call for.
       element.focus({ focusVisible: false } as FocusOptions);
@@ -2424,10 +2490,15 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         }
       }
       if (e.button === 0 && PAINTING(toolRef.current) && document.pointerLockElement !== element && paintableRef.current && !stroke) {
-        stroke = { points: [], picking: false, next: null, ending: false };
+        const pencil = toolRef.current === 'pencil';
+        const once = !pencil && ['tree', 'heightmap', 'clipboard'].includes(brushRef.current.action);
+        stroke = { points: [], picking: false, next: null, ending: false, cover: once ? null : new StrokeCover(brushRef.current, pencil) };
         strokeTo(e);
       }
-      if (e.button === 2) dragLook = true;
+      if (e.button === 2) {
+        dragLook = true;
+        rightPress = { x: e.clientX, y: e.clientY, at: performance.now() };
+      }
       // The middle button picks; it must not start scrolling.
       if (e.button === 1) e.preventDefault();
     };
@@ -2450,7 +2521,17 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         if (!stroke.picking) finishStroke();
       }
     };
-    const onMenu = (e: MouseEvent) => e.preventDefault();
+    // A right click without a drag opens the view's commands for the block under the cursor; a right drag looks around.
+    const onMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      const press = rightPress;
+      rightPress = null;
+      if (!press || document.pointerLockElement === element) return;
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5 || performance.now() - press.at > 700) return;
+      pickAtClick(e)
+        .then((hit) => !disposed && viewMenuRef.current(e, hit))
+        .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
+    };
     const onBlur = () => {
       dragLook = false;
       if (document.pointerLockElement !== element) keys.clear();
@@ -2628,6 +2709,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="map" label="Map" keys="Shift+M" detail="The loaded land from above; click it to go there." pressed={mapOpen} onClick={() => setMapOpen((o) => !o)} />
         <ToolButton icon="cutaway" label="Cut away" keys="X" detail="Leaves out the blocks above the camera's height, to see inside. The height is in the Places tab." pressed={cut.on} onClick={toggleCut} />
         <ToolButton icon="ruler" label="Ruler" keys="Shift+I" pressed={tool === 'ruler'} onClick={() => toggleTool('ruler')} />
+        <span className="world-view-tools-gap" />
+        <ToolButton icon="keyboard" label="Keyboard and mouse" keys="F1" detail="Every shortcut, by what it is for." onClick={() => setShortcutsOpen(true)} />
       </div>
       <div className="world-view-work" style={{ '--inspector-width': `${inspectorSize.size}px`, '--activity-height': `${activitySize.size}px` } as React.CSSProperties}>
       <div className="world-view-main">
@@ -3064,6 +3147,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         )}
         {viewing && <span>Drawn with the {viewing.assets.join(' and ')} game files</span>}
       </footer>
+      {shortcutsOpen && <ShortcutsDialog groups={VIEW_SHORTCUTS} onClose={() => setShortcutsOpen(false)} />}
       {dragging && <DropOverlay title="Drop to paste" detail="A .schem, .nbt, .litematic, .mcstructure or .schematic file opens as the copy to paste, from any game version or edition." />}
       {dataMounted && (
         <div className="world-view-data" hidden={!dataOpen}>

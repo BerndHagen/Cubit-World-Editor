@@ -29,7 +29,7 @@ Cubit is young: version 0.1 is its first release, for Windows. Bedrock Edition w
 Download the latest version from the [Releases](https://github.com/BerndHagen/Cubit-World-Editor/releases) page:
 
 - **`Cubit-<version>-win-x64-setup.exe`** installs Cubit for your Windows account (or for every account, if you choose), with a Start menu entry; it uninstalls from Windows' Settings.
-- **`Cubit-<version>-win-x64.zip`** is the same app to unpack anywhere and run as `Cubit.exe`, without installing.
+- **`Cubit-<version>-win-x64.zip`** is the same app to unpack anywhere and run as `Cubit.exe`, without installing. It is portable: it keeps its settings, backups and unsaved edits in the `data` folder beside `Cubit.exe`, so the whole folder can go on a USB drive or to another computer. Delete that folder to have it use your Windows profile, as the installed app does.
 - **`Cubit-CLI-<version>-win-x64.zip`** holds `cubit.exe`, the command line, for checking, converting and editing worlds from scripts.
 
 `SHA256SUMS.txt` beside them lists each file's SHA-256, to check a download with `Get-FileHash`. The installer is not code-signed yet, so Windows SmartScreen may say it does not recognise it: choose **More info**, then **Run anyway**.

@@ -15,7 +15,7 @@
     "start": "electron .",
     "ui-check": "node scripts/ui-check.mjs",
     "notices": "node ../tools/notices/make-notices.mjs",
-    "package": "electron-builder --win --x64 --publish never"
+    "package": "electron-builder --win --x64 --publish never && node scripts/portable-zip.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",
@@ -73,12 +73,6 @@
       "target": [
         {
           "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "zip",
           "arch": [
             "x64"
           ]

@@ -2,9 +2,11 @@
  * The Electron main process: one window, a locked-down renderer, and the
  * Rust core behind IPC.
  */
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, dialog, session } from 'electron';
 
 import { registerIpc } from './ipc';
 import { logError } from './log';
@@ -93,11 +95,72 @@ async function createWindow(): Promise<void> {
   else await win.loadFile(indexFile);
 }
 
-// Automated checks keep their settings apart from the user's.
+/**
+ * The portable copy: a `data` folder beside Cubit.exe, as the zip ships it,
+ * keeps everything Cubit writes (settings, logs, pictures, the game's
+ * server, backups and staged edits) there instead of in the user's profile,
+ * so the folder can be carried to another computer whole. The installed
+ * copy has no such folder; deleting it makes a portable copy use the
+ * profile too. Its absence is decided once, before anything is written.
+ */
+function portableData(): string | null {
+  if (!app.isPackaged) return null;
+  const dir = path.join(path.dirname(process.execPath), 'data');
+  return existsSync(dir) && statSync(dir).isDirectory() ? dir : null;
+}
+
+/** Whether `dir` takes files: tried by writing one, as Windows' permissions cannot be read reliably. */
+function writable(dir: string): boolean {
+  const probe = path.join(dir, `.cubit-write-check-${process.pid}`);
+  try {
+    writeFileSync(probe, '');
+    rmSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const portable = portableData();
+/** A portable copy whose data folder takes no files: it says so once the app is ready, and stops. */
+let refusedData: { folder: string; scratch: string } | null = null;
+if (portable) {
+  if (!writable(portable)) {
+    // Falling back to the profile would scatter a portable copy's data without a word. Chromium's own
+    // files go to a throwaway folder until the message is shown, so nothing lands in the profile either.
+    const scratch = mkdtempSync(path.join(os.tmpdir(), 'cubit-refused-'));
+    app.setPath('userData', scratch);
+    refusedData = { folder: portable, scratch };
+  } else {
+    app.setPath('userData', path.join(portable, 'user'));
+    // Read by the Rust core when it backs a world up or stages an edit; a check's own folders still win.
+    process.env['CUBIT_BACKUPS'] ??= path.join(portable, 'backups');
+    process.env['CUBIT_STAGES'] ??= path.join(portable, 'stages');
+    for (const sub of ['user', 'backups', 'stages']) mkdirSync(path.join(portable, sub), { recursive: true });
+  }
+}
+
+// Automated checks keep their settings apart from the user's, a portable copy's included.
 const userDataOverride = process.env['CUBIT_USER_DATA'];
 if (userDataOverride) app.setPath('userData', path.resolve(userDataOverride));
 
 app.whenReady().then(() => {
+  if (refusedData) {
+    // dialog.showErrorBox returns at once and shows nothing on Windows (Electron 45, before or after ready); a message box does.
+    dialog.showMessageBoxSync({
+      type: 'error',
+      title: 'Cubit',
+      message: 'Cubit cannot write to its data folder',
+      detail: `This copy of Cubit keeps its settings, backups and unsaved edits in\n${refusedData.folder}\nbut that folder cannot be written to. Move the Cubit folder somewhere you can write to, such as your Documents or a USB drive, or delete the data folder to keep them in your Windows user profile instead.`,
+      buttons: ['Close'],
+      // Esc and the title bar's X close it too.
+      cancelId: 0,
+      noLink: true,
+    });
+    rmSync(refusedData.scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    app.exit(1);
+    return;
+  }
   // The 3D view locks the pointer to look around; nothing else is granted.
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback) =>
     callback(permission === 'pointerLock' && isTrustedUrl(wc.getURL())),

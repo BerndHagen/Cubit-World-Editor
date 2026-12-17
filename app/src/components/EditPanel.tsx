@@ -38,7 +38,7 @@ import {
   type ShapeSettings,
 } from '../lib/regions';
 import { FORMULA_EXAMPLES, FORMULA_MAX, ORIGIN_WORDS, REVOLVE_MAX, type FormulaSettings } from '../lib/formula';
-import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, FluidChoice, HoleChoice, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind, TreeKind } from '../shared/api';
+import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, FluidChoice, GamePlaceKind, HoleChoice, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind, TreeKind, WorldgenList } from '../shared/api';
 import { petOwnerKey, playerLabel } from '../lib/worldData';
 import type { Tool } from './WorldView';
 import type { IconSheet } from '../view/icons';
@@ -137,6 +137,24 @@ interface Props {
   onRestoreBackup(id: string): void;
   /** What the last preview or apply of a restore said about it. */
   restoreNotes: string[];
+  /** Restore: from one of the world's backups, or from the seed, as the world's version generates the land. */
+  restoreFrom: 'backup' | 'seed';
+  onRestoreFrom(from: 'backup' | 'seed'): void;
+  /** The world's game version, whose server generates land from the seed; null when unknown. */
+  gameVersion: string | null;
+  /** When the user agreed to the Minecraft EULA; null before, undefined while it is read. */
+  eulaAccepted: string | null | undefined;
+  onAcceptEula(): void;
+  onOpenEula(): void;
+  /** Game feature: what kind of thing the game's `place` command puts in, and its id. */
+  placeKind: GamePlaceKind;
+  onPlaceKind(kind: GamePlaceKind): void;
+  placeId: string;
+  onPlaceId(id: string): void;
+  /** The version's features, structures and templates; null while read or where there are none. */
+  worldgen: WorldgenList | null;
+  /** Where it is placed: the selection's bottom middle, a template's lowest north-west corner; null without a selection. */
+  placeAt: [number, number, number] | null;
   /** Terrain: the brush's terrain action the selection is given. */
   terrainAction: BrushAction;
   onTerrainAction(action: BrushAction): void;
@@ -281,7 +299,7 @@ export function editProblem(
 ): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
   if (mode === 'smooth') return check(ground);
-  if (mode === 'stack' || mode === 'revolve' || mode === 'formula' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore' || mode === 'terrain') return null;
+  if (mode === 'stack' || mode === 'revolve' || mode === 'formula' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore' || mode === 'place' || mode === 'terrain') return null;
   if (mode === 'fluids') return fluids && !fluids.water && !fluids.lava ? 'Choose water, lava or both.' : null;
   // A move's "Leave behind" and hollowing's "Fill the inside with" are blocks, empty for air.
   if (mode === 'move' || mode === 'hollow') return leave.trim() ? blocksProblem(leave) : null;
@@ -300,6 +318,7 @@ const MODE_TITLE: Record<Mode, [string, string]> = {
   fluids: ['Fluids', 'Shift L'],
   delete: ['Delete chunks', 'Shift Del'],
   restore: ['Restore', 'Shift R'],
+  place: ['Game feature', 'Shift P'],
   terrain: ['Terrain', 'Shift G'],
   biome: ['Biome', 'Y'],
   formula: ['Formula', 'Shift T'],
@@ -1097,12 +1116,117 @@ export function EditPanel(props: Props) {
     </section>
   );
 
+  const eulaBlock = (
+    <>
+      {props.eulaAccepted === null && (
+        <>
+          <p className="edit-meta">Running Minecraft's server asks for your agreement to the Minecraft End User License Agreement.</p>
+          <div className="edit-field-row">
+            <button className="button" onClick={props.onOpenEula} title="Opens the Minecraft EULA in your browser">
+              Read the EULA
+            </button>
+            <button className="button primary" onClick={props.onAcceptEula} title="Records that you agree to the Minecraft EULA; asked once">
+              I agree to the EULA
+            </button>
+          </div>
+        </>
+      )}
+      {props.eulaAccepted && <p className="edit-meta">You agreed to the Minecraft EULA on {formatDate(Date.parse(props.eulaAccepted))}.</p>}
+    </>
+  );
+
+  const placeChoices = props.worldgen ? props.worldgen[`${props.placeKind}s` as const] : [];
+  const placeSection = (
+    <section className="edit-section" aria-labelledby="edit-place">
+      <div className="edit-section-head">
+        <h3 id="edit-place">Game feature</h3>
+      </div>
+      <Choice
+        label="What to place"
+        className="edit-wide"
+        value={props.placeKind}
+        onChange={props.onPlaceKind}
+        options={[
+          ['feature', 'Feature', 'One of the game\'s features: a tree, an ore vein, a lake, a patch of plants, a fossil'],
+          ['structure', 'Structure', 'One of the game\'s structures, generated as in a new world: a village, a temple, a shipwreck, a stronghold'],
+          ['template', 'Template', 'One structure piece as the game stores it, such as an igloo\'s top or a shipwreck'],
+        ]}
+      />
+      <label className="field">
+        <input
+          className="mono"
+          list="edit-place-ids"
+          aria-label={`The ${props.placeKind} to place`}
+          placeholder={props.placeKind === 'feature' ? 'minecraft:oak' : props.placeKind === 'structure' ? 'minecraft:village_plains' : 'minecraft:igloo/top'}
+          spellCheck={false}
+          value={props.placeId}
+          onChange={(e) => props.onPlaceId(e.target.value)}
+        />
+      </label>
+      <datalist id="edit-place-ids">
+        {placeChoices.map((id) => (
+          <option key={id} value={id} />
+        ))}
+      </datalist>
+      {props.worldgen && (
+        <p className="edit-meta">
+          {formatCount(placeChoices.length)} {props.placeKind === 'feature' ? 'features' : props.placeKind === 'structure' ? 'structures' : 'templates'} in Minecraft {props.gameVersion ?? ''}; type to find one.
+        </p>
+      )}
+      {props.placeAt && (
+        <p className="edit-meta">
+          Placed at {props.placeAt.join(' ')}, {props.placeKind === 'template' ? "the selection's lowest north-west corner" : "the middle of the selection's floor"}. What it makes inside the selection is kept, as one step you can undo; what would reach beyond it is left out, so select room enough.
+        </p>
+      )}
+      <p className="edit-meta">
+        Cubit has the game's own server of this version place it, as the game's <code>/place</code> command does, into the selection's chunks as they are now, in a world of its own: it never opens this one. The first time, Cubit downloads that server and the Java runtime it runs on from Mojang, once.
+      </p>
+      {eulaBlock}
+      {props.restoreNotes.map((n) => (
+        <p key={n} className="edit-meta">
+          {n}
+        </p>
+      ))}
+    </section>
+  );
+
+  const seedSection = (
+    <>
+      <p className="edit-meta">
+        The selection as Minecraft {props.gameVersion ?? ''} generates it from this world's seed: its land, caves, ores, plants, structures and biomes, as one step you can undo. The rest of the world stays as it is.
+      </p>
+      <p className="edit-meta">
+        Cubit runs the game's own server of that version for it, on this computer only, in a world of its own: it never opens this one. The first time, Cubit downloads that server and the Java runtime it runs on from Mojang, once.
+      </p>
+      {eulaBlock}
+      {props.restoreNotes.map((n) => (
+        <p key={n} className="edit-meta">
+          {n}
+        </p>
+      ))}
+    </>
+  );
+
   const restoreSection = (
     <section className="edit-section" aria-labelledby="edit-restore">
       <div className="edit-section-head">
-        <h3 id="edit-restore">Backup</h3>
+        <h3 id="edit-restore">{props.restoreFrom === 'seed' ? 'From the seed' : 'Backup'}</h3>
       </div>
-      {props.backups === null ? (
+      {!props.bedrock && (
+        <Choice
+          label="Restore from"
+          className="edit-wide"
+          value={props.restoreFrom}
+          onChange={props.onRestoreFrom}
+          options={[
+            ['backup', 'A backup', 'The selection as one of the world\'s backups holds it'],
+            ['seed', 'The seed', 'The selection as the game generates it from the world\'s seed, by the game\'s own server of its version'],
+          ]}
+        />
+      )}
+      {props.restoreFrom === 'seed' && !props.bedrock ? (
+        seedSection
+      ) : props.backups === null ? (
         <p className="edit-meta">Reading the world's backups...</p>
       ) : props.backups.length === 0 ? (
         <p className="edit-meta">This world has no backups yet. Cubit takes one before every save; the library's Back up now takes one at any time.</p>
@@ -1723,6 +1847,7 @@ export function EditPanel(props: Props) {
           {mode === 'fluids' && fluidsSection}
           {mode === 'delete' && deleteSection}
           {mode === 'restore' && restoreSection}
+          {mode === 'place' && placeSection}
           {mode === 'terrain' && terrainModeSection}
           {mode === 'biome' && biomeSection}
           {mode === 'formula' && formulaSection}

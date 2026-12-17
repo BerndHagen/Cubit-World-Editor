@@ -117,6 +117,8 @@ export interface NativeViewer {
   forgetAll(): void;
   pick(origin: number[], direction: number[], maxDistance: number, fluids: boolean): Promise<NativePickHit | null>;
   biomes(): string[];
+  /** The version's features, structures and structure templates, by id. */
+  worldgen(): { features: string[]; structures: string[]; templates: string[] };
   biomeMap(x: number, z: number, width: number, height: number, step: number): Promise<{ palette: string[]; cells: number[] }>;
   placeInfo(x: number, y: number, z: number): Promise<{ chunk?: ChunkInfo | null; top?: number | null; biome?: string | null }>;
   /** Feet x, y, z for a move; null when there is nowhere. */
@@ -270,7 +272,10 @@ export interface NativeRestoreOperation {
   name: string;
   dimension: Dimension;
   region: NativeRegion;
+  /** The backup's id; empty with `generated`. */
   backup: string;
+  /** A world the game's server generated the region in: the region is put back as it is there, biomes too. */
+  generated?: string;
 }
 
 /** An operation as the core takes it: no mask is `undefined`, as Node-API's optional fields refuse `null`. */
@@ -449,6 +454,12 @@ export interface NativeEditor {
   previewTerrain(op: NativeTerrainOperation): Promise<NativeEditResult>;
   terrain(op: NativeTerrainOperation): Promise<NativeEditResult>;
   backups(): Promise<BackupInfo[]>;
+  /**
+   * Makes `dest`, a folder that is empty or not there, a world for the game's server of this
+   * world's version: its settings and data packs, the spawn in the middle of the region, a quiet
+   * world; with `copy` the region's chunks as staged. Resolves to the region's chunks, x and z in turn.
+   */
+  prepareGameWorld(dimension: Dimension, dest: string, region: NativeRegion, copy: boolean): Promise<number[]>;
   objects(dimension: Dimension, region: NativeRegion): Promise<NativeObjectEntry[]>;
   object(dimension: Dimension, key: NativeObjectKey, near: number[]): Promise<NativeObjectView | null>;
   previewObject(op: NativeObjectOperation): Promise<NativeEditResult>;
@@ -551,6 +562,8 @@ export interface Native {
   clipboard(): NativeClipboardInfo | null;
   /** How many of each block the copy holds; null without one. */
   clipboardCount(): CountResult | null;
+  /** How many requested chunks of the game's temporary world are not saved whole yet. */
+  gameChunksWaiting(world: string, dimension: string, chunks: number[]): Promise<number>;
   /** Opens a structure file (.schem, .nbt, .litematic, .mcstructure, .schematic) as the clipboard. */
   importStructure(path: string): Promise<NativeClipboardInfo>;
   /** Saves the clipboard as a structure file, in the format its extension names. */

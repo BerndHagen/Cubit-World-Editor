@@ -13,6 +13,7 @@ The first release: a Windows installer and a portable zip of the app, and the `c
 - Check world reads every chunk and file and writes it back in memory, listing anything that would not come back the same.
 - A backup before the first change of each session, and by hand; whole backups restored from the app, or only a selection of one as an undoable operation.
 - Convert a whole world to an older Java version (from 1.14.4) or to the other edition, as a new world: blocks, block data, entities, biomes, settings and players with what they carry.
+- Regenerate a selection from the world's seed (Java, from 1.13): the world's own version of the game's server generates the land in a world of Cubit's beside it, and Restore puts it back, blocks, entities and biomes, as one undoable step. Cubit downloads that server and the Java runtime it runs on from Mojang once, after you agree to the Minecraft EULA; it never opens your world.
 
 ### The 3D view
 
@@ -23,6 +24,7 @@ The first release: a Windows installer and a portable zip of the app, and the `c
 
 - Box, ellipsoid, cylinder, lasso, convex hull and magic wand selections, several at once; fill, replace, smooth, overlay, hollow, naturalize, fluids, terrain, biomes, formulas, stack, revolve, move, restore and delete chunks; WorldEdit's masks and expressions, and a global mask.
 - Copy, cut and paste with turning and mirroring; structure files (`.schem`, `.nbt`, `.litematic`, `.mcstructure`, and MCEdit's `.schematic`) from any game version or edition, with a schematic library that pictures every file of a folder.
+- Game feature: the game's own features (trees, ores, lakes, fossils), structures (villages, temples, shipwrecks) and structure templates placed into a selection as it is staged, by the world's own version of the game's server (Java, from 1.19), as one undoable step.
 - Pencil and brush, whose strokes show every block they will change while the button is held; shapes, lines and curves; trees and forests; a ruler.
 - Inspect any block's state and the data of chests, signs, spawners and mobs in place; remove entities by kind.
 - World data: settings, game rules, players, their items and every stored value; Chunk data: everything the game keeps of a chunk.
@@ -37,4 +39,4 @@ The first release: a Windows installer and a portable zip of the app, and the `c
 
 - Windows 10 and 11, 64-bit, only. The installer is not code-signed yet, so Windows SmartScreen may warn before it runs.
 - Bedrock worlds in the forms before 1.2.13, Java worlds before 1.12, and chunks compressed by mods with their own algorithm are not read; worlds of 1.12 are not changed.
-- Regenerating land from the seed and placing the game's own features and structures are not built yet.
+- Regenerating from the seed and the game's features and structures run the game's own server, so they need a Java world, a connection to Mojang the first time and your agreement to the Minecraft EULA; features and structures need 1.19 or later (its `place` command), and regenerating 1.13 a selection of at most 17 by 17 chunks, which that version's server, without forceload, makes as its spawn area. What a feature or structure would make beyond the selection is left out.

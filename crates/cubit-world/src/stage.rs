@@ -260,6 +260,25 @@ pub struct BackupCopy {
     pub absent: Vec<ChunkPos>,
     /// The backup's game version, as its data version.
     pub data_version: i32,
+    /// Where asked for: the region's chunks, to take their biomes from.
+    pub biomes: Option<Arc<SourceBiomes>>,
+}
+
+/// The chunks a restore takes its biomes from, as the other world holds
+/// them; compared by identity, as one copy is one source.
+#[derive(Default)]
+pub struct SourceBiomes(pub HashMap<ChunkPos, Chunk>);
+
+impl std::fmt::Debug for SourceBiomes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SourceBiomes({} chunks)", self.0.len())
+    }
+}
+
+impl PartialEq for SourceBiomes {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
 }
 
 /// The most positions a search lists: the nearest to where it looks from.
@@ -491,7 +510,7 @@ pub enum Edit {
     /// new one, as the world may hold it elsewhere. The chunks in `absent`
     /// the backup does not have (the game had not generated them): they
     /// stay as they are, entities included.
-    Restore { paste: Paste, absent: BTreeSet<ChunkPos> },
+    Restore { paste: Paste, absent: BTreeSet<ChunkPos>, biomes: Option<Arc<SourceBiomes>> },
     /// One block entity's or entity's data replaced by `data`
     /// ([`crate::objects`]); an entity is looked for in the chunk of `from`,
     /// where it was, and moves to the chunk its new `Pos` is in.
@@ -740,7 +759,7 @@ impl Operation {
             dimension,
             selection,
             region,
-            edit: Edit::Restore { paste, absent },
+            edit: Edit::Restore { paste, absent, biomes: copy.biomes.clone() },
             global_mask: None,
         })
     }
@@ -2504,6 +2523,31 @@ impl Stage {
                                     continue;
                                 };
                                 blocks.push(([x, y, z], state));
+                                // A restore of generated land takes its biomes too, each cell once.
+                                if let Edit::Restore { biomes: Some(source), .. } = &op.edit
+                                    && let Some(from) = source.0.get(&(cx, cz))
+                                {
+                                    let key = match storage {
+                                        Some(cubit_chunk::BiomeStorage::Columns) => [x, 0, z],
+                                        _ if by_column => [x.div_euclid(4), 0, z.div_euclid(4)],
+                                        _ => [x.div_euclid(4), y.div_euclid(4), z.div_euclid(4)],
+                                    };
+                                    if biome_cells.insert(key) {
+                                        let (lx, lz) = (local(x), local(z));
+                                        let read_at = if by_column { 0 } else { y };
+                                        if let Some(biome) = from.stored_biome(lx, read_at, lz) {
+                                            if by_column {
+                                                let mut any = false;
+                                                for layer in 0..column_layers {
+                                                    any |= chunk.set_biome(lx, layer * 4, lz, biome);
+                                                }
+                                                biome_changes += u64::from(any);
+                                            } else if chunk.set_biome(lx, y, lz, biome) {
+                                                biome_changes += 1;
+                                            }
+                                        }
+                                    }
+                                }
                                 if let Some(data) = copied.get(&source) {
                                     entities.push(Clipboard::placed_entity(data, [x, y, z]));
                                     let stored = cubit_registry::for_storage(state, chunk.data_version());
@@ -3281,24 +3325,74 @@ impl Stage {
                     old.world_version, self.world_version
                 )));
             }
-            let clip = old.copy_region(dimension, region, progress)?;
-            let old_regions = old.cache()?;
-            let mut absent = Vec::new();
-            for (cx, cz) in bounds.chunks() {
-                if !region.chunk_test(cx, cz).is_empty()
-                    && old.current_chunk(dimension, cx, cz, &old_regions)?.is_none()
-                {
-                    absent.push((cx, cz));
-                }
-            }
-            let data_version = old.world_version;
-            drop(old_regions);
-            old.close()?;
-            let (clipboard, translation) = clip.for_world(self.world_version, bedrock, None);
-            Ok(BackupCopy { clipboard: Arc::new(clipboard), translation, absent, data_version })
+            self.copy_out(old, dimension, region, false, progress)
         })();
         remove_dir(&work)?;
         copied
+    }
+
+    /// The region as `world` holds it, another world of this world's
+    /// version, such as one the game's server generated land in
+    /// ([`crate::game_world`]); with `biomes`, its chunks' biomes too.
+    pub fn copy_from_world(
+        &self,
+        world: &Path,
+        dimension: Dimension,
+        region: &Region,
+        biomes: bool,
+        progress: &Progress,
+    ) -> Result<BackupCopy> {
+        let work = self.dir.join("world-copy");
+        remove_dir(&work)?;
+        let copied = (|| {
+            let other = Stage::open(&work.join("stage"), world)?;
+            if other.world_version != self.world_version {
+                return Err(stage_error(format!(
+                    "{} is of data version {}, this world of {}",
+                    world.display(),
+                    other.world_version,
+                    self.world_version
+                )));
+            }
+            self.copy_out(other, dimension, region, biomes, progress)
+        })();
+        remove_dir(&work)?;
+        copied
+    }
+
+    /// The region as `old` holds it, in this world's form, with the chunks
+    /// it has not generated; `old` is closed after.
+    fn copy_out(
+        &self,
+        old: Stage,
+        dimension: Dimension,
+        region: &Region,
+        biomes: bool,
+        progress: &Progress,
+    ) -> Result<BackupCopy> {
+        let bounds = region.bounds().ok_or_else(|| stage_error("the selection holds no blocks"))?;
+        let clip = old.copy_region(dimension, region, progress)?;
+        let old_regions = old.cache()?;
+        let mut absent = Vec::new();
+        let mut source = SourceBiomes::default();
+        for (cx, cz) in bounds.chunks() {
+            if region.chunk_test(cx, cz).is_empty() {
+                continue;
+            }
+            match old.current_chunk(dimension, cx, cz, &old_regions)? {
+                None => absent.push((cx, cz)),
+                Some(chunk) if biomes => {
+                    source.0.insert((cx, cz), chunk);
+                }
+                Some(_) => {}
+            }
+        }
+        let data_version = old.world_version;
+        drop(old_regions);
+        old.close()?;
+        let (clipboard, translation) = clip.for_world(self.world_version, self.bedrock.is_some(), None);
+        let biomes = biomes.then(|| Arc::new(source));
+        Ok(BackupCopy { clipboard: Arc::new(clipboard), translation, absent, data_version, biomes })
     }
 
     /// The block entities and entities of a region as the stage has it now,
@@ -3583,7 +3677,7 @@ impl Stage {
     }
 
     /// The parts of a chunk the game keeps, as the stage has them now.
-    fn chunk_parts(
+    pub(crate) fn chunk_parts(
         &self,
         dimension: Dimension,
         (cx, cz): (i32, i32),
@@ -4409,7 +4503,7 @@ struct OpWriter {
 }
 
 /// A chunk's x and z.
-type ChunkPos = (i32, i32);
+pub type ChunkPos = (i32, i32);
 
 /// A region file's path in the world, as the stage names it, with the chunks it holds.
 pub(crate) type RegionChunks = (String, Vec<ChunkPos>);

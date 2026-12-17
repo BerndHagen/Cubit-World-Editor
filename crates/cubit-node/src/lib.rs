@@ -1567,3 +1567,41 @@ pub fn enchantment_table(data_version: i32) -> Vec<EnchantmentTableEntry> {
         })
         .collect()
 }
+
+/// How many of `chunks` (x, z pairs) the game's server has not yet saved
+/// whole in `world`, a world Cubit made for it ([`cubit_world::game_world`]).
+#[derive(Debug)]
+pub struct GameChunksWaitingTask {
+    world: PathBuf,
+    dimension: String,
+    chunks: Vec<i32>,
+}
+
+impl Task for GameChunksWaitingTask {
+    type Output = u32;
+    type JsValue = u32;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let version = cubit_world::data_version(&self.world)
+            .map_err(|e| Error::from_reason(e.to_string()))?
+            .ok_or_else(|| Error::from_reason("the game world has no data version"))?;
+        let dimension = cubit_world::Dimension::from_name(&self.dimension)
+            .ok_or_else(|| Error::from_reason(format!("{} is not a dimension", self.dimension)))?;
+        let pairs: Vec<(i32, i32)> = self.chunks.as_chunks::<2>().0.iter().map(|&[x, z]| (x, z)).collect();
+        let waiting = cubit_world::game_world::chunks_waiting(&self.world, version, dimension, &pairs);
+        Ok(u32::try_from(waiting.len()).unwrap_or(u32::MAX))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn game_chunks_waiting(
+    world: String,
+    dimension: String,
+    chunks: Vec<i32>,
+) -> AsyncTask<GameChunksWaitingTask> {
+    AsyncTask::new(GameChunksWaitingTask { world: PathBuf::from(world), dimension, chunks })
+}

@@ -1,4 +1,4 @@
-use cubit_assets::{Archive, Assets, BlockKind, Dir, Layer};
+use cubit_assets::{Archive, Assets, BlockKind, Dir, Layer, WorldgenIds};
 use cubit_chunk::BlockState;
 
 /// A zip of stored entries, enough for the archive reader.
@@ -264,4 +264,28 @@ fn item_icons_come_from_their_models() {
         "dyed brown, its overlay not"
     );
     assert_eq!(assets.item_icon("minecraft:nothing").unwrap(), cubit_assets::ItemIcon::None);
+}
+
+#[test]
+fn worldgen_ids_come_from_the_versions_data_pack_in_each_layout() {
+    let files: [(&str, &[u8]); 9] = [
+        ("data/minecraft/worldgen/configured_feature/oak.json", b"{}"),
+        ("data/minecraft/worldgen/feature/pale_oak.json", b"{}"),
+        ("data/minecraft/worldgen/configured_feature/ore_iron.json", b"{}"),
+        ("data/minecraft/worldgen/structure/village_plains.json", b"{}"),
+        ("data/minecraft/worldgen/configured_structure_feature/igloo.json", b"{}"),
+        ("data/minecraft/structure/igloo/top.nbt", b""),
+        ("data/minecraft/structures/shipwreck/rightsideup_full.nbt", b""),
+        ("data/minecraft/worldgen/biome/plains.json", b"{}"),
+        ("assets/minecraft/blockstates/stone.json", b"{}"),
+    ];
+    let assets = Assets::with_archives(vec![Archive::from_bytes(zip(&files)).unwrap()]);
+    assert_eq!(
+        assets.worldgen_ids(),
+        WorldgenIds {
+            features: vec!["minecraft:oak".into(), "minecraft:ore_iron".into(), "minecraft:pale_oak".into()],
+            structures: vec!["minecraft:igloo".into(), "minecraft:village_plains".into()],
+            templates: vec!["minecraft:igloo/top".into(), "minecraft:shipwreck/rightsideup_full".into()],
+        }
+    );
 }

@@ -34,6 +34,11 @@ const api: CubitApi = {
   },
   copyText: (text) => invoke('clipboard:write-text', text),
   editCommand: (command) => invoke('edit:command', command),
+  game: {
+    eula: () => invoke('game:eula'),
+    acceptEula: () => invoke('game:accept-eula'),
+    openEula: () => invoke('game:open-eula'),
+  },
   about: {
     info: () => invoke('about:info'),
     openSource: () => invoke('about:open-source'),
@@ -162,6 +167,7 @@ const api: CubitApi = {
     mesh: (columns) => invoke('viewer:mesh', columns),
     pastePreview: (quarters, mirror) => invoke('viewer:paste-preview', quarters, mirror),
     palette: () => invoke('viewer:palette'),
+    worldgen: () => invoke('viewer:worldgen'),
     pick: (origin, direction, maxDistance, fluids) => invoke('viewer:pick', origin, direction, maxDistance, fluids),
     placeInfo: (x, y, z) => invoke('viewer:place-info', x, y, z),
     move: (kind, at, direction) => invoke('viewer:move', kind, at, direction),

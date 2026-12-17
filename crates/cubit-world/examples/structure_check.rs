@@ -189,7 +189,8 @@ fn same(expected: &Path, actual: &Path) -> bool {
         translation.changed,
         if problems.is_empty() { "the same".to_owned() } else { format!("{} differences", problems.len()) }
     );
-    for p in problems.iter().take(10) {
+    let shown = std::env::var("CUBIT_SHOW_ALL").map_or(10, |_| usize::MAX);
+    for p in problems.iter().take(shown) {
         println!("  {p}");
     }
     problems.is_empty()

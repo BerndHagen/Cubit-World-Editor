@@ -39,6 +39,7 @@ import { FLY_SPEEDS, keptSpeed, stepSpeed } from '../lib/flight';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
+import { PLACE_DATA_VERSION, type GamePlaceKind, type WorldgenList } from '../shared/api';
 import type { BackupInfo, BlockStateView, EditOperation, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, ChunkOperation, CopyResult, Dimension, EditResult, EditSummary, FluidChoice, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo, TreeKind } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
@@ -320,6 +321,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [backups, setBackups] = useState<BackupInfo[] | null>(null);
   const [restoreBackup, setRestoreBackup] = useState<string | null>(null);
   const [restoreNotes, setRestoreNotes] = useState<string[]>([]);
+  const [restoreFrom, setRestoreFrom] = useState<'backup' | 'seed'>('backup');
+  /** When the user agreed to the Minecraft EULA, which running the game's server asks; undefined until read. */
+  const [eulaAccepted, setEulaAccepted] = useState<string | null | undefined>(undefined);
+  const [placeKind, setPlaceKind] = useState<GamePlaceKind>('feature');
+  const [placeId, setPlaceId] = useState('');
+  /** The version's features, structures and templates, read when Game feature is first chosen. */
+  const [worldgen, setWorldgen] = useState<WorldgenList | null>(null);
   const [terrainAction, setTerrainAction] = useState<BrushAction>('erode');
   // Inspect: the objects listed, those outlined around the camera, the one picked and the changes waiting for it.
   const [objects, setObjects] = useState<ObjectEntry[] | null>(null);
@@ -442,7 +450,39 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
    */
   const bedrock = world.edition === 'bedrock';
   const cellKind = biomeCell(world.dataVersion, dimension ?? 'overworld');
-  const restoreProblem = backups === null ? 'Reading the backups...' : backups.length === 0 ? 'This world has no backups to restore from.' : !restoreBackup ? 'Choose a backup to restore from.' : null;
+  const seedProblem =
+    bedrock
+      ? 'Generating from the seed works on Java worlds.'
+      : readsOnly(world)
+        ? 'Cubit does not change worlds of this version.'
+        : !world.version
+          ? "This world's version is not known, so Cubit cannot tell which server of the game generates its land."
+          : eulaAccepted === undefined
+            ? 'Reading whether you agreed to the Minecraft EULA...'
+            : eulaAccepted === null
+              ? 'Agree to the Minecraft EULA first, in the panel: running the game\'s server asks for it.'
+              : null;
+  const placeName = placeId.trim().includes(':') ? placeId.trim() : `minecraft:${placeId.trim()}`;
+  const placeProblem =
+    bedrock
+      ? "The game's features and structures are placed in Java worlds."
+      : !readsOnly(world) && world.dataVersion !== undefined && world.dataVersion < PLACE_DATA_VERSION
+        ? `Minecraft ${world.version ?? ''} has no place command: the game's features and structures need a world of 1.19 or later.`
+        : !placeId.trim()
+          ? `Name the ${placeKind} to place, such as ${placeKind === 'feature' ? 'minecraft:oak' : placeKind === 'structure' ? 'minecraft:village_plains' : 'minecraft:igloo/top'}.`
+          : worldgen && worldgen[`${placeKind}s` as const].length > 0 && !worldgen[`${placeKind}s` as const].includes(placeName)
+            ? `Minecraft ${world.version ?? ''} has no ${placeKind} ${placeName}.`
+            : seedProblem;
+  const restoreProblem =
+    restoreFrom === 'seed' && !bedrock
+      ? seedProblem
+      : backups === null
+        ? 'Reading the backups...'
+        : backups.length === 0
+          ? 'This world has no backups to restore from.'
+          : !restoreBackup
+            ? 'Choose a backup to restore from.'
+            : null;
   const biomeTrouble = biomeProblem(biome, biomes, world.dataVersion, biomeOnly);
 
   useEffect(() => {
@@ -512,6 +552,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   // The current selection, and with the kept ones the whole an operation works on.
   const currentBounds = selectionBounds(corners, shape);
   const bounds = joinedBounds(parts, currentBounds);
+  /** Where Game feature places: the selection's floor in the middle; a template by its lowest north-west corner. */
+  const placeAt: [number, number, number] | null = bounds
+    ? placeKind === 'template'
+      ? [bounds.min[0], bounds.min[1], bounds.min[2]]
+      : [Math.floor((bounds.min[0] + bounds.max[0]) / 2), bounds.min[1], Math.floor((bounds.min[2] + bounds.max[2]) / 2)]
+    : null;
   /** A finished box selection whose faces can be dragged, with Box select in hand. */
   const handleBox = tool === 'select' && mode !== 'paste' && !shape && corners?.b ? currentBounds : null;
   const handleBoxRef = useRef(handleBox);
@@ -926,7 +972,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setPreview(null);
     setEditNote(null);
     setRestoreNotes([]);
-  }, [terrainAction, brush, restoreBackup, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, formula, biomeFormula, revolveCount, revolveAxis, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
+  }, [terrainAction, brush, restoreBackup, restoreFrom, placeKind, placeId, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, formula, biomeFormula, revolveCount, revolveAxis, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -1031,6 +1077,30 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       live = false;
     };
   }, [mode, editorReady, backupsAsk]);
+  // What the game can place, read once Game feature is chosen and the view is open.
+  useEffect(() => {
+    if (mode !== 'place' || worldgen || phase.kind !== 'ready') return;
+    let live = true;
+    api.viewer.worldgen().then(
+      (w) => live && setWorldgen(w),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [mode, worldgen, phase.kind]);
+  // Whether the user agreed to the Minecraft EULA, read when Restore or Game feature is chosen.
+  useEffect(() => {
+    if ((mode !== 'restore' && mode !== 'place') || eulaAccepted !== undefined) return;
+    let live = true;
+    api.game.eula().then(
+      (e) => live && setEulaAccepted(e.accepted),
+      () => live && setEulaAccepted(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [mode, eulaAccepted]);
   /** Why a search cannot run now; null when it can. */
   const findProblem: string | null = !find.text.trim()
       ? 'Name a block to find, such as diamond_ore.'
@@ -1100,7 +1170,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     ? placingProblem()
     : mode === 'paste'
       ? pasteProblem(clipboard, pasteAt)
-      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave, fluids, masks.check) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'formula' ? formulaProblem : mode === 'revolve' ? (revolveAxis ? null : 'Say where the axis is: X and Z.') : mode === 'biome' ? (biomeTrouble ?? (biomeFormula.text.trim() ? expressions.check(biomeFormula.text) : null)) : mode === 'restore' ? restoreProblem : null)));
+      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave, fluids, masks.check) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'formula' ? formulaProblem : mode === 'revolve' ? (revolveAxis ? null : 'Say where the axis is: X and Z.') : mode === 'biome' ? (biomeTrouble ?? (biomeFormula.text.trim() ? expressions.check(biomeFormula.text) : null)) : mode === 'restore' ? restoreProblem : mode === 'place' ? placeProblem : null)));
   const canRun = ready && problem === null;
   /** The operation the inspector describes, as the step that previews it and the one that applies it, and what follows applying it. */
   const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult>; after?(): void } | null => {
@@ -1166,10 +1236,21 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       const op = selectionTerrainOperation(dimension, region, terrainAction, brush);
       return { name: op.name, preview: () => api.editor.previewBrush(op), apply: () => api.editor.brush(op) };
     }
+    if (mode === 'place') {
+      if (!placeAt) return null;
+      const op = { name: `Place ${placeName}`, dimension, region, place: { kind: placeKind, id: placeName, at: placeAt } };
+      const noted = (step: () => Promise<EditResult>) => async () => {
+        const r = await step();
+        setRestoreNotes(r.notes);
+        return r;
+      };
+      return { name: op.name, preview: noted(() => api.editor.previewRestore(op)), apply: noted(() => api.editor.restore(op)) };
+    }
     if (mode === 'restore') {
       const chosen = backups?.find((b) => b.id === restoreBackup);
-      if (!chosen) return null;
-      const op = { name: `Restore from ${formatDate(chosen.created)}`, dimension, region, backup: chosen.id };
+      const seed = restoreFrom === 'seed' && !bedrock;
+      if (!seed && !chosen) return null;
+      const op = seed ? { name: 'Regenerate from the seed', dimension, region, fromSeed: true } : { name: `Restore from ${formatDate(chosen!.created)}`, dimension, region, backup: chosen!.id };
       const noted = (step: () => Promise<EditResult>) => async () => {
         const r = await step();
         setRestoreNotes(r.notes);
@@ -1927,6 +2008,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'm') setTool('wand');
     else if (key === 'c') setChunkGrid((g) => !g);
     else if (key === 'x') toggleCut();
+    else if (key === 'p' && e.shiftKey) chooseMode('place');
     else if (key === 'p') setTool('pencil');
     else if (key === 'u') setTool('brush');
     else if (key === 'i' && e.shiftKey) setTool('ruler');
@@ -2687,7 +2769,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="fluids" label="Fluids" keys="Shift+L" detail="Drains the water or lava of the selection, or settles flowing water and lava into sources." pressed={!inspectsTool && mode === 'fluids'} onClick={() => chooseMode('fluids')} />
         <ToolButton icon="deleteChunks" label="Delete chunks" keys="Shift+Del" detail="Deletes the chunks the selection reaches, or every chunk outside it, whole, for the game to make anew." pressed={!inspectsTool && mode === 'delete'} onClick={() => chooseMode('delete')} />
         <ToolButton icon="terrain" label="Terrain" keys="Shift+G" detail="Gives the whole selection one of the brush's terrain actions: erode, dilate, morph, raise, lower, gravity, snow, thaw, green, flora or forest." pressed={!inspectsTool && mode === 'terrain'} onClick={() => chooseMode('terrain')} />
-        <ToolButton icon="restore" label="Restore" keys="Shift+R" detail="Puts the selection back as one of the world's backups holds it: blocks, their data and entities." pressed={!inspectsTool && mode === 'restore'} onClick={() => chooseMode('restore')} />
+        <ToolButton icon="restore" label="Restore" keys="Shift+R" detail="Puts the selection back as one of the world's backups holds it, or as the game generates it from the world's seed: blocks, their data and entities." pressed={!inspectsTool && mode === 'restore'} onClick={() => chooseMode('restore')} />
+        <ToolButton icon="place" label="Game feature" keys="Shift+P" detail="Has the game place one of its features or structures in the selection: a tree, an ore vein, a village, a temple." pressed={!inspectsTool && mode === 'place'} onClick={() => chooseMode('place')} />
         <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
         <ToolButton icon="formula" label="Formula" keys="Shift+T" detail="Makes a shape from an expression of x, y and z, or deforms the selection by one." pressed={!inspectsTool && mode === 'formula'} onClick={() => chooseMode('formula')} />
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
@@ -3001,6 +3084,18 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         restoreBackup={restoreBackup}
         onRestoreBackup={setRestoreBackup}
         restoreNotes={restoreNotes}
+        restoreFrom={restoreFrom}
+        onRestoreFrom={setRestoreFrom}
+        gameVersion={world.version ?? null}
+        eulaAccepted={eulaAccepted}
+        onAcceptEula={() => void api.game.acceptEula().then(() => api.game.eula()).then((e) => setEulaAccepted(e.accepted), (e) => setNotice({ text: (e as Error).message, error: true }))}
+        onOpenEula={() => void api.game.openEula()}
+        placeKind={placeKind}
+        onPlaceKind={setPlaceKind}
+        placeId={placeId}
+        onPlaceId={setPlaceId}
+        worldgen={worldgen}
+        placeAt={placeAt}
         terrainAction={terrainAction}
         onTerrainAction={setTerrainAction}
         hollowInside={hollowInside}

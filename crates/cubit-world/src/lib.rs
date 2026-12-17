@@ -16,6 +16,7 @@ mod error;
 pub mod expr;
 mod files;
 pub mod formula;
+pub mod game_world;
 pub mod hollow;
 pub mod hull;
 pub mod item_data;

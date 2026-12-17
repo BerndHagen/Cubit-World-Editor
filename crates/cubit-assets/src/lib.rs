@@ -754,7 +754,62 @@ impl Assets {
     }
 }
 
+/// What the game's `place` command (1.19 on) can put into a world, as the
+/// built-in data pack of a version names them, each list sorted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorldgenIds {
+    /// Configured features (`data/<ns>/worldgen/configured_feature/`, since
+    /// 26.1 `worldgen/feature/`): trees, ores, lakes, plants, such as
+    /// `minecraft:oak`.
+    pub features: Vec<String>,
+    /// Structures (`worldgen/structure/`, before 1.19
+    /// `configured_structure_feature/`): villages, temples, such as
+    /// `minecraft:village_plains`.
+    pub structures: Vec<String>,
+    /// Structure templates (`data/<ns>/structure/`, before 1.21
+    /// `structures/`): the pieces structures are made of, such as
+    /// `minecraft:igloo/top`.
+    pub templates: Vec<String>,
+}
+
 impl Assets {
+    /// The features, structures and templates of the first archive, the
+    /// world's own game version.
+    pub fn worldgen_ids(&self) -> WorldgenIds {
+        let mut ids = WorldgenIds::default();
+        let Some(first) = self.archives.first() else { return ids };
+        for name in first.names() {
+            let Some((ns, rest)) = name.strip_prefix("data/").and_then(|r| r.split_once('/')) else {
+                continue;
+            };
+            let id = |path: &str| format!("{ns}:{path}");
+            if let Some(path) = rest
+                .strip_prefix("worldgen/configured_feature/")
+                .or_else(|| rest.strip_prefix("worldgen/feature/"))
+                .and_then(|p| p.strip_suffix(".json"))
+            {
+                ids.features.push(id(path));
+            } else if let Some(path) = rest
+                .strip_prefix("worldgen/structure/")
+                .or_else(|| rest.strip_prefix("worldgen/configured_structure_feature/"))
+                .and_then(|p| p.strip_suffix(".json"))
+            {
+                ids.structures.push(id(path));
+            } else if let Some(path) = rest
+                .strip_prefix("structure/")
+                .or_else(|| rest.strip_prefix("structures/"))
+                .and_then(|p| p.strip_suffix(".nbt"))
+            {
+                ids.templates.push(id(path));
+            }
+        }
+        for list in [&mut ids.features, &mut ids.structures, &mut ids.templates] {
+            list.sort_unstable();
+            list.dedup();
+        }
+        ids
+    }
+
     /// The blocks of the first archive, the world's own game version, by the
     /// block state files it has: every block of that version, sorted. Later
     /// archives fill in assets only and add no blocks.

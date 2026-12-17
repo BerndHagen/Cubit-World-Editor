@@ -65,6 +65,8 @@ const paths = {
   terrain: 'M1.5 13.5h13M1.5 13.5l3.5-6 2.5 3 2-4.5 4.5 7.5M8.5 4.5l1-1.5',
   // A clock turned back: the hand, and an arrow running round against it.
   restore: 'M3.5 8a4.5 4.5 0 1 0 1.3-3.2M3.5 2.5V5H6M8 5.5V8l2 1.5',
+  /** A house with a plus: the game's features and structures, placed. */
+  place: 'M2.5 13.5V7.5L7 3.5l4.5 4v6zM12.5 1.5v4M10.5 3.5h4M5.5 13.5v-3h3v3',
   floorUp: 'M2 7.5h12M8 14V2M5 5l3-3 3 3',
   floorDown: 'M2 8.5h12M8 2v12M5 11l3 3 3-3',
   through: 'M8 2.5v11M2 8h12M11 5l3 3-3 3',

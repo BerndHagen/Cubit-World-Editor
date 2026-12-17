@@ -128,7 +128,7 @@ export function maskLabel(text: string): string {
 export type MaskCheck = (text: string) => string | null;
 
 /** What the inspector does with the selection: fill or replace with a pattern, smooth its ground, lay blocks on it, stack or move it, or paste the clipboard. */
-export type Mode = 'fill' | 'replace' | 'smooth' | 'overlay' | 'hollow' | 'naturalize' | 'fluids' | 'delete' | 'restore' | 'terrain' | 'biome' | 'formula' | 'stack' | 'revolve' | 'move' | 'paste';
+export type Mode = 'fill' | 'replace' | 'smooth' | 'overlay' | 'hollow' | 'naturalize' | 'fluids' | 'delete' | 'restore' | 'place' | 'terrain' | 'biome' | 'formula' | 'stack' | 'revolve' | 'move' | 'paste';
 /** The modes that set blocks to a pattern. */
 export type FillMode = 'fill' | 'replace';
 

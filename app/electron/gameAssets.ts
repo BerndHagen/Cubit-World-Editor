@@ -75,9 +75,31 @@ function manifest(): Promise<Manifest> {
   return manifestPromise;
 }
 
-interface VersionJson {
+export interface VersionJson {
   inheritsFrom?: string;
-  downloads?: { client?: { sha1: string; size: number; url: string } };
+  downloads?: { client?: { sha1: string; size: number; url: string }; server?: { sha1: string; size: number; url: string } };
+  /** The Java runtime Mojang's launcher runs the version with. */
+  javaVersion?: { component: string; majorVersion: number };
+}
+
+/** A game version's file from Mojang, kept for offline use once read. */
+export async function versionJson(version: string): Promise<VersionJson> {
+  const cached = path.join(cacheFolder(), 'versions', `${version}.json`);
+  try {
+    const entry = (await manifest()).versions.find((v) => v.id === version);
+    if (!entry) throw new Error(`Mojang does not list a game version ${version}`);
+    const response = await fetch(entry.url);
+    if (!response.ok) throw new Error(`Version ${version}: HTTP ${response.status}`);
+    const text = await response.text();
+    if (createHash('sha1').update(text).digest('hex') !== entry.sha1) throw new Error(`Version ${version}'s file did not match Mojang's checksum`);
+    await fs.mkdir(path.dirname(cached), { recursive: true });
+    await fs.writeFile(cached, text);
+    return JSON.parse(text) as VersionJson;
+  } catch (error) {
+    const offline = await readJson<VersionJson>(cached);
+    if (offline) return offline;
+    throw error;
+  }
 }
 
 async function clientDownload(version: string): Promise<{ sha1: string; size: number; url: string }> {

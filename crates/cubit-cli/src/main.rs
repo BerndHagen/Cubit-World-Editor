@@ -73,6 +73,16 @@ Usage:
                                 Inventory/0/count; - adds at a list's end.
                                 Values in the game's notation: 5b, 1.5f,
                                 'text', {a: 1}, [I; 1, 2].
+  cubit game-world <world-folder> <new-folder> <x1> <z1> <x2> <z2> [copy] [nether|end]
+                                Make a world for the game's own server of
+                                the world's version: its level.dat, world
+                                generation settings and data packs, the spawn
+                                in the middle of the box, time, weather,
+                                random ticks and mob spawning stopped; with
+                                copy, the box's chunks as staged now
+  cubit game-world-waiting <game-world> <x1> <z1> <x2> <z2> [nether|end]
+                                How many chunks of the box the server has not
+                                yet saved whole there
   cubit chunk <world-folder> <cx> <cz> [nether|end]
                                 Show everything the game keeps of one chunk
                                 of a Java world, with what is staged: its
@@ -267,6 +277,11 @@ Usage:
                                 pets and villagers unless named; drops adds
                                 items, experience and projectiles, things
                                 armor stands, frames, paintings, vehicles
+      regenerate <game-world> <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
+                                put the box as the game generated it in a
+                                game world (cubit game-world, then the
+                                version's server): blocks, their data,
+                                entities and biomes
       restore <backup> <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
                                 put the box back as the backup holds it
                                 (cubit backups lists them): blocks, their
@@ -414,6 +429,8 @@ fn main() -> ExitCode {
         }
         ["structure", file] => structure_info(Path::new(file)),
         ["structure", file, out] => structure_convert(Path::new(file), Path::new(out)),
+        ["game-world", world, dest, rest @ ..] => game_world(Path::new(world), Path::new(dest), rest),
+        ["game-world-waiting", dest, rest @ ..] => game_world_waiting(Path::new(dest), rest),
         ["chunk", world, cx, cz, rest @ ..] if rest.len() <= 1 => {
             show_chunk(Path::new(world), cx, cz, rest.first())
         }
@@ -1717,6 +1734,10 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
                 print_summary("Staged", &apply(&mut stage, op)?);
             }
         }
+        ["regenerate", generated, rest @ ..] => {
+            let op = parse_regenerate(&stage, Path::new(generated), rest)?;
+            print_summary("Staged", &apply(&mut stage, op)?);
+        }
         ["restore", id, rest @ ..] => {
             let op = parse_restore(&stage, world, id, rest)?;
             print_summary("Staged", &apply(&mut stage, op)?);
@@ -2828,6 +2849,61 @@ fn object_operation(
     let id = kind.trim_start_matches("minecraft:").to_owned();
     cubit_world::objects::apply_edits(&mut data, edits, dv, stage.world_version())?;
     Ok(Operation::set_object(format!("Edit {id}"), dimension, key, near, data))
+}
+
+/// The chunks of a box of blocks x1 z1 x2 z2.
+fn box_chunks([x1, z1, x2, z2]: [i32; 4]) -> Vec<(i32, i32)> {
+    let (cx, cz) = (
+        (x1.min(x2).div_euclid(16), x1.max(x2).div_euclid(16)),
+        (z1.min(z2).div_euclid(16), z1.max(z2).div_euclid(16)),
+    );
+    (cx.0..=cx.1).flat_map(|x| (cz.0..=cz.1).map(move |z| (x, z))).collect()
+}
+
+/// `game-world <world> <new> x1 z1 x2 z2 [copy] [nether|end]`.
+fn game_world(world: &Path, dest: &Path, args: &[&str]) -> Result<bool> {
+    let v: [i32; 4] = whole_numbers(args)?;
+    let copy = args.get(4) == Some(&"copy");
+    let dimension = parse_dimension(args.get(if copy { 5 } else { 4 }))?;
+    let stage = Stage::open(&Stage::location_for(world)?, world)?;
+    let chunks = box_chunks(v);
+    let centre = [(v[0] + v[2]).div_euclid(2), (v[1] + v[3]).div_euclid(2)];
+    stage.prepare_game_world(dest, dimension, centre, if copy { &chunks } else { &[] })?;
+    println!(
+        "Made {}: {} chunks to generate{}",
+        dest.display(),
+        chunks.len(),
+        if copy { ", copied as staged" } else { "" }
+    );
+    Ok(true)
+}
+
+/// `game-world-waiting <game-world> x1 z1 x2 z2 [nether|end]`.
+fn game_world_waiting(dest: &Path, args: &[&str]) -> Result<bool> {
+    let v: [i32; 4] = whole_numbers(args)?;
+    let dimension = parse_dimension(args.get(4))?;
+    let version = cubit_world::data_version(dest)?.ok_or("the game world has no data version")?;
+    let chunks = box_chunks(v);
+    let waiting = cubit_world::game_world::chunks_waiting(dest, version, dimension, &chunks);
+    println!("{} of {} chunks waiting", waiting.len(), chunks.len());
+    Ok(true)
+}
+
+/// `regenerate <game-world> x1 y1 z1 x2 y2 z2 [nether|end]`: the box as the game generated it there.
+fn parse_regenerate(stage: &Stage, generated: &Path, args: &[&str]) -> Result<Operation> {
+    let v: [i32; 6] =
+        whole_numbers(args).map_err(|_| "regenerate needs the box: x1 y1 z1 x2 y2 z2; see cubit help")?;
+    let dimension = parse_dimension(args.get(6))?;
+    let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+    let copy =
+        stage.copy_from_world(generated, dimension, &region, true, &cubit_world::stage::Progress::new())?;
+    if !copy.absent.is_empty() {
+        println!(
+            "  {} chunks of the box were not generated there; they stay as they are.",
+            copy.absent.len()
+        );
+    }
+    Operation::restore("Regenerate", dimension, region, &copy).ok_or_else(|| "the box holds no blocks".into())
 }
 
 /// `backup x1 y1 z1 x2 y2 z2 [nether|end]`: the box copied from the backup,

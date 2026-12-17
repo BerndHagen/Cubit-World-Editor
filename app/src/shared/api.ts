@@ -711,12 +711,47 @@ export interface OverlayOperation {
 }
 
 /** A region moved `by` blocks with its block data and entities, what it leaves set to `leave` (air when empty). */
-/** A region put back as one of the world's backups (`backup`, its id) holds it: blocks, their data and the entities in it. */
+/**
+ * A region put back as one of the world's backups (`backup`, its id) holds
+ * it, or with `fromSeed` as the world's version generates it from its seed:
+ * blocks, their data and the entities in it, and from the seed its biomes.
+ */
 export interface RestoreOperation {
   name: string;
   dimension: Dimension;
   region: RegionSpec;
-  backup: string;
+  /** The backup's id; left out with `fromSeed`. */
+  backup?: string;
+  /** Generate the region anew with the game's own server of the world's version, then put it back as generated. */
+  fromSeed?: boolean;
+  /**
+   * Have the game's own server place one of its features, structures or
+   * structure templates at `at` into the region as it is staged, then put
+   * the region back as the server left it. Java from 1.19, whose `place`
+   * command does it.
+   */
+  place?: GamePlacement;
+}
+
+/** What the game's `place` command puts where. */
+export interface GamePlacement {
+  kind: GamePlaceKind;
+  /** Such as `minecraft:oak`, `minecraft:village_plains` or `minecraft:igloo/top`. */
+  id: string;
+  /** Block x, y and z: a feature's and structure's origin, a template's north-west bottom corner. */
+  at: [number, number, number];
+}
+
+export type GamePlaceKind = 'feature' | 'structure' | 'template';
+
+/** The first data version whose server has the `place` command: 1.19. */
+export const PLACE_DATA_VERSION = 3105;
+
+/** What the game's `place` command can put into a world of a version, by id. */
+export interface WorldgenList {
+  features: string[];
+  structures: string[];
+  templates: string[];
 }
 
 /** Which object: a block entity by its block, or an entity by its UUID. */
@@ -1162,7 +1197,14 @@ export interface EditProgress {
   total: number;
   /** Set while a save runs. */
   step?: SaveStep | null;
+  /** Set while the game's server generates land: downloading it or Java (bytes), starting, generating (chunks), stopping. */
+  game?: GameStep | null;
+  /** The game version whose server runs. */
+  version?: string;
 }
+
+/** What generating land with the game's server is doing. */
+export type GameStep = 'server' | 'java' | 'start' | 'generate' | 'stop';
 
 export interface ViewerProgress {
   /** Downloading a game version's files from Mojang. */
@@ -1248,6 +1290,14 @@ export interface CubitApi {
   };
   /** Puts text on the system clipboard. */
   copyText(text: string): Promise<void>;
+  game: {
+    /** When the user agreed to the Minecraft EULA (null before), which running the game's server asks; and where to read it. */
+    eula(): Promise<{ accepted: string | null; url: string }>;
+    /** Records the user's agreement to the Minecraft EULA. */
+    acceptEula(): Promise<void>;
+    /** Opens the Minecraft EULA in the browser. */
+    openEula(): Promise<void>;
+  };
   about: {
     /** What the About window shows: the versions Cubit runs on, the log file, and the third-party notices (null in a build without them). */
     info(): Promise<{ electron: string; chrome: string; node: string; logFile: string; notices: string | null; source: string }>;
@@ -1327,6 +1377,8 @@ export interface CubitApi {
     pastePreview(quarters: 0 | 1 | 2 | 3, mirror: 'none' | 'north_south' | 'east_west'): Promise<Uint8Array | null>;
     /** Every block of the world's version with its icon and tags, and the creative inventory's tabs, for the palette. */
     palette(): Promise<Palette>;
+    /** The features, structures and structure templates of the world's version, which the game's `place` command takes. */
+    worldgen(): Promise<WorldgenList>;
     /** The first block along a ray within `maxDistance` blocks; fluids stop it only when asked. */
     pick(origin: [number, number, number], direction: [number, number, number], maxDistance: number, fluids: boolean): Promise<PickHit | null>;
     /** What is known about the place at block x, y, z. */

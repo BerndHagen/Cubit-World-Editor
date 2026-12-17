@@ -9,8 +9,10 @@ import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 
 import type { ConvertResult, ConvertTarget, FormulaOrigin, GearSlot, HoleChoice, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
+import { PLACE_DATA_VERSION, type GamePlaceKind, type GamePlacement } from '../src/shared/api';
 import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ChunkData, ChunkOperation, ChunkPart, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
+import { EULA_URL, GAME_SUCCESS, type GameProgress, type GameServers } from './gameServer';
 import { logError, logPath } from './log';
 import { EYE_HEIGHT } from '../src/lib/players';
 import { Skins } from './skins';
@@ -22,6 +24,13 @@ import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails,
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PROGRESS_INTERVAL_MS = 120;
+
+/** Generating land from the seed was cancelled: nothing changed. */
+class GenerationCancelled extends Error {
+  constructor() {
+    super('Cancelled');
+  }
+}
 const MAX_CLIPBOARD_CHARS = 16 * 1024 * 1024;
 
 function requireString(value: unknown, name: string): string {
@@ -177,7 +186,7 @@ export function middleChunk(positions: ArrayLike<number>): [number, number] {
   return best;
 }
 
-export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, structures: StructureLibrary, pictures: WorldPictures, isTrustedUrl: (url: string) => boolean): void {
+export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, structures: StructureLibrary, pictures: WorldPictures, games: GameServers, isTrustedUrl: (url: string) => boolean): void {
   const trusted = (event: IpcMainInvokeEvent) => {
     const frame = event.senderFrame;
     if (!frame || frame !== win.webContents.mainFrame || !isTrustedUrl(frame.url)) {
@@ -584,6 +593,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return viewer.mesh(value as number[]);
   });
 
+  handle('viewer:worldgen', () => {
+    if (!viewer) throw new Error('No world is open for viewing');
+    return viewer.worldgen();
+  });
   handle('viewer:palette', async (): Promise<Palette> => {
     if (!viewer) throw new Error('No world is open for viewing');
     const palette = await viewer.palette();
@@ -1069,6 +1082,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
 
   handle('editor:open', async (_e, value) => {
     editor = null;
+    forgetGenerated();
     editorFolder = world(value);
     editor = await native.openEditor(editorFolder);
     return editor.history();
@@ -1089,7 +1103,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const e = requireEditor();
     return tracked(event, e, e.redo());
   });
-  handle('editor:cancel', () => editor?.cancel());
+  handle('editor:cancel', () => {
+    gameAbort?.abort();
+    editor?.cancel();
+  });
 
   // The clipboard is the core's, shared by every world; the core names the
   // file it was opened from, and the main process remembers which world a
@@ -1283,14 +1300,111 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const e = requireEditor();
     return tracked(event, e, e.previewOverlay(overlayOf(op)));
   });
-  /** A restore as the page sends it: a name, the dimension, the region and a backup's id; the core finds the backup. */
-  const restoreOf = (value: unknown): NativeRestoreOperation => {
+  /**
+   * A restore as the page sends it: a name, the dimension, the region and a
+   * backup's id, for the core to find the backup; or, from the seed, no
+   * backup, as the land is generated first ([`generated`]).
+   */
+  const restoreOf = (value: unknown): NativeRestoreOperation & { fromSeed: boolean; place: GamePlacement | null } => {
     const v = value as Partial<RestoreOperation> | null;
-    if (!v || typeof v.name !== 'string' || v.name.length > 200 || typeof v.backup !== 'string' || !/^[0-9A-Za-z_-]{1,64}$/.test(v.backup)) {
-      throw new Error('Restoring needs a name and one of the world\'s backups');
+    if (!v || typeof v.name !== 'string' || v.name.length > 200) throw new Error('Restoring needs a name');
+    const place = v.place === undefined ? null : placementOf(v.place);
+    const fromSeed = v.fromSeed === true;
+    if (fromSeed && place) throw new Error('A region is generated from the seed or has something placed in it, not both');
+    if (!fromSeed && !place && (typeof v.backup !== 'string' || !/^[0-9A-Za-z_-]{1,64}$/.test(v.backup))) {
+      throw new Error('Restoring needs one of the world\'s backups, or the seed');
     }
-    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), backup: v.backup };
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), backup: fromSeed || place ? '' : (v.backup ?? ''), fromSeed, place };
   };
+  /** A placement as the page sends it: the kind, a namespaced id the command line can take, and a block position. */
+  const placementOf = (value: unknown): GamePlacement => {
+    const p = value as Partial<GamePlacement> | null;
+    const kinds: readonly GamePlaceKind[] = ['feature', 'structure', 'template'];
+    if (!p || !kinds.includes(p.kind as GamePlaceKind)) throw new Error('A placement is a feature, a structure or a template');
+    if (typeof p.id !== 'string' || !/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(p.id) || p.id.length > 200) throw new Error('Name what to place by its id, such as minecraft:oak');
+    if (!Array.isArray(p.at) || p.at.length !== 3 || !p.at.every(coordinate)) throw new Error('A placement needs a block position');
+    return { kind: p.kind as GamePlaceKind, id: p.id, at: [p.at[0], p.at[1], p.at[2]] };
+  };
+
+  // Land generated from the seed: the version's own server makes it in a
+  // world of Cubit's beside this one, and a restore takes it from there.
+  // The last one is kept while its world and region are the same, so
+  // Preview and Apply generate once.
+  let generated: { key: string; world: string } | null = null;
+  let gameAbort: AbortController | null = null;
+  /** Spawn chunks of 1.13, which has no forceload: how far from the middle of the selection its server makes land whole. */
+  const OLD_SPAWN_REACH = 8;
+  const generatedWorld = async (event: IpcMainInvokeEvent, e: NativeEditor, op: NativeRestoreOperation, place: GamePlacement | null): Promise<string> => {
+    const info = library.entry(editorFolder)?.world;
+    if (!info?.version) throw new Error('This world\'s version is not known, so Cubit cannot tell which server of the game to run');
+    if (info.edition === 'bedrock') throw new Error('The game\'s server works on Java worlds here');
+    if (drawnAs(info) !== info.version) throw new Error('Cubit reads worlds of this version and does not change them');
+    if (place && (info.dataVersion ?? 0) < PLACE_DATA_VERSION) throw new Error(`The server of ${info.version} has no place command: placing the game's features and structures needs 1.19 or later`);
+    // A placement goes into the land as staged now, so the history is part of what it is placed into.
+    const key = JSON.stringify([editorFolder, op.dimension, op.region, place, place ? e.history() : null]);
+    if (generated?.key === key && existsSync(generated.world)) return generated.world;
+    generated = null;
+    const abort = new AbortController();
+    gameAbort = abort;
+    try {
+      generated = { key, world: await generateInto(event, e, op, info.version, place, abort.signal) };
+    } catch (error) {
+      // Whatever an abort interrupts (a download, the server) is a cancel, not a failure.
+      if (abort.signal.aborted) throw new GenerationCancelled();
+      throw error;
+    } finally {
+      if (gameAbort === abort) gameAbort = null;
+    }
+    return generated.world;
+  };
+  /** Makes the world for the server and has it generate the region's chunks there; the world's folder. */
+  const generateInto = async (event: IpcMainInvokeEvent, e: NativeEditor, op: NativeRestoreOperation, version: string, place: GamePlacement | null, signal: AbortSignal): Promise<string> => {
+    const universe = await games.newUniverse();
+    const world = path.join(universe, 'world');
+    // To place something, the server gets the region's chunks as staged; to generate, none, so it makes them anew.
+    const flat = await e.prepareGameWorld(op.dimension, world, op.region, place !== null);
+    const chunks: [number, number][] = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) chunks.push([flat[i]!, flat[i + 1]!]);
+    if (/^1\.13(\.|$)/.test(version) && chunks.length > 0) {
+      const xs = chunks.map((c) => c[0]);
+      const zs = chunks.map((c) => c[1]);
+      if (Math.max(...xs) - Math.min(...xs) > OLD_SPAWN_REACH * 2 || Math.max(...zs) - Math.min(...zs) > OLD_SPAWN_REACH * 2) {
+        throw new Error(`The server of ${version} generates land only around its spawn: select at most ${OLD_SPAWN_REACH * 2 + 1} by ${OLD_SPAWN_REACH * 2 + 1} chunks`);
+      }
+    }
+    signal.throwIfAborted();
+    const send = (p: GameProgress) => {
+      if (!event.sender.isDestroyed()) event.sender.send('editor:progress', { done: p.done, total: p.total, game: p.step, version });
+    };
+    const commands = place ? [`place ${place.kind} ${place.id} ${place.at.join(' ')}`] : [];
+    const replies = await games.run({ version, universe, dimension: op.dimension, chunks, commands, onProgress: send, signal });
+    const failed = replies.find((r) => !GAME_SUCCESS.test(r));
+    if (failed) throw new Error(`The game's server did not place it: ${failed}`);
+    return world;
+  };
+  /** A restore's step, the land generated first when it comes from the seed; a cancelled generation changes nothing. */
+  const restoreStep = async (event: IpcMainInvokeEvent, apply: boolean, value: unknown): Promise<EditResult> => {
+    const e = requireEditor();
+    const { fromSeed, place, ...op } = restoreOf(value);
+    if (fromSeed || place) {
+      try {
+        op.generated = await generatedWorld(event, e, op, place);
+      } catch (error) {
+        if (error instanceof GenerationCancelled) return { summary: null, cancelled: true, changed: [], history: e.history(), notes: [] };
+        throw error;
+      }
+    }
+    return tracked(event, e, apply ? e.restore(op) : e.previewRestore(op));
+  };
+  /** Ends a generation still running and removes the land generated for the world that was open. */
+  const forgetGenerated = () => {
+    gameAbort?.abort();
+    generated = null;
+    void games.clearUniverses().catch(() => {});
+  };
+  handle('game:eula', () => ({ accepted: games.eulaAccepted(), url: EULA_URL }));
+  handle('game:accept-eula', () => games.acceptEula());
+  handle('game:open-eula', () => shell.openExternal(EULA_URL));
   handle('editor:backups', () => requireEditor().backups());
   /** An object's key as the page sends it: a block's x, y, z or an entity's UUID. */
   const objectKeyOf = (value: unknown): NativeObjectKey => {
@@ -1442,14 +1556,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const e = requireEditor();
     return tracked(event, e, e.removeEntities(removeOpOf(op)));
   });
-  handle('editor:preview-restore', (event, op) => {
-    const e = requireEditor();
-    return tracked(event, e, e.previewRestore(restoreOf(op)));
-  });
-  handle('editor:restore', (event, op) => {
-    const e = requireEditor();
-    return tracked(event, e, e.restore(restoreOf(op)));
-  });
+  handle('editor:preview-restore', (event, op) => restoreStep(event, false, op));
+  handle('editor:restore', (event, op) => restoreStep(event, true, op));
   handle('editor:preview-terrain', (event, op) => {
     const e = requireEditor();
     return tracked(event, e, e.previewTerrain(terrainOf(op)));
@@ -1565,5 +1673,6 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     // A step still running stops; one that cannot (undo, redo, save) finishes on its own.
     editor?.cancel();
     editor = null;
+    forgetGenerated();
   });
 }

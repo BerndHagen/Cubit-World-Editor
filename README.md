@@ -36,7 +36,7 @@ Download the latest version from the [Releases](https://github.com/BerndHagen/Cu
 
 **Needs** Windows 10 or 11 (64-bit) and a graphics card with DirectX 12 (the 3D view runs on WebGPU). The 3D view draws with the textures of the Minecraft Java Edition you have installed; without it, Cubit fetches the game's files from Mojang once, the first time a world of that version is opened.
 
-**Where Cubit keeps things:** backups in `%LOCALAPPDATA%\Cubit\backups`, unsaved edits in `%LOCALAPPDATA%\Cubit\stages`, settings, pictures and the log in `%APPDATA%\Cubit`. Uninstalling leaves them, so no backup is lost; delete the folders to remove them.
+**Where Cubit keeps things:** backups in `%LOCALAPPDATA%\Cubit\backups`, unsaved edits in `%LOCALAPPDATA%\Cubit\stages`, settings, pictures and the log in `%APPDATA%\Cubit`, and there, under `game`, the game's servers and Java runtimes Cubit downloads from Mojang to regenerate land, with the worlds it last generated. Uninstalling leaves them, so no backup is lost; delete the folders to remove them.
 
 Before editing a world you care about, it is still wise to keep a copy of your own: Cubit backs a world up before its first change, but it is new software.
 
@@ -71,6 +71,8 @@ Before editing a world you care about, it is still wise to keep a copy of your o
 - **Terrain brushes**: erode, dilate, morph, raise, lower, gravity, snow, thaw, green, flora, splatter and heightmap, and all but the last two on a **whole selection** at once
 - **Trees**: 28 kinds grown as the game grows them, one at a click or a whole forest of mixed kinds on a selection or under the brush
 - **Biomes**: set, replace and paint them, and see them on the map
+- **Regenerate from the seed**: a selection as the world's own version of the game generates it, land, caves, ores, structures and biomes, made by that version's server in a world of its own and put back as one undoable step
+- **Game features and structures**: a tree, an ore vein, a village, a temple or any of the game's structure pieces, placed into the selection by the world's own version of the game's server, by its `place` command (1.19 on)
 - **Delete chunks** for the game to generate them anew, or **prune** a world down to an area and the chunks players spent time in
 - **Find blocks** in the world by name and state, nearest first, marked in the view, and **count** every block of a selection or the copy
 - **Inspect** any block's state, and chests, signs, spawners and mobs in place: a container's items, a sign's text on both sides, a mob's name, place, health and what it wears and holds, a spawner's mob and timing, every tag as a tree; **remove entities** by kind, sparing named ones, pets and villagers

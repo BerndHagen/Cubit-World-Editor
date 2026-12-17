@@ -11,16 +11,19 @@ export interface SettingsData {
   sources: string[];
   /** The schematic library's folder, once chosen. */
   structureFolder?: string;
+  /** When the user agreed to the Minecraft EULA, which running the game's server asks of them. */
+  minecraftEula?: string;
 }
 
 const DEFAULTS: SettingsData = { sources: [] };
 
 function sanitize(value: unknown): SettingsData {
   if (typeof value !== 'object' || value === null) return { ...DEFAULTS };
-  const { sources, structureFolder } = value as { sources?: unknown; structureFolder?: unknown };
+  const { sources, structureFolder, minecraftEula } = value as { sources?: unknown; structureFolder?: unknown; minecraftEula?: unknown };
   return {
     sources: Array.isArray(sources) ? sources.filter((s): s is string => typeof s === 'string') : [],
     ...(typeof structureFolder === 'string' && structureFolder.length > 0 ? { structureFolder } : {}),
+    ...(typeof minecraftEula === 'string' && minecraftEula.length > 0 ? { minecraftEula } : {}),
   };
 }
 

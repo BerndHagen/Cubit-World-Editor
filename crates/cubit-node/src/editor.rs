@@ -531,8 +531,11 @@ pub struct RestoreOperation {
     pub name: String,
     pub dimension: String,
     pub region: RegionSpec,
-    /// The backup's id, as the world's backups list it.
+    /// The backup's id, as the world's backups list it; empty with `generated`.
     pub backup: String,
+    /// A world the game's server generated the region in ([`Editor::prepare_game_world`]):
+    /// the region is put back as generated there, biomes too. The backup is then not read.
+    pub generated: Option<String>,
 }
 
 /// Hollowing or naturalizing a region.
@@ -1173,12 +1176,14 @@ struct RestoreSpec {
     dimension: Dimension,
     region: Region,
     backup: String,
+    generated: Option<std::path::PathBuf>,
 }
 
-/// The last region copied from a backup: Preview and Apply read it once.
+/// The last region copied from a backup or a generated world: Preview and Apply read it once.
 #[derive(Debug)]
 struct RestoreCopy {
     backup: String,
+    generated: Option<std::path::PathBuf>,
     dimension: Dimension,
     region: Region,
     copy: BackupCopy,
@@ -1195,9 +1200,21 @@ impl RestoreSpec {
     ) -> cubit_world::Result<(Operation, Vec<String>)> {
         let mut cached = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let hit = cached.as_ref().is_some_and(|c| {
-            c.backup == self.backup && c.dimension == self.dimension && c.region == self.region
+            c.backup == self.backup
+                && c.generated == self.generated
+                && c.dimension == self.dimension
+                && c.region == self.region
         });
-        if !hit {
+        if !hit && let Some(world) = &self.generated {
+            let copy = stage.copy_from_world(world, self.dimension, &self.region, true, progress)?;
+            *cached = Some(RestoreCopy {
+                backup: self.backup.clone(),
+                generated: self.generated.clone(),
+                dimension: self.dimension,
+                region: self.region.clone(),
+                copy,
+            });
+        } else if !hit {
             let store = crate::store();
             let folders = crate::backup_folders(stage.world())
                 .map_err(|e| cubit_world::Error::Edit { reason: e.to_string() })?;
@@ -1212,6 +1229,7 @@ impl RestoreSpec {
             let copy = stage.copy_from_backup(&store, &snapshot, self.dimension, &self.region, progress)?;
             *cached = Some(RestoreCopy {
                 backup: self.backup.clone(),
+                generated: None,
                 dimension: self.dimension,
                 region: self.region.clone(),
                 copy,
@@ -1220,7 +1238,17 @@ impl RestoreSpec {
         let copy = &cached.as_ref().expect("filled above").copy;
         let op = Operation::restore(self.name.clone(), self.dimension, self.region.clone(), copy)
             .ok_or_else(|| cubit_world::Error::Edit { reason: "the selection holds no blocks".into() })?;
-        Ok((op, restore_notes(copy, stage.world_version())))
+        let notes = if self.generated.is_some() {
+            match copy.absent.len() {
+                0 => Vec::new(),
+                n => vec![format!(
+                    "The game's server did not generate {n} chunks of the selection; they stay as they are."
+                )],
+            }
+        } else {
+            restore_notes(copy, stage.world_version())
+        };
+        Ok((op, notes))
     }
 }
 
@@ -2017,6 +2045,7 @@ impl Editor {
             dimension: dimension(&op.dimension)?,
             region: region(&op.region, &self.wand)?,
             backup: op.backup.clone(),
+            generated: op.generated.as_ref().map(std::path::PathBuf::from),
         })
     }
 
@@ -2694,6 +2723,32 @@ fn sign_side(c: &cubit_nbt::Compound, back: bool, dv: i32) -> SignSideView {
     SignSideView { lines, color, glowing }
 }
 
+#[derive(Debug)]
+pub struct PrepareGameWorldTask {
+    stage: Arc<Mutex<Stage>>,
+    dimension: Dimension,
+    dest: std::path::PathBuf,
+    centre: [i32; 2],
+    chunks: Vec<(i32, i32)>,
+    copy: bool,
+}
+
+impl Task for PrepareGameWorldTask {
+    type Output = Vec<i32>;
+    type JsValue = Vec<i32>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let copied: &[(i32, i32)] = if self.copy { &self.chunks } else { &[] };
+        stage.prepare_game_world(&self.dest, self.dimension, self.centre, copied).map_err(error)?;
+        Ok(self.chunks.iter().flat_map(|&(x, z)| [x, z]).collect())
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
 /// One part of a chunk: `blocks`, `entities` or `poi`, its tags and its size compressed.
 #[napi(object)]
 #[derive(Debug)]
@@ -3342,6 +3397,34 @@ impl Editor {
     #[napi]
     pub fn edit_object(&self, op: ObjectOperation) -> Result<AsyncTask<EditTask>> {
         Ok(self.task(Step::Apply(self.object_operation(&op)?)))
+    }
+
+    /// Makes `dest` a world for the game's server of this world's version
+    /// ([`cubit_world::game_world`]): the spawn in the middle of the region,
+    /// and with `copy`, the region's chunks as staged. Returns the chunks of
+    /// the region, as x, z pairs, for the server to generate or load.
+    #[napi]
+    pub fn prepare_game_world(
+        &self,
+        dimension_name: String,
+        dest: String,
+        region_spec: RegionSpec,
+        copy: bool,
+    ) -> Result<AsyncTask<PrepareGameWorldTask>> {
+        let region = region(&region_spec, &self.wand)?;
+        let bounds = region.bounds().ok_or_else(|| error("the selection holds no blocks"))?;
+        let chunks: Vec<(i32, i32)> =
+            bounds.chunks().filter(|&(x, z)| !region.chunk_test(x, z).is_empty()).collect();
+        let centre =
+            [(bounds.min[0] + bounds.max[0]).div_euclid(2), (bounds.min[2] + bounds.max[2]).div_euclid(2)];
+        Ok(AsyncTask::new(PrepareGameWorldTask {
+            stage: self.stage.clone(),
+            dimension: dimension(&dimension_name)?,
+            dest: dest.into(),
+            centre,
+            chunks,
+            copy,
+        }))
     }
 
     /// Everything stored of one chunk as the stage has it now; null where

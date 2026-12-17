@@ -57,3 +57,18 @@ test('the list keeps the newest jobs', () => {
   assert.equal(jobs.length, JOBS_KEPT);
   assert.equal(jobs[0]?.id, JOBS_KEPT + 5);
 });
+
+test('generating from the seed names what the game\'s server does, then the restore counts chunks again', () => {
+  const start = [startJob(1, 'preview', 'Regenerate from the seed', 0)];
+  const downloading = withProgress(start, { done: 1024 * 1024, total: 50 * 1024 * 1024, game: 'server', version: '1.21.11' })[0]!;
+  assert.match(progressText(downloading), /^Downloading the 1\.21\.11 server from Mojang, once: /);
+  const starting = withProgress(start, { done: 0, total: 0, game: 'start', version: '1.21.11' })[0]!;
+  assert.equal(progressText(starting), 'Starting the 1.21.11 server');
+  assert.equal(jobShare(starting), null);
+  const generating = withProgress(start, { done: 3, total: 16, game: 'generate', version: '1.21.11' })[0]!;
+  assert.equal(progressText(generating), 'Generating 3 of 16 chunks with the 1.21.11 server');
+  const restoring = withProgress([generating], { done: 2, total: 16 })[0]!;
+  assert.equal(restoring.game, null);
+  assert.equal(progressText(restoring), '2 of 16 chunks');
+  assert.equal(finishJob([generating], 1, 'done', {}, 5)[0]!.game, null);
+});

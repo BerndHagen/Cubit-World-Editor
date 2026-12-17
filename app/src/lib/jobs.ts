@@ -2,8 +2,8 @@
  * Jobs: the editor's steps as the Jobs tab lists them. One runs at a time;
  * a preview or an apply can be cancelled, which changes nothing.
  */
-import type { EditProgress, EditSummary, SaveStep } from '../shared/api';
-import { formatCount } from './format.ts';
+import type { EditProgress, EditSummary, GameStep, SaveStep } from '../shared/api';
+import { formatBytes, formatCount } from './format.ts';
 
 export type JobKind = 'preview' | 'apply' | 'undo' | 'redo' | 'save' | 'discard' | 'copy' | 'cut' | 'select' | 'find' | 'count' | 'trim';
 
@@ -22,6 +22,8 @@ export interface Job {
   total: number;
   /** The part of a save that runs; null for other jobs and before a save has started its first part. */
   step: SaveStep | null;
+  /** While the game's server generates land for it: what it does, and the game version whose server it is. */
+  game: { step: GameStep; version: string } | null;
   /** Null while it runs. */
   outcome: JobOutcome | null;
   /** Why it failed. */
@@ -73,7 +75,7 @@ export const runningLabel = (kind: JobKind) => RUNNING[kind];
 
 /** A new job, running. */
 export function startJob(id: number, kind: JobKind, name: string, now = Date.now()): Job {
-  return { id, kind, name, started: now, ended: null, done: 0, total: 0, step: null, outcome: null, error: null, summary: null, stopping: false };
+  return { id, kind, name, started: now, ended: null, done: 0, total: 0, step: null, game: null, outcome: null, error: null, summary: null, stopping: false };
 }
 
 /** The share done from 0 to 1, or null while the length is unknown. */
@@ -83,7 +85,9 @@ export function jobShare(job: Job): number | null {
 
 /** Jobs with the running one's progress updated; finished jobs keep theirs. */
 export function withProgress(jobs: Job[], progress: EditProgress): Job[] {
-  return jobs.map((j) => (j.outcome === null ? { ...j, done: progress.done, total: progress.total, step: progress.step ?? null } : j));
+  return jobs.map((j) =>
+    j.outcome === null ? { ...j, done: progress.done, total: progress.total, step: progress.step ?? null, game: progress.game ? { step: progress.game, version: progress.version ?? '' } : null } : j,
+  );
 }
 
 /** Jobs with one finished, newest first, keeping at most JOBS_KEPT. */
@@ -101,6 +105,7 @@ export function finishJob(jobs: Job[], id: number, outcome: JobOutcome, fields: 
             // A finished count is complete; a cancelled one stays where it stopped.
             done: outcome === 'done' && j.total > 0 ? j.total : j.done,
             step: null,
+            game: null,
           }
         : j,
     )
@@ -127,6 +132,22 @@ export function progressText(job: Job): string {
   if (job.kind === 'save' && job.step) {
     const step = SAVE_STEPS[job.step];
     return `Step ${step.index} of 4: ${step.text(formatCount(job.done), formatCount(job.total), job.total === 1)}`;
+  }
+  if (job.game) {
+    const { step, version } = job.game;
+    const bytes = job.total > 0 ? `: ${formatBytes(job.done)} of ${formatBytes(job.total)}` : '';
+    switch (step) {
+      case 'server':
+        return `Downloading the ${version} server from Mojang, once${bytes}`;
+      case 'java':
+        return `Downloading the Java runtime it runs on, once${bytes}`;
+      case 'start':
+        return `Starting the ${version} server`;
+      case 'generate':
+        return job.total > 0 ? `Generating ${formatCount(job.done)} of ${formatCount(job.total)} ${job.total === 1 ? 'chunk' : 'chunks'} with the ${version} server` : `Generating with the ${version} server`;
+      case 'stop':
+        return 'Saving the generated land';
+    }
   }
   if (job.kind === 'select') return job.done > 0 ? `${formatCount(job.done)} ${job.done === 1 ? 'block' : 'blocks'} found` : '';
   if (job.kind === 'find') return job.total > 0 ? `${formatCount(job.done)} of ${formatCount(job.total)} region files` : '';

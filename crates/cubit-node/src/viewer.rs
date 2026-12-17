@@ -76,6 +76,15 @@ pub struct PaletteTab {
     pub blocks: Vec<u32>,
 }
 
+/// The version's features, structures and structure templates, by id.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct WorldgenList {
+    pub features: Vec<String>,
+    pub structures: Vec<String>,
+    pub templates: Vec<String>,
+}
+
 /// The palette: every block of the world's version, and the creative
 /// inventory's tabs that hold any of them.
 #[napi(object)]
@@ -1095,6 +1104,14 @@ impl Task for BiomeMapTask {
 
 #[napi]
 impl Viewer {
+    /// What the game's `place` command can put into the world: the
+    /// version's features, structures and structure templates, by id.
+    #[napi]
+    pub fn worldgen(&self) -> WorldgenList {
+        let ids = self.mesher.assets().worldgen_ids();
+        WorldgenList { features: ids.features, structures: ids.structures, templates: ids.templates }
+    }
+
     /// The biomes of the world's game version, by name; for a Bedrock
     /// world, those of the Java version it is read as that Bedrock has, as
     /// only those can be written to it.

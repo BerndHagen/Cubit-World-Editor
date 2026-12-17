@@ -84,7 +84,7 @@ function CopyReport({ text }: { text: string }) {
     return () => clearTimeout(timer);
   }, [copied]);
   return (
-    <button className="button quiet" onClick={() => void api.copyText(text).then(() => setCopied(true))}>
+    <button className="button small" onClick={() => void api.copyText(text).then(() => setCopied(true))}>
       <Icon name={copied ? 'check' : 'copy'} />
       {copied ? 'Copied' : 'Copy report'}
     </button>
@@ -107,7 +107,7 @@ export function CheckPanel({ folder, check, onCancel }: Props) {
       <section className="check" aria-labelledby="check-heading" aria-live="polite">
         <div className="check-head">
           <h3 id="check-heading">Check</h3>
-          <button className="button quiet" onClick={onCancel}>
+          <button className="button small" onClick={onCancel}>
             Cancel
           </button>
         </div>

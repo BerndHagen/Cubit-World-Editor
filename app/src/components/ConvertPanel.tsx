@@ -156,7 +156,7 @@ export function ConvertPanel({ entry, state, onConvert, onCancel, onShow, onClos
     <section className="check convert" aria-labelledby="convert-heading" aria-live={running ? 'polite' : undefined}>
       <div className="check-head">
         <h3 id="convert-heading">Convert</h3>
-        <button className="button quiet" onClick={running ? onCancel : onClose}>
+        <button className="button small" onClick={running ? onCancel : onClose}>
           {running ? 'Cancel' : 'Close'}
         </button>
       </div>
@@ -214,7 +214,7 @@ export function ConvertPanel({ entry, state, onConvert, onCancel, onShow, onClos
                 <span className="convert-place mono" title={place}>
                   {place}
                 </span>
-                <button className="button quiet" onClick={() => void api.world.chooseConvertPlace().then((p) => p && setChosen(p), (e: Error) => setProblem(e.message))}>
+                <button className="button small" onClick={() => void api.world.chooseConvertPlace().then((p) => p && setChosen(p), (e: Error) => setProblem(e.message))}>
                   Change
                 </button>
               </div>

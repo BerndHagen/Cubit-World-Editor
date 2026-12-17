@@ -89,7 +89,7 @@ export function BackupsPanel({ folder, inUse, staged, onRestored }: Props) {
       <div className="backups-head">
         <h3 id="backups-title">Backups</h3>
         <button
-          className="button quiet"
+          className="button small"
           onClick={backUp}
           disabled={busy || inUse}
           title={inUse ? 'Close the world in Minecraft first' : 'Back up every file of the world now'}

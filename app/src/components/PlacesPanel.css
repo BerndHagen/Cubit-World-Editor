@@ -11,7 +11,8 @@
   min-width: 0;
   padding: 6px 12px;
   border-right: 1px solid var(--line);
-  overflow: hidden;
+  /* A short panel scrolls its facts rather than cutting them off. */
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -110,7 +111,7 @@
   height: 24px;
   display: grid;
   /* One set of widths for the header and every row, so the columns line up. */
-  grid-template-columns: minmax(90px, 1fr) 72px 112px 116px;
+  grid-template-columns: minmax(90px, 1fr) 72px 112px 72px;
   gap: 12px;
   align-items: center;
   padding: 0 12px;

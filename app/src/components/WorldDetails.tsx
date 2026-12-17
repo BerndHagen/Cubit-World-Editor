@@ -15,6 +15,8 @@ import './WorldDetails.css';
 
 interface Props {
   entry: LibraryEntry | null;
+  /** The world's picture as the library has drawn it, shown until its preview turns. */
+  poster: string | null;
   check: CheckState | undefined;
   /** True while another world is being checked. */
   busy: boolean;
@@ -50,7 +52,7 @@ function Fact({ label, children, mono = false }: { label: string; children: Reac
   );
 }
 
-export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, convert, convertOpen, onConvertOpen, onConvert, onCancelConvert, onShowWorld, onShowInFolder, onWorldData, onDiscardStaged, onChanged }: Props) {
+export function WorldDetails({ entry, poster, check, busy, onOpen, onOpenAt, onCheck, onCancelCheck, convert, convertOpen, onConvertOpen, onConvert, onCancelConvert, onShowWorld, onShowInFolder, onWorldData, onDiscardStaged, onChanged }: Props) {
   if (!entry) {
     return (
       <aside className="details details-empty" aria-label="World details">
@@ -71,7 +73,7 @@ export function WorldDetails({ entry, check, busy, onOpen, onOpenAt, onCheck, on
         <div className="details-hero">
           {/* The world turning around its spawn, with the dimensions it has chunks in. */}
           <div className="details-preview">
-            <WorldPreview folder={entry.folder} hasIcon={Boolean(w.icon)} hasSpawn={Boolean(w.spawn)} />
+            <WorldPreview folder={entry.folder} hasIcon={Boolean(w.icon)} hasSpawn={Boolean(w.spawn)} poster={poster} />
             <ul className="details-dims" aria-label="Dimensions">
               {DIMENSIONS.map((d) => {
                 const chunks = d.chunks(w);

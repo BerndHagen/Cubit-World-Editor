@@ -168,7 +168,7 @@ try {
   const welcome = (await page.locator('.welcome').innerText().catch(() => '')).replace(/\s+/g, ' ');
   check('Without worlds the page says how to bring one in', /Add your first world/.test(welcome) && /Drop a world folder anywhere on this window/.test(welcome), welcome.slice(0, 120));
   check('It names where it looked for the game\'s saves', welcome.includes(empty));
-  check('It offers Browse, and the toolbar only Add world', (await page.getByRole('button', { name: 'Browse for a folder' }).isVisible()) && (await page.locator('.app-filter').count()) === 0 && (await page.locator('.app-toolbar .app-add').isVisible()));
+  check('It offers Browse, and the toolbar only Add world', (await page.getByRole('button', { name: 'Browse for a folder' }).isVisible()) && (await page.locator('.app-filter').count()) === 0 && (await page.locator('.app-sources .app-add').isVisible()));
   check('No inspector stands empty beside it', (await page.locator('.details').count()) === 0);
   await page.screenshot({ path: path.join(out, '4-first-run.png') });
   check('No console errors on the first run', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));

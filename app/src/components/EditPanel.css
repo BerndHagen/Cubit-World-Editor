@@ -1,5 +1,6 @@
 .edit-panel {
-  width: 300px;
+  /* As wide as the user drags it, never leaving the view less than 480 px. */
+  width: clamp(260px, var(--inspector-width, 300px), calc(100% - 480px));
   flex: none;
   display: flex;
   flex-direction: column;

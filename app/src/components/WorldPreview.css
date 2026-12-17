@@ -27,6 +27,16 @@
   visibility: hidden;
 }
 
+/* The library's picture of the world, until the turning view is drawn or where it cannot be. */
+.world-preview-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+
 .world-preview-fallback {
   position: absolute;
   inset: 0;
@@ -56,6 +66,10 @@
 
 .world-preview-caption {
   left: 8px;
+  max-width: calc(100% - 50px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 3px 8px;
   color: var(--text-soft);
   font-size: var(--text-xs);

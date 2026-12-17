@@ -6,6 +6,7 @@ import { DropOverlay, useFileDrop } from './components/FileDrop';
 import { Icon } from './components/Icon';
 import { LibraryWelcome } from './components/LibraryWelcome';
 import { SourceTabs, sourceLabel } from './components/SourceTabs';
+import { Splitter, usePanelSize } from './components/Splitter';
 import { TitleBar } from './components/TitleBar';
 import { useWorldPictures } from './components/useWorldPictures';
 import { WorldDataPage } from './components/WorldDataPage';
@@ -57,6 +58,8 @@ export function App() {
   /** The world whose unsaved edits are about to be discarded, while the user is asked. */
   const [discarding, setDiscarding] = useState<LibraryEntry | null>(null);
   const filterInput = useRef<HTMLInputElement>(null);
+  /** The details pane's width, as the user drags it; kept between sessions. */
+  const detailsSize = usePanelSize('details', 384, 300, 640);
   const pictures = useWorldPictures(viewing === null && dataOf === null);
 
   const applyLibrary = useCallback((next: Library) => {
@@ -238,63 +241,68 @@ export function App() {
   return (
     <div className="app" data-ready={library !== null}>
       <TitleBar platform={api.platform} section="Library" />
-      <div className="app-body">
+      <div className="app-body" style={{ '--details-width': `${detailsSize.size}px` } as React.CSSProperties}>
         <main className="app-main">
-          <div className="app-toolbar">
+          <div className="app-sources">
             {library && !empty ? (
               <SourceTabs library={library} source={source} onSource={setSource} onRemove={removeSource} />
             ) : (
               <span className="app-toolbar-spacer" />
-            )}
-            {!empty && (
-              <>
-                <label className="field app-filter">
-                  <Icon name="search" />
-                  <input
-                    ref={filterInput}
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Filter worlds"
-                    aria-label="Filter worlds by name, folder or version"
-                    spellCheck={false}
-                  />
-                  <span className="kbd">Ctrl F</span>
-                </label>
-                <label className="app-sort">
-                  <span className="visually-hidden">Sort by</span>
-                  <select
-                    className="select"
-                    value={`${sort.key}:${sort.direction}`}
-                    onChange={(e) => {
-                      const [key, direction] = e.target.value.split(':') as [SortKey, Sort['direction']];
-                      setSort({ key, direction });
-                    }}
-                  >
-                    {SORTS.map((s) => (
-                      <option key={`${s.key}:${s.direction}`} value={`${s.key}:${s.direction}`}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="segmented app-view" role="radiogroup" aria-label="Show worlds as">
-                  <button role="radio" aria-checked={view === 'grid'} className={view === 'grid' ? 'active' : ''} onClick={() => chooseView('grid')} title="Pictures" aria-label="Pictures">
-                    <Icon name="grid" size={14} />
-                  </button>
-                  <button role="radio" aria-checked={view === 'list'} className={view === 'list' ? 'active' : ''} onClick={() => chooseView('list')} title="List" aria-label="List">
-                    <Icon name="list" size={14} />
-                  </button>
-                </div>
-                <button className="icon-button" onClick={reload} title="Reload the library (F5)" aria-label="Reload the library">
-                  <Icon name="refresh" />
-                </button>
-              </>
             )}
             <button className="button app-add" onClick={addSource} title="Add a world folder, a folder of worlds or a server folder; or drop one on the window">
               <Icon name="plus" />
               Add world
             </button>
           </div>
+          {!empty && library && (
+            <div className="app-toolbar">
+              <label className="field app-filter">
+                <Icon name="search" />
+                <input
+                  ref={filterInput}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Filter worlds"
+                  aria-label="Filter worlds by name, folder or version"
+                  spellCheck={false}
+                />
+                <span className="kbd">Ctrl F</span>
+              </label>
+              <label className="app-sort">
+                <span className="visually-hidden">Sort by</span>
+                <select
+                  className="select"
+                  value={`${sort.key}:${sort.direction}`}
+                  onChange={(e) => {
+                    const [key, direction] = e.target.value.split(':') as [SortKey, Sort['direction']];
+                    setSort({ key, direction });
+                  }}
+                >
+                  {SORTS.map((s) => (
+                    <option key={`${s.key}:${s.direction}`} value={`${s.key}:${s.direction}`}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="segmented app-view" role="radiogroup" aria-label="Show worlds as">
+                <button role="radio" aria-checked={view === 'grid'} className={view === 'grid' ? 'active' : ''} onClick={() => chooseView('grid')} title="Pictures" aria-label="Pictures">
+                  <Icon name="grid" size={14} />
+                </button>
+                <button role="radio" aria-checked={view === 'list'} className={view === 'list' ? 'active' : ''} onClick={() => chooseView('list')} title="List" aria-label="List">
+                  <Icon name="list" size={14} />
+                </button>
+              </div>
+              <button className="icon-button" onClick={reload} title="Reload the library (F5)" aria-label="Reload the library">
+                <Icon name="refresh" />
+              </button>
+              <span className="app-toolbar-spacer" />
+              {/* The status bar counts every world; narrowed by a folder or the filter, this says how many show. */}
+              <span className="app-count" role="status">
+                {entries.length === library.entries.length ? '' : `${formatCount(entries.length)} of ${formatQuantity(library.entries.length, 'world')} shown`}
+              </span>
+            </div>
+          )}
           {note && (
             <div className={`app-note${note.error ? ' error' : ''}`} role={note.error ? 'alert' : 'status'}>
               <span>{note.text}</span>
@@ -324,9 +332,14 @@ export function App() {
             </div>
           )}
         </main>
+        {!empty && <Splitter orientation="vertical" label="Width of the world's details" panel={detailsSize} grows={-1} />}
         {!empty && (
           <WorldDetails
             entry={entry}
+            poster={(() => {
+              const p = entry ? pictures.get(entry) : undefined;
+              return p?.kind === 'done' ? p.url : null;
+            })()}
             check={selected ? checks[selected] : undefined}
             busy={running !== null && running !== selected}
             onOpen={() => entry && open(entry.folder)}

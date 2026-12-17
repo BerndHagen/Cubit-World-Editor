@@ -35,6 +35,7 @@ import {
 } from '../lib/regions';
 import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as resizeBox, type Face } from '../lib/handles';
 import { formatBytes, formatCount, formatDate } from '../lib/format';
+import { FLY_SPEEDS, keptSpeed, stepSpeed } from '../lib/flight';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
@@ -58,6 +59,7 @@ import { boxLines, editName, entityAt, keyText, nearOf, objectBox, sameKey, stat
 import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_WORDS, NO_PINS, pinsFor, togglePin, type Pins } from '../lib/biomes';
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
+import { Splitter, usePanelSize } from './Splitter';
 import { WorldDataPage, type Marks } from './WorldDataPage';
 import { ChunkDataPage } from './ChunkDataPage';
 import { lookoutFor, markerLines, petOwnerKey, readsOnly, spawnOf } from '../lib/worldData';
@@ -76,8 +78,8 @@ const SELECTION_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 1];
 const REACH_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 0.7];
 /** The face of the selection under the pointer, ready to drag. */
 const HANDLE_COLOR = [1, 1, 1, 0.9];
-/** Minecraft's creative flight: about 11 blocks a second, twice that sprinting. */
-const FLY_SPEED = 11;
+const FLY_SPEED_KEY = 'cubit.flySpeed';
+/** Ctrl held flies this many times as fast, as sprinting does in the game. */
 const SPRINT = 2;
 /** How quickly flight reaches its speed, and how quickly it glides to a stop (per second). */
 const ACCELERATE = 10;
@@ -196,6 +198,23 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** The asked-for start, used by the first opening of its dimension only. */
   const pendingStart = useRef(startAt ?? null);
   const [distance, setDistance] = useState(16);
+  /** Flying speed in blocks a second, kept between sessions; the view's loop reads the ref. */
+  const [flySpeed, setFlySpeedState] = useState<number>(() => keptSpeed(localStorage.getItem(FLY_SPEED_KEY)));
+  const flySpeedRef = useRef(flySpeed);
+  /** What the speed is now, said over the view for a moment when the wheel changed it. */
+  const [speedNotice, setSpeedNotice] = useState<{ speed: number; at: number } | null>(null);
+  const setFlySpeed = useCallback((speed: number, fromWheel = false) => {
+    flySpeedRef.current = speed;
+    setFlySpeedState(speed);
+    localStorage.setItem(FLY_SPEED_KEY, String(speed));
+    if (fromWheel) setSpeedNotice({ speed, at: Date.now() });
+  }, []);
+  const setFlySpeedRef = useRef(setFlySpeed);
+  useEffect(() => {
+    if (!speedNotice) return;
+    const timer = setTimeout(() => setSpeedNotice(null), 1600);
+    return () => clearTimeout(timer);
+  }, [speedNotice]);
   const distanceRef = useRef(distance);
   const [phase, setPhase] = useState<Phase>({ kind: 'loading', message: 'Opening the world...' });
   const [stats, setStats] = useState<FrameStats & { fps: number; camera: Camera; speed: number; pending: number } | null>(null);
@@ -330,6 +349,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [chunkGrid, setChunkGrid] = useState(false);
   const [gridRange, setGridRange] = useState<[number, number]>([-64, 320]);
   const [mapOpen, setMapOpen] = useState(false);
+  /** The inspector's width and the activity panel's height, as the user drags them; kept between sessions. */
+  const inspectorSize = usePanelSize('inspector', 300, 260, 640);
+  const activitySize = usePanelSize('activity', 200, 96, 640);
   const [mapSpan, setMapSpan] = useState(256);
   const [cut, setCut] = useState<{ on: boolean; y: number }>({ on: false, y: 64 });
   // Biomes: the one set, those it only replaces, the version's list, and the map's layer.
@@ -1713,6 +1735,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   }, [wantedKey]);
   /** Cut-away on at the camera's height, or off. */
   const toggleCut = () => setCut((c) => (c.on ? { ...c, on: false } : { on: true, y: stats ? Math.floor(stats.camera.y) : c.y }));
+  /** A tool's button: the tool, or Look again when it is the tool already, so every tool can be put down as it was taken up. */
+  const toggleTool = (t: Tool) => setTool((now) => (now === t && t !== 'look' ? 'look' : t));
   const clearSelection = () => {
     setCorners(null);
     setShape(null);
@@ -1799,7 +1823,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       void doMove(move);
       return;
     }
-    if (document.pointerLockElement) return;
+    if (document.pointerLockElement) {
+      // A tool's key while flying lets the mouse go and takes the tool, so
+      // nobody has to know Esc first; the view's own toggles keep flying.
+      const letter = e.key.length === 1 && /[a-z]/i.test(e.key) ? e.key.toLowerCase() : '';
+      if (ctrl || e.altKey || !letter || 'wasd'.includes(letter)) return;
+      const viewToggle = letter === 'c' || letter === 'x' || (letter === 'm' && e.shiftKey);
+      if (!viewToggle) document.exitPointerLock();
+    }
     if (ctrl && e.key === 'Enter') {
       e.preventDefault();
       doApply();
@@ -1862,10 +1893,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'v') chooseMode('move');
     else if (e.key === 'Backspace' && tool === 'lasso' && shape && shape.kind !== 'wand') setShape(lassoUndo(shape));
     else if (e.key === 'Backspace' && tool === 'line' && linePoints.length > 0) setLinePoints(linePoints.slice(0, -1));
-    else if (e.key === 'Escape' && tool === 'line') setLinePoints([]);
-    else if (e.key === 'Escape' && tool === 'shape') setShapeAt(null);
-    else if (e.key === 'Escape' && tool === 'ruler') setMeasure(null);
-    else if (e.key === 'Escape' && (tool === 'select' || tool === 'lasso' || tool === 'wand')) clearSelection();
+    // Esc lets go of what is under way first: the points, the place, the measure, the selection; then of the tool.
+    else if (e.key === 'Escape' && tool === 'line' && linePoints.length > 0) setLinePoints([]);
+    else if (e.key === 'Escape' && tool === 'shape' && shapeAt) setShapeAt(null);
+    else if (e.key === 'Escape' && tool === 'ruler' && measure) setMeasure(null);
+    else if (e.key === 'Escape' && (tool === 'select' || tool === 'lasso' || tool === 'wand') && (corners || shape || parts.length > 0)) clearSelection();
+    else if (e.key === 'Escape' && tool !== 'look') setTool('look');
     else return;
     e.preventDefault();
   };
@@ -1890,7 +1923,6 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     let frame = 0;
     const keys = new Set<string>();
     const camera: Camera = { x: 0, y: 100, z: 0, yaw: 0, pitch: -0.3 };
-    let speed = FLY_SPEED;
     const velocity: [number, number, number] = [0, 0, 0];
     let overCanvas = false;
     // The cursor over the canvas in normalised device coordinates, while the pointer is free.
@@ -2142,6 +2174,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         if (keys.has('KeyD')) [wx, wz] = [wx - fz, wz + fx];
         const flat = Math.hypot(wx, wz) || 1;
         const up = (keys.has('Space') ? 1 : 0) - (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0);
+        const speed = flySpeedRef.current;
         const wanted = [(wx / flat) * speed * boost, up * speed * boost, (wz / flat) * speed * boost];
         for (let i = 0; i < 3; i++) {
           const rate = wanted[i] !== 0 ? ACCELERATE : GLIDE;
@@ -2207,7 +2240,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           fps = (fpsFrames * 1000) / (now - fpsTime);
           fpsFrames = 0;
           fpsTime = now;
-          setStats({ ...frameStats, fps, camera: { ...camera }, speed, pending });
+          setStats({ ...frameStats, fps, camera: { ...camera }, speed: flySpeedRef.current, pending });
         }
         frame = requestAnimationFrame(tick);
       };
@@ -2290,7 +2323,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      speed = Math.max(2, Math.min(400, speed * (e.deltaY < 0 ? 1.25 : 0.8)));
+      // A step of the speeds offered, as the game's spectator mode does; said over the view.
+      if (e.deltaY !== 0) setFlySpeedRef.current(stepSpeed(flySpeedRef.current, e.deltaY < 0 ? 1 : -1), true);
     };
     const onLeave = () => {
       cursor = null;
@@ -2490,9 +2524,19 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             );
           })}
         </div>
-        <label className="world-view-distance">
-          View distance
-          <select className="select" value={distance} onChange={(e) => setDistance(Number(e.target.value))}>
+        <label className="world-view-distance" title="Flying speed: how fast W A S D fly. The mouse wheel over the view changes it a step at a time; Ctrl held flies twice as fast.">
+          <span className="world-view-label">Flying speed</span>
+          <select className="select" aria-label="Flying speed" value={flySpeed} onChange={(e) => setFlySpeed(Number(e.target.value))}>
+            {FLY_SPEEDS.map((s) => (
+              <option key={s} value={s}>
+                {s} blocks/s
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="world-view-distance" title="View distance: how far around the camera chunks are drawn">
+          <span className="world-view-label">View distance</span>
+          <select className="select" aria-label="View distance" value={distance} onChange={(e) => setDistance(Number(e.target.value))}>
             {VIEW_DISTANCES.map((d) => (
               <option key={d} value={d}>
                 {d} chunks
@@ -2510,19 +2554,19 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             {world.version ?? '1.12'} read only
           </span>
         )}
-        <button className="button quiet" onClick={openData} title={bedrock ? "The world's settings, game rules and players: game mode, difficulty, spawn, time, weather" : "The world's settings and game rules: game mode, difficulty, spawn, time, weather"}>
+        <button className="button world-view-page" onClick={openData} title={bedrock ? "The world's settings, game rules and players: game mode, difficulty, spawn, time, weather" : "The world's settings and game rules: game mode, difficulty, spawn, time, weather"}>
           <Icon name="worldData" />
-          World data
+          <span className="world-view-label">World data</span>
           {dataPending > 0 && <span className="badge warning">{dataPending} not saved</span>}
         </button>
         <button
-          className="button quiet"
+          className="button world-view-page"
           onClick={openChunk}
           aria-disabled={bedrock || !dimension}
           title={bedrock ? 'Chunk data shows the stored tags of Java worlds; Bedrock keeps its chunks differently' : "Everything the game stores of the camera's chunk: its tags, its blocks by section, its mobs and items and its points of interest"}
         >
           <Icon name="chunk" />
-          Chunk data
+          <span className="world-view-label">Chunk data</span>
           {chunkPending > 0 && <span className="badge warning">{chunkPending} waiting</span>}
         </button>
         <div className="world-view-edit-state">
@@ -2547,11 +2591,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="undo" label="Undo" keys="Ctrl+Z" disabled={!ready || staged === 0} onClick={doUndo} />
         <ToolButton icon="redo" label="Redo" keys="Ctrl+Y" disabled={!ready || history.length === staged} onClick={doRedo} />
         <span className="world-view-tools-sep" />
-        <ToolButton icon="look" label="Look" keys="L" detail={LOOK_DETAIL} pressed={tool === 'look'} onClick={() => setTool('look')} />
-        <ToolButton icon="box" label="Box select" keys="B" pressed={tool === 'select'} onClick={() => setTool('select')} />
-        <ToolButton icon="lasso" label="Lasso" keys="O" detail="Takes the columns inside the corners, from the lowest block clicked to the highest, or the convex hull of the corners." pressed={tool === 'lasso'} onClick={() => setTool('lasso')} />
-        <ToolButton icon="wand" label="Magic wand" keys="M" pressed={tool === 'wand'} onClick={() => setTool('wand')} />
-        <ToolButton icon="inspect" label="Inspect" keys="I" detail="Click a chest, sign, spawner or mob to edit its data; entities show as outlined boxes." pressed={tool === 'inspect'} onClick={() => setTool('inspect')} />
+        <ToolButton icon="look" label="Look" keys="L" detail={LOOK_DETAIL} pressed={tool === 'look'} onClick={() => toggleTool('look')} />
+        <ToolButton icon="box" label="Box select" keys="B" pressed={tool === 'select'} onClick={() => toggleTool('select')} />
+        <ToolButton icon="lasso" label="Lasso" keys="O" detail="Takes the columns inside the corners, from the lowest block clicked to the highest, or the convex hull of the corners." pressed={tool === 'lasso'} onClick={() => toggleTool('lasso')} />
+        <ToolButton icon="wand" label="Magic wand" keys="M" pressed={tool === 'wand'} onClick={() => toggleTool('wand')} />
+        <ToolButton icon="inspect" label="Inspect" keys="I" detail="Click a chest, sign, spawner or mob to edit its data; entities show as outlined boxes." pressed={tool === 'inspect'} onClick={() => toggleTool('inspect')} />
         <span className="world-view-tools-sep" />
         <ToolButton icon="fill" label="Fill" keys="Shift+F" pressed={!inspectsTool && mode === 'fill'} onClick={() => chooseMode('fill')} />
         <ToolButton icon="replace" label="Replace" keys="R" pressed={!inspectsTool && mode === 'replace'} onClick={() => chooseMode('replace')} />
@@ -2575,17 +2619,17 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="openFile" label="Schematic library" keys="Ctrl+O" detail="Your .schem (WorldEdit), .nbt (structure block), .litematic, .mcstructure (Bedrock) and .schematic (MCEdit) files as pictures, from any game version" disabled={!editorReady} onClick={() => setLibraryOpen(true)} />
         <ToolButton icon="saveFile" label="Save copy as file" keys="Ctrl+Shift+S" detail="As .schem, .nbt, .litematic or .mcstructure" disabled={!clipboard} onClick={() => void doSaveStructure()} />
         <span className="world-view-tools-sep" />
-        <ToolButton icon="pencil" label="Pencil" keys="P" pressed={tool === 'pencil'} onClick={() => setTool('pencil')} />
-        <ToolButton icon="brush" label="Brush" keys="U" pressed={tool === 'brush'} onClick={() => setTool('brush')} />
-        <ToolButton icon="sphere" label="Shape" keys="H" detail="A sphere, cylinder, cone or pyramid, placed with a click." pressed={tool === 'shape'} onClick={() => setTool('shape')} />
-        <ToolButton icon="line" label="Line" keys="N" detail="A line through the blocks clicked." pressed={tool === 'line'} onClick={() => setTool('line')} />
+        <ToolButton icon="pencil" label="Pencil" keys="P" pressed={tool === 'pencil'} onClick={() => toggleTool('pencil')} />
+        <ToolButton icon="brush" label="Brush" keys="U" pressed={tool === 'brush'} onClick={() => toggleTool('brush')} />
+        <ToolButton icon="sphere" label="Shape" keys="H" detail="A sphere, cylinder, cone or pyramid, placed with a click." pressed={tool === 'shape'} onClick={() => toggleTool('shape')} />
+        <ToolButton icon="line" label="Line" keys="N" detail="A line through the blocks clicked." pressed={tool === 'line'} onClick={() => toggleTool('line')} />
         <span className="world-view-tools-sep" />
         <ToolButton icon="grid" label="Chunk grid" keys="C" detail="Chunk corners in red, sections of the camera's chunk in blue, region file borders in yellow." pressed={chunkGrid} onClick={() => setChunkGrid((g) => !g)} />
         <ToolButton icon="map" label="Map" keys="Shift+M" detail="The loaded land from above; click it to go there." pressed={mapOpen} onClick={() => setMapOpen((o) => !o)} />
         <ToolButton icon="cutaway" label="Cut away" keys="X" detail="Leaves out the blocks above the camera's height, to see inside. The height is in the Places tab." pressed={cut.on} onClick={toggleCut} />
-        <ToolButton icon="ruler" label="Ruler" keys="Shift+I" pressed={tool === 'ruler'} onClick={() => setTool('ruler')} />
+        <ToolButton icon="ruler" label="Ruler" keys="Shift+I" pressed={tool === 'ruler'} onClick={() => toggleTool('ruler')} />
       </div>
-      <div className="world-view-work">
+      <div className="world-view-work" style={{ '--inspector-width': `${inspectorSize.size}px`, '--activity-height': `${activitySize.size}px` } as React.CSSProperties}>
       <div className="world-view-main">
       <div className={`world-view-stage${viewing && usesBlocks ? ' has-hotbar' : ''}`}>
         <canvas ref={canvas} className="world-view-canvas" data-ghost={ghostState} data-grab={grab ? `${'xyz'[grab.axis]}${grab.side > 0 ? '+' : '-'}` : undefined} tabIndex={0} aria-label={`3D view of ${name}`} />
@@ -2617,8 +2661,18 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           </div>
         )}
         {viewing && locked && <div className="world-view-crosshair" aria-hidden="true" />}
+        {speedNotice && (
+          <div key={speedNotice.at} className="world-view-toast" role="status">
+            Flying speed {speedNotice.speed} blocks/s
+          </div>
+        )}
         {viewing && !locked && tool === 'look' && (
           <div className="world-view-hint">Click to look around; W A S D to fly, Space and Shift to rise and sink, Esc to let go.</div>
+        )}
+        {viewing && locked && (
+          <div className="world-view-hint locked" role="status">
+            <span className="kbd">Esc</span> frees the mouse for the tools and panels · <span className="kbd">Ctrl</span> flies faster · the wheel changes speed
+          </div>
         )}
         {viewing && tool !== 'look' && (
           <div className={`world-view-hint${tool === 'select' && mode !== 'paste' && corners && !corners.b ? ' waiting' : ''}`} role="status">
@@ -2695,6 +2749,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         )}
         {viewing && usesBlocks && <Hotbar hotbar={hotbar} current={rows[activeRow]?.block ?? ''} sheet={palette?.sheet ?? null} onSelect={selectSlot} />}
       </div>
+      <Splitter orientation="horizontal" label="Height of the panel under the view" panel={activitySize} grows={-1} />
       <ActivityPanel
         history={history}
         jobs={jobs}
@@ -2703,6 +2758,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         tab={activityTab}
         onTab={setActivityTab}
         placesCount={`${bookmarks.length} ${bookmarks.length === 1 ? 'bookmark' : 'bookmarks'}`}
+        placesAction={
+          <button className="button small" disabled={phase.kind !== 'ready' || !stats || !dimension} onClick={bookmarkHere} title="Keeps where the camera is, by name  Ctrl+D">
+            <Icon name="plus" size={12} />
+            Bookmark here
+            <span className="kbd">Ctrl D</span>
+          </button>
+        }
         findCount={find.result && !find.result.cancelled ? `${formatCount(find.result.total)} found` : ''}
         countSummary={
           count.result && !count.result.cancelled
@@ -2767,7 +2829,6 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             places={placeRows}
             onGoTo={(x, y, z) => void goToCoordinates(x, y, z)}
             onGo={goToRow}
-            onBookmark={bookmarkHere}
             onRename={(id, name) => changeBookmarks(renameBookmark(bookmarks, id, name))}
             onRemove={(id) => changeBookmarks(removeBookmark(bookmarks, id))}
             cut={cut}
@@ -2780,6 +2841,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         }
       />
       </div>
+      <Splitter orientation="vertical" label="Width of the inspector" panel={inspectorSize} grows={-1} />
       {tool === 'inspect' ? (
         <ObjectPanel
           // Its own slot, side and view for each object picked.

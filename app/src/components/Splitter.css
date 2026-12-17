@@ -1,0 +1,71 @@
+/*
+ * The line between two panels. It takes no room of its own: 6 px to grab,
+ * pulled back over the border between the panels by margins of -3 px, its
+ * line lit while pointed at, dragged or focused.
+ */
+.splitter {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  touch-action: none;
+  outline: none;
+}
+
+.splitter.vertical {
+  width: 6px;
+  margin: 0 -3px;
+  cursor: col-resize;
+}
+
+.splitter.horizontal {
+  height: 6px;
+  margin: -3px 0;
+  cursor: row-resize;
+}
+
+/* The lit line, over the panel's own border. */
+.splitter::after {
+  content: '';
+  position: absolute;
+  background: transparent;
+  transition: background-color 120ms ease 80ms;
+  pointer-events: none;
+}
+
+.splitter.vertical::after {
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+}
+
+.splitter.horizontal::after {
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 2px;
+}
+
+.splitter:hover::after,
+.splitter.dragging::after,
+.splitter:focus-visible::after {
+  background: var(--accent-line);
+}
+
+.splitter.dragging::after,
+.splitter:focus-visible::after {
+  background: var(--accent);
+  transition: none;
+}
+
+body[data-resizing] {
+  user-select: none;
+}
+
+body[data-resizing='vertical'] * {
+  cursor: col-resize !important;
+}
+
+body[data-resizing='horizontal'] * {
+  cursor: row-resize !important;
+}

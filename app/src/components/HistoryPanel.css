@@ -1,5 +1,6 @@
 .history-panel {
-  height: 150px;
+  /* As tall as the user drags it, never leaving the view less than 160 px. */
+  height: clamp(96px, var(--activity-height, 200px), calc(100% - 160px));
   flex: none;
   display: flex;
   flex-direction: column;
@@ -86,6 +87,18 @@
 
 .history-notice.error {
   color: var(--danger);
+}
+
+/* A tab's own actions, at the right end of the tabs. */
+.history-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-notice + .history-actions {
+  margin-left: 0;
 }
 
 .history-table {

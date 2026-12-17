@@ -163,6 +163,40 @@ button[aria-disabled='true'] {
   color: var(--accent-strong);
 }
 
+/*
+ * A picture still being drawn: the place it will fill, with a slow sheen
+ * and what is happening, the same on library cards and the world's preview.
+ */
+.picture-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  background: linear-gradient(100deg, var(--surface-raised) 35%, var(--surface-hover) 50%, var(--surface-raised) 65%) 0 0 / 300% 100%;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+  animation: picture-loading 1.8s ease-in-out infinite;
+}
+
+@keyframes picture-loading {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picture-loading {
+    animation: none;
+  }
+}
+
 /* Read by screen readers, not shown. */
 .visually-hidden {
   position: absolute;

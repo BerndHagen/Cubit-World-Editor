@@ -25,7 +25,6 @@ interface Props {
   places: PlaceRow[];
   onGoTo(x: number, y: number | null, z: number): void;
   onGo(row: PlaceRow): void;
-  onBookmark(): void;
   onRename(id: string, name: string): void;
   onRemove(id: string): void;
   /** Blocks above `y` are left out of the view when `on`. */
@@ -154,11 +153,8 @@ export function PlacesPanel(props: Props) {
           <span role="columnheader">Place</span>
           <span role="columnheader">Dimension</span>
           <span role="columnheader">X Y Z</span>
-          <span role="columnheader" className="places-actions">
-            <button className="link-button" disabled={props.disabled || !here} onClick={props.onBookmark} title="Ctrl+D">
-              <Icon name="plus" size={14} />
-              Bookmark here
-            </button>
+          <span role="columnheader">
+            <span className="visually-hidden">Actions</span>
           </span>
         </div>
         <div className="places-body">

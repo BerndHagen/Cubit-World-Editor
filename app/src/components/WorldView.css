@@ -4,6 +4,34 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  container: world-view / inline-size;
+}
+
+/*
+ * A narrower window keeps every control of the bar over the view: first the
+ * two lists lose their labels (their values say what they are; the label
+ * stays as tooltip and name), then World data and Chunk data their words.
+ */
+@container world-view (max-width: 1380px) {
+  .world-view-distance .world-view-label {
+    display: none;
+  }
+}
+
+@container world-view (max-width: 1180px) {
+  /* Hidden as .visually-hidden is: the button keeps its name, its badge too. */
+  .world-view-page .world-view-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .world-view-page {
+    padding: 0 8px;
+  }
 }
 
 .world-view-toolbar {
@@ -189,6 +217,39 @@
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-soft);
+}
+
+/* What the mouse wheel did to the flying speed, at the top of the view for a moment. */
+.world-view-toast {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  background: rgb(21 23 25 / 88%);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--text);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: world-view-toast 1.6s ease forwards;
+}
+
+@keyframes world-view-toast {
+  0%,
+  75% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .world-view-toast {
+    animation: none;
+  }
 }
 
 /* The game's crosshair: a small plus that inverts what is behind it. */

@@ -311,13 +311,13 @@ export function StructureLibrary({ draw, onImport, onBrowse, onClose }: Props) {
           </div>
         )}
         <footer className="structures-foot">
-          <button className="link-button" onClick={() => void api.structures.openFolder().catch((e: Error) => setError(e.message))} disabled={!folder}>
+          <button className="button" onClick={() => void api.structures.openFolder().catch((e: Error) => setError(e.message))} disabled={!folder}>
             Open folder
           </button>
-          <button className="link-button" onClick={() => void chooseFolder()}>
+          <button className="button" onClick={() => void chooseFolder()}>
             Change folder
           </button>
-          <button className="link-button" onClick={onBrowse}>
+          <button className="button" onClick={onBrowse}>
             Browse other files…
           </button>
           <span className="structures-foot-gap" />

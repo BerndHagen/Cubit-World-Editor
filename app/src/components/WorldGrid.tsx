@@ -100,11 +100,13 @@ export function WorldGrid({ entries, selected, onSelect, onOpen, onAdd, picture,
             <div className="world-card-picture" aria-busy={p?.kind === 'drawing' || p?.kind === 'waiting'}>
               {p?.kind === 'done' ? (
                 <img src={p.url} alt="" draggable={false} />
-              ) : (
+              ) : p?.kind === 'none' || !w ? (
                 <div className="world-card-fallback" title={p?.kind === 'none' ? p.reason : undefined}>
                   <WorldIcon folder={e.folder} hasIcon={Boolean(w?.icon)} size={40} />
-                  {p?.kind === 'none' && <span>{w ? 'No picture yet' : ''}</span>}
+                  <span>{w ? 'No picture of this world' : 'This world cannot be read'}</span>
                 </div>
+              ) : (
+                <div className="picture-loading">Drawing the view from the spawn…</div>
               )}
               <div className="world-card-badges">
                 {staged > 0 && (

@@ -1,13 +1,36 @@
-/* Folders as tabs over the worlds; past the room there is, they scroll sideways. */
-.source-tabs {
+/* Folders as tabs over the worlds; past the room there is, they scroll sideways, with buttons at the ends. */
+.source-tabs-frame {
   flex: 1 1 auto;
   min-width: 0;
   align-self: stretch;
   display: flex;
   align-items: stretch;
+}
+
+.source-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
   gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.source-scroll {
+  flex: none;
+  align-self: center;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--text-soft);
+}
+
+.source-scroll:hover {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .source-tab-wrap {

@@ -1,5 +1,6 @@
 .details {
-  width: 384px;
+  /* As wide as the user drags it, never leaving the worlds less than 560 px. */
+  width: clamp(300px, var(--details-width, 384px), calc(100% - 560px));
   flex: none;
   display: flex;
   flex-direction: column;
@@ -8,12 +9,6 @@
   background: var(--surface);
   border-left: 1px solid var(--line);
   overflow-y: auto;
-}
-
-@media (max-width: 1279px) {
-  .details {
-    width: 336px;
-  }
 }
 
 .details-empty {

@@ -186,7 +186,7 @@ try {
   const { page, consoleErrors } = harness;
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
   await resize(page, 1440, 900);
-  const add = page.locator('.app-toolbar').getByRole('button', { name: 'Add world' });
+  const add = page.locator('.app-sources').getByRole('button', { name: 'Add world' });
   check('The library has an Add world button beside the list', await add.isVisible());
   check('The corner picture is gone', (await page.locator('.sidebar-art, .cubit-island').count()) === 0);
   const rows = () => page.locator('[data-world]').count();

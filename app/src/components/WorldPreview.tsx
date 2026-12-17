@@ -35,9 +35,23 @@ interface Gpu {
  * slowly as the game's title screen does: the chunks around the spawn,
  * drawn by the 3D view's renderer. Drag to look around by hand; the button
  * stops and starts the turning, and with reduced motion it stands still.
- * Without game files or chunks it shows the world's icon and why.
+ * Until it is drawn, and where it cannot be, it shows the world's picture
+ * from the library (`poster`), so a world looks the same on its card and
+ * here; without one, the place it will fill, or the world's icon and why.
  */
-export function WorldPreview({ folder, hasIcon, hasSpawn = true }: { folder: string; hasIcon: boolean; /** False where the world names no spawn on land it has: the preview stands over the middle of its land. */ hasSpawn?: boolean }) {
+export function WorldPreview({
+  folder,
+  hasIcon,
+  hasSpawn = true,
+  poster = null,
+}: {
+  folder: string;
+  hasIcon: boolean;
+  /** False where the world names no spawn on land it has: the preview stands over the middle of its land. */
+  hasSpawn?: boolean;
+  /** The world's picture as its library card shows it, when drawn. */
+  poster?: string | null;
+}) {
   const holder = useRef<HTMLDivElement>(null);
   const gpu = useRef<Gpu | null>(null);
   const scene = useRef<Preview | null>(null);
@@ -193,12 +207,19 @@ export function WorldPreview({ folder, hasIcon, hasSpawn = true }: { folder: str
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
     >
-      {state.kind !== 'ready' && (
-        <div className="world-preview-fallback">
-          <WorldIcon folder={folder} hasIcon={hasIcon} size={64} />
-          {state.kind === 'unavailable' && <p>{state.reason}</p>}
-        </div>
-      )}
+      {state.kind !== 'ready' && poster && <img className="world-preview-poster" src={poster} alt="" draggable={false} />}
+      {state.kind === 'loading' && !poster && <div className="picture-loading">Loading the land around the spawn…</div>}
+      {state.kind === 'unavailable' &&
+        (poster ? (
+          <span className="world-preview-caption" title={state.reason}>
+            The world's picture. {state.reason}
+          </span>
+        ) : (
+          <div className="world-preview-fallback">
+            <WorldIcon folder={folder} hasIcon={hasIcon} size={64} />
+            <p>{state.reason}</p>
+          </div>
+        ))}
       {state.kind === 'ready' && (
         <>
           <span className="world-preview-caption">{hasSpawn ? 'From the spawn.' : 'From the middle of its land.'} Drag to look around.</span>

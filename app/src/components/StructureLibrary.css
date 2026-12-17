@@ -175,6 +175,11 @@
   color: var(--text);
 }
 
+/* While the folder is read: what is happening, over a bar of unknown length. */
+.structures-reading .progress-bar {
+  width: 220px;
+}
+
 .structures-empty p {
   max-width: 460px;
   margin: 0;

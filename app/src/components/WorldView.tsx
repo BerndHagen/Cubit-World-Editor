@@ -83,12 +83,22 @@ const REACH_COLOR = [0x7f / 255, 0xcf / 255, 0x68 / 255, 0.7];
 /** The face of the selection under the pointer, ready to drag. */
 const HANDLE_COLOR = [1, 1, 1, 0.9];
 const FLY_SPEED_KEY = 'cubit.flySpeed';
+/** How long a word over the view stays: a figure such as the flying speed, and a sentence to read. */
+const SPEED_NOTICE_MS = 1600;
+const VIEW_NOTICE_MS = 3200;
+/** What a key that needs a selection says when there is none, and how to make one. */
+const SELECT_FIRST = 'select blocks first with Box select (B), the Lasso (O) or the Magic wand (M).';
 /** Ctrl held flies this many times as fast, as sprinting does in the game. */
 const SPRINT = 2;
 /** How quickly flight reaches its speed, and how quickly it glides to a stop (per second). */
 const ACCELERATE = 10;
 const GLIDE = 5;
 /** Keys that fly; the rest of the keyboard is left to the shortcuts. */
+/**
+ * How soon after Shift a key makes Shift a shortcut's (Shift+F) rather than sinking: about the time a
+ * hand takes from Shift to the letter. Shift held longer was sinking on purpose and keeps its height.
+ */
+const SHORTCUT_MS = 500;
 const FLY_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight']);
 /** Where a paste lands: amber, apart from the selection's green. */
 const PASTE_COLOR = [0xf2 / 255, 0xb8 / 255, 0x4b / 255, 1];
@@ -207,20 +217,27 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** Flying speed in blocks a second, kept between sessions; the view's loop reads the ref. */
   const [flySpeed, setFlySpeedState] = useState<number>(() => keptSpeed(localStorage.getItem(FLY_SPEED_KEY)));
   const flySpeedRef = useRef(flySpeed);
-  /** What the speed is now, said over the view for a moment when the wheel changed it. */
-  const [speedNotice, setSpeedNotice] = useState<{ speed: number; at: number } | null>(null);
-  const setFlySpeed = useCallback((speed: number, fromWheel = false) => {
-    flySpeedRef.current = speed;
-    setFlySpeedState(speed);
-    localStorage.setItem(FLY_SPEED_KEY, String(speed));
-    if (fromWheel) setSpeedNotice({ speed, at: Date.now() });
-  }, []);
+  /**
+   * A word over the view for a moment: the speed the wheel set, or why a key did nothing, so no key
+   * is ever silent. A sentence stays longer than a figure, to be read.
+   */
+  const [viewNotice, setViewNotice] = useState<{ text: string; ms: number; at: number } | null>(null);
+  const sayOverView = useCallback((text: string, ms = VIEW_NOTICE_MS) => setViewNotice({ text, ms, at: Date.now() }), []);
+  const setFlySpeed = useCallback(
+    (speed: number, fromWheel = false) => {
+      flySpeedRef.current = speed;
+      setFlySpeedState(speed);
+      localStorage.setItem(FLY_SPEED_KEY, String(speed));
+      if (fromWheel) sayOverView(`Flying speed ${speed} blocks/s`, SPEED_NOTICE_MS);
+    },
+    [sayOverView],
+  );
   const setFlySpeedRef = useRef(setFlySpeed);
   useEffect(() => {
-    if (!speedNotice) return;
-    const timer = setTimeout(() => setSpeedNotice(null), 1600);
+    if (!viewNotice) return;
+    const timer = setTimeout(() => setViewNotice(null), viewNotice.ms);
     return () => clearTimeout(timer);
-  }, [speedNotice]);
+  }, [viewNotice]);
   const distanceRef = useRef(distance);
   const [phase, setPhase] = useState<Phase>({ kind: 'loading', message: 'Opening the world...' });
   const [stats, setStats] = useState<FrameStats & { fps: number; camera: Camera; speed: number; pending: number } | null>(null);
@@ -1410,9 +1427,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** The tool or operation places blocks from the pattern, so the hotbar shows. */
   const usesBlocks = (tool === 'pencil' || PLACING(tool) || (tool === 'brush' && (brush.action === 'paint' || brush.action === 'splatter')) || (!inspectsTool && (mode === 'fill' || mode === 'replace' || mode === 'overlay' || (mode === 'formula' && formula.action === 'generate'))));
   /** A mode for the selection, leaving a tool whose inspector would hide it. */
+  // An operation works on the selection (Paste alone on the cursor): picked with no selection while
+  // looking around, it arms Box select, so the next drag in the view makes one instead of turning the camera.
   const chooseMode = (m: Mode) => {
     setMode(m);
-    if (inspectsTool) setTool('select');
+    if (inspectsTool || (tool === 'look' && !region && m !== 'paste')) setTool('select');
   };
   // Tamed animals go to the world's host, or its one player, until another is chosen.
   useEffect(() => {
@@ -1660,6 +1679,15 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   const clickRef = useRef(onBlockClick);
   clickRef.current = onBlockClick;
+  /** Box select by dragging: whether a press may start one now, and the box it makes, from the block pressed to the block under the cursor. */
+  const boxDragRef = useRef<{ allowed(): boolean; set(a: Vec3, b: Vec3): void }>({ allowed: () => false, set: () => {} });
+  boxDragRef.current = {
+    allowed: () => toolRef.current === 'select' && mode !== 'paste',
+    set: (a, b) => {
+      setShape(null);
+      setCorners({ a, b });
+    },
+  };
 
   // ----- Inspect: block entities and entities edited in place
 
@@ -1977,12 +2005,19 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const key = e.key.toLowerCase();
     if (ctrl && key === 'z' && !e.shiftKey) doUndo();
     else if (ctrl && (key === 'y' || (key === 'z' && e.shiftKey))) doRedo();
-    else if (ctrl && key === 's' && e.shiftKey) void doSaveStructure();
+    else if (ctrl && key === 's' && e.shiftKey) {
+      if (clipboard) void doSaveStructure();
+      else sayOverView('Nothing to save as a file: copy a selection with Ctrl+C first.');
+    }
     else if (ctrl && key === 's') void doSave();
     else if (ctrl && key === 'o') setLibraryOpen(editorReady);
-    else if (ctrl && key === 'c') void doCopy(false);
-    else if (ctrl && key === 'x') void doCopy(true);
-    else if (ctrl && key === 'v') startPaste();
+    else if ((ctrl && key === 'c') || (ctrl && key === 'x')) {
+      if (region && bounds) void doCopy(key === 'x');
+      else sayOverView(`Nothing to ${key === 'x' ? 'cut' : 'copy'}: ${SELECT_FIRST}`);
+    } else if (ctrl && key === 'v') {
+      if (clipboard) startPaste();
+      else sayOverView('Nothing to paste: copy a selection with Ctrl+C first, or open the schematic library with Ctrl+O.');
+    }
     else if (ctrl && key === 'g') {
       setActivityTab('places');
       // Once the tab is drawn.
@@ -2018,7 +2053,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'n' && e.shiftKey) chooseMode('naturalize');
     else if (key === 'l' && e.shiftKey) chooseMode('fluids');
     else if (e.key === 'Delete' && e.shiftKey) chooseMode('delete');
-    else if (e.key === 'Delete' && region && bounds) doDeleteBlocks();
+    else if (e.key === 'Delete') {
+      if (!region || !bounds) sayOverView(`Nothing to delete: ${SELECT_FIRST}`);
+      else if (globalProblem) sayOverView(globalProblem);
+      else doDeleteBlocks();
+    }
     else if (key === 'r' && e.shiftKey) chooseMode('restore');
     else if (key === 'h') setTool('shape');
     else if (key === 'n') setTool('line');
@@ -2063,6 +2102,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const keys = new Set<string>();
     const camera: Camera = { x: 0, y: 100, z: 0, yaw: 0, pitch: -0.3 };
     const velocity: [number, number, number] = [0, 0, 0];
+    /** The camera's height when Shift went down alone: a shortcut such as Shift+F takes back the sinking Shift began. */
+    let sinkFrom: { y: number; at: number } | null = null;
     let overCanvas = false;
     // The cursor over the canvas in normalised device coordinates, while the pointer is free.
     let cursor: [number, number] | null = null;
@@ -2396,19 +2437,31 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         document.exitPointerLock();
         return;
       }
+      const shift = (code: string) => code === 'ShiftLeft' || code === 'ShiftRight';
       if (!down) {
         keys.delete(e.code);
+        if (shift(e.code) && !keys.has('ShiftLeft') && !keys.has('ShiftRight')) sinkFrom = null;
         return;
       }
       const target = e.target as HTMLElement | null;
       const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
       const active = locked || dragLook || overCanvas || document.activeElement === element;
-      // Shift with another key is a shortcut, such as Shift+F: it stops sinking.
+      // Shift with another key is a shortcut, such as Shift+F: it stops sinking, and the camera goes back to
+      // the height it had when Shift went down, as if Shift had never flown it.
       if (!FLY_KEYS.has(e.code)) {
+        if (sinkFrom && e.timeStamp - sinkFrom.at < SHORTCUT_MS && (keys.has('ShiftLeft') || keys.has('ShiftRight'))) {
+          camera.y = sinkFrom.y;
+          velocity[1] = 0;
+        }
+        sinkFrom = null;
         keys.delete('ShiftLeft');
         keys.delete('ShiftRight');
       }
       if (!active || typing || !FLY_KEYS.has(e.code) || e.altKey) return;
+      // Shift going down with nothing else flying may yet be a shortcut's; another flying key makes it flight.
+      if (shift(e.code)) {
+        if (!keys.has('ShiftLeft') && !keys.has('ShiftRight') && keys.size === 0) sinkFrom = { y: camera.y, at: e.timeStamp };
+      } else sinkFrom = null;
       // Ctrl+S saves while the pointer is free; flying backwards fast waits for the look-around.
       if (!locked && (e.ctrlKey || e.metaKey) && e.code === 'KeyS') return;
       keys.add(e.code);
@@ -2450,6 +2503,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         camera.pitch = Math.max(-1.55, Math.min(1.55, camera.pitch - e.movementY * 0.0025));
       }
       if (stroke) strokeTo(e);
+      if (boxDrag) {
+        if (!boxDrag.moved && Math.abs(e.clientX - boxDrag.x) + Math.abs(e.clientY - boxDrag.y) > 3) boxDrag.moved = true;
+        if (boxDrag.moved) boxTo(boxDrag, e);
+      }
       if (document.pointerLockElement !== element) {
         const rect = element.getBoundingClientRect();
         const inside = e.clientX >= rect.left && e.clientX < rect.right && e.clientY >= rect.top && e.clientY < rect.bottom;
@@ -2559,10 +2616,34 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           else if (s.ending) finishStroke();
         });
     };
+    // Box select by dragging, as selection works elsewhere: pressed on one block and let go on
+    // another, the box between them, following the cursor while the button is held. A press let go
+    // where it was is a click, and the two-click way still picks a corner at a time.
+    let boxDrag: { x: number; y: number; a: Vec3 | null; moved: boolean; picking: boolean; next: MouseEvent | null } | null = null;
+    const boxTo = (d: NonNullable<typeof boxDrag>, e: MouseEvent) => {
+      // Until the pressed block is known, and while a pick is under way, only the latest move waits.
+      if (!d.a || d.picking) {
+        d.next = e;
+        return;
+      }
+      d.picking = true;
+      pickAtClick(e)
+        .then((hit) => !disposed && hit && boxDragRef.current.set(d.a!, [...hit.block] as Vec3))
+        .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }))
+        .finally(() => {
+          d.picking = false;
+          const next = d.next;
+          d.next = null;
+          if (next) boxTo(d, next);
+        });
+    };
+
     let rightPress: { x: number; y: number; at: number } | null = null;
     const onDown = (e: MouseEvent) => {
       // Focus for the movement keys, without the keyboard focus ring a click does not call for.
       element.focus({ focusVisible: false } as FocusOptions);
+      // A press starts afresh: a drag let go outside the view left no click to swallow.
+      swallowClick = false;
       const hb = handleBoxRef.current;
       if (e.button === 0 && hb && document.pointerLockElement !== element) {
         const hit = rayBox([camera.x, camera.y, camera.z], pointerRay(e), hb);
@@ -2570,6 +2651,19 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           faceDrag = { face: hit.face, start: hit.point, box: hb, whole: e.ctrlKey || e.metaKey, x: e.clientX, y: e.clientY, moved: false };
           return;
         }
+      }
+      if (e.button === 0 && document.pointerLockElement !== element && boxDragRef.current.allowed()) {
+        const d = { x: e.clientX, y: e.clientY, a: null, moved: false, picking: false, next: null } as NonNullable<typeof boxDrag>;
+        boxDrag = d;
+        pickAtClick(e)
+          .then((hit) => {
+            if (disposed || !hit) return;
+            d.a = [...hit.block] as Vec3;
+            const next = d.next;
+            d.next = null;
+            if (next) boxTo(d, next);
+          })
+          .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
       }
       if (e.button === 0 && PAINTING(toolRef.current) && document.pointerLockElement !== element && paintableRef.current && !stroke) {
         const pencil = toolRef.current === 'pencil';
@@ -2596,6 +2690,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         // A drag is not a click: the box keeps its corners.
         swallowClick = faceDrag.moved;
         faceDrag = null;
+      }
+      if (e.button === 0 && boxDrag) {
+        // A drag made the box, ending where the button was let go; the click that follows is not a corner.
+        if (boxDrag.moved) {
+          boxTo(boxDrag, e);
+          swallowClick = true;
+        }
+        boxDrag = null;
       }
       if (e.button === 2) dragLook = false;
       if (e.button === 0 && stroke) {
@@ -2827,13 +2929,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           </div>
         )}
         {viewing && locked && <div className="world-view-crosshair" aria-hidden="true" />}
-        {speedNotice && (
-          <div key={speedNotice.at} className="world-view-toast" role="status">
-            Flying speed {speedNotice.speed} blocks/s
+        {viewNotice && (
+          <div key={viewNotice.at} className="world-view-toast" role="status" style={{ animationDuration: `${viewNotice.ms}ms` }}>
+            {viewNotice.text}
           </div>
         )}
         {viewing && !locked && tool === 'look' && (
-          <div className="world-view-hint">Click to look around; W A S D to fly, Space and Shift to rise and sink, Esc to let go.</div>
+          <div className="world-view-hint">Click to look around; W A S D to fly, Space and Shift to rise and sink, Esc to let go. To edit, select blocks with Box select (B).</div>
         )}
         {viewing && locked && (
           <div className="world-view-hint locked" role="status">
@@ -2924,13 +3026,6 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         tab={activityTab}
         onTab={setActivityTab}
         placesCount={`${bookmarks.length} ${bookmarks.length === 1 ? 'bookmark' : 'bookmarks'}`}
-        placesAction={
-          <button className="button small" disabled={phase.kind !== 'ready' || !stats || !dimension} onClick={bookmarkHere} title="Keeps where the camera is, by name  Ctrl+D">
-            <Icon name="plus" size={12} />
-            Bookmark here
-            <span className="kbd">Ctrl D</span>
-          </button>
-        }
         findCount={find.result && !find.result.cancelled ? `${formatCount(find.result.total)} found` : ''}
         countSummary={
           count.result && !count.result.cancelled
@@ -2997,6 +3092,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             onGo={goToRow}
             onRename={(id, name) => changeBookmarks(renameBookmark(bookmarks, id, name))}
             onRemove={(id) => changeBookmarks(removeBookmark(bookmarks, id))}
+            onBookmark={bookmarkHere}
             cut={cut}
             onCut={setCut}
             onMove={(kind) => void doMove(kind)}
@@ -3333,8 +3429,8 @@ function toolHint(tool: Tool, mode: Mode): string {
   switch (tool) {
     case 'select':
       return mode === 'paste'
-        ? 'Click a block to paste onto it; [ and ] turn the paste.'
-        : 'Click a block for each corner; drag a face to resize, Ctrl+drag to move, or use the arrow keys (Ctrl grows, Alt shrinks).';
+        ? 'Click a block to place the paste there, then Apply (Ctrl+Enter) to paste it; [ and ] turn it.'
+        : 'Drag from one block to another, or click a block for each corner; drag a face to resize, Ctrl+drag to move, or use the arrow keys (Ctrl grows, Alt shrinks).';
     case 'lasso':
       return 'Click blocks for the corners; Backspace takes the last one back, Esc clears them.';
     case 'wand':

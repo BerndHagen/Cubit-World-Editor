@@ -26,10 +26,6 @@
   outline: none;
 }
 
-.convert-input:focus {
-  border-color: var(--accent);
-}
-
 .convert-place {
   overflow: hidden;
   font-size: var(--text-xs);

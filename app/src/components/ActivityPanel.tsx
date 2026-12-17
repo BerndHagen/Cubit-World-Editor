@@ -17,10 +17,9 @@ interface Props {
   onCancel(): void;
   tab: ActivityTab;
   onTab(tab: ActivityTab): void;
-  /** The Places tab's content, what its head says, and its action at the right of the tabs. */
+  /** The Places tab's content, and what its head says. */
   places: ReactNode;
   placesCount: string;
-  placesAction: ReactNode;
   /** The Find tab's content, and what its head says. */
   find: ReactNode;
   findCount: string;
@@ -33,7 +32,7 @@ interface Props {
 }
 
 /** The panel under the view: the staged operations, and the jobs that ran or run. */
-export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: setTab, places, placesCount, placesAction, find, findCount, count, countSummary, objects, objectsCount }: Props) {
+export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: setTab, places, placesCount, find, findCount, count, countSummary, objects, objectsCount }: Props) {
   const tabs = useRef<Record<ActivityTab, HTMLButtonElement | null>>({ history: null, jobs: null, places: null, find: null, count: null, objects: null });
   const applied = history.filter((h) => h.applied).length;
   const running = jobs.filter((j) => j.outcome === null).length;
@@ -112,7 +111,6 @@ export function ActivityPanel({ history, jobs, notice, onCancel, tab, onTab: set
             {notice.text}
           </span>
         )}
-        {tab === 'places' && <span className="history-actions">{placesAction}</span>}
       </div>
       <div className="history-content" role="tabpanel" id={`activity-panel-${tab}`} aria-labelledby={`activity-tab-${tab}`}>
         {tab === 'history' ? <HistoryTable history={history} /> : tab === 'jobs' ? <JobsTable jobs={jobs} onCancel={onCancel} /> : tab === 'places' ? places : tab === 'find' ? find : tab === 'count' ? count : objects}

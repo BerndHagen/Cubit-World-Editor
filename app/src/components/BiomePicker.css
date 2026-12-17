@@ -14,10 +14,6 @@
   outline: none;
 }
 
-.biome-search:focus {
-  border-color: var(--accent-line);
-}
-
 .biome-list {
   max-height: 196px;
   overflow-y: auto;

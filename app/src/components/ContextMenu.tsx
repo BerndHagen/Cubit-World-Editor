@@ -135,10 +135,9 @@ function Menu({ open, onClose }: { open: Open; onClose(restore: boolean): void }
     setPlace({ left, top });
   }, [open]);
 
-  // The first command it can do has focus, so the keyboard works at once.
+  // The menu itself has focus, so the keyboard works at once; as in Windows, no command is lit until pointed at or reached with the arrow keys.
   useEffect(() => {
-    if (!place) return;
-    box.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    if (place) box.current?.focus();
   }, [place]);
 
   // Anything else closes it: a press elsewhere, the window losing focus or changing size, a scroll.
@@ -163,8 +162,9 @@ function Menu({ open, onClose }: { open: Open; onClose(restore: boolean): void }
     const items = [...(box.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
     const go = (n: number) => items[(n + items.length) % items.length]?.focus();
+    // With nothing lit yet, Down starts at the first command and Up at the last.
     if (e.key === 'ArrowDown') go(i + 1);
-    else if (e.key === 'ArrowUp') go(i - 1);
+    else if (e.key === 'ArrowUp') go(i < 0 ? items.length - 1 : i - 1);
     else if (e.key === 'Home') go(0);
     else if (e.key === 'End') go(items.length - 1);
     else if (e.key === 'Escape') onClose(true);
@@ -187,6 +187,7 @@ function Menu({ open, onClose }: { open: Open; onClose(restore: boolean): void }
       className="context-menu"
       role="menu"
       aria-label="Commands"
+      tabIndex={-1}
       style={place ? { left: place.left, top: place.top } : { left: open.x, top: open.y, visibility: 'hidden' }}
       onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
@@ -200,6 +201,9 @@ function Menu({ open, onClose }: { open: Open; onClose(restore: boolean): void }
             role="menuitem"
             className={`context-menu-item${item.danger ? ' danger' : ''}`}
             disabled={item.disabled}
+            // The command under the pointer is the one lit, and the keys go on from it; leaving it lights none.
+            onPointerEnter={(e) => e.currentTarget.focus()}
+            onPointerLeave={(e) => e.currentTarget === document.activeElement && box.current?.focus()}
             onClick={() => {
               onClose(false);
               item.run();

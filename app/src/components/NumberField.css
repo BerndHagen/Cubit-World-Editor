@@ -11,10 +11,6 @@
   text-align: right;
 }
 
-.number-field:focus {
-  border-color: var(--accent-line);
-}
-
 /* Shown only: no field to type into, the value as text in the same place. */
 .number-field[readonly] {
   border-color: transparent;

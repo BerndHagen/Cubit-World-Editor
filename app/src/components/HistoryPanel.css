@@ -89,18 +89,6 @@
   color: var(--danger);
 }
 
-/* A tab's own actions, at the right end of the tabs. */
-.history-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.history-notice + .history-actions {
-  margin-left: 0;
-}
-
 .history-table {
   flex: 1;
   min-height: 0;

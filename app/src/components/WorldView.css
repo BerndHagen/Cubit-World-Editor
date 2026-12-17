@@ -223,7 +223,7 @@
   color: var(--text-soft);
 }
 
-/* What the mouse wheel did to the flying speed, at the top of the view for a moment. */
+/* A word at the top of the view for a moment: the flying speed the wheel set, or why a key did nothing. Its time is set where it is drawn. */
 .world-view-toast {
   position: absolute;
   left: 50%;
@@ -234,7 +234,9 @@
   background: rgb(21 23 25 / 88%);
   box-shadow: inset 0 0 0 1px var(--line-strong);
   color: var(--text);
-  white-space: nowrap;
+  max-width: calc(100% - 32px);
+  width: max-content;
+  text-align: center;
   pointer-events: none;
   animation: world-view-toast 1.6s ease forwards;
 }

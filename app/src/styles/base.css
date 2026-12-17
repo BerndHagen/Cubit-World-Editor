@@ -49,6 +49,19 @@ button[aria-disabled='true'] {
   box-shadow: var(--focus-ring);
 }
 
+/*
+ * Text fields and drop-down lists show focus on their own border, as Windows
+ * does, never with a ring around them: the one rule for every one of them;
+ * .field shows its input's focus the same way on its own border.
+ */
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']):focus,
+textarea:focus,
+select:focus {
+  outline: none;
+  box-shadow: none;
+  border-color: var(--accent);
+}
+
 .mono {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -118,17 +131,22 @@ button[aria-disabled='true'] {
   cursor: pointer;
 }
 
-.select:hover {
+/*
+ * Under the pointer, every field one types in or picks from shows it takes
+ * input the same way, as Windows' own text boxes and lists do: a lighter
+ * border. Not while focused (the accent border stays), read-only, disabled
+ * or marked invalid.
+ */
+.select:hover:not(:focus, :disabled),
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']):hover:not(:focus, [readonly], :disabled, [aria-invalid='true']),
+textarea:hover:not(:focus, [readonly], :disabled, [aria-invalid='true']),
+.field:hover:not(:has(input:focus, input:disabled)) {
   border-color: var(--text-muted);
 }
 
 .select option {
   background: var(--surface);
   color: var(--text);
-}
-
-.select:focus-visible {
-  border-color: var(--accent-line);
 }
 
 /* The one check box: native, in the accent colour */
@@ -234,8 +252,8 @@ button[aria-disabled='true'] {
   color: var(--text-muted);
 }
 
-.field:focus-within {
-  border-color: var(--accent-line);
+.field:has(input:focus) {
+  border-color: var(--accent);
 }
 
 .field input {
@@ -245,15 +263,6 @@ button[aria-disabled='true'] {
   border: 0;
   outline: none;
   color: var(--text);
-}
-
-/* The field shows the focus ring, once, around itself rather than its input. */
-.field input:focus-visible {
-  box-shadow: none;
-}
-
-.field:has(input:focus-visible) {
-  box-shadow: var(--focus-ring);
 }
 
 .field input::placeholder {

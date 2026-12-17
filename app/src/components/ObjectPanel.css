@@ -35,10 +35,6 @@
   outline: none;
 }
 
-.object-input:focus {
-  border-color: var(--accent-line);
-}
-
 .object-panel .object-field .object-input,
 .object-panel .object-field .select {
   height: 26px;

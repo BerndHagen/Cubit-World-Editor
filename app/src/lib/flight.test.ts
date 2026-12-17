@@ -14,6 +14,10 @@ test('the wheel steps through the speeds offered and stops at their ends', () =>
   assert.ok(FLY_SPEEDS.includes(FLY_SPEED as (typeof FLY_SPEEDS)[number]));
 });
 
+test('the view starts at 22 blocks a second', () => {
+  assert.equal(FLY_SPEED, 22);
+});
+
 test('a kept speed is used only if it is one of the list', () => {
   assert.equal(keptSpeed('64'), 64);
   assert.equal(keptSpeed('65'), FLY_SPEED);

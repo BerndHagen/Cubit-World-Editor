@@ -89,11 +89,6 @@
   line-height: 18px;
 }
 
-.edit-formula:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
 .edit-formula-example {
   width: 100%;
 }
@@ -138,11 +133,6 @@
   background: var(--input);
   color: var(--text);
   outline: none;
-}
-
-.edit-block:focus,
-.edit-weight:focus {
-  border-color: var(--accent-line);
 }
 
 .edit-meta {
@@ -329,10 +319,6 @@
   background: var(--input);
   color: var(--text);
   outline: none;
-}
-
-.edit-trim input:focus {
-  border-color: var(--accent-line);
 }
 
 .edit-turn-value {

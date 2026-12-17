@@ -4,6 +4,7 @@ import { api } from '../api';
 import { formatBytes, formatCount } from '../lib/format';
 import type { StructureEntry, StructureFolder, StructurePictureInfo, StructurePreview } from '../shared/api';
 import { Icon } from './Icon';
+import { ProgressBar } from './ProgressBar';
 import './StructureLibrary.css';
 
 /** A picture's size in pixels: 16 by 10, sharp on a card at twice the scale. */
@@ -276,8 +277,9 @@ export function StructureLibrary({ draw, onImport, onBrowse, onClose }: Props) {
             </button>
           </div>
         ) : !listing ? (
-          <div className="structures-empty" aria-busy="true">
+          <div className="structures-empty structures-reading" aria-busy="true">
             <p>Reading the folder…</p>
+            <ProgressBar value={null} label="Reading the folder" />
           </div>
         ) : !folder ? (
           <div className="structures-empty">
@@ -355,7 +357,8 @@ function Card({ file, picture, selected, onSelect, onOpen }: { file: StructureEn
   if (picture?.kind === 'done' && picture.url) art = <img src={picture.url} alt="" draggable={false} />;
   else if (picture?.kind === 'done') art = <span className="structure-note">{picture.info.tooLarge ? 'Too large to draw' : 'No blocks'}</span>;
   else if (picture?.kind === 'failed') art = <span className="structure-note error">{picture.message}</span>;
-  else art = <span className="structure-note">{picture?.kind === 'drawing' ? 'Drawing…' : ''}</span>;
+  // Until its picture is there, the shared placeholder: the sheen, and whether it is drawn now or waits its turn.
+  else art = <div className="picture-loading">{picture?.kind === 'drawing' ? 'Drawing…' : 'Waiting to draw…'}</div>;
   return (
     <div
       className={`structure-card${selected ? ' selected' : ''}`}
@@ -367,7 +370,7 @@ function Card({ file, picture, selected, onSelect, onOpen }: { file: StructureEn
       onClick={onSelect}
       onDoubleClick={onOpen}
     >
-      <div className="structure-art" aria-busy={picture?.kind === 'drawing'}>
+      <div className="structure-art" aria-busy={picture === undefined || picture.kind === 'waiting' || picture.kind === 'drawing'}>
         {art}
         {info && info.scale > 1 && picture?.kind === 'done' && picture.url && <span className="structure-scale">Drawn 1:{info.scale}</span>}
       </div>

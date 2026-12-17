@@ -1,5 +1,5 @@
-/** Minecraft's creative flight: about 11 blocks a second, twice that sprinting. */
-export const FLY_SPEED = 11;
+/** The speed the view starts at: Minecraft's creative flight while sprinting, about 22 blocks a second (11 without). */
+export const FLY_SPEED = 22;
 
 /** The flying speeds offered, in blocks a second: chosen in the bar over the view, or a step at a time with the mouse wheel. */
 export const FLY_SPEEDS = [2, 3, 5, 8, 11, 16, 22, 32, 48, 64, 96, 128, 192, 256, 400] as const;
@@ -11,7 +11,7 @@ export function stepSpeed(speed: number, direction: 1 | -1): number {
   return [...list].reverse().find((s) => s < speed) ?? list[0]!;
 }
 
-/** A kept speed if it is one of the list's, else the game's. */
+/** A kept speed if it is one of the list's, else the one the view starts at. */
 export function keptSpeed(value: string | null): number {
   const n = Number(value);
   return (FLY_SPEEDS as readonly number[]).includes(n) ? n : FLY_SPEED;

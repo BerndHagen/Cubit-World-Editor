@@ -106,7 +106,7 @@ try {
 
   await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('b');
-  check('Before a click the hint asks for the first corner', /^Click a block for the first corner/.test(await hint()), await hint());
+  check('Before a click the hint says how to make a box: a drag, or a click for each corner', /^Drag from one block to another .* or click a block for each corner/.test(await hint()), await hint());
   await page.mouse.move(at(0.5).x, at(0.5).y);
   await page.waitForTimeout(400);
   const plain = await shot();

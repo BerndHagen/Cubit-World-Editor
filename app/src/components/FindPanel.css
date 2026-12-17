@@ -25,10 +25,6 @@
   outline: none;
 }
 
-.find-query input:focus {
-  border-color: var(--accent-line);
-}
-
 .find-query .button,
 .find-query .select {
   height: 24px;

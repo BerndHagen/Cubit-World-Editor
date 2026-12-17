@@ -4,8 +4,9 @@
 // step; right clicks open the world's, the text field's and the view's
 // commands, and the text field's copy and paste work; a tool's button puts
 // it down again (the ruler too); Esc cancels, then goes back to Look; a
-// tool's key while flying frees the mouse; the splitters move by keys; the
-// mouse wheel changes the flying speed and the list says so.
+// tool's key while flying frees the mouse; an operation picked in Look with
+// nothing selected takes Box select; the splitters move by keys; the mouse
+// wheel changes the flying speed and the list says so.
 //
 //   CUBIT_SAVES=<folder with BuildMuseum> node scripts/shortcuts-check.mjs [output folder]
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -75,6 +76,21 @@ try {
   const worldMenu = await menuItems();
   check("Right click on a world opens its commands", worldMenu.some((t) => t.startsWith('Open BuildMuseum')) && worldMenu.some((t) => t.startsWith('Show in folder')) && worldMenu.some((t) => t.startsWith('Check world')), worldMenu.join(' | '));
   const focusedFirst = await page.evaluate(() => document.activeElement?.closest('.context-menu') !== null);
+  // As in Windows, nothing is lit when it opens: a lit command has the accent tint, painted only on focus.
+  const lit = () =>
+    page.locator('.context-menu [role="menuitem"]').evaluateAll((els) => {
+      const ground = (el) => getComputedStyle(el).backgroundColor;
+      return els.filter((el) => ground(el) !== 'rgba(0, 0, 0, 0)').map((el) => el.textContent?.trim() ?? '');
+    });
+  const litOnOpen = await lit();
+  await page.keyboard.press('ArrowDown');
+  const litByKey = await lit();
+  const third = page.locator('.context-menu [role="menuitem"]:not(:disabled)').nth(2);
+  await third.hover();
+  const litByPointer = await lit();
+  const thirdText = (await third.textContent())?.trim();
+  const firstText = (await page.locator('.context-menu [role="menuitem"]:not(:disabled)').first().textContent())?.trim();
+  check('Nothing is lit when the menu opens; Down lights the first command, the pointer the one under it, one at a time', litOnOpen.length === 0 && litByKey.length === 1 && litByKey[0] === firstText && litByPointer.length === 1 && litByPointer[0] === thirdText, `open [${litOnOpen}] down [${litByKey}] pointer [${litByPointer}]`);
   await page.keyboard.press('Escape');
   check('The menu takes the keyboard and Esc closes it', focusedFirst && (await page.locator('.context-menu').count()) === 0);
 
@@ -135,10 +151,86 @@ try {
   await page.keyboard.press('Escape');
   check('Esc with nothing under way goes back to Look', (await pressed()).some((t) => t.startsWith('Look')), (await pressed()).join(', '));
 
+  // Shift is sinking and a shortcut's modifier: Shift+F at a hand's pace leaves the camera's height as it was
+  // (Shift held alone still sinks, at the end). The height is read from the status bar, at a tenth of a block.
+  const cameraY = async () => Number((await page.locator('.world-view-status').innerText()).trim().split(/\s+/)[1]);
+  await canvas.focus();
+  await page.waitForTimeout(400);
+  const y0 = await cameraY();
+  await page.keyboard.down('Shift');
+  await page.waitForTimeout(150);
+  await page.keyboard.press('f');
+  await page.keyboard.up('Shift');
+  await page.waitForTimeout(800);
+  const y1 = await cameraY();
+  check('Shift+F at a hand\'s pace keeps the camera where it was', y1 === y0, `${y0} -> ${y1}`);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+
+  // An operation picked while looking around with nothing selected arms Box select, so a drag makes the selection it needs.
+  await blur();
+  await page.keyboard.press('g');
+  const armed = await pressed();
+  check('An operation picked in Look with nothing selected takes Box select', armed.some((t) => t.startsWith('Box select')), armed.join(', '));
+  await page.keyboard.press('Escape');
+
+  // A drop-down list keeps its focus border while the pointer is over it, as when its list is open.
+  const speedList = page.getByRole('combobox', { name: 'Flying speed' });
+  await speedList.focus();
+  await speedList.hover();
+  const speedBorder = await speedList.evaluate((el) => getComputedStyle(el).borderTopColor);
+  check('A focused drop-down list keeps its focus border under the pointer', speedBorder === 'rgb(164, 212, 108)', speedBorder);
+  await blur();
+
+  // With nothing selected or copied, no key is silent: each says what it needs, over the view.
+  const toastAfter = async (key) => {
+    await canvas.focus();
+    await page.keyboard.press(key);
+    return page.locator('.world-view-toast').innerText({ timeout: 2000 }).catch(() => '');
+  };
+  const silent = [];
+  for (const [key, said] of [['Delete', /^Nothing to delete: select blocks first with Box select \(B\)/], ['Control+c', /^Nothing to copy/], ['Control+x', /^Nothing to cut/], ['Control+v', /^Nothing to paste: copy a selection with Ctrl\+C first/]]) {
+    const text = await toastAfter(key);
+    if (!said.test(text)) silent.push(`${key}: "${text}"`);
+    await page.waitForTimeout(150);
+  }
+  check('Del, Ctrl+C, Ctrl+X and Ctrl+V with nothing to act on say why over the view', silent.length === 0, silent.join('; '));
+  const lookHint = await page.locator('.world-view-hint').first().innerText().catch(() => '');
+  check('The Look hint says how to start editing', /select blocks with Box select \(B\)/.test(lookHint), lookHint);
+
+  // A box dragged from one block to another is the box two clicks on those blocks make; the release sets no stray corner.
+  const v = await canvas.boundingBox();
+  const corners = async () => {
+    const values = [];
+    for (const name of ['From X', 'From Y', 'From Z', 'To X', 'To Y', 'To Z']) values.push(await page.getByRole('textbox', { name, exact: true }).inputValue({ timeout: 10000 }));
+    return values.join(' ');
+  };
+  await blur();
+  await page.keyboard.press('b');
+  const p1 = [v.x + v.width * 0.45, v.y + v.height * 0.6];
+  const p2 = [v.x + v.width * 0.56, v.y + v.height * 0.68];
+  await page.mouse.move(...p1);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(p1[0] + ((p2[0] - p1[0]) * i) / 8, p1[1] + ((p2[1] - p1[1]) * i) / 8);
+  await page.waitForTimeout(400);
+  const whileDragging = await page.getByRole('textbox', { name: 'To X', exact: true }).count();
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+  const dragged = await corners();
+  const draggedHint = await page.locator('.world-view-hint').first().innerText().catch(() => '');
+  await canvas.focus();
+  await page.keyboard.press('Escape');
+  await page.mouse.click(...p1);
+  await page.mouse.click(...p2);
+  await page.waitForTimeout(500);
+  const clicked = await corners();
+  check('Dragging from block to block selects the box two clicks select, shown while dragging', dragged === clicked && whileDragging > 0 && /^Selected /.test(draggedHint), `dragged ${dragged}, clicked ${clicked}, "${draggedHint.slice(0, 40)}"`);
+  await canvas.focus();
+  await page.keyboard.press('Escape');
+
   // A box on the floor in front of the spawn, deleted with Del and undone.
   await blur();
   await page.keyboard.press('b');
-  const v = await canvas.boundingBox();
   await page.mouse.click(v.x + v.width * 0.5, v.y + v.height * 0.62);
   await page.mouse.click(v.x + v.width * 0.52, v.y + v.height * 0.64);
   await page.getByRole('textbox', { name: 'From X', exact: true }).waitFor({ timeout: 10000 });
@@ -149,6 +241,13 @@ try {
       await f.press('Enter');
     }
   }
+  // With a selection, picking an operation in Look keeps Look: the camera still moves, the panel applies it.
+  await blur();
+  await page.keyboard.press('l');
+  await page.keyboard.press('g');
+  const kept = await pressed();
+  check('An operation picked in Look with a selection keeps Look', kept.some((t) => t.startsWith('Look')), kept.join(', '));
+  await page.keyboard.press('b');
   await canvas.focus();
   await page.keyboard.press('Delete');
   const deleted = await page.waitForFunction(() => /1 unsaved change/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true, () => false);
@@ -180,8 +279,8 @@ try {
   await page.waitForTimeout(300);
   const after = await speed.inputValue();
   const toast = await page.locator('.world-view-toast').innerText().catch(() => '');
-  check('The mouse wheel steps the flying speed, said over the view', before === '11' && after === '16' && /16 blocks\/s/.test(toast), `${before} -> ${after}, "${toast}"`);
-  await speed.selectOption('11');
+  check('The mouse wheel steps the flying speed, said over the view', before === '22' && after === '32' && /32 blocks\/s/.test(toast), `${before} -> ${after}, "${toast}"`);
+  await speed.selectOption('22');
 
   // The panel under the view grows by its splitter's keys.
   const panel = () => page.locator('.history-panel').evaluate((el) => el.getBoundingClientRect().height);
@@ -210,6 +309,16 @@ try {
   await page.screenshot({ path: path.join(out, 'shortcuts.png') });
   await page.keyboard.press('Escape');
   check('F1 lists the view\'s shortcuts', /Delete the selected blocks/.test(viewList) && /Flying speed/.test(viewList));
+  // Shift held on its own is still flight: it sinks.
+  await canvas.focus();
+  await page.waitForTimeout(300);
+  const ySink = await cameraY();
+  await page.keyboard.down('Shift');
+  await page.waitForTimeout(800);
+  await page.keyboard.up('Shift');
+  await page.waitForTimeout(800);
+  const ySunk = await cameraY();
+  check('Shift held alone sinks the camera', ySunk < ySink - 2, `${ySink} -> ${ySunk}`);
   check('No errors in the console', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 } finally {
   await harness.close();

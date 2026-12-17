@@ -228,7 +228,7 @@ export function growingBox(corners: Corners | null, hover: Vec3 | null): Box | n
 
 /** What the box tool's hint says: how to start, the corner set and what next, or the box chosen. */
 export function boxHint(corners: Corners | null, form: BoxForm = 'box'): string {
-  if (!corners) return 'Click a block for the first corner of the box.';
+  if (!corners) return 'Drag from one block to another to select the box between them, or click a block for each corner.';
   if (!corners.b) {
     const [x, y, z] = corners.a;
     return `First corner at ${x} ${y} ${z}. Now click the opposite corner; Esc starts again.`;

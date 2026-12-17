@@ -75,7 +75,7 @@ test('the first corner shows at once, and the box grows from it to the cursor', 
 });
 
 test('the hint says what the box tool waits for next', () => {
-  assert.match(boxHint(null), /first corner/);
+  assert.match(boxHint(null), /^Drag from one block to another/);
   assert.match(boxHint({ a: [-6, -61, -62], b: null }), /^First corner at -6 -61 -62\. Now click the opposite corner/);
   assert.match(boxHint({ a: [-6, -61, -62], b: [6, -61, -48] }), /^Selected 13 x 1 x 15, 195 blocks\./);
 });

@@ -55,7 +55,7 @@ try {
         if (c.querySelector('.structure-art img')) return { name, kind: 'picture', scaled: !!c.querySelector('.structure-scale') };
         const note = c.querySelector('.structure-note');
         if (note?.classList.contains('error')) return { name, kind: 'failed', text: note.textContent };
-        if (note && note.textContent && note.textContent !== 'Drawing…') return { name, kind: 'note', text: note.textContent };
+        if (note && note.textContent) return { name, kind: 'note', text: note.textContent };
         return { name, kind: 'pending' };
       }),
     );
@@ -73,7 +73,7 @@ try {
     }
     if (pending === 0) break;
     await grid.evaluate((el) => {
-      const firstPending = [...el.querySelectorAll('.structure-card')].find((c) => !c.querySelector('img') && !(c.querySelector('.structure-note')?.textContent ?? '').replace('Drawing…', ''));
+      const firstPending = [...el.querySelectorAll('.structure-card')].find((c) => !c.querySelector('img') && !c.querySelector('.structure-note'));
       firstPending?.scrollIntoView({ block: 'center' });
     });
     await page.waitForTimeout(500);

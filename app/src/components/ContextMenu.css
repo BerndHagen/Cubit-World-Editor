@@ -9,6 +9,12 @@
   flex-direction: column;
   border-radius: var(--radius);
   background: var(--surface-raised);
+  outline: none;
+}
+
+/* Its frame and shadow, kept when it has focus itself. */
+.context-menu,
+.context-menu:focus-visible {
   box-shadow:
     inset 0 0 0 1px var(--line-strong),
     0 8px 24px rgb(0 0 0 / 45%);
@@ -26,11 +32,11 @@
   white-space: nowrap;
 }
 
-.context-menu-item:hover:not(:disabled),
-.context-menu-item:focus-visible,
+/* One command lit at a time: the one pointed at or reached with the keys, which has focus. */
 .context-menu-item:focus {
   background: var(--accent-tint);
   outline: none;
+  box-shadow: none;
 }
 
 .context-menu-item:disabled {

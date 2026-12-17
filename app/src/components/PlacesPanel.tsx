@@ -27,6 +27,8 @@ interface Props {
   onGo(row: PlaceRow): void;
   onRename(id: string, name: string): void;
   onRemove(id: string): void;
+  /** Keeps where the camera is as a bookmark. */
+  onBookmark(): void;
   /** Blocks above `y` are left out of the view when `on`. */
   cut: { on: boolean; y: number };
   onCut(cut: { on: boolean; y: number }): void;
@@ -148,51 +150,60 @@ export function PlacesPanel(props: Props) {
           </div>
         </div>
       </div>
-      <div className="places-list" role="table" aria-label="Places">
-        <div className="places-row places-header" role="row">
-          <span role="columnheader">Place</span>
-          <span role="columnheader">Dimension</span>
-          <span role="columnheader">X Y Z</span>
-          <span role="columnheader">
-            <span className="visually-hidden">Actions</span>
-          </span>
+      <div className="places-list">
+        {/* The list's own command, in a row level with Go to on the left. */}
+        <div className="places-list-bar">
+          <button className="button" disabled={props.disabled || !here} onClick={props.onBookmark} title="Keeps where the camera is as a bookmark, named so you can find it again  Ctrl+D">
+            <Icon name="plus" size={14} />
+            Bookmark here
+          </button>
         </div>
-        <div className="places-body">
-          {props.places.length === 0 ? (
-            <p className="places-muted places-empty">No spawn, players or bookmarks yet.</p>
-          ) : (
-            props.places.map((row) => (
-              <div key={row.id} className="places-row" role="row">
-                <span role="cell" className="places-name">
-                  {row.kind === 'bookmark' ? (
-                    <NameField value={row.name} onCommit={(name) => props.onRename(row.id, name)} />
-                  ) : (
-                    <span title={row.name}>
-                      {row.name}
-                      <span className="places-kind">{row.kind === 'spawn' ? 'spawn' : 'player'}</span>
-                    </span>
-                  )}
-                </span>
-                <span role="cell">{DIMENSION_LABEL[row.dimension]}</span>
-                <span role="cell" className="mono">
-                  {row.position.map(Math.floor).join(' ')}
-                </span>
-                <span role="cell" className="places-actions">
-                  <button className="link-button" disabled={props.disabled} onClick={() => props.onGo(row)} aria-label={`Go to ${row.name}`}>
-                    Go
-                  </button>
-                  {row.kind === 'bookmark' ? (
-                    <button className="icon-button" aria-label={`Remove ${row.name}`} title="Remove" onClick={() => props.onRemove(row.id)}>
-                      <Icon name="close" size={14} />
+        <div className="places-table" role="table" aria-label="Places">
+          <div className="places-row places-header" role="row">
+            <span role="columnheader">Place</span>
+            <span role="columnheader">Dimension</span>
+            <span role="columnheader">X Y Z</span>
+            <span role="columnheader">
+              <span className="visually-hidden">Actions</span>
+            </span>
+          </div>
+          <div className="places-body">
+            {props.places.length === 0 ? (
+              <p className="places-muted places-empty">No spawn, players or bookmarks yet.</p>
+            ) : (
+              props.places.map((row) => (
+                <div key={row.id} className="places-row" role="row">
+                  <span role="cell" className="places-name">
+                    {row.kind === 'bookmark' ? (
+                      <NameField value={row.name} onCommit={(name) => props.onRename(row.id, name)} />
+                    ) : (
+                      <span title={row.name}>
+                        {row.name}
+                        <span className="places-kind">{row.kind === 'spawn' ? 'spawn' : 'player'}</span>
+                      </span>
+                    )}
+                  </span>
+                  <span role="cell">{DIMENSION_LABEL[row.dimension]}</span>
+                  <span role="cell" className="mono">
+                    {row.position.map(Math.floor).join(' ')}
+                  </span>
+                  <span role="cell" className="places-actions">
+                    <button className="link-button" disabled={props.disabled} onClick={() => props.onGo(row)} aria-label={`Go to ${row.name}`}>
+                      Go
                     </button>
-                  ) : (
-                    // The remove button's place, so Go stands in one column.
-                    <span className="places-no-remove" />
-                  )}
-                </span>
-              </div>
-            ))
-          )}
+                    {row.kind === 'bookmark' ? (
+                      <button className="icon-button" aria-label={`Remove ${row.name}`} title="Remove" onClick={() => props.onRemove(row.id)}>
+                        <Icon name="close" size={14} />
+                      </button>
+                    ) : (
+                      // The remove button's place, so Go stands in one column.
+                      <span className="places-no-remove" />
+                    )}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </div>
     </div>

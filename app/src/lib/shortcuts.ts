@@ -21,11 +21,13 @@ export const VIEW_SHORTCUTS: ShortcutGroup[] = [
       { keys: 'Click the view', does: 'Look around with the mouse (the Look tool)' },
       { keys: 'Right drag', does: 'Look around with any tool' },
       { keys: 'W A S D', does: 'Fly forward, left, back, right' },
-      { keys: 'Space / Shift', does: 'Rise / sink' },
+      { keys: 'Space', does: 'Rise' },
+      { keys: 'Shift', does: 'Sink' },
       { keys: 'Ctrl held', does: 'Fly twice as fast' },
       { keys: 'Mouse wheel', does: 'Flying speed a step faster or slower' },
       { keys: 'Esc', does: 'Free the mouse for the tools and panels' },
-      { keys: 'E / Q', does: 'Up a floor / down a floor' },
+      { keys: 'E', does: 'Up a floor' },
+      { keys: 'Q', does: 'Down a floor' },
       { keys: 'J', does: 'Onto the block under the cursor' },
       { keys: 'Shift+J', does: 'Through the wall ahead' },
       { keys: 'Ctrl+G', does: 'Go to coordinates, a player or a bookmark' },
@@ -48,7 +50,8 @@ export const VIEW_SHORTCUTS: ShortcutGroup[] = [
       { keys: 'Esc', does: 'Cancel what is under way, then back to Look' },
       { keys: '1 to 9', does: 'A block from the hotbar' },
       { keys: 'Middle click', does: 'Take the block under the cursor' },
-      { keys: '[ / ]', does: 'Brush smaller / larger; turn the paste' },
+      { keys: '[', does: 'Brush smaller; turn the paste counterclockwise' },
+      { keys: ']', does: 'Brush larger; turn the paste clockwise' },
     ],
   },
   {
@@ -79,12 +82,15 @@ export const VIEW_SHORTCUTS: ShortcutGroup[] = [
       { keys: 'Del', does: 'Delete the selected blocks' },
       { keys: 'Esc', does: 'Clear the selection' },
       { keys: 'Arrow keys', does: 'Move the box a block' },
-      { keys: 'Ctrl+arrow / Alt+arrow', does: 'Grow / shrink the box that way' },
+      { keys: 'Ctrl+Arrow', does: 'Grow the box that way' },
+      { keys: 'Alt+Arrow', does: 'Shrink the box that way' },
       { keys: 'Backspace', does: "Take back the lasso's or line's last point" },
-      { keys: 'Ctrl+C / Ctrl+X', does: 'Copy / cut the selection' },
+      { keys: 'Ctrl+C', does: 'Copy the selection' },
+      { keys: 'Ctrl+X', does: 'Cut the selection' },
       { keys: 'Ctrl+V', does: 'Paste' },
       { keys: 'Ctrl+Z', does: 'Undo' },
-      { keys: 'Ctrl+Y or Ctrl+Shift+Z', does: 'Redo' },
+      { keys: 'Ctrl+Y', does: 'Redo' },
+      { keys: 'Ctrl+Shift+Z', does: 'Redo' },
       { keys: 'Ctrl+S', does: 'Save into the world' },
       { keys: 'Ctrl+Shift+S', does: 'Save the copy as a file' },
       { keys: 'Ctrl+O', does: 'Schematic library' },
@@ -108,7 +114,8 @@ export const LIBRARY_SHORTCUTS: ShortcutGroup[] = [
   {
     title: 'Library',
     shortcuts: [
-      { keys: 'Arrow keys, Home, End', does: 'Choose a world' },
+      { keys: 'Arrow keys', does: 'Choose a world' },
+      { keys: 'Home / End', does: 'The first or the last world' },
       { keys: 'Enter or double click', does: 'Open it' },
       { keys: 'Right click or menu key', does: "The world's commands" },
       { keys: 'Ctrl+F', does: 'Filter the worlds' },
@@ -117,3 +124,74 @@ export const LIBRARY_SHORTCUTS: ShortcutGroup[] = [
     ],
   },
 ];
+
+/**
+ * One piece of a shortcut as the list draws it: a key on a keycap, words
+ * that are not keys (a mouse action, "held"), or what joins them: `+` within
+ * a chord and `/`, `or` or `,` between alternatives.
+ */
+export type KeyToken = { kind: 'key' | 'text' | 'plus' | 'sep'; text: string };
+
+/** Mouse actions, said in words rather than drawn as keys. */
+const MOUSE = /^(click the view|right drag|mouse wheel|middle click|right click|double click)$/i;
+/** Words that qualify a key rather than name one: "Ctrl held", "1 to 9", "Arrow keys". */
+const QUALIFIERS = new Set(['held', 'to', 'keys']);
+
+/** The pieces of `keys`, such as "Ctrl+Y or Ctrl+Shift+Z", in order. */
+export function keyTokens(keys: string): KeyToken[] {
+  const tokens: KeyToken[] = [];
+  const alternatives = keys.split(/(\s+\/\s+|\s+or\s+|,\s+)/);
+  for (const part of alternatives) {
+    if (/^(\s+\/\s+|\s+or\s+|,\s+)$/.test(part)) {
+      tokens.push({ kind: 'sep', text: part.trim() });
+      continue;
+    }
+    if (MOUSE.test(part.trim())) {
+      tokens.push({ kind: 'text', text: part.trim() });
+      continue;
+    }
+    if (/^menu key$/i.test(part.trim())) {
+      tokens.push({ kind: 'key', text: 'Menu' });
+      continue;
+    }
+    part.split('+').forEach((piece, i) => {
+      if (i > 0) tokens.push({ kind: 'plus', text: '+' });
+      for (const word of piece.trim().split(/\s+/).filter(Boolean)) {
+        tokens.push(QUALIFIERS.has(word.toLowerCase()) ? { kind: 'text', text: word } : { kind: 'key', text: word });
+      }
+    });
+  }
+  return tokens;
+}
+
+/**
+ * The groups split into `columns` runs, in their order, so the tallest run is
+ * as short as it can be: each group weighs its rows and its heading.
+ * Returns the index of the first group of each column.
+ */
+export function balanceColumns(weights: readonly number[], columns: number): number[] {
+  const n = weights.length;
+  const k = Math.max(1, Math.min(columns, n));
+  const sum = (a: number, b: number) => weights.slice(a, b).reduce((s, w) => s + w, 0);
+  // best[c][i]: the shortest tallest column putting groups i.. into c columns; cut[c][i]: where its first column ends.
+  const best: number[][] = Array.from({ length: k + 1 }, () => Array<number>(n + 1).fill(Infinity));
+  const cut: number[][] = Array.from({ length: k + 1 }, () => Array<number>(n + 1).fill(n));
+  best[0]![n] = 0;
+  for (let c = 1; c <= k; c++) {
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = i + 1; j <= n; j++) {
+        const tallest = Math.max(sum(i, j), best[c - 1]![j]!);
+        if (tallest < best[c]![i]!) {
+          best[c]![i] = tallest;
+          cut[c]![i] = j;
+        }
+      }
+    }
+  }
+  const starts: number[] = [];
+  for (let c = k, i = 0; c > 0 && i < n; c--) {
+    starts.push(i);
+    i = cut[c]![i]!;
+  }
+  return starts;
+}

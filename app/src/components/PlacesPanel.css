@@ -42,12 +42,6 @@
   outline: none;
 }
 
-.places-goto input:focus,
-.places-cut-y:focus,
-.places-name-input:focus {
-  border-color: var(--accent-line);
-}
-
 .places-goto .button {
   height: 24px;
 }
@@ -107,6 +101,26 @@
   flex-direction: column;
 }
 
+/* Level with the Go to row: the same top padding and control height. */
+.places-list-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 4px;
+}
+
+.places-list-bar .button {
+  height: 24px;
+}
+
+.places-table {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .places-row {
   height: 24px;
   display: grid;
@@ -157,10 +171,6 @@
   background: none;
   color: var(--text);
   outline: none;
-}
-
-.places-name-input:hover {
-  border-color: var(--line);
 }
 
 .places-actions {

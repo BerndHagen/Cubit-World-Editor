@@ -86,7 +86,7 @@ export function Splitter({ orientation, label, panel, grows }: Props) {
 
   return (
     <div
-      className={`splitter ${orientation}${dragging ? ' dragging' : ''}`}
+      className={`splitter ${orientation}`}
       role="separator"
       aria-orientation={orientation}
       aria-label={label}

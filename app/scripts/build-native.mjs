@@ -22,5 +22,9 @@ const built = {
 if (!built) throw new Error(`Unsupported platform ${process.platform}`);
 
 mkdirSync(path.join(appDir, 'native'), { recursive: true });
-copyFileSync(path.join(repo, 'target', profile, built), path.join(appDir, 'native', 'cubit_node.node'));
+// Where Cargo builds: its own answer, so CARGO_TARGET_DIR and .cargo/config are followed.
+const metadata = spawnSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+if (metadata.status !== 0) throw new Error(`cargo metadata failed: ${metadata.stderr}`);
+const targetDir = JSON.parse(metadata.stdout).target_directory;
+copyFileSync(path.join(targetDir, profile, built), path.join(appDir, 'native', 'cubit_node.node'));
 console.log(`Copied ${profile} core to native/cubit_node.node`);

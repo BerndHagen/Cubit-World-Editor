@@ -6,7 +6,7 @@
 // position into hover moves, and pointer lock leaves that cursor in the
 // middle of the window.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +24,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * app and removes its folders. `env` adds environment variables, such as
  * CUBIT_MINECRAFT for a game folder of the run's own.
  */
+/**
+ * Checks back worlds up, lock them, edit and save them: the worlds they are
+ * given must be copies. A link or junction in the saves folder leads to a
+ * world elsewhere, perhaps the real one, so it is refused.
+ */
+export function refuseLinkedWorlds(saves) {
+  for (const name of readdirSync(saves)) {
+    const entry = path.join(saves, name);
+    if (lstatSync(entry).isSymbolicLink()) {
+      throw new Error(`${entry} links to ${readlinkSync(entry)}: give the checks copies of worlds, never links to them`);
+    }
+  }
+}
+
 /** The last step a check finished, and when: what a stalled run reports. */
 const progress = { step: 'starting the app', at: Date.now() };
 
@@ -41,13 +55,16 @@ export function stepDone(name) {
  * closes the app too.
  */
 export async function launchApp({ saves, port = 9339, debug = false, env = {}, stallSeconds = 0, settings = null }) {
+  refuseLinkedWorlds(saves);
   const userData = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-data-'));
   // Settings to start with, such as the schematic library's folder.
   if (settings) writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
   const backups = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-backups-'));
   const stages = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-stages-'));
-  const app = spawn(electronPath, ['.', `--remote-debugging-port=${port}`], {
-    cwd: appDir,
+  // CUBIT_APP_EXE runs a packaged Cubit.exe, such as the installed one, instead of the built app in this folder.
+  const exe = process.env.CUBIT_APP_EXE;
+  const app = spawn(exe ?? electronPath, [...(exe ? [] : ['.']), `--remote-debugging-port=${port}`], {
+    cwd: exe ? path.dirname(exe) : appDir,
     env: { ...process.env, ...env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData, CUBIT_BACKUPS: backups, CUBIT_STAGES: stages, CUBIT_IGNORE_OS_MOUSE: '1' },
     stdio: 'ignore',
   });

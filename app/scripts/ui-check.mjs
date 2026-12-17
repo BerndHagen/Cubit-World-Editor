@@ -12,10 +12,12 @@ import { inflateSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 
-import { launchApp, repoDir as repo, resize as resizePage } from './harness.mjs';
+import { launchApp, refuseLinkedWorlds, repoDir as repo, resize as resizePage } from './harness.mjs';
 
 const saves = process.env.CUBIT_SAVES;
 if (!saves) throw new Error('Set CUBIT_SAVES to a folder with copies of worlds');
+// Before anything is locked or written beside them.
+refuseLinkedWorlds(saves);
 const out = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'cubit-ui-check'));
 mkdirSync(out, { recursive: true });
 

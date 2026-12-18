@@ -1,13 +1,18 @@
-// Takes the README's screenshots from the built app, on copies of worlds:
-// the library, the 3D view, a fill staged, the world data page
-// and a player's inventory. Nothing is saved into the worlds.
+// Takes the README's screenshots from the built app, on copies of worlds: the
+// 3D view, a fill staged, the library and a player's page. Nothing is saved
+// into the worlds given, and no real player is shown: the host of New World
+// gets an invented UUID, and items for the picture, in its copy.
 //
-//   CUBIT_SAVES=<folder with BuildMuseum, New World (a host with items) and 26.3> node scripts/readme-shots.mjs [output folder]
+//   CUBIT_SAVES=<folder with BuildMuseum, New World (a host) and 26.3> node scripts/readme-shots.mjs [output folder]
 //
-// The output folder defaults to the repository's images/ folder.
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+// CUBIT_SHOT_SKIN, a 64 x 64 skin image, is the player's skin; without it the
+// game's default face for the invented UUID is shown. Needs the command line
+// (cargo build --release). The output folder defaults to images/.
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { launchApp, repoDir, resize } from './harness.mjs';
 
@@ -17,14 +22,68 @@ const out = path.resolve(process.argv[2] ?? path.join(repoDir, 'images'));
 mkdirSync(out, { recursive: true });
 const WIDTH = 1600;
 const HEIGHT = 900;
+/** The first picture's camera: how far the mouse turns it, in pixels, and how long it rises. */
+const TURN = [330, 130];
+const RISE_MS = 900;
 
-const saves = mkdtempSync(path.join(os.tmpdir(), 'cubit-shots-'));
-for (const w of readdirSync(source, { withFileTypes: true }).filter((d) => d.isDirectory())) {
-  cpSync(path.join(source, w.name), path.join(saves, w.name), { recursive: true });
-  rmSync(path.join(saves, w.name, 'session.lock'), { force: true });
+const temp = mkdtempSync(path.join(os.tmpdir(), 'cubit-shots-'));
+const saves = path.join(temp, 'saves');
+mkdirSync(saves);
+for (const name of ['BuildMuseum', 'New World', '26.3']) {
+  cpSync(path.join(source, name), path.join(saves, name), { recursive: true });
+  rmSync(path.join(saves, name, 'session.lock'), { force: true });
 }
 
+// An invented player in place of the real one: every file named by a UUID, and the UUID in level.dat.
+const PLAYER = '7c0b1e5a-2d3f-4a6b-8c9d-0e1f2a3b4c55';
+const hosted = path.join(saves, 'New World');
+const bytesOf = (uuid) => Buffer.from(uuid.replace(/-/g, ''), 'hex');
+rmSync(path.join(hosted, 'level.dat_old'), { force: true });
+const real = new Set();
+for (const folder of ['playerdata', 'stats', 'advancements']) {
+  for (const name of readdirSync(path.join(hosted, folder))) {
+    const uuid = /^[0-9a-f-]{36}(?=\.)/.exec(name)?.[0];
+    if (!uuid || !name.endsWith(folder === 'playerdata' ? '.dat' : '.json')) {
+      rmSync(path.join(hosted, folder, name), { recursive: true });
+      continue;
+    }
+    real.add(uuid);
+    renameSync(path.join(hosted, folder, name), path.join(hosted, folder, name.replace(uuid, PLAYER)));
+  }
+}
+if (real.size !== 1) throw new Error(`New World should have one player, not ${real.size}`);
+for (const file of ['level.dat', `playerdata/${PLAYER}.dat`]) {
+  const nbt = gunzipSync(readFileSync(path.join(hosted, file)));
+  for (const uuid of real) {
+    for (let at = nbt.indexOf(bytesOf(uuid)); at >= 0; at = nbt.indexOf(bytesOf(uuid))) bytesOf(PLAYER).copy(nbt, at);
+  }
+  writeFileSync(path.join(hosted, file), gzipSync(nbt));
+}
+const cubit = path.join(repoDir, 'target', 'release', process.platform === 'win32' ? 'cubit.exe' : 'cubit');
+const items = [
+  ['head', 'netherite_helmet', 1], ['chest', 'elytra', 1], ['legs', 'netherite_leggings', 1], ['feet', 'netherite_boots', 1], ['offhand', 'totem_of_undying', 1],
+  [0, 'netherite_sword', 1], [1, 'netherite_pickaxe', 1], [2, 'bow', 1], [3, 'oak_log', 64], [4, 'stone_bricks', 64],
+  [5, 'lantern', 32], [6, 'cooked_beef', 48], [7, 'firework_rocket', 64], [8, 'water_bucket', 1],
+  [9, 'diamond', 23], [10, 'emerald', 41], [11, 'iron_ingot', 64], [12, 'gold_ingot', 18], [13, 'redstone', 64], [14, 'lapis_lazuli', 37],
+  [18, 'glass', 64], [19, 'copper_block', 64], [20, 'quartz_block', 64], [21, 'oak_planks', 64], [22, 'spruce_planks', 64],
+  [27, 'ender_pearl', 12], [28, 'golden_apple', 5], [29, 'arrow', 64], [30, 'torch', 64],
+];
+execFileSync(cubit, [
+  'player', hosted, 'host', 'set', 'game_mode', '0', ...['may_fly', 'flying', 'instabuild', 'invulnerable'].flatMap((key) => ['set', key, 'false']), 'set', 'health', '17', 'set', 'food', '18', 'set', 'xp_level', '34',
+  ...items.flatMap(([slot, id, n]) => ['item', 'inventory', String(slot), `minecraft:${id}`, String(n)]),
+  'name', 'inventory', '1', 'Deep Digger', 'style=gold,bold',
+  'lore', 'inventory', '1', '1', 'Found below the museum',
+  'enchantments', 'inventory', '1', 'minecraft:efficiency=5,minecraft:fortune=3,minecraft:unbreaking=3,minecraft:mending=1',
+  'damage', 'inventory', '1', '412',
+], { env: { ...process.env, CUBIT_BACKUPS: path.join(temp, 'backups') }, stdio: 'inherit' });
+
 const harness = await launchApp({ saves, stallSeconds: 240 });
+// The invented player's profile, as if looked up already, so the app asks Mojang nothing about it.
+const skins = path.join(harness.userData, 'skins');
+mkdirSync(skins, { recursive: true });
+const skin = process.env.CUBIT_SHOT_SKIN ? '0'.repeat(64) : null;
+if (skin) cpSync(process.env.CUBIT_SHOT_SKIN, path.join(skins, `${skin}.png`));
+writeFileSync(path.join(skins, 'profiles.json'), JSON.stringify({ [PLAYER]: { name: null, skin, fetched: Date.now() } }));
 try {
   const { page } = harness;
   const shot = async (name) => {
@@ -51,7 +110,6 @@ try {
   await page.locator('.details-open').click();
   await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
   await page.waitForTimeout(8000);
-  await shot('view');
 
   // ----- A box selected and a fill previewed, with the palette open.
   await press('b');
@@ -75,32 +133,37 @@ try {
   await press('Control+Enter');
   await page.waitForFunction(() => /1 unsaved change/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 });
   await page.waitForTimeout(2500);
+  // The inspector from its top: choosing the block scrolled it down.
+  await page.evaluate(() => document.querySelectorAll('*').forEach((e) => { if (e.scrollTop > 0) e.scrollTop = 0; }));
   await shot('fill');
   await press('Escape');
 
-  // ----- World data: settings and game rules.
-  await page.getByRole('button', { name: /^World data/ }).first().click();
-  const data = page.locator('.world-data:not([hidden])');
-  await data.locator('.world-data-card').first().waitFor({ timeout: 20000 });
-  await page.waitForTimeout(800);
-  await shot('world-data');
-  await data.locator('.world-data-link', { hasText: 'Game rules' }).click();
-  await page.waitForTimeout(800);
-  await shot('game-rules');
+  // ----- The same world from above, turned: the README's first picture.
+  await press('Control+z');
+  await press('l');
+  const middle = [canvas.x + canvas.width / 2, canvas.y + canvas.height / 2];
+  await page.mouse.move(...middle);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(middle[0] + TURN[0], middle[1] + TURN[1], { steps: 20 });
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(RISE_MS);
+  await page.keyboard.up('Space');
+  await page.mouse.up({ button: 'right' });
+  await page.waitForTimeout(8000);
+  await shot('view');
 
   // ----- A player's inventory, from the library.
-  await data.locator('.world-data-back').click();
-  await page.waitForTimeout(500);
   const library = page.getByRole('button', { name: 'Library' });
   if (await library.count()) await library.first().click();
   await page.locator('[data-world$="New World"]').first().click();
   await page.getByRole('button', { name: 'World data', exact: true }).click();
+  const data = page.locator('.world-data:not([hidden])');
   await data.locator('.world-data-link', { hasText: 'Host player' }).click();
   await data.locator('.world-data-slot .block-icon').first().waitFor({ timeout: 60000 }).catch(() => {});
-  await data.getByRole('button', { name: /^Hotbar slot 5:/ }).click();
+  await data.getByRole('button', { name: /^Hotbar slot 2:/ }).click();
   await page.waitForTimeout(1500);
   await shot('player');
 } finally {
   await harness.close();
-  rmSync(saves, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

@@ -15,6 +15,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { scratch } from './scratch.mjs';
+
 export const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** Where tools/corpus/build.mjs keeps the corpus. */
 export const corpus =
@@ -25,13 +27,18 @@ export const corpus =
 const cubitExe = path.join(repo, 'target', 'release', process.platform === 'win32' ? 'cubit.exe' : 'cubit');
 export const nativeModule = path.join(repo, 'app', 'native', 'cubit_node.node');
 
-/** The command line: versions, `--negative`, and `--out <folder>` for the scratch folders (the system's temporary folder by default). */
+/**
+ * The command line: versions, `--negative`, `--out <folder>` for the scratch
+ * folders (the system's temporary folder by default) and `--keep`, which
+ * scratch.mjs reads.
+ */
 export function parseArgs(argv = process.argv.slice(2)) {
   const versions = [];
   let negative = false;
   let out = path.join(os.tmpdir(), 'cubit-gates');
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--negative') negative = true;
+    else if (argv[i] === '--keep') continue;
     else if (argv[i] === '--out') out = path.resolve(argv[++i] ?? out);
     else versions.push(argv[i]);
   }
@@ -51,13 +58,14 @@ export const verify = (world) => cubit(['verify', world]).out.split(/\r?\n/).pop
 
 /**
  * A fresh copy of a corpus world with its version's server, eula accepted,
- * in `<out>/<name>-<version>`; the server listens on localhost only.
+ * in `<out>/<name>-<version>`, deleted when the gate passes; the server
+ * listens on localhost only.
  */
 export function prepare(out, name, version, port) {
   const meta = JSON.parse(readFileSync(path.join(corpus, 'worlds', version, 'corpus.json'), 'utf8'));
   const javaDir = path.join(corpus, 'java', String(meta.java));
   const java = path.join(javaDir, readdirSync(javaDir)[0], 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
-  const dir = path.join(out, `${name}-${version}`);
+  const dir = scratch(path.join(out, `${name}-${version}`));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const world = path.join(dir, 'world');

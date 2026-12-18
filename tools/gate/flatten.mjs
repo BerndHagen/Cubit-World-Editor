@@ -25,6 +25,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } f
 import path from 'node:path';
 
 import { corpus, cubit, parseArgs, repo, runGates } from './lib.mjs';
+import { scratch } from './scratch.mjs';
 
 const { negative, out } = parseArgs([...process.argv.slice(2), '1.12.2']);
 const check = path.join(repo, 'target', 'release', 'examples', process.platform === 'win32' ? 'flatten_check.exe' : 'flatten_check');
@@ -44,7 +45,7 @@ const snapshot = (dir) => {
 };
 
 await runGates(['1.12.2'], async () => {
-  const dir = path.join(out, 'flatten');
+  const dir = scratch(path.join(out, 'flatten'));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const source = path.join(corpus, 'worlds', '1.12.2');

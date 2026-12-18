@@ -4,6 +4,7 @@ import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import { corpus, cubit } from './lib.mjs';
+import { scratch } from './scratch.mjs';
 
 const major = (v) => v.split('.').map(Number);
 /** Whether a version came before another. */
@@ -16,7 +17,7 @@ export const before = (v, w) => {
 /** A fresh copy of the corpus's 26.3 world in `<out>/convert-source` with the things the gates look for. */
 export function makeSource(out) {
   const source = path.join(out, 'convert-source', 'World');
-  rmSync(path.dirname(source), { recursive: true, force: true });
+  rmSync(scratch(path.dirname(source)), { recursive: true, force: true });
   mkdirSync(path.dirname(source), { recursive: true });
   cpSync(path.join(corpus, 'worlds', '26.3'), source, { recursive: true });
   rmSync(path.join(source, 'session.lock'), { force: true });

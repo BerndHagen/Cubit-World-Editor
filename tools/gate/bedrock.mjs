@@ -8,6 +8,7 @@ import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSyn
 import path from 'node:path';
 
 import { corpus } from './lib.mjs';
+import { scratch } from './scratch.mjs';
 
 /** The newest Bedrock server in the corpus, or the one named. */
 export function serverVersion(named) {
@@ -23,7 +24,7 @@ export function serverVersion(named) {
  */
 export function prepare(out, name, version) {
   const servers = path.join(corpus, 'bedrock', 'servers');
-  const dir = path.join(out, `${name}-${version}`);
+  const dir = scratch(path.join(out, `${name}-${version}`));
   rmSync(dir, { recursive: true, force: true });
   const link = (from, to) => {
     mkdirSync(to, { recursive: true });

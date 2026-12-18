@@ -48,9 +48,10 @@ node tools/gate/tools.mjs 26.3 --negative
 `--negative` stages the same edits but discards them instead of saving, so
 every check that something is there must fail: the control that the checks
 see the edits rather than what the world already held. `--out <folder>`
-keeps the scratch folders (world, server log `run.log`, stage and backups)
-somewhere other than the system's temporary folder. A gate exits non-zero
-when a version fails.
+puts the scratch folders (world, server log `run.log`, stage and backups)
+somewhere other than the system's temporary folder. They are deleted when
+the gate passes, as each holds a whole server; a gate that fails keeps them,
+and `--keep` keeps them always. A gate exits non-zero when a version fails.
 
 Needs the corpus (`node tools/corpus/build.mjs`, which accepts the Minecraft
 EULA for its local servers; `structures.mjs` also the structures from

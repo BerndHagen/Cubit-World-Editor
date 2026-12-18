@@ -17,6 +17,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statS
 import path from 'node:path';
 
 import { blockIs, corpus, cubit, parseArgs, report, runGates, runServer, verify } from './lib.mjs';
+import { scratch } from './scratch.mjs';
 
 const { versions, negative, out } = parseArgs();
 const PORT = 25619;
@@ -70,7 +71,7 @@ await runGates(versions, async (version) => {
   const javaDir = path.join(corpus, 'java', String(meta.java));
   const java = path.join(javaDir, readdirSync(javaDir)[0], 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
   const old113 = version.startsWith('1.13');
-  const dir = path.join(out, `bukkit-${version}`);
+  const dir = scratch(path.join(out, `bukkit-${version}`));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   cpSync(await paperJar(version), path.join(dir, 'server.jar'));

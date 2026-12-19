@@ -1,6 +1,7 @@
 //! Inventory pictures of the items the game draws with a shape of its own
 //! code instead of a model file: the shield, chests, beds, shulker boxes,
-//! heads, banners, the conduit and the decorated pot. Their textures and how
+//! heads, banners, the conduit, the decorated pot and the copper golem's
+//! statue. Their textures and how
 //! the inventory tilts them are in the game's files; the shapes are written
 //! down here, as boxes with the place of their texture.
 //!
@@ -53,6 +54,8 @@ struct Place {
 
 struct Shape {
     parts: Vec<Part>,
+    /// Faces given one by one, with the texture each shows: those of a block's model.
+    faces: Vec<(usize, Face)>,
     place: Place,
     /// Each with how wide it is in the game's own files; a resource pack's may be finer.
     textures: Vec<(Image, f32)>,
@@ -189,6 +192,7 @@ impl Assets {
                         cuboid([26.0, 0.0], [-1.0, -3.0, -1.0], [2.0, 6.0, 6.0]),
                     ],
                 )],
+                faces: Vec::new(),
                 place: Place { scale: [1.0, -1.0, -1.0], then: [0.0; 3] },
                 textures: vec![(texture, 64.0)],
                 front_lit: true,
@@ -210,7 +214,9 @@ impl Assets {
             return Ok(Some(self.chest(texture, own)));
         }
         if let Some(color) = name.strip_suffix("_bed") {
-            let Some(texture) = self.entity_texture(&[&format!("bed/{color}")])? else { return Ok(None) };
+            let Some(texture) = self.entity_texture(&[&format!("bed/{color}")])? else {
+                return self.model_bed(color);
+            };
             return Ok(Some(bed(texture, own)));
         }
         if let Some(color) = name.strip_suffix("shulker_box") {
@@ -229,6 +235,7 @@ impl Assets {
                         cuboid([0.0, 0.0], [-8.0, -16.0, -8.0], [16.0, 12.0, 16.0]),
                     ],
                 )],
+                faces: Vec::new(),
                 place: Place { scale: [1.0, -1.0, -1.0], then: [0.5, 1.5, 0.5] },
                 textures: vec![(texture, 64.0)],
                 front_lit: false,
@@ -247,11 +254,22 @@ impl Assets {
             let Some(texture) = self.entity_texture(&["conduit/base"])? else { return Ok(None) };
             return Ok(Some(Shape {
                 parts: vec![part([0.0; 3], vec![cuboid([0.0, 0.0], [-3.0; 3], [6.0; 3])])],
+                faces: Vec::new(),
                 place: Place { scale: [1.0; 3], then: [0.5; 3] },
                 textures: vec![(texture, 32.0)],
                 front_lit: false,
                 tilt_of: vec![own],
             }));
+        }
+        if let Some(age) = name.strip_suffix("copper_golem_statue") {
+            let files = [
+                format!("copper_golem/{age}copper_golem"),
+                format!("copper_golem/copper_golem_{}", age.trim_end_matches('_')),
+            ];
+            let Some(texture) = self.entity_texture(&files.each_ref().map(String::as_str))? else {
+                return Ok(None);
+            };
+            return Ok(Some(golem(texture, own)));
         }
         if name == "decorated_pot" {
             let Some(base) = self.entity_texture(&["decorated_pot/decorated_pot_base"])? else {
@@ -263,6 +281,44 @@ impl Assets {
             return Ok(Some(pot(base, side, own)));
         }
         self.head(name, own)
+    }
+
+    /// A bed as 26.1 on draws it, from its two block models: the head, and
+    /// the foot a block behind it.
+    fn model_bed(&self, color: &str) -> Result<Option<Shape>, AssetError> {
+        let mut faces = Vec::new();
+        let mut textures = Vec::new();
+        for (half, behind) in [("head", 0.0), ("foot", 16.0)] {
+            let state: cubit_chunk::BlockState =
+                match format!("minecraft:{color}_bed[facing=north,occupied=false,part={half}]").parse() {
+                    Ok(state) => state,
+                    Err(_) => return Ok(None),
+                };
+            let baked = self.bake(&state)?;
+            for q in baked.parts.iter().filter_map(|g| g.first()).flat_map(|a| &a.quads) {
+                let image = self.lock().textures.get(q.texture as usize).map(|(_, i, _)| i.clone());
+                let Some(image) = image else { continue };
+                textures.push((image, 16.0));
+                faces.push((
+                    textures.len() - 1,
+                    (
+                        q.positions.map(|p| [p[0] * 16.0, p[1] * 16.0, p[2] * 16.0 + behind]),
+                        q.uvs.map(|uv| uv.map(|v| v * 16.0)),
+                    ),
+                ));
+            }
+        }
+        if faces.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Shape {
+            parts: Vec::new(),
+            faces,
+            place: Place { scale: [1.0; 3], then: [0.0; 3] },
+            textures,
+            front_lit: false,
+            tilt_of: vec![format!("block/{color}_bed_head")],
+        }))
     }
 
     /// Since 1.15 a chest's texture lies the right way up for a shape that
@@ -278,6 +334,7 @@ impl Assets {
             let body = cuboid([0.0, 19.0], [1.0, 0.0, 1.0], [14.0, 10.0, 14.0]);
             return Shape {
                 parts: vec![part([0.0; 3], vec![body]), part([0.0, 9.0, 1.0], lid)],
+                faces: Vec::new(),
                 place: Place { scale: [1.0; 3], then: [0.0; 3] },
                 textures: vec![(texture, 64.0)],
                 front_lit: false,
@@ -290,6 +347,7 @@ impl Assets {
                 part([1.0, 7.0, 15.0], vec![cuboid([0.0, 0.0], [0.0, -5.0, -14.0], [14.0, 5.0, 14.0])]),
                 part([8.0, 7.0, 15.0], vec![cuboid([0.0, 0.0], [-1.0, -2.0, -15.0], [2.0, 4.0, 1.0])]),
             ],
+            faces: Vec::new(),
             place: Place { scale: [1.0, -1.0, -1.0], then: [0.0, 1.0, 1.0] },
             textures: vec![(texture, 64.0)],
             front_lit: false,
@@ -361,6 +419,7 @@ impl Assets {
         }
         Ok(Some(Shape {
             parts,
+            faces: Vec::new(),
             place: Place { scale: [-scale, -scale, scale], then: [0.5, -down, 0.5] },
             textures: vec![(texture, if name == "dragon_head" { 256.0 } else { 64.0 })],
             front_lit: false,
@@ -389,6 +448,7 @@ fn bed(texture: Image, own: String) -> Shape {
             leg([50.0, 0.0], 0.0, -16.0),
             leg([50.0, 12.0], 13.0, -16.0),
         ],
+        faces: Vec::new(),
         place: Place { scale: [1.0; 3], then: [0.0; 3] },
         textures: vec![(texture, 64.0)],
         front_lit: false,
@@ -422,10 +482,46 @@ fn banner(wood: Image, mask: &Image, rgb: [f32; 3], own: String) -> Shape {
             ),
             part([0.0, -44.0, 0.0], vec![flag]),
         ],
+        faces: Vec::new(),
         place: Place { scale: [third, -third, -third], then: [0.5, 0.0, 0.5] },
         textures: vec![(wood, 64.0), (cloth, 64.0)],
         front_lit: true,
         tilt_of: vec![own, "item/template_banner".to_owned()],
+    }
+}
+
+/// The copper golem as its statue stands by default.
+fn golem(texture: Image, own: String) -> Shape {
+    // The statue's shape is turned half round about z, its parts with it.
+    let part = |at, boxes| Part { at, turn: [0.0, 0.0, std::f32::consts::PI], boxes };
+    let grown = |by, b| Cuboid { grow: by, ..b };
+    Shape {
+        parts: vec![
+            part([0.0, 5.0, 0.0], vec![cuboid([0.0, 15.0], [-4.0, -6.0, -3.0], [8.0, 6.0, 6.0])]),
+            part(
+                [0.0, 11.0, 0.0],
+                vec![
+                    grown(0.015, cuboid([0.0, 0.0], [-4.0, -5.0, -5.0], [8.0, 5.0, 10.0])),
+                    cuboid([56.0, 0.0], [-1.0, -2.0, -6.0], [2.0, 3.0, 2.0]),
+                    grown(-0.015, cuboid([37.0, 8.0], [-1.0, -9.0, -1.0], [2.0, 4.0, 2.0])),
+                    grown(-0.015, cuboid([37.0, 0.0], [-2.0, -13.0, -2.0], [4.0; 3])),
+                ],
+            ),
+            part([4.0, 11.0, 0.0], vec![cuboid([36.0, 16.0], [-3.0, -1.0, -2.0], [3.0, 10.0, 4.0])]),
+            part([-4.0, 11.0, 0.0], vec![cuboid([50.0, 16.0], [0.0, -1.0, -2.0], [3.0, 10.0, 4.0])]),
+            part(
+                [0.0, 5.0, 0.0],
+                vec![
+                    cuboid([0.0, 27.0], [-4.0, 0.0, -2.0], [4.0, 5.0, 4.0]),
+                    cuboid([16.0, 27.0], [0.0, 0.0, -2.0], [4.0, 5.0, 4.0]),
+                ],
+            ),
+        ],
+        faces: Vec::new(),
+        place: Place { scale: [1.0, -1.0, -1.0], then: [0.5, 1.5, 0.5] },
+        textures: vec![(texture, 64.0)],
+        front_lit: false,
+        tilt_of: vec![own, "item/template_copper_golem_statue".to_owned()],
     }
 }
 
@@ -452,6 +548,7 @@ fn pot(base: Image, side: Image, own: String) -> Shape {
             wall([15.0, 16.0, 15.0], [0.0, quarter, half]),
             wall([1.0, 16.0, 15.0], [half, 0.0, 0.0]),
         ],
+        faces: Vec::new(),
         place: Place { scale: [1.0; 3], then: [0.0; 3] },
         textures: vec![(base, 32.0), (side, 16.0)],
         front_lit: true,
@@ -504,78 +601,75 @@ fn draw(shape: &Shape, tilt: &Tilt) -> Image {
     let side = (PICTURE * FINE) as usize;
     let mut color = vec![[0u8; 4]; side * side];
     let mut depth = vec![f32::NEG_INFINITY; side * side];
+    // A corner of the shape on the screen: right, up and towards the viewer, in blocks from the middle.
+    let seen = |v: [f32; 3]| {
+        let v = [0, 1, 2].map(|i| v[i] / 16.0 * shape.place.scale[i] + shape.place.then[i] - 0.5);
+        let v = apply(&tilt.turn, [0, 1, 2].map(|i| v[i] * tilt.scale[i]));
+        [0, 1, 2].map(|i| v[i] + tilt.by[i])
+    };
+    let mut all: Vec<(usize, Face)> = shape.faces.clone();
     for p in &shape.parts {
         let turn = times(&times(&about_z(p.turn[2]), &about_y(p.turn[1])), &about_x(p.turn[0]));
-        // A corner of the shape on the screen: right, up and towards the viewer, in blocks from the middle.
-        let seen = |v: [f32; 3]| {
+        let put = |v: [f32; 3]| {
             let v = apply(&turn, v);
-            let v =
-                [0, 1, 2].map(|i| (v[i] + p.at[i]) / 16.0 * shape.place.scale[i] + shape.place.then[i] - 0.5);
-            let v = apply(&tilt.turn, [0, 1, 2].map(|i| v[i] * tilt.scale[i]));
-            [0, 1, 2].map(|i| v[i] + tilt.by[i])
+            [0, 1, 2].map(|i| v[i] + p.at[i])
         };
         for b in &p.boxes {
-            let (texture, usual) = &shape.textures[b.texture];
-            let finer = texture.width as f32 / usual;
-            for (corners, uvs) in faces(b) {
-                let c = corners.map(seen);
-                let edge = |i: usize| [0, 1, 2].map(|k| c[i][k] - c[0][k]);
-                let (a, d) = (edge(1), edge(3));
-                let area = a[0] * d[1] - a[1] * d[0];
-                if area.abs() < 1e-7 {
+            all.extend(faces(b).into_iter().map(|(c, uvs)| (b.texture, (c.map(put), uvs))));
+        }
+    }
+    for (texture, (corners, uvs)) in all {
+        let (texture, usual) = &shape.textures[texture];
+        let finer = texture.width as f32 / usual;
+        let c = corners.map(seen);
+        let edge = |i: usize| [0, 1, 2].map(|k| c[i][k] - c[0][k]);
+        let (a, d) = (edge(1), edge(3));
+        let area = a[0] * d[1] - a[1] * d[0];
+        if area.abs() < 1e-7 {
+            continue;
+        }
+        let light = if shape.front_lit { 1.0 } else { lit(a, d, &tilt.turn) };
+        let pixel = |v: f32| (v + 0.5) * side as f32;
+        let xs = c.map(|p| pixel(p[0]));
+        let ys = c.map(|p| side as f32 - pixel(p[1]));
+        let span = |v: &[f32; 4]| {
+            let lo = v.iter().copied().fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
+            let hi = v.iter().copied().fold(f32::NEG_INFINITY, f32::max).ceil().min(side as f32);
+            (lo, hi.max(0.0) as usize)
+        };
+        let ((x0, x1), (y0, y1)) = (span(&xs), span(&ys));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let at = [
+                    (x as f32 + 0.5) / side as f32 - 0.5 - c[0][0],
+                    0.5 - (y as f32 + 0.5) / side as f32 - c[0][1],
+                ];
+                // How far along each edge from the first corner.
+                let s = (at[0] * d[1] - at[1] * d[0]) / area;
+                let t = (a[0] * at[1] - a[1] * at[0]) / area;
+                if !(0.0..1.0).contains(&s) || !(0.0..1.0).contains(&t) {
                     continue;
                 }
-                let light = if shape.front_lit { 1.0 } else { lit(a, d, &tilt.turn) };
-                let pixel = |v: f32| (v + 0.5) * side as f32;
-                let xs = c.map(|p| pixel(p[0]));
-                let ys = c.map(|p| side as f32 - pixel(p[1]));
-                let span = |v: &[f32; 4]| {
-                    let lo = v.iter().copied().fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
-                    let hi = v.iter().copied().fold(f32::NEG_INFINITY, f32::max).ceil().min(side as f32);
-                    (lo, hi.max(0.0) as usize)
-                };
-                let ((x0, x1), (y0, y1)) = (span(&xs), span(&ys));
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        let at = [
-                            (x as f32 + 0.5) / side as f32 - 0.5 - c[0][0],
-                            0.5 - (y as f32 + 0.5) / side as f32 - c[0][1],
-                        ];
-                        // How far along each edge from the first corner.
-                        let s = (at[0] * d[1] - at[1] * d[0]) / area;
-                        let t = (a[0] * at[1] - a[1] * at[0]) / area;
-                        if !(0.0..1.0).contains(&s) || !(0.0..1.0).contains(&t) {
-                            continue;
-                        }
-                        let near = c[0][2] + s * a[2] + t * d[2];
-                        let i = y * side + x;
-                        if near <= depth[i] {
-                            continue;
-                        }
-                        let uv = [0, 1].map(|k| {
-                            (uvs[0][k] + s * (uvs[1][k] - uvs[0][k]) + t * (uvs[3][k] - uvs[0][k])) * finer
-                        });
-                        let (w, h) = (texture.width as i32, texture.height as i32);
-                        let (tx, ty) =
-                            ((uv[0].floor() as i32).rem_euclid(w), (uv[1].floor() as i32).rem_euclid(h));
-                        let from = ((ty * w + tx) * 4) as usize;
-                        let Some(&[r, g, b, alpha]) =
-                            texture.rgba.get(from..from + 4).and_then(|s| s.first_chunk())
-                        else {
-                            continue;
-                        };
-                        if alpha < 26 {
-                            continue;
-                        }
-                        depth[i] = near;
-                        color[i] = [
-                            byte(f32::from(r) * light),
-                            byte(f32::from(g) * light),
-                            byte(f32::from(b) * light),
-                            255,
-                        ];
-                    }
+                let near = c[0][2] + s * a[2] + t * d[2];
+                let i = y * side + x;
+                if near <= depth[i] {
+                    continue;
                 }
+                let uv = [0, 1]
+                    .map(|k| (uvs[0][k] + s * (uvs[1][k] - uvs[0][k]) + t * (uvs[3][k] - uvs[0][k])) * finer);
+                let (w, h) = (texture.width as i32, texture.height as i32);
+                let (tx, ty) = ((uv[0].floor() as i32).rem_euclid(w), (uv[1].floor() as i32).rem_euclid(h));
+                let from = ((ty * w + tx) * 4) as usize;
+                let Some(&[r, g, b, alpha]) = texture.rgba.get(from..from + 4).and_then(|s| s.first_chunk())
+                else {
+                    continue;
+                };
+                if alpha < 26 {
+                    continue;
+                }
+                depth[i] = near;
+                color[i] =
+                    [byte(f32::from(r) * light), byte(f32::from(g) * light), byte(f32::from(b) * light), 255];
             }
         }
     }
@@ -641,6 +735,7 @@ mod tests {
     fn a_cube_is_lit_from_above_and_fills_its_slot() {
         let shape = Shape {
             parts: vec![part([0.0; 3], vec![cuboid([0.0, 0.0], [0.0; 3], [16.0; 3])])],
+            faces: Vec::new(),
             place: Place { scale: [1.0; 3], then: [0.0; 3] },
             textures: vec![(plain(64, 64, [200, 200, 200]), 64.0)],
             front_lit: false,
@@ -662,6 +757,7 @@ mod tests {
         for boxes in [vec![near, far], vec![far, near]] {
             let shape = Shape {
                 parts: vec![part([0.0; 3], boxes)],
+                faces: Vec::new(),
                 place: Place { scale: [1.0; 3], then: [0.0; 3] },
                 textures: vec![(plain(64, 64, [255, 0, 0]), 64.0), (plain(64, 64, [0, 0, 255]), 64.0)],
                 front_lit: true,

@@ -403,8 +403,12 @@ impl Mesher {
             texture: q.texture,
             tint: if q.tint >= 0 { tint_color(info.tint, plains) } else { None },
         };
+        let picture = self.assets.special_picture(&id).ok().flatten().map(PaletteIcon::Picture);
         let icon = match info.baked.kind {
             BlockKind::Air => return None,
+            BlockKind::Model | BlockKind::NoModel if picture.is_some() => {
+                picture.unwrap_or(PaletteIcon::None)
+            }
             BlockKind::Fluid => {
                 let lava = info.fluid == Some(Fluid::Lava);
                 let texture = if lava { self.lava_texture } else { self.water_texture };
@@ -430,12 +434,9 @@ impl Mesher {
                     }
                 }
             }
-            BlockKind::NoModel => match self.assets.special_picture(&id).ok().flatten() {
-                Some(picture) => PaletteIcon::Picture(picture),
-                None => match self.assets.particle_layer(&state).ok().flatten() {
-                    Some(texture) => PaletteIcon::Flat(vec![IconLayer { texture, tint: None }]),
-                    None => PaletteIcon::None,
-                },
+            BlockKind::NoModel => match self.assets.particle_layer(&state).ok().flatten() {
+                Some(texture) => PaletteIcon::Flat(vec![IconLayer { texture, tint: None }]),
+                None => PaletteIcon::None,
             },
         };
         Some(PaletteBlock { id, state, icon })

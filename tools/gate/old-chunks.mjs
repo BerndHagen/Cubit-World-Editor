@@ -101,7 +101,7 @@ const blockEntities = (dv) => {
     stack('minecraft:enchanted_book', 0, { StoredEnchantments: list({ id: short(0), lvl: short(4) }) }),
     stack('minecraft:stone', 0, { CanDestroy: list('minecraft:wool', 'minecraft:log'), CanPlaceOn: list('minecraft:stone') }),
     ...(dv === null ? [stack('minecraft:chest', 0, { BlockEntityTag: { id: 'Chest', Items: list(stack('minecraft:potion', 8193, { k: byte(1) }, { Slot: byte(0) }), stack(short(383), 50, { k: byte(1) }, { Slot: byte(1) })) } })] : []),
-    
+
     stack('minecraft:mob_spawner', 0, { BlockEntityTag: { id: 'MobSpawner', EntityId: 'Pig' } }),
     stack('minecraft:sign', 0, { BlockEntityTag: { Text1: '{"text":"hi"}', Text2: '""', Text3: '"x"', Text4: '"q"' } }),
   ]),

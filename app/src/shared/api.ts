@@ -560,11 +560,13 @@ export interface PaletteEntry {
   id: string;
   /** The state the icon shows, such as `minecraft:oak_log[axis=y]`. */
   state: string;
-  kind: 'cube' | 'flat' | 'none';
+  kind: 'cube' | 'flat' | 'picture' | 'none';
   top: PaletteLayer[];
   south: PaletteLayer[];
   east: PaletteLayer[];
   flat: PaletteLayer[];
+  /** The whole icon, 64 x 64 RGBA, for what the game draws with a shape of its own code: chests, beds, heads, banners, the shield. */
+  picture?: Uint8Array;
   /** The game's block tags that hold it, such as `minecraft:logs` or `minecraft:mineable/axe`. */
   tags: string[];
 }

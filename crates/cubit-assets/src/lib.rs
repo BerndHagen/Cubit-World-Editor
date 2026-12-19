@@ -18,6 +18,7 @@ use cubit_json as json;
 mod model;
 mod png;
 pub mod skins;
+pub mod special;
 pub mod upgrade;
 mod zip;
 
@@ -652,8 +653,18 @@ fn item_model(json: &Json) -> Option<(String, Vec<Option<u32>>)> {
                 .unwrap_or_default();
             Some((id, tints))
         }
+        // The inventory's own case where a model tells places apart, as the trident's does.
         "select" => json
-            .get("fallback")
+            .get("cases")
+            .and_then(Json::as_array)
+            .and_then(|cases| {
+                let gui = |w: &Json| w.as_str() == Some("gui");
+                cases.iter().find(|c| {
+                    c.get("when").is_some_and(|w| gui(w) || w.as_array().is_some_and(|l| l.iter().any(gui)))
+                })
+            })
+            .and_then(|c| c.get("model"))
+            .or_else(|| json.get("fallback"))
             .and_then(item_model)
             .or_else(|| json.get("cases")?.as_array()?.first()?.get("model").and_then(item_model)),
         "condition" => json.get("on_false").and_then(item_model),

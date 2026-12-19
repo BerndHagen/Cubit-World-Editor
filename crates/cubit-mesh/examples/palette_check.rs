@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match icon {
             PaletteIcon::Cube { top, south, east } => top.iter().chain(south).chain(east).copied().collect(),
             PaletteIcon::Flat(l) => l.clone(),
-            PaletteIcon::None => Vec::new(),
+            PaletteIcon::Picture(_) | PaletteIcon::None => Vec::new(),
         }
     };
     let cubes = palette.iter().filter(|b| matches!(b.icon, PaletteIcon::Cube { .. })).count();
@@ -76,6 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     format!("cube top {} south {} east {}", show(top), show(south), show(east))
                 }
                 PaletteIcon::Flat(l) => format!("flat {}", show(l)),
+                PaletteIcon::Picture(p) => format!("picture {} x {}", p.width, p.height),
                 PaletteIcon::None => "none".into(),
             };
             println!("  {id}: {text}");

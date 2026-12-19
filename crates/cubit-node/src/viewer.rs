@@ -48,9 +48,9 @@ pub struct PaletteLayer {
 }
 
 /// A block of the palette and how to draw its icon: `cube` from `top`,
-/// `south` and `east`, `flat` from `flat`, or `none`.
+/// `south` and `east`, `flat` from `flat`, `picture` as `picture` holds it, or `none`.
 #[napi(object)]
-#[derive(Clone, Debug)]
+#[allow(missing_debug_implementations)] // napi's Buffer has no Debug.
 pub struct PaletteEntry {
     pub id: String,
     /// The state the icon shows, such as `minecraft:oak_log[axis=y]`.
@@ -60,6 +60,8 @@ pub struct PaletteEntry {
     pub south: Vec<PaletteLayer>,
     pub east: Vec<PaletteLayer>,
     pub flat: Vec<PaletteLayer>,
+    /// 64 x 64 RGBA, for an item or block the game draws with a shape of its own code.
+    pub picture: Option<Buffer>,
     /// The game's block tags that hold it, such as `minecraft:logs`.
     pub tags: Vec<String>,
 }
@@ -88,7 +90,7 @@ pub struct WorldgenList {
 /// The palette: every block of the world's version, and the creative
 /// inventory's tabs that hold any of them.
 #[napi(object)]
-#[derive(Clone, Debug)]
+#[allow(missing_debug_implementations)] // napi's Buffer has no Debug.
 pub struct Palette {
     pub blocks: Vec<PaletteEntry>,
     pub tabs: Vec<PaletteTab>,
@@ -121,17 +123,22 @@ impl Task for PaletteTask {
                     south: Vec::new(),
                     east: Vec::new(),
                     flat: Vec::new(),
+                    picture: None,
                 };
-                match &b.icon {
+                match b.icon {
                     PaletteIcon::Cube { top, south, east } => {
                         entry.kind = "cube".into();
-                        entry.top = layers(top);
-                        entry.south = layers(south);
-                        entry.east = layers(east);
+                        entry.top = layers(&top);
+                        entry.south = layers(&south);
+                        entry.east = layers(&east);
                     }
                     PaletteIcon::Flat(l) => {
                         entry.kind = "flat".into();
-                        entry.flat = layers(l);
+                        entry.flat = layers(&l);
+                    }
+                    PaletteIcon::Picture(p) => {
+                        entry.kind = "picture".into();
+                        entry.picture = Some(p.rgba.into());
                     }
                     PaletteIcon::None => {}
                 }
@@ -457,6 +464,7 @@ impl Task for ItemIconsTask {
                     south: Vec::new(),
                     east: Vec::new(),
                     flat: Vec::new(),
+                    picture: None,
                     tags: Vec::new(),
                 };
                 match mesher.item_icon(id) {
@@ -469,6 +477,10 @@ impl Task for ItemIconsTask {
                     PaletteIcon::Flat(l) => {
                         entry.kind = "flat".into();
                         entry.flat = layers(&l);
+                    }
+                    PaletteIcon::Picture(p) => {
+                        entry.kind = "picture".into();
+                        entry.picture = Some(p.rgba.into());
                     }
                     PaletteIcon::None => {}
                 }

@@ -158,6 +158,9 @@ pub enum PaletteIcon {
     Cube { top: Vec<IconLayer>, south: Vec<IconLayer>, east: Vec<IconLayer> },
     /// Any other block, by one face or its particle texture.
     Flat(Vec<IconLayer>),
+    /// One the game draws with a shape of its own code, such as a chest or
+    /// a shield: its picture ([`cubit_assets::Assets::special_picture`]).
+    Picture(cubit_assets::Image),
     /// Nothing to show, such as light.
     None,
 }
@@ -353,7 +356,8 @@ impl Mesher {
     /// shown in its default state: full cubes by their top, south and east faces, as the game's
     /// inventory draws them; other blocks by a side, else their top or any
     /// face; water and lava by their still texture; blocks the game draws
-    /// with entity renderers (chests, signs) by their particle texture.
+    /// with shapes of its own code (chests, beds, heads) by a picture of that
+    /// shape, and those without one here (signs) by their particle texture.
     /// Tinted textures carry the colour they have in a plains biome. The air
     /// blocks are left out.
     pub fn palette(&self) -> Vec<PaletteBlock> {
@@ -365,6 +369,9 @@ impl Mesher {
     /// is in the palette, other items by their flat layers. Textures not
     /// loaded before join the texture array, so take it after the icons.
     pub fn item_icon(&self, id: &str) -> PaletteIcon {
+        if let Ok(Some(picture)) = self.assets.special_picture(id) {
+            return PaletteIcon::Picture(picture);
+        }
         match self.assets.item_icon(id) {
             Ok(cubit_assets::ItemIcon::Layers(layers)) => PaletteIcon::Flat(
                 layers.into_iter().map(|(texture, tint)| IconLayer { texture, tint }).collect(),
@@ -423,9 +430,12 @@ impl Mesher {
                     }
                 }
             }
-            BlockKind::NoModel => match self.assets.particle_layer(&state).ok().flatten() {
-                Some(texture) => PaletteIcon::Flat(vec![IconLayer { texture, tint: None }]),
-                None => PaletteIcon::None,
+            BlockKind::NoModel => match self.assets.special_picture(&id).ok().flatten() {
+                Some(picture) => PaletteIcon::Picture(picture),
+                None => match self.assets.particle_layer(&state).ok().flatten() {
+                    Some(texture) => PaletteIcon::Flat(vec![IconLayer { texture, tint: None }]),
+                    None => PaletteIcon::None,
+                },
             },
         };
         Some(PaletteBlock { id, state, icon })

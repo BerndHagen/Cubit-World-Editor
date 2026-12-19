@@ -105,6 +105,8 @@ export interface NativePaletteEntry {
   south: NativePaletteLayer[];
   east: NativePaletteLayer[];
   flat: NativePaletteLayer[];
+  /** 64 x 64 RGBA, for an item or block the game draws with a shape of its own code. */
+  picture?: Buffer | null;
   tags: string[];
 }
 

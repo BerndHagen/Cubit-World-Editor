@@ -1,7 +1,8 @@
 /**
  * Block icons for the palette, drawn from the texture array the 3D view
  * already holds: full cubes from above with their top, south and east
- * faces, shaded as the game's inventory shades them; other blocks flat.
+ * faces, shaded as the game's inventory shades them; what the game draws
+ * with a shape of its own, such as a chest, as its picture; the rest flat.
  * Every icon goes into one sprite sheet, served as an object URL.
  */
 import type { PaletteEntry, PaletteLayer } from '../shared/api';
@@ -117,6 +118,10 @@ export async function drawIcons(entries: readonly PaletteEntry[], level0: Uint8A
       quad(left, front, [left[0]!, left[1]! + down]);
       put(composeFace(level0, size, entry.east, SHADE.east));
       quad(front, right, [front[0]!, front[1]! + down]);
+    } else if (entry.kind === 'picture' && entry.picture) {
+      const pixels = new Uint8ClampedArray(entry.picture);
+      colors.set(entry.id, meanColor(pixels));
+      ctx.putImageData(new ImageData(pixels, CELL, CELL), x0, y0);
     } else {
       put(composeFace(level0, size, entry.flat));
       colors.set(entry.id, meanColor(composeFace(level0, size, entry.flat)));

@@ -139,11 +139,12 @@ function paletteEntry(e: NativePaletteEntry): PaletteEntry {
   return {
     id: e.id,
     state: e.state,
-    kind: e.kind === 'cube' || e.kind === 'flat' ? e.kind : 'none',
+    kind: e.kind === 'cube' || e.kind === 'flat' || (e.kind === 'picture' && e.picture) ? (e.kind as PaletteEntry['kind']) : 'none',
     top: e.top.map(layer),
     south: e.south.map(layer),
     east: e.east.map(layer),
     flat: e.flat.map(layer),
+    ...(e.picture ? { picture: new Uint8Array(e.picture) } : {}),
     tags: e.tags,
   };
 }

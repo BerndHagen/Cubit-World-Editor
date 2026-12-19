@@ -1,6 +1,6 @@
 # Capability inventory: Cubit against WorldEdit and Amulet
 
-Status on 2026-12-08, at commit 3fd546d; structure files, pasting across versions, region operations, shapes, lines, selection amounts, navigation, biomes and the schematic library updated on 2026-12-09; world data, players, moves, hollow, naturalize and Bedrock updated on 2026-12-15, entities and block entities later that day. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
+Status on 2026-12-08, at commit 7da84f0; structure files, pasting across versions, region operations, shapes, lines, selection amounts, navigation, biomes and the schematic library updated on 2026-12-09; world data, players, moves, hollow, naturalize and Bedrock updated on 2026-12-15, entities and block entities later that day. The list compares what Cubit does with what the two reference tools say they do, so the gaps can be planned and closed. **Have** means built and checked in the real app; **partial** means a part of the capability exists; **missing** means not built.
 
 Sources, read in full on 2026-12-08:
 

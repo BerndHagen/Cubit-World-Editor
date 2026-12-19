@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/BerndHagen/Cubit-World-Editor/releases/latest"><img src="https://img.shields.io/github/v/release/BerndHagen/Cubit-World-Editor?style=flat-square&label=Release&color=brightgreen" alt="Latest release"></a>&nbsp;&nbsp;
   <img src="https://img.shields.io/badge/Java%20Edition-1.13%20to%2026.3-62B47A?style=flat-square" alt="Minecraft Java Edition 1.13 to 26.3">&nbsp;&nbsp;
   <img src="https://img.shields.io/badge/Bedrock%20Edition-1.18%2B-4C9BD6?style=flat-square" alt="Minecraft Bedrock Edition 1.18 and later">&nbsp;&nbsp;
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%C2%B7%2011-9f9f9f?style=flat-square" alt="Platform: Windows 10 and 11">&nbsp;&nbsp;
@@ -22,7 +23,7 @@
 
 You see every change before it counts. Edits stay in Cubit, with undo and redo, until you press **Save**, and the world is backed up before its first change. If you know WorldEdit, its patterns, masks and expressions work here too.
 
-> **Cubit 0.1.0, the first release, is being prepared.** It will appear on the [Releases](https://github.com/BerndHagen/Cubit-World-Editor/releases) page. Until then, you can [build Cubit from source](#build-from-source).
+> **[Download Cubit for Windows](https://github.com/BerndHagen/Cubit-World-Editor/releases/latest)** - free, as an installer or a portable zip. See [Install Cubit](#install-cubit).
 
 ## Features
 

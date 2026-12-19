@@ -2,7 +2,7 @@
 
 All notable changes to Cubit are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org/); until 1.0, a minor version may change how things work.
 
-## 0.1.0 - unreleased
+## 0.1.0 - 2026-12-19
 
 The first release: a Windows installer and a portable zip of the app, and the `cubit` command line.
 

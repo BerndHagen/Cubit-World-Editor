@@ -102,7 +102,9 @@ try {
       await page.waitForTimeout(60);
       const hover = await page.locator('.world-view-hover').innerText().catch(() => '');
       const m = /at (-?\d+) (-?\d+) (-?\d+), (?:top|up)/.exec(hover.replace(/\s+/g, ' '));
-      if (m && Number(m[2]) === 80) spot = [view.x + view.width * fx, view.y + view.height * fy];
+      // In the pit itself: natural ground at that height may show before it.
+      const inPit = m && Number(m[1]) >= -52 && Number(m[1]) <= -45 && Number(m[3]) >= -24 && Number(m[3]) <= -17;
+      if (inPit && Number(m[2]) === 80) spot = [view.x + view.width * fx, view.y + view.height * fy];
     }
   }
   check("The pit's floor is in view", spot !== null);

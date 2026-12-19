@@ -47,6 +47,15 @@ export function stepDone(name) {
   progress.at = Date.now();
 }
 
+// What a check runs of the command line keeps its backups and staged edits
+// apart too: without this it would write into the person's own folders.
+for (const [name, folder] of [['CUBIT_BACKUPS', 'cubit-check-backups-'], ['CUBIT_STAGES', 'cubit-check-stages-']]) {
+  if (process.env[name]) continue;
+  const own = mkdtempSync(path.join(os.tmpdir(), folder));
+  process.env[name] = own;
+  process.on('exit', () => rmSync(own, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+}
+
 /**
  * Starts the app. `settings` is written as its settings file first. With `stallSeconds`, a watchdog ends a run in which no
  * step finished for that long: it says after which step, keeps a picture of

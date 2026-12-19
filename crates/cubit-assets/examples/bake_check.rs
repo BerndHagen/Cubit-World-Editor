@@ -18,7 +18,7 @@ fn states_in(
     out: &mut BTreeSet<String>,
     states: &mut Vec<BlockState>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let version = cubit_world::data_version(world)?.ok_or("level.dat has no data version")?;
+    let version = cubit_world::data_version(world)?;
     for dimension in cubit_world::Dimension::ALL {
         let Ok(entries) = std::fs::read_dir(world.join(dimension.region_folder(version))) else { continue };
         for entry in entries {

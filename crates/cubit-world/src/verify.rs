@@ -183,7 +183,13 @@ fn check_model(
     chunk: Option<(i32, i32)>,
     trip: RoundTrip<'_>,
 ) {
+    let version = trip.doc.tag.as_compound().map(|c| c.get_i64("DataVersion"));
+    // One from before 1.13 is never written: it must read, its bytes kept as they are.
+    let old = version.is_some_and(|v| v.is_none_or(|v| v < i64::from(cubit_chunk::FLATTENING)));
     let result = match kind {
+        RegionKind::Blocks if old => {
+            cubit_datafix::legacy::readable_chunk(trip.doc).map(|decoded| decoded.position())
+        }
         RegionKind::Blocks => Chunk::from_nbt(trip.doc).and_then(|decoded| {
             let encoded = decoded.to_nbt(Encode::All)?;
             let bytes = cubit_nbt::to_vec(&encoded, Flavor::Java)

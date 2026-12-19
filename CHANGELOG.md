@@ -6,7 +6,7 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 
 ### Added
 
-- Worlds of Minecraft 1.2 to 1.11 open, read only as those of 1.12 do: shown in 3D, searched, counted, copied from, exported and converted to Bedrock, with their players and what they carry, those kept by name up to 1.7.5 included. Land from before 1.12 in a newer world is no longer left blank.
+- Every older Java world opens, from Alpha to 1.11, read only as those of 1.12 do: shown in 3D, searched, counted, copied from, exported and converted to Bedrock, with their players and what they carry, those kept by name up to 1.7.5 included. Land from before 1.12 in a newer world is no longer left blank, and Check world reads the blocks of old chunks too.
 - Cubit tells when a newer version is out. It asks GitHub for the latest version number once a day as it starts; About asks at once and turns the daily question off.
 - Converting a world from before 1.13 to Bedrock brings its player along.
 - `cubit version`.

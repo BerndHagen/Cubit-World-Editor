@@ -41,9 +41,6 @@ pub mod tree;
 mod verify;
 pub mod world_data;
 
-/// Said of a world from before 1.2, which Cubit does not open.
-pub const WORLD_TOO_OLD: &str = "Minecraft older than 1.2 last saved this world, and Cubit does not read such worlds. Open it once in Minecraft 1.13 or later, or better choose Edit > Optimize World there, which upgrades all of it; then open it here.";
-
 pub use error::{Error, Result};
 pub use files::{RegionKind, data_files, read_nbt_bytes, region_files};
 pub use layout::{DIMENSIONS_FOLDER, Dimension, Layout, data_version, level_data};

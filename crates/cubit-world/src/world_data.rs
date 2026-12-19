@@ -477,7 +477,7 @@ pub(crate) fn default_value(info: &cubit_registry::RuleInfo) -> Value {
 
 /// Reads the world's settings and game rules.
 pub fn read_world_data(world: &Path) -> Result<WorldData> {
-    let data_version = crate::data_version(world)?.unwrap_or(0);
+    let data_version = crate::data_version(world)?;
     let mut files = Files::new(world);
     let mut settings = Vec::new();
     for (key, _, places) in SETTINGS {
@@ -524,7 +524,7 @@ pub fn read_world_data(world: &Path) -> Result<WorldData> {
 /// the base it had when read, so a game that changed it meanwhile makes the
 /// commit fail rather than be overwritten.
 pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change>> {
-    if crate::data_version(world)?.is_some_and(|v| v < cubit_chunk::FLATTENING) {
+    if crate::data_version(world)? < cubit_chunk::FLATTENING {
         return Err(data_error("Cubit reads worlds from before 1.13 and does not change them"));
     }
     let mut files = Files::new(world);

@@ -1287,7 +1287,7 @@ impl Stage {
         if cubit_bedrock::is_bedrock_world(world) {
             return Self::open_with(dir, world, cubit_bedrock::JAVA_DOCUMENT_VERSION, None, true);
         }
-        let world_version = data_version(world)?.ok_or_else(|| stage_error(crate::WORLD_TOO_OLD))?;
+        let world_version = data_version(world)?;
         let layout = Layout::of(world)?;
         let flattened = world_version < cubit_chunk::FLATTENING;
         let read_as = if flattened { cubit_datafix::legacy::FLATTENED } else { world_version };
@@ -2044,7 +2044,7 @@ impl Stage {
             let path = format!("{folder}/r.{rx}.{rz}.mca");
             let file = self.layout.root().join(&path);
             // An entity region a paste puts the first entities into may not exist yet.
-            let bytes = match std::fs::read(&file) {
+            let bytes = match cubit_anvil::read_region(&file) {
                 Ok(bytes) => Some(bytes),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                 Err(e) => return Err(Error::io(&file, e)),
@@ -2107,7 +2107,7 @@ impl Stage {
             let folder = self.layout.folder(dimension, "poi");
             let path = format!("{folder}/r.{rx}.{rz}.mca");
             let file = self.layout.root().join(&path);
-            match std::fs::read(&file) {
+            match cubit_anvil::read_region(&file) {
                 Ok(bytes) => {
                     let base = cubit_session::Base::Is(digest(&bytes));
                     let region = parse_region(&file, bytes)?;
@@ -4661,7 +4661,7 @@ pub fn finish_interrupted_save(world: &Path) -> Result<Option<cubit_session::Rec
 /// where the game has not generated the chunk or it keeps no biome there.
 /// Reads only: no stage is opened or made.
 pub fn biome_at(world: &Path, dimension: Dimension, [x, y, z]: [i32; 3]) -> Result<Option<String>> {
-    let version = data_version(world)?.ok_or_else(|| stage_error(crate::WORLD_TOO_OLD))?;
+    let version = data_version(world)?;
     let layout = Layout::of(world)?;
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
     let staged = staged_in(&Stage::location_for(world)?, dimension, cx, cz)?;
@@ -4756,7 +4756,7 @@ impl RegionCache {
         // Read outside the map's lock; a second thread asking waits for this read.
         let loaded = slot.get_or_init(|| {
             let file = world.join(path);
-            match std::fs::read(&file) {
+            match cubit_anvil::read_region(&file) {
                 Ok(bytes) => {
                     let d = digest(&bytes);
                     parse_region(&file, bytes).map(|r| Some((r, d))).map_err(|e| e.to_string())
@@ -4845,19 +4845,21 @@ impl RegionCache {
             return Ok(by.into_iter().collect());
         }
         let dir = world.join(folder);
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(Error::io(&dir, e)),
-        };
-        for entry in entries.flatten() {
-            let file = entry.path();
+        for file in cubit_anvil::region_paths(&dir).map_err(|e| Error::io(&dir, e))? {
             let Some((rx, rz)) = cubit_anvil::parse_region_name(&file) else { continue };
             let mut header = [0u8; 4096];
-            let read = std::fs::File::open(&file).and_then(|mut f| {
-                use std::io::Read;
-                f.read(&mut header)
-            });
+            let read = match std::fs::File::open(&file) {
+                Ok(mut f) => {
+                    use std::io::Read;
+                    f.read(&mut header)
+                }
+                // Held in an older form.
+                Err(_) => cubit_anvil::read_region(&file).map(|bytes| {
+                    let n = bytes.len().min(header.len());
+                    header[..n].copy_from_slice(&bytes[..n]);
+                    n
+                }),
+            };
             if read.map_err(|e| Error::io(&file, e))? < header.len() {
                 continue;
             }

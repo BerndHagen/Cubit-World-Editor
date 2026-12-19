@@ -14,7 +14,7 @@ use cubit_session::hash::digest;
 use cubit_session::{Base, Change};
 
 use crate::place::place_in_chunk;
-use crate::{Dimension, Error, Layout, Result, data_version};
+use crate::{Dimension, Error, Layout, Result};
 
 fn edit_error(reason: impl Into<String>) -> Error {
     Error::Edit { reason: reason.into() }
@@ -50,9 +50,6 @@ pub fn set_block(
     state: &BlockState,
 ) -> Result<Vec<Change>> {
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
-    if data_version(world)?.is_none() {
-        return Err(edit_error(crate::WORLD_TOO_OLD));
-    }
     // Changes are relative to the layout's root: the world, or for a server world the folder of its worlds.
     let layout = Layout::of(world)?;
     let mut edits = RegionEdits::new(layout.root(), layout.region_folder(dimension));

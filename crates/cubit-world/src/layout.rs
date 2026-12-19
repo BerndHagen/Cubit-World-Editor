@@ -92,7 +92,7 @@ impl Layout {
     }
 
     fn of_main(world: &Path) -> Result<Self> {
-        let version = data_version(world)?.unwrap_or(0);
+        let version = data_version(world)?;
         let siblings = split_members(world, version);
         if siblings.is_empty() {
             return Ok(Self::single(world, version));
@@ -244,7 +244,7 @@ fn main_of_member(world: &Path) -> Option<PathBuf> {
     Dimension::ALL.into_iter().find_map(|d| {
         let (suffix, _) = server_world(d)?;
         let main = parent.join(name.strip_suffix(suffix).filter(|m| !m.is_empty())?);
-        let version = data_version(&main).ok().flatten().unwrap_or(0);
+        let version = data_version(&main).unwrap_or(0);
         split_members(&main, version).iter().any(|(_, m)| *m == name).then_some(main)
     })
 }
@@ -268,20 +268,14 @@ pub fn level_data(world: &Path) -> Result<Compound> {
 }
 
 /// The data version that last saved the world, from its `level.dat`: 0, as
-/// the game takes it, for a world of 1.2 to 1.8, which wrote none. `None`
-/// for a world of before 1.2, kept in the old region files (`.mcr`).
-pub fn data_version(world: &Path) -> Result<Option<i32>> {
+/// the game takes it, for a world of 1.8 and older, which wrote none.
+pub fn data_version(world: &Path) -> Result<i32> {
     Ok(data_version_of(&level_data(world)?))
 }
 
 /// [`data_version`] of a `level.dat`'s data.
-pub(crate) fn data_version_of(level: &cubit_nbt::Compound) -> Option<i32> {
-    /// What `level.dat` calls the storage 1.2 brought, its region files `.mca`.
-    const ANVIL: i64 = 19133;
-    match level.get_i64("DataVersion") {
-        Some(v) => i32::try_from(v).ok(),
-        None => (level.get_i64("version") == Some(ANVIL)).then_some(0),
-    }
+pub(crate) fn data_version_of(level: &cubit_nbt::Compound) -> i32 {
+    level.get_i64("DataVersion").and_then(|v| i32::try_from(v).ok()).unwrap_or(0)
 }
 
 #[cfg(test)]

@@ -2908,7 +2908,7 @@ fn game_world(world: &Path, dest: &Path, args: &[&str]) -> Result<bool> {
 fn game_world_waiting(dest: &Path, args: &[&str]) -> Result<bool> {
     let v: [i32; 4] = whole_numbers(args)?;
     let dimension = parse_dimension(args.get(4))?;
-    let version = cubit_world::data_version(dest)?.ok_or("the game world has no data version")?;
+    let version = cubit_world::data_version(dest)?;
     let chunks = box_chunks(v);
     let waiting = cubit_world::game_world::chunks_waiting(dest, version, dimension, &chunks);
     println!("{} of {} chunks waiting", waiting.len(), chunks.len());

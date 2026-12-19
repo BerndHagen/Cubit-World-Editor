@@ -506,9 +506,6 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     viewer = null;
     textures = null;
     viewerKey = '';
-    // Refused before the game's files are fetched for it.
-    const tooOld = info && info.edition !== 'bedrock' ? native.worldTooOld(info.dataVersion ?? null) : null;
-    if (tooOld) throw new Error(tooOld);
     const jars = await jarsFor(drawnAs(info), (progress) => {
       if (!event.sender.isDestroyed()) event.sender.send('viewer:progress', progress);
     });

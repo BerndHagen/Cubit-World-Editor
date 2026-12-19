@@ -115,10 +115,11 @@ pub fn parse_region_name(path: &Path) -> Option<(i32, i32)> {
 }
 
 impl Region {
-    /// Reads a region file. External chunks are looked up next to it.
+    /// Reads a region file, or the older form that holds its chunks
+    /// ([`crate::read_region`]). External chunks are looked up next to it.
     pub fn open(path: &Path) -> Result<Self> {
         let bytes =
-            std::fs::read(path).map_err(|source| Error::Io { path: Some(path.to_owned()), source })?;
+            crate::read_region(path).map_err(|source| Error::Io { path: Some(path.to_owned()), source })?;
         Self::from_file_bytes(path, bytes)
     }
 

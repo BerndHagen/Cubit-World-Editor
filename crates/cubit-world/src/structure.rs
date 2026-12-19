@@ -862,7 +862,12 @@ fn read_schematic(root: &Compound) -> Result<Clipboard> {
         .collect();
     let mut report = cubit_datafix::Report::default();
     let flat = cubit_datafix::legacy::flatten_blocks(
-        cubit_datafix::legacy::LegacyBox { size, ids: &ids, block_entities: &mut block_entities },
+        cubit_datafix::legacy::LegacyBox {
+            size,
+            ids: &ids,
+            block_entities: &mut block_entities,
+            converted: false,
+        },
         &mut report,
     );
     for (p, c) in &mut block_entities {

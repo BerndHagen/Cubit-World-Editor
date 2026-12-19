@@ -29,7 +29,8 @@ impl RegionKind {
     }
 }
 
-/// Every `.mca` file in the world, with its kind, sorted by path.
+/// Every region file in the world by its name as `.mca`
+/// ([`cubit_anvil::region_paths`]), with its kind, sorted by path.
 ///
 /// All dimensions are included: the Overworld, `DIM-1`, `DIM1` and data
 /// pack dimensions under `dimensions/`.
@@ -42,13 +43,24 @@ pub fn region_files(world: &Path) -> Result<Vec<(RegionKind, PathBuf)>> {
             Some("poi") => RegionKind::Poi,
             _ => return Ok(()),
         };
+        let mut named = cubit_anvil::region_paths(dir).map_err(|e| Error::io(dir, e))?;
+        // A file of another name is listed too, for the world check to name.
         for entry in read_dir(dir)? {
-            if entry.extension().is_some_and(|e| e == "mca") && entry.is_file() {
-                out.push((kind, entry));
+            if entry.extension().is_some_and(|e| e == "mca") && entry.is_file() && !named.contains(&entry) {
+                named.push(entry);
             }
         }
+        out.extend(named.into_iter().map(|path| (kind, path)));
         Ok(())
     })?;
+    // Alpha kept its chunks in no region folder.
+    if out.is_empty() {
+        for dimension in ["", "DIM-1"] {
+            let dir = world.join(dimension).join("region");
+            let named = cubit_anvil::region_paths(&dir).map_err(|e| Error::io(&dir, e))?;
+            out.extend(named.into_iter().map(|path| (RegionKind::Blocks, path)));
+        }
+    }
     out.sort();
     Ok(out)
 }

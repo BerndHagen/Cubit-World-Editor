@@ -102,8 +102,8 @@ pub fn read_summary(folder: &Path) -> Result<WorldSummary> {
             .get_compound("Version")
             .and_then(|v| v.get_str("Name"))
             .map(str::to_owned)
-            .or_else(|| (data_version == Some(0)).then(|| "1.8 or older".to_owned())),
-        data_version,
+            .or_else(|| (data_version == 0).then(|| "1.8 or older".to_owned())),
+        data_version: Some(data_version),
         game_mode: data.get_i64("GameType").and_then(GameMode::from_id),
         hardcore: hardcore(data),
         last_played: data.get_i64("LastPlayed"),

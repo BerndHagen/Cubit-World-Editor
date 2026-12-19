@@ -170,6 +170,9 @@ pub struct LegacyBox<'a> {
     /// the old game wrote them; flattened in place (some are consumed by
     /// the block they decide, as the game does).
     pub block_entities: &'a mut Vec<([i32; 3], Compound)>,
+    /// Whether the blocks are as a Minecraft before 1.2 stored them, whose
+    /// doors kept nothing of their hinge in the upper half.
+    pub converted: bool,
 }
 
 /// The 1.13.2 states of a box: each position's index into `palette`, the
@@ -351,7 +354,11 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Flattened {
                 {
                     let up = state(&flat, a);
                     let (facing, open) = (property(&here, "facing"), property(&here, "open"));
-                    let (hinge, powered) = (property(&up, "hinge"), property(&up, "powered"));
+                    let (hinge, powered) = if b.converted {
+                        ("left", "false")
+                    } else {
+                        (property(&up, "hinge"), property(&up, "powered"))
+                    };
                     if let Some(m) = map("DOOR_MAP", &format!("{name}{facing}lower{hinge}{open}{powered}")) {
                         set(&mut flat, i, &m);
                     }
@@ -551,6 +558,8 @@ pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, Chunk
     let root = doc.tag.as_compound().ok_or_else(|| wrong("the chunk is not a compound".to_owned()))?;
     let version = root.get_i64("DataVersion").and_then(|v| i32::try_from(v).ok()).unwrap_or(0);
     let level = root.get_compound("Level").ok_or_else(|| wrong("the chunk has no Level".to_owned()))?;
+    let layered = old::layered(level);
+    let level = layered.as_ref().unwrap_or(level);
     let at = |key: &str| {
         level
             .get_i64(key)
@@ -614,7 +623,10 @@ pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, Chunk
     if version < old::LAST {
         red_beds(&ids, origin, &mut block_entities);
     }
-    let blocks = flatten_blocks(LegacyBox { size, ids: &ids, block_entities: &mut block_entities }, report);
+    // The game marks a chunk it brought out of the form of before 1.2, until it saves it again.
+    let converted = layered.is_some() || level.get_i64("convertedFromAlphaFormat").unwrap_or(0) != 0;
+    let blocks =
+        flatten_blocks(LegacyBox { size, ids: &ids, block_entities: &mut block_entities, converted }, report);
     let state_at = |p: [i32; 3]| -> Option<&str> {
         let [x, y, z] = p.map(|v| usize::try_from(v).ok());
         let (x, y, z) = (x.filter(|x| *x < 16)?, y?, z.filter(|z| *z < 16)?);
@@ -1222,8 +1234,10 @@ mod tests {
         let mut be: Vec<([i32; 3], Compound)> =
             entities.into_iter().map(|(y, s)| ([0, y, 0], snbt(s))).collect();
         let size = [1, u32::try_from(ids.len()).unwrap(), 1];
-        let flat =
-            flatten_blocks(LegacyBox { size, ids: &ids, block_entities: &mut be }, &mut Report::default());
+        let flat = flatten_blocks(
+            LegacyBox { size, ids: &ids, block_entities: &mut be, converted: false },
+            &mut Report::default(),
+        );
         (flat.states(), be)
     }
 
@@ -1386,6 +1400,40 @@ mod tests {
         let flat = flatten_chunk(&chunk_1_12(), &mut Report::default()).unwrap();
         let again = readable_chunk(flat.nbt().clone()).unwrap();
         assert_eq!(again.data_version(), FLATTENED, "a chunk of 1.13.2 is read as it is");
+    }
+
+    /// The columns of a chunk of before 1.2: x, then z, then y.
+    #[test]
+    fn a_chunk_of_before_1_2_reads_by_its_columns() {
+        let (mut blocks, mut data) = (vec![0i8; 32768], vec![0i8; 16384]);
+        let mut put = |x: usize, y: usize, z: usize, id: i8, meta: i8| {
+            let at = (x * 16 + z) * 128 + y;
+            blocks[at] = id;
+            data[at >> 1] |= if at & 1 == 0 { meta } else { meta << 4 };
+        };
+        put(3, 70, 5, 35, 14); // Red wool.
+        put(15, 127, 0, 17, 2); // A birch log at the very top.
+        put(1, 10, 2, 64, 3); // A door's halves: the upper one repeats the lower.
+        put(1, 11, 2, 64, 3 | 4); // With the bit for "hinge right" of later versions left unset below.
+        let level = compound(vec![
+            ("xPos", Tag::Int(-4)),
+            ("zPos", Tag::Int(7)),
+            ("Blocks", Tag::ByteArray(blocks)),
+            ("Data", Tag::ByteArray(data)),
+            ("BlockLight", Tag::ByteArray(vec![0; 16384])),
+            ("SkyLight", Tag::ByteArray(vec![0; 16384])),
+            ("HeightMap", Tag::ByteArray(vec![0; 256])),
+            ("Entities", Tag::List(List::empty(TagKind::Compound))),
+            ("TileEntities", Tag::List(List::empty(TagKind::Compound))),
+        ]);
+        let doc = NamedTag::new(Tag::Compound(compound(vec![("Level", Tag::Compound(level))])));
+        let chunk = readable_chunk(doc).unwrap();
+        let block = |x, y, z| chunk.block(x, y, z).map(ToString::to_string).unwrap_or_default();
+        assert_eq!(chunk.position(), (-4, 7));
+        assert_eq!(block(3, 70, 5), "minecraft:red_wool");
+        assert_eq!(block(15, 127, 0), "minecraft:birch_log[axis=y]");
+        assert!(block(1, 10, 2).contains("half=lower,hinge=left"), "{}", block(1, 10, 2));
+        assert!(chunk.is_read_only() && chunk.sections().iter().filter(|s| s.blocks.is_some()).count() == 3);
     }
 
     #[test]

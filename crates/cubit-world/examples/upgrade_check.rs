@@ -47,9 +47,7 @@ fn chunks(world: &Path, kind: &str) -> BTreeMap<Place, NamedTag> {
 }
 
 fn read_folder(dir: &Path, dimension: &'static str, out: &mut BTreeMap<Place, NamedTag>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries {
-        let path = entry.expect("an entry").path();
+    for path in cubit_anvil::region_paths(dir).unwrap_or_default() {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
         let parts: Vec<&str> = name.split('.').collect();
         let [_, rx, rz, "mca"] = parts.as_slice() else { continue };
@@ -389,7 +387,11 @@ fn main() {
                                 cubit_registry::complete(&a, to) == cubit_registry::complete(b, to)
                             })
                     });
-                    if !same {
+                    // 1.13.2 makes air of a chest and a portal stored with no facing; later versions do not.
+                    let lost = to == cubit_datafix::legacy::FLATTENED
+                        && b.name == "minecraft:air"
+                        && matches!(a.name.as_str(), "minecraft:chest" | "minecraft:nether_portal");
+                    if !same && !lost {
                         differences.add(format!("block {a} where the game has {b}"), place);
                     }
                 }
@@ -425,6 +427,14 @@ fn main() {
         let gone = |m: &Tag| id(m) == "minecraft:bed" && to >= 4786;
         for (_, m) in mine.iter().filter(|(p, m)| !game.contains_key(*p) && !gone(m)) {
             differences.add(format!("a block entity the game does not have: {}", id(m)), place);
+        }
+        // A chunk of before 1.2 keeps no biomes: the game works them out from the seed.
+        let biomes = |c: &Chunk| c.legacy_biomes().map(<[i32]>::to_vec).filter(|b| b.iter().any(|b| *b != 0));
+        if to == cubit_datafix::legacy::FLATTENED
+            && biomes(&ours).is_some()
+            && biomes(&ours) != biomes(&theirs)
+        {
+            differences.add("biomes differ".to_owned(), place);
         }
         let entities = |c: &Chunk, files: &BTreeMap<Place, NamedTag>, at: &Place| -> Vec<Compound> {
             let (filed, saved_by) = filed(files.get(at));

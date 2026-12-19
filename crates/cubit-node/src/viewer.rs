@@ -771,9 +771,7 @@ impl Task for OpenTask {
             });
         }
         // The world's own data version decides where its dimensions are.
-        let data_version = cubit_world::data_version(&self.world)
-            .map_err(error)?
-            .ok_or_else(|| error(cubit_world::WORLD_TOO_OLD))?;
+        let data_version = cubit_world::data_version(&self.world).map_err(error)?;
         // A server world before 26.1 keeps the Nether and the End in folders of their own.
         let layout = cubit_world::Layout::of(&self.world).map_err(error)?;
         let region_folder = layout.root().join(layout.region_folder(self.dimension));
@@ -795,14 +793,6 @@ impl Task for OpenTask {
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output)
     }
-}
-
-/// Why a Java world of this data version (none before 1.2, 0 from there to
-/// 1.8) does not open; null for one that does. Asked before its game files
-/// are fetched.
-#[napi]
-pub fn world_too_old(data_version: Option<i32>) -> Option<&'static str> {
-    data_version.is_none().then_some(cubit_world::WORLD_TOO_OLD)
 }
 
 /// Opens a dimension of a world, `overworld`, `nether` or `end`, with client

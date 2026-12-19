@@ -1595,9 +1595,8 @@ impl Task for GameChunksWaitingTask {
     type JsValue = u32;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let version = cubit_world::data_version(&self.world)
-            .map_err(|e| Error::from_reason(e.to_string()))?
-            .ok_or_else(|| Error::from_reason("the game world has no data version"))?;
+        let version =
+            cubit_world::data_version(&self.world).map_err(|e| Error::from_reason(e.to_string()))?;
         let dimension = cubit_world::Dimension::from_name(&self.dimension)
             .ok_or_else(|| Error::from_reason(format!("{} is not a dimension", self.dimension)))?;
         let pairs: Vec<(i32, i32)> = self.chunks.as_chunks::<2>().0.iter().map(|&[x, z]| (x, z)).collect();

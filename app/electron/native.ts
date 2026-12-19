@@ -553,8 +553,6 @@ export interface Native {
   }>;
   worldInUse(folder: string): Promise<boolean>;
   /** Opens a dimension of a world; the core knows where each version keeps it. */
-  /** Why a Java world of this data version does not open; null for one that does. */
-  worldTooOld(dataVersion: number | null): string | null;
   openViewer(world: string, dimension: Dimension, jars: string[]): Promise<NativeViewer>;
   /** The players a world has saved, most recently seen first. */
   readPlayers(folder: string): Promise<{ players: NativePlayer[]; unreadable: string[] }>;

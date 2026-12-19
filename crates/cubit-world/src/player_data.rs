@@ -298,7 +298,7 @@ fn stack(
 /// written in. `level.dat` keeps it in `Data`, a player's own file at its
 /// top; a file without one is taken to be of the world's version.
 fn file_version(files: &mut Files<'_>, file: &str) -> Result<i32> {
-    let world = crate::data_version(files.world())?.unwrap_or(0);
+    let world = crate::data_version(files.world())?;
     let doc = files.doc(file)?.ok_or_else(|| data_error(format!("{file} is not there")))?;
     let path: &[&str] = if file == "level.dat" { &["Data", "DataVersion"] } else { &["DataVersion"] };
     Ok(walk(&doc.tag, path).and_then(Tag::as_i64).and_then(|v| i32::try_from(v).ok()).unwrap_or(world))
@@ -416,7 +416,7 @@ pub(crate) fn set_item(
     id: &str,
     count: u8,
 ) -> Result<()> {
-    let world_version = crate::data_version(files.world())?.unwrap_or(0);
+    let world_version = crate::data_version(files.world())?;
     check_count(id, count, stack_size(world_version, id)?)?;
     let file_version = file_version(files, file)?;
     let tag = player_tag(files, file)?;
@@ -522,7 +522,7 @@ pub(crate) fn set_count(
     slot: &str,
     count: u8,
 ) -> Result<()> {
-    let world_version = crate::data_version(files.world())?.unwrap_or(0);
+    let world_version = crate::data_version(files.world())?;
     with_stack(files, file, container, slot, |stack, _| {
         let id = stack.get_str("id").ok_or_else(|| data_error("the stack has no item id"))?.to_owned();
         check_count(&id, count, stack_size(world_version, &id)?)?;
@@ -551,7 +551,7 @@ pub(crate) fn set_details(
     if edit.is_empty() {
         return Err(data_error("the item change changes nothing"));
     }
-    let world_version = crate::data_version(files.world())?.unwrap_or(0);
+    let world_version = crate::data_version(files.world())?;
     with_stack(files, file, container, slot, |stack, file_version| {
         crate::item_data::apply_details(stack, edit, file_version, world_version)
     })

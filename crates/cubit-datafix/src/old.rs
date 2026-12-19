@@ -63,6 +63,55 @@ fn number(c: &Compound, key: &str) -> Option<i64> {
     })
 }
 
+// ----- Chunks of before 1.2
+
+/// Blocks in a chunk of before 1.2, 128 high.
+const TALL: usize = 16 * 16 * 128;
+
+/// A chunk of before 1.2, which kept its 128 layers whole, column by column,
+/// as the sections 1.2 made of it, those with blocks only. `None` for a
+/// chunk of sections. Biomes were no part of it: the game worked them out
+/// from the seed.
+pub(crate) fn layered(level: &Compound) -> Option<Compound> {
+    let bytes = |key: &str, len: usize| match level.get(key) {
+        Some(Tag::ByteArray(b)) if b.len() == len => Some(b.as_slice()),
+        _ => None,
+    };
+    let blocks = bytes("Blocks", TALL)?;
+    let place = |x: usize, y: usize, z: usize| (x * 16 + z) * 128 + y;
+    let halves = ["Data", "BlockLight", "SkyLight"].map(|key| (key, bytes(key, TALL / 2)));
+    let mut sections = Vec::new();
+    for section in 0..8 {
+        let cells = (0..4096).map(|i| (i & 15, section * 16 + (i >> 8), (i >> 4) & 15));
+        let ids: Vec<i8> = cells.clone().map(|(x, y, z)| blocks[place(x, y, z)]).collect();
+        if ids.iter().all(|&b| b == 0) {
+            continue;
+        }
+        let mut out = Compound::new();
+        out.insert("Y", Tag::Byte(i8::try_from(section).unwrap_or(0)));
+        out.insert("Blocks", Tag::ByteArray(ids));
+        for (key, from) in &halves {
+            let mut to = vec![0u8; 2048];
+            for (i, (x, y, z)) in cells.clone().enumerate() {
+                let at = place(x, y, z);
+                let byte = from.map_or(0, |f| f[at >> 1].cast_unsigned());
+                let half = if at & 1 == 0 { byte & 15 } else { byte >> 4 };
+                to[i >> 1] |= if i & 1 == 0 { half } else { half << 4 };
+            }
+            out.insert(*key, Tag::ByteArray(to.into_iter().map(u8::cast_signed).collect()));
+        }
+        sections.push(Tag::Compound(out));
+    }
+    let mut made = Compound::new();
+    for (key, value) in level.iter() {
+        if !matches!(key.as_str(), Some("Blocks" | "Data" | "BlockLight" | "SkyLight" | "HeightMap")) {
+            made.insert(key.clone(), value.clone());
+        }
+    }
+    made.insert("Sections", list(sections));
+    Some(made)
+}
+
 // ----- Text
 
 /// A line of a sign or a page of a book as strict JSON text, as the game

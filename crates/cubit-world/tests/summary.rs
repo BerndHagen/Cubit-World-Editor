@@ -87,7 +87,8 @@ fn old_worlds_use_random_seed_and_folder_name() {
     data.insert("LevelName", Tag::String("  ".into()));
     write_level(&world, data);
     let s = read_summary(&world).unwrap();
-    assert_eq!((s.name.as_str(), s.seed, s.version), ("Beta Save", Some(7), None));
+    assert_eq!((s.name.as_str(), s.seed), ("Beta Save", Some(7)));
+    assert_eq!((s.version.as_deref(), s.data_version), (Some("1.8 or older"), Some(0)));
     assert_eq!(s.spawn, Some([5, 70, -6]), "before 1.21.9");
 }
 

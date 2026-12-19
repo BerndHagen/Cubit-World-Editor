@@ -6,8 +6,8 @@
 // Opened, the view draws its land and starts in the open, though a block of
 // leaves stands where the camera would be. World data lists the player by
 // name, with what they carry by its names of today, and offers nothing to
-// change. Nothing in the world's folder changes. A folder in the form of
-// before 1.2 says that Cubit does not open it.
+// change. Nothing in the world's folder changes. A world of Beta, its chunks
+// in .mcr files, and one of Alpha, a file for each chunk, open as well.
 //
 //   node scripts/old-world-check.mjs [output folder]
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -62,10 +62,23 @@ writeFileSync(
     EnderItems: list(),
   })),
 );
+/** A chunk as Minecraft before 1.2 kept it: 128 layers, column by column, of grass on stone. */
+const layered = (cx, cz) => {
+  const blocks = Buffer.alloc(32768);
+  for (let i = 0; i < 32768; i++) blocks[i] = (i & 127) === 63 ? 2 : (i & 127) < 63 ? 1 : 0;
+  return { Level: { xPos: int(cx), zPos: int(cz), LastUpdate: long(1), TerrainPopulated: byte(1), Blocks: blocks, Data: Buffer.alloc(16384), BlockLight: Buffer.alloc(16384), SkyLight: Buffer.alloc(16384, 255), HeightMap: Buffer.alloc(256, 64), TileEntities: list(), Entities: list() } };
+};
 const beta = path.join(saves, 'Beta World');
 mkdirSync(path.join(beta, 'region'), { recursive: true });
 writeFileSync(path.join(beta, 'level.dat'), level(19132));
-writeFileSync(path.join(beta, 'region', 'r.0.0.mcr'), Buffer.alloc(8192));
+writeFileSync(path.join(beta, 'region', 'r.0.0.mcr'), region(Array.from({ length: 64 }, (_, i) => [i % 8, i >> 3, layered(i % 8, i >> 3)])));
+const alpha = path.join(saves, 'Alpha World');
+for (let i = 0; i < 64; i++) {
+  const [x, z] = [i % 8, i >> 3];
+  mkdirSync(path.join(alpha, x.toString(36), z.toString(36)), { recursive: true });
+  writeFileSync(path.join(alpha, x.toString(36), z.toString(36), `c.${x.toString(36)}.${z.toString(36)}.dat`), gzipSync(nbt(layered(x, z))));
+}
+writeFileSync(path.join(alpha, 'level.dat'), gzipSync(nbt({ Data: { RandomSeed: long(5), SpawnX: int(64), SpawnY: int(64), SpawnZ: int(64), Time: long(1), LastPlayed: long(1_280_000_000_000), SizeOnDisk: long(0) } })));
 const files = () => {
   const all = new Map();
   const walk = (d) => {
@@ -119,13 +132,18 @@ try {
   await page.locator('.world-data:not(.chunk-data) .world-data-toolbar').getByRole('button', { name: 'World' }).click();
   await page.getByRole('button', { name: 'Library' }).first().click();
 
-  await pick(beta);
-  await page.locator('.details-open').click();
-  const told = await page
-    .waitForFunction(() => /older than 1\.2 last saved this world/.test(document.body.innerText), null, { timeout: 30000 })
-    .then(() => true, () => false);
-  check('A world of before 1.2 says why it does not open', told);
-  await shot('beta');
+  for (const [name, folder] of [['Beta', beta], ['Alpha', alpha]]) {
+    await pick(folder);
+    await page.locator('.details-open').click();
+    const shown = await page
+      .waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 120000 })
+      .then(() => true, () => false);
+    await page.waitForTimeout(1500);
+    const status = await text('.world-view-status');
+    check(`A world of ${name} opens and shows its 64 chunks`, shown && /of 64 columns/.test(status), status.slice(0, 120));
+    await shot(name.toLowerCase());
+    await page.getByRole('button', { name: 'Library' }).first().click();
+  }
   check('No errors in the console', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 } catch (error) {
   await shot('error').catch(() => {});

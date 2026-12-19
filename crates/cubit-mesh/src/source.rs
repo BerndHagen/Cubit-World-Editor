@@ -339,9 +339,7 @@ impl WorldSource {
             return world.chunk_positions(dimension);
         }
         let mut out = Vec::new();
-        let Ok(entries) = std::fs::read_dir(&self.folder) else { return out };
-        for entry in entries.flatten() {
-            let path = entry.path();
+        for path in cubit_anvil::region_paths(&self.folder).unwrap_or_default() {
             let Some((rx, rz)) = cubit_anvil::parse_region_name(&path) else { continue };
             let Some(region) = self.region(rx, rz) else { continue };
             for index in region.chunks() {

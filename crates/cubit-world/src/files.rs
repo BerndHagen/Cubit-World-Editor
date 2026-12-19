@@ -56,7 +56,7 @@ pub fn region_files(world: &Path) -> Result<Vec<(RegionKind, PathBuf)>> {
 /// The NBT data files: `level.dat`, its backup, player files, and the saved
 /// data of the world and of each dimension.
 ///
-/// Player files are in `playerdata/`, since 26.1 in `players/data/`. Saved
+/// Player files are in `playerdata/` (up to 1.7.5 `players/`), since 26.1 in `players/data/`. Saved
 /// data is in `data/` and the `data/` of `DIM-1`, `DIM1` and each folder
 /// under `dimensions/`; since 26.1 it is namespaced in subfolders, such as
 /// `data/minecraft/maps/`. Data packs are not saved data and are left out.
@@ -72,6 +72,10 @@ pub fn data_files(world: &Path) -> Result<Vec<PathBuf>> {
         .iter()
         .map(|f| world.join(f))
         .collect();
+    // The players of 1.7.5 and older, by name.
+    if !world.join("players/data").is_dir() {
+        roots.push(world.join("players"));
+    }
     let dimensions = world.join("dimensions");
     if dimensions.is_dir() {
         for namespace in read_dir(&dimensions)?.into_iter().filter(|p| p.is_dir()) {

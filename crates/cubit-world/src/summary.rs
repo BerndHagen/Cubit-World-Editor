@@ -93,11 +93,17 @@ pub fn read_summary(folder: &Path) -> Result<WorldSummary> {
 
     let folder_name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let icon = folder.join("icon.png");
+    let data_version = crate::layout::data_version_of(data);
     Ok(WorldSummary {
         folder: folder.to_owned(),
         name: data.get_str("LevelName").filter(|n| !n.trim().is_empty()).map_or(folder_name, str::to_owned),
-        version: data.get_compound("Version").and_then(|v| v.get_str("Name")).map(str::to_owned),
-        data_version: data.get_i64("DataVersion").and_then(|v| i32::try_from(v).ok()),
+        // Minecraft 1.8 and older did not write which version saved a world.
+        version: data
+            .get_compound("Version")
+            .and_then(|v| v.get_str("Name"))
+            .map(str::to_owned)
+            .or_else(|| (data_version == Some(0)).then(|| "1.8 or older".to_owned())),
+        data_version,
         game_mode: data.get_i64("GameType").and_then(GameMode::from_id),
         hardcore: hardcore(data),
         last_played: data.get_i64("LastPlayed"),

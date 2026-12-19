@@ -37,7 +37,7 @@ use std::sync::OnceLock;
 use cubit_chunk::{BlockState, Chunk, ChunkError, PalettedContainer};
 use cubit_nbt::{Compound, List, NamedTag, Tag, TagKind};
 
-use crate::Report;
+use crate::{Report, old};
 
 /// The data version the flattened data is in: 1.13.2's.
 pub const FLATTENED: i32 = 1631;
@@ -380,7 +380,7 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Flattened {
             }
             144 => {
                 if let Some(e) = entity {
-                    let c = &mut b.block_entities[e].1;
+                    let c = &b.block_entities[e].1;
                     let kind = c.get_i64("SkullType").unwrap_or(0);
                     let facing = property(&here, "facing");
                     let key = if facing == "up" || facing == "down" {
@@ -388,9 +388,6 @@ pub fn flatten_blocks(b: LegacyBox<'_>, report: &mut Report) -> Flattened {
                     } else {
                         format!("{kind}{facing}")
                     };
-                    for k in ["SkullType", "facing", "Rot"] {
-                        c.remove(k);
-                    }
                     let s = map("SKULL_MAP", &key)
                         .unwrap_or_else(|| map("SKULL_MAP", "0north").unwrap_or_default());
                     set(&mut flat, i, &s);
@@ -531,35 +528,28 @@ fn leaves(flat: &mut Flattened, size: [u32; 3]) {
 
 // ----- Chunks
 
-/// The oldest data version whose chunks Cubit flattens: 1.12's release.
-/// The game fixed older ones in more steps (1.11 split horses and zombies
-/// by kind) that are not ported.
-pub const OLDEST_CHUNK: i32 = 1139;
-
-/// A block chunk as Cubit reads it: one of 1.13 on as stored, one of 1.12
+/// A block chunk as Cubit reads it: one of 1.13 on as stored, an older one
 /// flattened as 1.13.2's upgrade leaves it ([`flatten_chunk`]).
 pub fn readable_chunk(doc: NamedTag) -> Result<Chunk, ChunkError> {
     match doc.tag.as_compound().and_then(|c| c.get("DataVersion")) {
         Some(Tag::Int(v)) if *v < cubit_chunk::FLATTENING => flatten_chunk(&doc, &mut Report::default()),
+        // Minecraft 1.8 and older wrote no data version.
+        None => flatten_chunk(&doc, &mut Report::default()),
         _ => Chunk::from_nbt(doc),
     }
 }
 
-/// A chunk 1.12 saved, in 1.13.2's form: each section's numeric blocks as
+/// A chunk a Minecraft before 1.13 saved, in 1.13.2's form: what it holds
+/// first in 1.12's ([`crate::old`]), then each section's numeric blocks as
 /// the game's `ChunkPalettedStorageFix` flattens them with the block
 /// entities and the blocks above and below, leaves as `LeavesFix` counts
 /// them in the chunk, block entities and entities in their 1.13.2 form, and
 /// the biomes as numbers. Light, ticks and the other tags are kept. The
-/// chunk is for reading ([`Chunk::for_reading`]): Cubit writes no chunk of 1.12.
+/// chunk is for reading ([`Chunk::for_reading`]): Cubit writes no such chunk.
 pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, ChunkError> {
     let wrong = |reason: String| ChunkError::Malformed { reason };
     let root = doc.tag.as_compound().ok_or_else(|| wrong("the chunk is not a compound".to_owned()))?;
-    let version = root.get_i64("DataVersion").unwrap_or(0);
-    if version < i64::from(OLDEST_CHUNK) {
-        return Err(ChunkError::Unsupported {
-            reason: format!("data version {version} is older than 1.12, whose chunks Cubit reads"),
-        });
-    }
+    let version = root.get_i64("DataVersion").and_then(|v| i32::try_from(v).ok()).unwrap_or(0);
     let level = root.get_compound("Level").ok_or_else(|| wrong("the chunk has no Level".to_owned()))?;
     let at = |key: &str| {
         level
@@ -616,9 +606,14 @@ pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, Chunk
         .filter_map(|c| {
             let p = [c.get_i64("x")?, c.get_i64("y")?, c.get_i64("z")?]
                 .map(|v| i32::try_from(v).unwrap_or(i32::MIN));
-            Some(([p[0] - origin[0], p[1], p[2] - origin[2]], c.clone()))
+            let mut c = c.clone();
+            old::block_entity(&mut c, version);
+            Some(([p[0] - origin[0], p[1], p[2] - origin[2]], c))
         })
         .collect();
+    if version < old::LAST {
+        red_beds(&ids, origin, &mut block_entities);
+    }
     let blocks = flatten_blocks(LegacyBox { size, ids: &ids, block_entities: &mut block_entities }, report);
     let state_at = |p: [i32; 3]| -> Option<&str> {
         let [x, y, z] = p.map(|v| usize::try_from(v).ok());
@@ -640,6 +635,7 @@ pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, Chunk
         .filter_map(Tag::as_compound)
         .map(|e| {
             let mut e = e.clone();
+            old::entity(&mut e, version);
             entity(&mut e, report);
             Tag::Compound(e)
         })
@@ -711,6 +707,22 @@ pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, Chunk
     Ok(chunk.for_reading())
 }
 
+/// 1125: each bed block of before 1.12 has a block entity, for its colour since.
+fn red_beds(ids: &[u16], origin: [i32; 3], block_entities: &mut Vec<([i32; 3], Compound)>) {
+    let known: HashSet<[i32; 3]> = block_entities.iter().map(|(p, _)| *p).collect();
+    for (i, _) in ids.iter().enumerate().filter(|(_, id)| **id >> 4 == 26) {
+        let p = [i & 15, i >> 8, (i >> 4) & 15].map(|v| i32::try_from(v).unwrap_or(0));
+        if !known.contains(&p) {
+            block_entities.push((p, old::red_bed([p[0] + origin[0], p[1], p[2] + origin[2]])));
+        }
+    }
+}
+
+/// The name 1.8 gave an item known by number before.
+pub(crate) fn item_by_number(id: i64) -> Option<&'static str> {
+    tables().items.get(&id).copied()
+}
+
 /// Whether the chunk stores section `sy`.
 fn lit_has(sections: &[&Compound], sy: i32) -> bool {
     sections.iter().any(|s| s.get_i64("Y") == Some(i64::from(sy)))
@@ -730,6 +742,9 @@ fn block_state_compound(id: i64) -> Option<Tag> {
     if name == FILTER_ME {
         return None;
     }
+    // Named as the blocks of a chunk are (1474 to 1510).
+    let name = BLOCK_RENAMES.iter().find(|(from, _)| *from == name).map_or(name, |(_, to)| to);
+    let name = t.rename_block.get(name).copied().unwrap_or(name);
     let mut c = Compound::new();
     c.insert("Name", Tag::String(name.into()));
     if !props.is_empty() {
@@ -785,45 +800,20 @@ pub fn block_entity(c: &mut Compound, block: Option<&str>, report: &mut Report) 
             }
         }
         "minecraft:jukebox" => {
-            if let Some(n) = c.get_i64("Record").filter(|&n| n > 0) {
-                if let Some(record) = t.items.get(&n) {
-                    let mut item = Compound::new();
-                    item.insert("id", Tag::String((*record).into()));
-                    item.insert("Count", Tag::Byte(1));
-                    let mut tag = Tag::Compound(item);
-                    walk_items_tag(&mut tag, report);
-                    c.insert("RecordItem", tag);
-                }
-                c.remove("Record");
+            if let Some(record) = c.get_i64("Record").filter(|&n| n > 0).and_then(|n| t.items.get(&n)) {
+                let mut item = Compound::new();
+                item.insert("id", Tag::String((*record).into()));
+                item.insert("Count", Tag::Byte(1));
+                let mut tag = Tag::Compound(item);
+                walk_items_tag(&mut tag, report);
+                c.insert("RecordItem", tag);
             }
         }
-        "minecraft:mob_spawner" => {
-            if let Some(Tag::Compound(mut e)) = c.get("SpawnData").cloned() {
-                entity_id(&mut e);
-                c.insert("SpawnData", Tag::Compound(e));
-            }
-            if let Some(Tag::List(list)) = c.get("SpawnPotentials").cloned() {
-                let items: Vec<Tag> = list
-                    .iter()
-                    .map(|p| match p {
-                        Tag::Compound(p) => {
-                            let mut p = p.clone();
-                            if let Some(Tag::Compound(mut e)) = p.get("Entity").cloned() {
-                                entity_id(&mut e);
-                                p.insert("Entity", Tag::Compound(e));
-                            }
-                            Tag::Compound(p)
-                        }
-                        other => other.clone(),
-                    })
-                    .collect();
-                c.insert("SpawnPotentials", Tag::List(List::from_items(items).unwrap_or(list)));
-            }
-        }
+        "minecraft:mob_spawner" => spawner_ids(c),
         _ => {}
     }
     // 1458: names as text.
-    if t.nameable.contains(id.as_str()) {
+    if t.nameable.contains(id.as_str()) || id == "minecraft:command_block" {
         name_to_component(c);
     }
     // 1624: a trapped chest's own block entity. (The 1510 renames are of
@@ -855,6 +845,31 @@ fn entity_id(e: &mut Compound) {
             (*new).clone_into(&mut id);
         }
         e.insert("id", Tag::String(id.as_str().into()));
+    }
+}
+
+/// The entities a spawner makes by their names since 1.11 and 1.13.
+fn spawner_ids(c: &mut Compound) {
+    if let Some(Tag::Compound(mut e)) = c.get("SpawnData").cloned() {
+        entity_id(&mut e);
+        c.insert("SpawnData", Tag::Compound(e));
+    }
+    if let Some(Tag::List(list)) = c.get("SpawnPotentials").cloned() {
+        let items: Vec<Tag> = list
+            .iter()
+            .map(|p| match p {
+                Tag::Compound(p) => {
+                    let mut p = p.clone();
+                    if let Some(Tag::Compound(mut e)) = p.get("Entity").cloned() {
+                        entity_id(&mut e);
+                        p.insert("Entity", Tag::Compound(e));
+                    }
+                    Tag::Compound(p)
+                }
+                other => other.clone(),
+            })
+            .collect();
+        c.insert("SpawnPotentials", Tag::List(List::from_items(items).unwrap_or(list)));
     }
 }
 
@@ -922,6 +937,22 @@ pub fn entity(e: &mut Compound, report: &mut Report) {
                 e.insert("Color", Tag::Byte(16));
             }
         }
+        // 1451: the block an arrow sticks in; other things thrown forget it.
+        "minecraft:arrow" | "minecraft:spectral_arrow" => {
+            if let Some(s) = block_of(e, "inTile", "inData") {
+                e.insert("inBlockState", s);
+            }
+            e.remove("inTile");
+            e.remove("inData");
+        }
+        "minecraft:egg"
+        | "minecraft:ender_pearl"
+        | "minecraft:fireball"
+        | "minecraft:potion"
+        | "minecraft:small_fireball"
+        | "minecraft:snowball"
+        | "minecraft:wither_skull"
+        | "minecraft:xp_bottle" => _ = e.remove("inTile"),
         _ => {
             if id.ends_with("minecart") {
                 if let Some(s) = block_of(e, "DisplayTile", "DisplayData") {
@@ -929,8 +960,15 @@ pub fn entity(e: &mut Compound, report: &mut Report) {
                 }
                 e.remove("DisplayTile");
                 e.remove("DisplayData");
+                if id == "minecraft:spawner_minecart" {
+                    spawner_ids(e);
+                }
             }
         }
+    }
+    if let Some(Tag::Compound(mut held)) = e.get("TileEntityData").cloned() {
+        block_entity(&mut held, None, report);
+        e.insert("TileEntityData", Tag::Compound(held));
     }
     // 1458: names as text.
     name_to_component(e);
@@ -948,6 +986,13 @@ pub fn entity(e: &mut Compound, report: &mut Report) {
             .collect();
         e.insert("Passengers", Tag::List(List::from_items(items).unwrap_or(riders)));
     }
+}
+
+/// A player a Minecraft before 1.13 saved, in 1.13.2's form: what they carry
+/// by its names since.
+pub fn player(data: &mut Compound, version: i32, report: &mut Report) {
+    old::player(data, version);
+    walk_items(data, report);
 }
 
 fn is_legacy_item(c: &Compound) -> bool {
@@ -992,6 +1037,44 @@ fn walk_items(c: &mut Compound, report: &mut Report) {
     *c = out;
 }
 
+/// A block's old name as its first state's new one; a name 1.12 did not have stays.
+fn block_name(name: &Tag) -> Tag {
+    let t = tables();
+    let Tag::String(s) = name else { return name.clone() };
+    let old = s.to_string_lossy();
+    let full = if old.contains(':') { old.into_owned() } else { format!("minecraft:{old}") };
+    let new = t
+        .falling
+        .get(full.as_str())
+        .and_then(|n| t.blocks.get(usize::try_from(n << 4).ok()?))
+        .map(|s| name_of(s))
+        .filter(|n| *n != FILTER_ME);
+    let new = new.map(|n| t.rename_block.get(n).copied().unwrap_or(n));
+    new.map_or_else(|| name.clone(), |n| Tag::String(n.into()))
+}
+
+/// Names the kind of block entity an item keeps, by the item: versions
+/// before 1.13 left it out, and the game adds it before its fixes run.
+pub(crate) fn name_block_entity(be: &mut Compound, item: &str) {
+    if be.contains_key("id") {
+        return;
+    }
+    let path = item.trim_start_matches("minecraft:");
+    let kind = match path {
+        "chest" | "trapped_chest" => "chest",
+        "lit_furnace" => "furnace",
+        "standing_banner" | "wall_banner" => "banner",
+        "standing_sign" | "wall_sign" => "sign",
+        "repeating_command_block" | "chain_command_block" => "command_block",
+        "noteblock" | "banner" | "sign" | "furnace" | "ender_chest" | "jukebox" | "dispenser" | "dropper"
+        | "mob_spawner" | "brewing_stand" | "enchanting_table" | "beacon" | "skull" | "daylight_detector"
+        | "hopper" | "flower_pot" | "command_block" | "structure_block" | "bed" => path,
+        p if p.ends_with("shulker_box") => "shulker_box",
+        _ => return,
+    };
+    be.insert("id", Tag::String(format!("minecraft:{kind}").as_str().into()));
+}
+
 /// A legacy item stack in 1.13.2's form.
 pub fn item(it: &mut Compound, report: &mut Report) {
     let t = tables();
@@ -1012,7 +1095,8 @@ pub fn item(it: &mut Compound, report: &mut Report) {
     // Items inside it first: a shulker box's contents, an entity in a spawn egg.
     if let Some(tg) = tag.as_mut() {
         if let Some(Tag::Compound(mut be)) = tg.get("BlockEntityTag").cloned() {
-            walk_items(&mut be, report);
+            name_block_entity(&mut be, &id);
+            block_entity(&mut be, None, report);
             tg.insert("BlockEntityTag", Tag::Compound(be));
         }
         if let Some(Tag::Compound(mut e)) = tg.get("EntityTag").cloned() {
@@ -1040,9 +1124,23 @@ pub fn item(it: &mut Compound, report: &mut Report) {
     it.remove("Damage");
     if id == "minecraft:spawn_egg" {
         let entity = tag.as_ref().and_then(|tg| tg.get_compound("EntityTag")).and_then(|e| e.get_str("id"));
-        id = entity.and_then(|e| t.spawn_eggs.get(e)).map_or("minecraft:pig_spawn_egg", |s| s).to_owned();
+        // These have eggs of their own only since 1.19.3; an egg spawns what its tag says either way.
+        const EGGLESS: [&str; 4] =
+            ["minecraft:ender_dragon", "minecraft:wither", "minecraft:snow_golem", "minecraft:iron_golem"];
+        id = entity
+            .filter(|e| !EGGLESS.contains(e))
+            .and_then(|e| t.spawn_eggs.get(e))
+            .map_or("minecraft:pig_spawn_egg", |s| s)
+            .to_owned();
     }
     if let Some(tg) = tag.as_mut() {
+        // 1451: the blocks an item works on in adventure mode, by their new names.
+        for key in ["CanDestroy", "CanPlaceOn"] {
+            if let Some(Tag::List(blocks)) = tg.get(key).cloned() {
+                let items = blocks.iter().map(block_name).collect();
+                tg.insert(key, Tag::List(List::from_items(items).unwrap_or(blocks)));
+            }
+        }
         // 1458: the name as text.
         if let Some(Tag::Compound(mut display)) = tg.get("display").cloned()
             && let Some(name) = display.get_str("Name").map(str::to_owned)
@@ -1149,7 +1247,11 @@ mod tests {
         assert_eq!(column(&[(144, 1)], vec![]).0[0], "minecraft:air");
         let (s, be) = column(&[(144, 1)], vec![(0, r#"{id: "minecraft:skull", SkullType: 1b, Rot: 5b}"#)]);
         assert_eq!(s[0], "minecraft:wither_skeleton_skull[rotation=5]");
-        assert_eq!(show(&be[0].1), r#"{id: "minecraft:skull"}"#);
+        assert_eq!(
+            show(&be[0].1),
+            r#"{id: "minecraft:skull", SkullType: 1b, Rot: 5b}"#,
+            "kept as the game keeps it"
+        );
         // A sunflower's top; leaves by a log.
         assert_eq!(column(&[(175, 0), (175, 8)], vec![]).0[1], "minecraft:sunflower[half=upper]");
         let (s, _) = column(&[(17, 0), (18, 0), (18, 0), (18, 4)], vec![]);
@@ -1264,13 +1366,23 @@ mod tests {
     }
 
     #[test]
-    fn chunks_of_1_13_on_read_as_stored_and_those_before_1_12_are_refused() {
-        let mut doc = chunk_1_12();
-        if let Tag::Compound(c) = &mut doc.tag {
-            c.insert("DataVersion", Tag::Int(922));
+    fn chunks_of_1_13_on_read_as_stored_and_older_ones_by_their_version() {
+        // 1.11 named its entities anew; 1.8 wrote no version, and its pig by the old name.
+        for version in [Some(512), None] {
+            let mut doc = chunk_1_12();
+            if let Tag::Compound(c) = &mut doc.tag {
+                match version {
+                    Some(v) => _ = c.insert("DataVersion", Tag::Int(v)),
+                    None => _ = c.remove("DataVersion"),
+                }
+            }
+            let chunk = readable_chunk(doc).unwrap();
+            assert_eq!(
+                chunk.entities().next().and_then(|e| e.id().map(str::to_owned)).as_deref(),
+                Some("minecraft:pig")
+            );
+            assert!(chunk.is_read_only());
         }
-        let refused = readable_chunk(doc).unwrap_err().to_string();
-        assert!(refused.contains("older than 1.12"), "{refused}");
         let flat = flatten_chunk(&chunk_1_12(), &mut Report::default()).unwrap();
         let again = readable_chunk(flat.nbt().clone()).unwrap();
         assert_eq!(again.data_version(), FLATTENED, "a chunk of 1.13.2 is read as it is");

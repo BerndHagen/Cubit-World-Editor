@@ -69,6 +69,8 @@ pub struct ConvertReport {
     /// Players brought along.
     pub players: f64,
     pub unfinished: f64,
+    /// Chunks whose land below y 0 the source's game had still to make: the new world has none there.
+    pub shallow: f64,
     pub entities: f64,
     pub block_entities: f64,
     pub outside: f64,
@@ -89,6 +91,7 @@ fn report(made: Option<Report>) -> ConvertReport {
         chunks: r.chunks as f64,
         players: r.players as f64,
         unfinished: r.unfinished as f64,
+        shallow: r.shallow as f64,
         entities: r.entities as f64,
         block_entities: r.block_entities as f64,
         outside: r.outside as f64,

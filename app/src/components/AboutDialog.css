@@ -95,6 +95,33 @@
   color: inherit;
 }
 
+.statusbar-update {
+  color: var(--accent);
+}
+
+.about-update {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.about-update label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1 / -1;
+  color: var(--text-soft);
+}
+
+.about-update input {
+  accent-color: var(--accent);
+}
+
 .statusbar-about:hover {
   background: var(--surface-hover);
   color: var(--text);

@@ -588,6 +588,9 @@ pub struct EditSummary {
     pub chunks: f64,
     /// Chunks of the box the game has not generated; left alone.
     pub ungenerated: f64,
+    /// Chunks whose part below y 0 the game has still to make, where the box
+    /// reaches there; nothing is set there.
+    pub awaiting: f64,
     /// Entities added or removed.
     pub entities: f64,
     /// Block entities whose data it removes, such as chests with their
@@ -695,6 +698,7 @@ impl From<&Summary> for EditSummary {
             blocks: to_f64(s.blocks),
             chunks: to_f64(s.chunks),
             ungenerated: to_f64(s.ungenerated),
+            awaiting: to_f64(s.awaiting),
             entities: to_f64(s.entities),
             removed: s
                 .removed
@@ -1655,8 +1659,6 @@ pub struct FindResult {
     pub found: Vec<FoundBlock>,
     pub total: f64,
     pub chunks: f64,
-    /// Chunks left out, as a Minecraft too old for Cubit to read saved them.
-    pub unread: f64,
     pub cancelled: bool,
 }
 
@@ -1797,11 +1799,10 @@ impl Task for FindTask {
                     .collect(),
                 total: to_f64(f.total),
                 chunks: to_f64(f.chunks),
-                unread: to_f64(f.unread),
                 cancelled: false,
             }),
             Err(cubit_world::Error::Cancelled) => {
-                Ok(FindResult { found: Vec::new(), total: 0.0, chunks: 0.0, unread: 0.0, cancelled: true })
+                Ok(FindResult { found: Vec::new(), total: 0.0, chunks: 0.0, cancelled: true })
             }
             Err(e) => Err(error(e)),
         }

@@ -7,7 +7,7 @@ export interface WorldInfo {
   folder: string;
   /** Bedrock worlds are shown, read as Java 26.3's blocks, and not edited yet. */
   edition: 'java' | 'bedrock';
-  /** The Java version whose blocks and game files the world is read and drawn as when not its own: a Bedrock world's, and 1.13.2 for a Java world of 1.12. */
+  /** The Java version whose blocks and game files the world is read and drawn as when not its own: a Bedrock world's, and 1.13.2 for a Java world from before 1.13. */
   drawnAs?: string | undefined;
   name: string;
   version?: string | undefined;
@@ -89,6 +89,8 @@ export interface ConvertReport {
   players: number;
   /** Chunks the game had not finished, left for the new one to make. */
   unfinished: number;
+  /** Chunks whose land below y 0 the source's game had still to make: the new world has none there. */
+  shallow: number;
   entities: number;
   blockEntities: number;
   /** Blocks above or below what the new game can hold. */
@@ -1121,6 +1123,8 @@ export interface EditSummary {
   chunks: number;
   /** Chunks of the box the game has not generated; left alone. */
   ungenerated: number;
+  /** Chunks whose part below y 0 the game has still to make, where the box reaches there; nothing is set there. */
+  awaiting: number;
   /** Entities added or removed. */
   entities: number;
   /** Block entities whose data it removes (a chest with its contents, a sign with its text), by type; data moved to another block is not counted. */
@@ -1158,12 +1162,20 @@ export interface CountResult {
   cancelled: boolean;
 }
 
+/** Whether a newer Cubit is out, as far as Cubit knows. */
+export interface UpdateState {
+  /** Whether Cubit asks once a day by itself. */
+  automatic: boolean;
+  /** When it last asked, in milliseconds since the Unix epoch. */
+  checkedAt: number | null;
+  /** The version to get, null where this one is the latest. */
+  available: string | null;
+}
+
 export interface FindResult {
   found: FoundBlock[];
   total: number;
   chunks: number;
-  /** Chunks left out, as a Minecraft too old for Cubit to read saved them. */
-  unread: number;
   cancelled: boolean;
 }
 
@@ -1310,6 +1322,17 @@ export interface CubitApi {
     /** Shows the log file in Explorer. */
     showLog(): Promise<void>;
   };
+  updates: {
+    state(): Promise<UpdateState>;
+    /** Asks GitHub whether a newer Cubit is out, at most once a day and only while that is turned on. */
+    daily(): Promise<UpdateState>;
+    /** Asks now; fails with the reason when there is no answer. */
+    ask(): Promise<UpdateState>;
+    /** Whether Cubit asks by itself. */
+    setAutomatic(on: boolean): Promise<UpdateState>;
+    /** Opens the newer version's page in the browser, or that of all releases. */
+    open(): Promise<void>;
+  };
   /** A text editing command on what has focus, as its keyboard shortcut would do it: for the context menus of text fields. */
   editCommand(command: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll'): Promise<void>;
   /** Writes an error the page met into Cubit's log file, so a failure can be traced afterwards. */
@@ -1383,8 +1406,6 @@ export interface CubitApi {
     palette(): Promise<Palette>;
     /** The features, structures and structure templates of the world's version, which the game's `place` command takes. */
     worldgen(): Promise<WorldgenList>;
-    /** How many chunks looked at so far are left blank, as a Minecraft before 1.12 saved them. */
-    tooOld(): Promise<number>;
     /** The first block along a ray within `maxDistance` blocks; fluids stop it only when asked. */
     pick(origin: [number, number, number], direction: [number, number, number], maxDistance: number, fluids: boolean): Promise<PickHit | null>;
     /** What is known about the place at block x, y, z. */

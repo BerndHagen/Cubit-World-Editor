@@ -13,17 +13,25 @@ export interface SettingsData {
   structureFolder?: string;
   /** When the user agreed to the Minecraft EULA, which running the game's server asks of them. */
   minecraftEula?: string;
+  /** False where Cubit may not ask by itself whether a newer version is out. */
+  updateCheck?: boolean;
+  /** When it last asked, in milliseconds since the Unix epoch, and the latest version it was told of. */
+  updateCheckedAt?: number;
+  updateLatest?: string;
 }
 
 const DEFAULTS: SettingsData = { sources: [] };
 
 function sanitize(value: unknown): SettingsData {
   if (typeof value !== 'object' || value === null) return { ...DEFAULTS };
-  const { sources, structureFolder, minecraftEula } = value as { sources?: unknown; structureFolder?: unknown; minecraftEula?: unknown };
+  const { sources, structureFolder, minecraftEula, updateCheck, updateCheckedAt, updateLatest } = value as Record<keyof SettingsData, unknown>;
   return {
     sources: Array.isArray(sources) ? sources.filter((s): s is string => typeof s === 'string') : [],
     ...(typeof structureFolder === 'string' && structureFolder.length > 0 ? { structureFolder } : {}),
     ...(typeof minecraftEula === 'string' && minecraftEula.length > 0 ? { minecraftEula } : {}),
+    ...(typeof updateCheck === 'boolean' ? { updateCheck } : {}),
+    ...(typeof updateCheckedAt === 'number' && Number.isFinite(updateCheckedAt) ? { updateCheckedAt } : {}),
+    ...(typeof updateLatest === 'string' && /^\d+\.\d+\.\d+/.test(updateLatest) ? { updateLatest } : {}),
   };
 }
 

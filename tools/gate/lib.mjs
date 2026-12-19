@@ -126,6 +126,40 @@ export function runServer(dir, java, commands, args = []) {
 }
 
 /**
+ * Has the version's server upgrade the world in `<dir>/world` with
+ * `--forceUpgrade` and ends it as it says it is done, before it ticks or
+ * saves: what is on disk is its DataFixer's work alone. Resolves with its
+ * log, also written to run.log.
+ */
+export async function upgradeOnly(dir, version, port) {
+  const meta = JSON.parse(readFileSync(path.join(corpus, 'worlds', version, 'corpus.json'), 'utf8'));
+  const javaDir = path.join(corpus, 'java', String(meta.java));
+  const java = path.join(javaDir, readdirSync(javaDir)[0], 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+  cpSync(path.join(corpus, 'servers', version, 'server.jar'), path.join(dir, 'server.jar'));
+  writeFileSync(path.join(dir, 'eula.txt'), 'eula=true\n');
+  writeFileSync(path.join(dir, 'server.properties'), `level-name=world\nonline-mode=false\nserver-ip=127.0.0.1\nserver-port=${port}\nview-distance=4\nmax-tick-time=-1\n`);
+  const heap = process.env.CUBIT_GATE_HEAP ?? '4G';
+  const log = await new Promise((resolve) => {
+    const server = spawn(java, [`-Xmx${heap}`, '-jar', 'server.jar', '--forceUpgrade', 'nogui'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
+    let text = '';
+    const onData = (d) => {
+      text += d;
+      if (/Done \(/.test(text)) server.kill();
+    };
+    server.stdout.on('data', onData);
+    server.stderr.on('data', onData);
+    const timer = setTimeout(() => server.kill(), 1800000);
+    server.on('exit', () => {
+      clearTimeout(timer);
+      writeFileSync(path.join(dir, 'run.log'), text);
+      resolve(text);
+    });
+  });
+  if (!/Done \(/.test(log)) throw new Error(`the ${version} server did not finish the upgrade; see ${path.join(dir, 'run.log')}`);
+  return log;
+}
+
+/**
  * The words the server said. Match the chat line itself: the server echoes
  * a command it cannot parse, so a word anywhere in the log proves nothing.
  */

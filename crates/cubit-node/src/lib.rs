@@ -24,7 +24,7 @@ pub struct WorldInfo {
     pub edition: String,
     /// The Java version whose blocks and game files a world is read and drawn
     /// as when not its own: a Bedrock world's, 1.13.2 for a Java world of
-    /// before the flattening (1.12), read as that upgrade leaves it.
+    /// before the flattening (1.12 and older), read as that upgrade leaves it.
     pub drawn_as: Option<String>,
     pub name: String,
     pub version: Option<String>,

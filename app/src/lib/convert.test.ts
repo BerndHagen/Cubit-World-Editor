@@ -8,6 +8,7 @@ const report = {
   chunks: 1,
   players: 1,
   unfinished: 2,
+  shallow: 0,
   entities: 3,
   blockEntities: 1,
   outside: 0,

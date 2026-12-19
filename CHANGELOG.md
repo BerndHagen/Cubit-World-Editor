@@ -2,6 +2,34 @@
 
 All notable changes to Cubit are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org/); until 1.0, a minor version may change how things work.
 
+## Unreleased
+
+### Added
+
+- Worlds of Minecraft 1.2 to 1.11 open, read only as those of 1.12 do: shown in 3D, searched, counted, copied from, exported and converted to Bedrock, with their players and what they carry, those kept by name up to 1.7.5 included. Land from before 1.12 in a newer world is no longer left blank.
+- Cubit tells when a newer version is out. It asks GitHub for the latest version number once a day as it starts; About asks at once and turns the daily question off.
+- Converting a world from before 1.13 to Bedrock brings its player along.
+- `cubit version`.
+
+### Fixed
+
+- Land of a world from before 1.18 that Optimize World or a server's `--forceUpgrade` upgraded and nobody has gone to since could not be edited: Cubit said it was not generated. Converting such a world left it out. It is edited and converted now; only below y 0, where the game has still to make the land, nothing is set, and Cubit says so.
+
+Copies, schematics, restored selections and converted worlds between Minecraft versions lost or misplaced things. Compared with the upgrade of Minecraft itself, over nine real worlds and one of every kind of block, item and mob for each step:
+
+- 1.13's stone slabs became the other kind of stone slab from 1.14 on; they are smooth stone slabs.
+- Redstone wires from before 1.16 that ran straight on became dots that power nothing beside them.
+- Spawners lost what they spawn across 1.18, player heads their face and beacons their effects across 1.20.5 and 1.20.2, beehives their bees, end gateways their exit and locked containers their lock.
+- Items lost attribute modifiers, adventure mode rules, potion and stew effects, the fish in a bucket, a shield's colour, bees, loot tables and the state of their block.
+- Mobs lost their attribute modifiers, the bonus they spawned with among them; cats their colour, paintings their picture, and bees, turtles, phantoms, sleeping villagers, thrown and shot things their places and owners.
+- Text that does something when clicked or pointed at lost it across 1.21.5.
+- Trapped chests of 1.13 and 1.13.1 came empty into later versions.
+
+Also:
+
+- The 3D view could start inside a tree, or in the Nether inside rock; it starts in the open.
+- The player page of a world that is read only offered to change it.
+
 ## 0.1.0 - 2026-12-19
 
 The first release: a Windows installer and a portable zip of the app, and the `cubit` command line.

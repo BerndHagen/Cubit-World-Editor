@@ -4,6 +4,7 @@
 //!
 //! - Every player of a server, and since 1.13 also the host of a singleplayer
 //!   world, has `playerdata/<uuid>.dat`; since 26.1 it is `players/data/<uuid>.dat`.
+//!   Up to 1.7.5 a server kept `players/<name>.dat`.
 //! - Before 26.1 the singleplayer host's data is also `Data.Player` in
 //!   `level.dat`, and that copy is the one the game loads for the host.
 //! - Since 26.1 `level.dat` holds only the host's UUID, `singleplayer_uuid`.
@@ -55,6 +56,8 @@ pub struct Players {
 
 /// The folders that hold one file per player, old layout first.
 const PLAYER_FOLDERS: [&str; 2] = ["playerdata", "players/data"];
+/// The folder that held one file per player, by name, up to 1.7.5.
+const NAMED_PLAYERS: &str = "players";
 
 /// Parses `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`.
 pub fn parse_uuid(text: &str) -> Option<u128> {
@@ -209,6 +212,24 @@ pub fn read_players(world: &Path) -> Result<Players> {
                     out.players.push(found);
                 }
             }
+        }
+    }
+    // Up to 1.7.5 by name. The UUID such a file holds is not an account's.
+    if out.players.iter().all(|p| p.host) {
+        let mut files: Vec<_> = std::fs::read_dir(world.join(NAMED_PLAYERS))
+            .map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).collect())
+            .unwrap_or_default();
+        files.retain(|p| p.extension().is_some_and(|e| e == "dat") && p.is_file());
+        files.sort();
+        for path in files {
+            let Some(name) = path.file_stem().and_then(|n| n.to_str()) else { continue };
+            let relative = format!("{NAMED_PLAYERS}/{name}.dat");
+            let Some(data) = read_compound(&path) else {
+                out.unreadable.push(relative);
+                continue;
+            };
+            let found = player(&data, None, false, modified_millis(&path), relative);
+            out.players.push(Player { uuid: None, name: Some(name.to_owned()), ..found });
         }
     }
     // The host stands first only through recency, like everyone else.

@@ -3,6 +3,9 @@
 
 use cubit_nbt::{Compound, Tag};
 
+use crate::gear::{self, entity_modifiers_down, entity_modifiers_up};
+use crate::held::{self, V1_18};
+use crate::living::{self, V1_20_3};
 use crate::{Report, Span, list, string, text};
 
 /// First data versions of releases that changed how data is stored.
@@ -20,6 +23,7 @@ pub const V1_21_4: i32 = 4189;
 pub const V1_21_5: i32 = 4325;
 pub const V1_21_6: i32 = 4435;
 pub const V1_21_11: i32 = 4671;
+pub const V26_1: i32 = 4774;
 pub const V26_2: i32 = 4903;
 /// The 26.3 snapshot whose DataFixer (`SignsOpFlagFix`) marks every sign it
 /// upgrades as allowed to use operator features.
@@ -29,7 +33,8 @@ pub const V26_3: i32 = 5009;
 
 /// Items renamed by a release, other than blocks (whose renames the block
 /// registry knows): old id, new id, the release's data version.
-const ITEM_RENAMES: [(&str, &str, i32); 6] = [
+const ITEM_RENAMES: [(&str, &str, i32); 7] = [
+    ("minecraft:stone_slab", "minecraft:smooth_stone_slab", V1_14),
     ("minecraft:cactus_green", "minecraft:green_dye", V1_14),
     ("minecraft:rose_red", "minecraft:red_dye", V1_14),
     ("minecraft:dandelion_yellow", "minecraft:yellow_dye", V1_14),
@@ -77,7 +82,7 @@ fn rename(id: &str, span: Span) -> Option<String> {
 
 /// An enchantment's id in the target version.
 fn enchantment_id(id: &str, span: Span) -> String {
-    let (old, new, at) = ITEM_RENAMES[5];
+    let (old, new, at) = ITEM_RENAMES[6];
     if span.up(at) && id == old {
         new.to_owned()
     } else if span.down(at) && id == new {
@@ -116,13 +121,21 @@ pub(crate) fn block_entity(data: &mut Compound, span: Span, report: &mut Report)
         span,
         report,
         &[
+            (V1_14, held::loot_up, held::loot_down),
+            (V1_16, held::block_1_16_up, held::block_1_16_down),
+            (V1_18, held::spawner_up, held::spawner_down),
             (V1_20, sign_up, sign_down),
             (V1_20, drop_listener, drop_listener),
+            (V1_20_2, held::beacon_up, held::beacon_down),
             (V1_20_5, banner_up, banner_down),
+            (V1_20_5, held::block_1_20_5_up, held::block_1_20_5_down),
+            (V1_21, held::jukebox_up, held::jukebox_down),
+            (V1_21_2, held::block_lock_up, held::block_lock_down),
             (V1_21_4, furnace_up, furnace_down),
             (V1_21_5, block_entity_text_up, block_entity_text_down),
             (V26_3_SIGN_OPS, sign_ops_up, sign_ops_down),
-            (V26_3, keep, state_names_down),
+            (V26_3, held::pot_up, held::pot_down),
+            (V26_3, state_names_up, state_names_down),
         ],
     );
 }
@@ -184,7 +197,7 @@ const FURNACE_FIELDS: [(&str, &str); 3] = [
     ("CookTimeTotal", "cooking_total_time"),
 ];
 
-fn is_furnace(data: &Compound) -> bool {
+pub(crate) fn is_furnace(data: &Compound) -> bool {
     matches!(data.get_str("id"), Some("minecraft:furnace" | "minecraft:smoker" | "minecraft:blast_furnace"))
 }
 
@@ -198,8 +211,9 @@ fn furnace_up(data: &mut Compound, _: &mut Report) {
         }
     }
     // The fuel's full burn time was not stored before; the game takes what is left.
-    if !data.contains_key("lit_total_time") {
-        let left = data.get("lit_time_remaining").cloned().unwrap_or(Tag::Short(0));
+    if !data.contains_key("lit_total_time")
+        && let Some(left) = data.get("lit_time_remaining").cloned()
+    {
         data.insert("lit_total_time", left);
     }
 }
@@ -219,6 +233,8 @@ fn furnace_down(data: &mut Compound, _: &mut Report) {
 /// 1.21.5: names and sign text as NBT text components.
 fn block_entity_text_up(data: &mut Compound, _: &mut Report) {
     map_text(data, "CustomName", text::to_nbt);
+    map_text(data, "LastOutput", text::to_nbt);
+    held::lock_text(data.get_mut("lock"), text::to_nbt);
     for side in ["front_text", "back_text"] {
         if let Some(Tag::Compound(s)) = data.get_mut(side) {
             for key in ["messages", "filtered_messages"] {
@@ -230,6 +246,8 @@ fn block_entity_text_up(data: &mut Compound, _: &mut Report) {
 
 fn block_entity_text_down(data: &mut Compound, _: &mut Report) {
     map_text(data, "CustomName", text::to_json);
+    map_text(data, "LastOutput", text::to_json);
+    held::lock_text(data.get_mut("lock"), text::to_json);
     for side in ["front_text", "back_text"] {
         if let Some(Tag::Compound(s)) = data.get_mut(side) {
             for key in ["messages", "filtered_messages"] {
@@ -268,21 +286,36 @@ pub(crate) fn entity(data: &mut Compound, span: Span, report: &mut Report) {
             (V1_14, cat_1_14_up, cat_1_14_down),
             (V1_16, entity_1_16_up, entity_1_16_down),
             (V1_16, uuids_up, uuids_down),
+            (V1_16, gear::entity_modifiers_1_16_up, gear::entity_modifiers_1_16_down),
+            (V1_16, living::villager_1_16_up, living::villager_1_16_down),
+            (V1_16, living::owners_up, living::owners_down),
+            (V1_16, living::fox_up, living::fox_down),
+            (V1_16, living::shulker_up, living::shulker_down),
+            (V1_16, living::thrown_potion_up, living::thrown_potion_down),
+            (V1_18, held::spawner_up, held::spawner_down),
+            (V1_19, living::variants_up, living::variants_down),
             (V1_19, keep, darkness_down),
             (V1_19_4, keep, endless_down),
             (V1_20, drop_listener, drop_listener),
             (V1_20_2, effects_up, effects_down),
+            (V1_20_2, living::effects_by_name_up, living::effects_by_name_down),
+            (V1_20_3, living::tnt_up, living::tnt_down),
             (V1_20_5, jump_strength_up, jump_strength_down),
             (V1_20_5, keep, effects_1_20_5_down),
             (V1_20_5, animal_gear_up, animal_gear_down),
             (V1_20_5, wolf_health_up, wolf_health_down),
+            (V1_20_5, living::entity_1_20_5_up, living::entity_1_20_5_down),
             (V1_21, attributes_up, attributes_down),
             (V1_21_2, attribute_prefix_up, attribute_prefix_down),
             (V1_21_2, boat_up, boat_down),
+            (V1_21_2, living::entity_1_21_2_up, living::entity_1_21_2_down),
             (V1_21_5, entity_1_21_5_up, entity_1_21_5_down),
             (V1_21_5, potion_up, potion_down),
+            (V1_21_5, living::places_1_21_5_up, living::places_1_21_5_down),
+            (V1_21_6, living::cloud_particle_up, living::cloud_particle_down),
             (V1_21_11, keep, effects_1_21_11_down),
-            (V26_3, keep, state_names_down),
+            (V26_1, living::villager_26_1_up, living::villager_26_1_down),
+            (V26_3, state_names_up, state_names_down),
         ],
     );
 }
@@ -426,7 +459,19 @@ fn effects_up(data: &mut Compound, report: &mut Report) {
     }
 }
 
-fn effect_up(e: &Compound, report: &mut Report) -> Option<Compound> {
+/// The effect numbered `n` before 1.20.2, by name.
+pub(crate) fn effect_id(n: i64) -> Option<String> {
+    let name = EFFECTS.get(usize::try_from(n - 1).ok()?)?;
+    Some(format!("minecraft:{name}"))
+}
+
+/// [`effect_id`] the other way.
+pub(crate) fn effect_number(id: &str) -> Option<i32> {
+    let name = id.strip_prefix("minecraft:").unwrap_or(id);
+    i32::try_from(EFFECTS.iter().position(|n| *n == name)? + 1).ok()
+}
+
+pub(crate) fn effect_up(e: &Compound, report: &mut Report) -> Option<Compound> {
     let number = e.get_i64("Id").unwrap_or(0);
     let name = usize::try_from(number - 1).ok().and_then(|i| EFFECTS.get(i));
     let Some(name) = name else {
@@ -460,7 +505,7 @@ fn effects_down(data: &mut Compound, report: &mut Report) {
     }
 }
 
-fn effect_down(e: &Compound, report: &mut Report) -> Option<Compound> {
+pub(crate) fn effect_down(e: &Compound, report: &mut Report) -> Option<Compound> {
     let id = e.get_str("id").unwrap_or_default();
     let place = EFFECTS.iter().position(|n| id.strip_prefix("minecraft:") == Some(n));
     let Some(number) = place.and_then(|i| i8::try_from(i + 1).ok()) else {
@@ -563,7 +608,7 @@ const OWNED: [&str; 11] = [
 ];
 
 /// The four ints of a UUID, most significant first, as one number.
-fn uuid_of(t: Option<&Tag>) -> Option<u128> {
+pub(crate) fn uuid_of(t: Option<&Tag>) -> Option<u128> {
     match t? {
         Tag::IntArray(v) if v.len() == 4 => {
             Some(v.iter().fold(0, |n, w| (n << 32) | u128::from(w.cast_unsigned())))
@@ -572,9 +617,15 @@ fn uuid_of(t: Option<&Tag>) -> Option<u128> {
     }
 }
 
+/// A UUID as text.
+pub(crate) fn uuid_text(n: u128) -> String {
+    let h = format!("{n:032x}");
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
 /// A UUID as four ints, as 1.16 keeps one.
 #[allow(clippy::cast_possible_truncation)] // The words of the number are the point.
-fn uuid_ints(n: u128) -> Tag {
+pub(crate) fn uuid_ints(n: u128) -> Tag {
     Tag::IntArray([96, 64, 32, 0].map(|shift| ((n >> shift) as u32).cast_signed()).to_vec())
 }
 
@@ -584,6 +635,10 @@ pub(crate) fn uuid_up(data: &mut Compound, key: &str) {
     let [Some(most), Some(least)] = [0, 1].map(|i| data.get_i64(&halves[i])) else { return };
     for half in &halves {
         data.remove(half);
+    }
+    // Nobody.
+    if most == 0 && least == 0 {
+        return;
     }
     data.insert(key, uuid_ints((u128::from(most.cast_unsigned()) << 64) | u128::from(least.cast_unsigned())));
 }
@@ -614,9 +669,7 @@ fn uuids_down(data: &mut Compound, _: &mut Report) {
     let owned = data.get_str("id").is_some_and(|id| OWNED.contains(&id));
     if let Some(n) = uuid_of(data.get("Owner")).filter(|_| owned) {
         data.remove("Owner");
-        let h = format!("{n:032x}");
-        let text = format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]);
-        data.insert("OwnerUUID", string(text));
+        data.insert("OwnerUUID", string(uuid_text(n)));
     }
 }
 
@@ -641,35 +694,41 @@ fn map_attribute_names(data: &mut Compound, list_key: &str, name_key: &str, f: f
 
 /// 1.16 named attributes in snake case under the `minecraft` namespace.
 fn attribute_names_up(data: &mut Compound, _: &mut Report) {
-    map_attribute_names(data, "Attributes", "Name", |name| {
-        if name.contains(':') {
-            return name.to_owned();
-        }
-        let snake: String = name
-            .chars()
-            .flat_map(|c| if c.is_ascii_uppercase() { vec!['_', c.to_ascii_lowercase()] } else { vec![c] })
-            .collect();
-        format!("minecraft:{snake}")
-    });
+    map_attribute_names(data, "Attributes", "Name", attribute_name_up);
+}
+
+/// `generic.maxHealth` as `minecraft:generic.max_health`.
+pub(crate) fn attribute_name_up(name: &str) -> String {
+    if name.contains(':') {
+        return name.to_owned();
+    }
+    let snake: String = name
+        .chars()
+        .flat_map(|c| if c.is_ascii_uppercase() { vec!['_', c.to_ascii_lowercase()] } else { vec![c] })
+        .collect();
+    format!("minecraft:{snake}")
 }
 
 fn attribute_names_down(data: &mut Compound, _: &mut Report) {
-    map_attribute_names(data, "Attributes", "Name", |name| {
-        let Some(rest) = name.strip_prefix("minecraft:") else { return name.to_owned() };
-        let mut out = String::new();
-        let mut upper = false;
-        for c in rest.chars() {
-            if c == '_' {
-                upper = true;
-            } else if upper {
-                out.push(c.to_ascii_uppercase());
-                upper = false;
-            } else {
-                out.push(c);
-            }
+    map_attribute_names(data, "Attributes", "Name", attribute_name_down);
+}
+
+/// [`attribute_name_up`] the other way.
+pub(crate) fn attribute_name_down(name: &str) -> String {
+    let Some(rest) = name.strip_prefix("minecraft:") else { return name.to_owned() };
+    let mut out = String::new();
+    let mut upper = false;
+    for c in rest.chars() {
+        if c == '_' {
+            upper = true;
+        } else if upper {
+            out.push(c.to_ascii_uppercase());
+            upper = false;
+        } else {
+            out.push(c);
         }
-        out
-    });
+    }
+    out
 }
 
 /// 1.16: attribute names, the zombified piglin's name, and each memory of a
@@ -728,16 +787,30 @@ fn drop_listener(data: &mut Compound, _: &mut Report) {
 /// Nothing to change: the version reads the older form.
 fn keep(_: &mut Compound, _: &mut Report) {}
 
-/// Since 26.3 a block in its default state is stored by its name alone,
-/// also where an entity carries one; before, each is a compound.
+/// Where entities and block entities keep a block.
+const STATES: [&str; 6] =
+    ["BlockState", "carriedBlockState", "block_state", "DisplayState", "inBlockState", "blockState"];
+
+/// 26.3 writes a block's `Name` and `Properties` as `id` and `properties`.
+fn state_names_up(data: &mut Compound, _: &mut Report) {
+    for key in STATES {
+        if let Some(Tag::Compound(c)) = data.get_mut(key) {
+            held::rename(c, "Name", "id");
+            held::rename(c, "Properties", "properties");
+        }
+    }
+}
+
+/// Since 26.3 a block in its default state may be its name alone.
 fn state_names_down(data: &mut Compound, _: &mut Report) {
-    for key in
-        ["BlockState", "carriedBlockState", "block_state", "DisplayState", "inBlockState", "blockState"]
-    {
+    for key in STATES {
         if let Some(name) = data.get_str(key).map(str::to_owned) {
             let mut c = Compound::new();
             c.insert("Name", string(name));
             data.insert(key, Tag::Compound(c));
+        } else if let Some(Tag::Compound(c)) = data.get_mut(key) {
+            held::rename(c, "id", "Name");
+            held::rename(c, "properties", "Properties");
         }
     }
 }
@@ -904,7 +977,7 @@ fn wolf_health(data: &mut Compound, from: f64, to: f64) {
 }
 
 /// 1.21: `Attributes [{Name, Base}]` became `attributes [{id, base}]`.
-fn attributes_up(data: &mut Compound, report: &mut Report) {
+fn attributes_up(data: &mut Compound, _: &mut Report) {
     let Some(Tag::List(attrs)) = data.remove("Attributes") else { return };
     let converted = attrs
         .iter()
@@ -917,8 +990,8 @@ fn attributes_up(data: &mut Compound, report: &mut Report) {
             if let Some(b) = a.get("Base") {
                 c.insert("base", b.clone());
             }
-            if a.get_list("Modifiers").is_some_and(|m| !m.is_empty()) {
-                report.lose("attribute modifiers on entities");
+            if let Some(m) = a.get("Modifiers") {
+                c.insert("modifiers", entity_modifiers_up(m));
             }
             Tag::Compound(c)
         })
@@ -926,7 +999,7 @@ fn attributes_up(data: &mut Compound, report: &mut Report) {
     data.insert("attributes", list(converted));
 }
 
-fn attributes_down(data: &mut Compound, report: &mut Report) {
+fn attributes_down(data: &mut Compound, _: &mut Report) {
     let Some(Tag::List(attrs)) = data.remove("attributes") else { return };
     let converted = attrs
         .iter()
@@ -939,8 +1012,8 @@ fn attributes_down(data: &mut Compound, report: &mut Report) {
             if let Some(b) = a.get("base") {
                 c.insert("Base", b.clone());
             }
-            if a.get_list("modifiers").is_some_and(|m| !m.is_empty()) {
-                report.lose("attribute modifiers on entities");
+            if let Some(m) = a.get("modifiers") {
+                c.insert("Modifiers", entity_modifiers_down(m));
             }
             Tag::Compound(c)
         })
@@ -950,33 +1023,39 @@ fn attributes_down(data: &mut Compound, report: &mut Report) {
 
 /// 1.21.2 dropped the group from attribute names: `generic.max_health` is `max_health`.
 fn attribute_prefix_up(data: &mut Compound, _: &mut Report) {
-    map_attribute_names(data, "attributes", "id", |id| {
-        for group in ["generic.", "player.", "zombie.", "horse."] {
-            if let Some(rest) = id.strip_prefix(&format!("minecraft:{group}")) {
-                return format!("minecraft:{rest}");
-            }
+    map_attribute_names(data, "attributes", "id", attribute_ungrouped);
+}
+
+/// `minecraft:generic.max_health` as `minecraft:max_health`.
+pub(crate) fn attribute_ungrouped(id: &str) -> String {
+    for group in ["generic.", "player.", "zombie.", "horse."] {
+        if let Some(rest) = id.strip_prefix(&format!("minecraft:{group}")) {
+            return format!("minecraft:{rest}");
         }
-        id.to_owned()
-    });
+    }
+    id.to_owned()
 }
 
 fn attribute_prefix_down(data: &mut Compound, _: &mut Report) {
-    map_attribute_names(data, "attributes", "id", |id| {
-        let Some(rest) = id.strip_prefix("minecraft:") else { return id.to_owned() };
-        let group = match rest {
-            "block_interaction_range"
-            | "entity_interaction_range"
-            | "block_break_speed"
-            | "mining_efficiency"
-            | "sneaking_speed"
-            | "submerged_mining_speed"
-            | "sweeping_damage_ratio" => "player.",
-            "spawn_reinforcements" => "zombie.",
-            _ if rest.contains('.') => "",
-            _ => "generic.",
-        };
-        format!("minecraft:{group}{rest}")
-    });
+    map_attribute_names(data, "attributes", "id", attribute_grouped);
+}
+
+/// [`attribute_ungrouped`] the other way.
+pub(crate) fn attribute_grouped(id: &str) -> String {
+    let Some(rest) = id.strip_prefix("minecraft:") else { return id.to_owned() };
+    let group = match rest {
+        "block_interaction_range"
+        | "entity_interaction_range"
+        | "block_break_speed"
+        | "mining_efficiency"
+        | "sneaking_speed"
+        | "submerged_mining_speed"
+        | "sweeping_damage_ratio" => "player.",
+        "spawn_reinforcements" => "zombie.",
+        _ if rest.contains('.') => "",
+        _ => "generic.",
+    };
+    format!("minecraft:{group}{rest}")
 }
 
 /// Equipment slots, as 1.21.5 names them, in the old lists' order.
@@ -989,10 +1068,14 @@ const DEFAULT_DROP: f32 = 0.085;
 /// a hanging entity's block as `block_pos`.
 fn entity_1_21_5_up(data: &mut Compound, _: &mut Report) {
     map_text(data, "CustomName", text::to_nbt);
+    // What a text display shows.
+    map_text(data, "text", text::to_nbt);
     let mut equipment = Compound::new();
     let mut chances = Compound::new();
     // A saddle, an item or a flag before, always drops.
-    let saddle = match (data.remove("SaddleItem"), data.remove("Saddle")) {
+    let flagged = matches!(data.get_str("id"), Some("minecraft:pig" | "minecraft:strider"));
+    let flag = if flagged { data.remove("Saddle") } else { None };
+    let saddle = match (data.remove("SaddleItem"), flag) {
         (Some(Tag::Compound(item)), _) if !item.is_empty() => Some(item),
         (_, Some(Tag::Byte(1))) => {
             let mut item = Compound::new();
@@ -1063,6 +1146,7 @@ fn entity_1_21_5_up(data: &mut Compound, _: &mut Report) {
 
 fn entity_1_21_5_down(data: &mut Compound, _: &mut Report) {
     map_text(data, "CustomName", text::to_json);
+    map_text(data, "text", text::to_json);
     let equipment = data.remove("equipment").and_then(|t| t.as_compound().cloned()).unwrap_or_default();
     let chances = data.remove("drop_chances").and_then(|t| t.as_compound().cloned()).unwrap_or_default();
     let has_equipment = !equipment.is_empty();
@@ -1138,16 +1222,20 @@ fn villager_1_14_up(data: &mut Compound, _: &mut Report) {
     }
     let profession = data.remove("Profession").and_then(|t| t.as_i64()).unwrap_or(0);
     let career = data.remove("Career").and_then(|t| t.as_i64()).unwrap_or(0);
-    let career_level = data.remove("CareerLevel").and_then(|t| t.as_i64()).unwrap_or(0);
+    let career_level = data.remove("CareerLevel").and_then(|t| t.as_i64()).unwrap_or(1);
     data.remove("Riches");
     let name = PROFESSIONS.iter().find(|(p, _)| *p == profession).map_or("none", |(_, careers)| {
         usize::try_from(career).ok().and_then(|c| careers.get(c)).copied().unwrap_or(careers[0])
     });
+    // One that never traded keeps the level it has, 0 for most.
     let trades = data
         .get_compound("Offers")
         .and_then(|o| o.get_list("Recipes"))
-        .map_or(0, |r| i64::try_from(r.len()).unwrap_or(i64::MAX));
-    let level = if career_level >= 2 { career_level } else { (trades / 2).clamp(1, 5) };
+        .map(|r| i64::try_from(r.len()).unwrap_or(i64::MAX));
+    let level = match trades {
+        Some(trades) if career_level < 2 => (trades / 2).clamp(1, 5),
+        _ => career_level,
+    };
     let mut villager_data = Compound::new();
     villager_data.insert("profession", string(format!("minecraft:{name}")));
     villager_data.insert("level", Tag::Int(i32::try_from(level).unwrap_or(i32::MAX)));
@@ -1323,10 +1411,15 @@ pub(crate) fn item(item: &mut Compound, span: Span, report: &mut Report) {
         report,
         &[
             (V1_14, item_1_14_up, item_1_14_down),
+            (V1_16, gear::item_1_16_up, gear::item_1_16_down),
+            (V1_20_2, gear::item_1_20_2_up, gear::item_1_20_2_down),
             (V1_20_5, componentize, decomponentize),
+            (V1_21, gear::item_1_21_up, gear::item_1_21_down),
+            (V1_21_2, gear::item_1_21_2_up, gear::item_1_21_2_down),
             (V1_21_4, model_data_up, model_data_down),
             (V1_21_5, item_1_21_5_up, item_1_21_5_down),
             (V26_3, explorer_maps_up, explorer_maps_down),
+            (V26_3, gear::pot_item_up, gear::pot_item_down),
         ],
     );
     if span.from > span.to
@@ -1337,7 +1430,7 @@ pub(crate) fn item(item: &mut Compound, span: Span, report: &mut Report) {
     rename_enchantments(item, span);
 }
 
-fn components_mut(item: &mut Compound) -> Option<&mut Compound> {
+pub(crate) fn components_mut(item: &mut Compound) -> Option<&mut Compound> {
     match item.get_mut("components") {
         Some(Tag::Compound(c)) => Some(c),
         _ => None,
@@ -1411,6 +1504,7 @@ const SHOWABLE: [&str; 9] = [
 /// 1.21.5: text as NBT, enchantments without `levels`, what the tooltip
 /// hides in `tooltip_display`, dyed colour as a number.
 fn item_1_21_5_up(item: &mut Compound, _: &mut Report) {
+    let id = item.get_str("id").unwrap_or_default().to_owned();
     let Some(c) = components_mut(item) else { return };
     map_text(c, "minecraft:custom_name", text::to_nbt);
     map_text(c, "minecraft:item_name", text::to_nbt);
@@ -1454,6 +1548,7 @@ fn item_1_21_5_up(item: &mut Compound, _: &mut Report) {
     {
         c.insert("minecraft:dyed_color", rgb.clone());
     }
+    gear::item_1_21_5_up(&id, c);
     if c.remove("minecraft:hide_additional_tooltip").is_some() {
         hidden.extend(ADDITIONAL.iter().map(|n| format!("minecraft:{n}")).filter(|k| c.contains_key(k)));
     }
@@ -1472,6 +1567,7 @@ fn item_1_21_5_up(item: &mut Compound, _: &mut Report) {
 
 fn item_1_21_5_down(item: &mut Compound, report: &mut Report) {
     let Some(c) = components_mut(item) else { return };
+    gear::item_1_21_5_down(c);
     map_text(c, "minecraft:custom_name", text::to_json);
     map_text(c, "minecraft:item_name", text::to_json);
     map_text_list(c, "minecraft:lore", text::to_json);
@@ -1785,24 +1881,22 @@ fn raw(t: &Tag) -> Tag {
 }
 
 /// The block entity type an item's block makes, for `block_entity_data`.
-fn block_entity_of(item_id: &str) -> Option<&'static str> {
+pub(crate) fn block_entity_of(item_id: &str) -> Option<&'static str> {
     match cubit_registry::placed_block_entity(i32::MAX, item_id) {
         cubit_registry::PlacedBlockEntity::Of(kind) => Some(kind),
         _ => None,
     }
 }
 
-/// Tag keys the game turns into components that Cubit does not convert yet:
-/// they are kept in `custom_data`, where the game would not look for them.
-const NOT_CONVERTED: [&str; 7] = [
-    "AttributeModifiers",
-    "CanDestroy",
-    "CanPlaceOn",
-    "CustomPotionEffects",
-    "custom_potion_effects",
-    "BucketVariantTag",
-    "Recipes",
-];
+/// The entity an item makes, for `entity_data`.
+pub(crate) fn entity_of(item_id: &str) -> Option<String> {
+    let path = item_id.strip_prefix("minecraft:")?;
+    let kind = match path {
+        "armor_stand" | "item_frame" | "glow_item_frame" | "painting" => path,
+        _ => path.strip_suffix("_spawn_egg")?,
+    };
+    Some(format!("minecraft:{kind}"))
+}
 
 /// A map's decorations by their number before 1.20.5 and their name since
 /// (a number past the list is the player's, as the game reads it).
@@ -1956,7 +2050,7 @@ fn explorer_maps_down(item: &mut Compound, report: &mut Report) {
 }
 
 /// 1.20.5: `{id, Count, tag}` became `{id, count, components}`.
-fn componentize(item: &mut Compound, report: &mut Report) {
+fn componentize(item: &mut Compound, _: &mut Report) {
     let id = item.get_str("id").unwrap_or_default().to_owned();
     let count = item.remove("Count").and_then(|t| t.as_i64()).unwrap_or(1);
     item.insert("count", Tag::Int(i32::try_from(count).unwrap_or(1)));
@@ -2089,6 +2183,7 @@ fn componentize(item: &mut Compound, report: &mut Report) {
                 list(p.iter().filter_map(Tag::as_compound).map(pattern_up).collect()),
             );
         }
+        gear::block_data_into_components(&mut bet, &mut c);
         if let Some(lock) = bet.remove("Lock").filter(|l| l.as_str().is_some_and(|s| !s.is_empty())) {
             put(&mut c, "lock", lock);
         }
@@ -2106,8 +2201,13 @@ fn componentize(item: &mut Compound, report: &mut Report) {
     if let Some(owner) = tag.remove("SkullOwner") {
         put(&mut c, "profile", profile_up(&owner));
     }
-    if let Some(e) = tag.remove("EntityTag") {
-        put(&mut c, "entity_data", e);
+    if let Some(Tag::Compound(mut e)) = tag.remove("EntityTag") {
+        if !e.contains_key("id")
+            && let Some(kind) = entity_of(&id)
+        {
+            e.insert("id", string(kind));
+        }
+        put(&mut c, "entity_data", Tag::Compound(e));
     }
     if let Some(Tag::Compound(trim)) = tag.remove("Trim") {
         let mut t = trim.clone();
@@ -2154,11 +2254,7 @@ fn componentize(item: &mut Compound, report: &mut Report) {
     if hidden(32) && !c.contains_key("minecraft:stored_enchantments") {
         put(&mut c, "hide_additional_tooltip", Tag::Compound(Compound::new()));
     }
-    for key in NOT_CONVERTED {
-        if tag.contains_key(key) {
-            report.lose(format!("{key} on items (kept as custom data)"));
-        }
-    }
+    gear::into_components(&id, &mut tag, hide, &mut c);
     if !tag.is_empty() {
         put(&mut c, "custom_data", Tag::Compound(tag));
     }
@@ -2167,7 +2263,7 @@ fn componentize(item: &mut Compound, report: &mut Report) {
     }
 }
 
-fn profile_up(owner: &Tag) -> Tag {
+pub(crate) fn profile_up(owner: &Tag) -> Tag {
     let mut out = Compound::new();
     match owner {
         Tag::String(name) => {
@@ -2204,7 +2300,7 @@ fn profile_up(owner: &Tag) -> Tag {
     Tag::Compound(out)
 }
 
-fn profile_down(p: &Compound) -> Tag {
+pub(crate) fn profile_down(p: &Compound) -> Tag {
     let mut out = Compound::new();
     if let Some(name) = p.get("name") {
         out.insert("Name", name.clone());
@@ -2296,8 +2392,8 @@ fn decomponentize(item: &mut Compound, report: &mut Report) {
                 if let Some(color) = p.get("custom_color") {
                     tag.insert("CustomPotionColor", color.clone());
                 }
-                if p.contains_key("custom_effects") {
-                    report.lose("custom potion effects");
+                if let Some(e) = p.get("custom_effects") {
+                    tag.insert("custom_potion_effects", e.clone());
                 }
             }
             ("written_book_content", Tag::Compound(b)) => {
@@ -2346,6 +2442,7 @@ fn decomponentize(item: &mut Compound, report: &mut Report) {
                 tag.insert("Explosion", explosion_down(e));
             }
             ("container" | "banner_patterns" | "lock" | "block_entity_data", _) => {}
+            (name, _) if gear::BLOCK_DATA.contains(&name) => {}
             ("map_decorations", Tag::Compound(d)) => {
                 tag.insert("Decorations", decorations_down(d, report));
             }
@@ -2406,7 +2503,11 @@ fn decomponentize(item: &mut Compound, report: &mut Report) {
                     }
                 }
             }
-            _ => report.lose(format!("{key} on items")),
+            _ => {
+                if !gear::from_component((&id, name), value, &mut tag, &mut hide, report) {
+                    report.lose(format!("{key} on items"));
+                }
+            }
         }
     }
     // Block entity parts back into BlockEntityTag.
@@ -2430,6 +2531,7 @@ fn decomponentize(item: &mut Compound, report: &mut Report) {
             list(p.iter().filter_map(Tag::as_compound).filter_map(|c| pattern_down(c, report)).collect()),
         );
     }
+    gear::block_data_from_components(&components, &mut bet);
     if let Some(lock) = components.get("minecraft:lock").filter(|l| l.as_str().is_some()) {
         bet.insert("Lock", lock.clone());
     } else if components.contains_key("minecraft:lock") {
@@ -2444,7 +2546,6 @@ fn decomponentize(item: &mut Compound, report: &mut Report) {
     if hide != 0 {
         tag.insert("HideFlags", Tag::Int(i32::try_from(hide).unwrap_or(0)));
     }
-    let _ = &id;
     if !tag.is_empty() {
         item.insert("tag", Tag::Compound(tag));
     }

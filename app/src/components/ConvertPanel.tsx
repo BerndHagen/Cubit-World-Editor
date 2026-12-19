@@ -88,6 +88,11 @@ function Made({ from, made, target, onShow }: { from: string; made: ConvertResul
       <Part title={`${formatQuantity(r.biomes.length, 'biome')} replaced`} rows={r.biomes.map((b) => [words(b.from), words(b.to)])} />
       <Part title={`${formatQuantity(r.leftOut.length, 'kind')} of data left out`} rows={r.leftOut.map((l) => [words(l.what), formatCount(l.count)])} />
       {r.outside > 0 && <p className="check-meta">{formatQuantity(r.outside, 'block')} above or below what it can hold left out.</p>}
+      {r.shallow > 0 && (
+        <p className="check-meta">
+          {formatQuantity(r.shallow, 'chunk')} without land below y 0, which the game had still to make in this world. Walk or fly over that land in Minecraft first if you want it.
+        </p>
+      )}
       {r.unfinished > 0 && <p className="check-meta">{formatQuantity(r.unfinished, 'chunk')} the game had not finished left for the new one to make.</p>}
       {r.notes.map((n) => (
         <p key={n} className="check-meta">

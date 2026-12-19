@@ -3,7 +3,7 @@ import { Icon, type IconName } from './Icon';
 import './LibraryWelcome.css';
 
 const CAN: [IconName, string, string][] = [
-  ['look', 'Fly through a world', 'In 3D, drawn with your game’s own textures, any version from 1.13 to 26.3.'],
+  ['look', 'Fly through a world', 'In 3D, drawn with your game’s own textures, any version from 1.2 to 26.3.'],
   ['fill', 'Select and change blocks', 'Fill, replace, smooth, stack, move, shapes and brushes, with undo.'],
   ['paste', 'Paste schematics', '.schem, .nbt, .litematic, .mcstructure and .schematic files from your library, from any version or edition.'],
   ['shield', 'Keep the world safe', 'Changes stay apart until you save, and a backup is made first.'],

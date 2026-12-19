@@ -58,6 +58,11 @@ pub fn set_block(
     let mut edits = RegionEdits::new(layout.root(), layout.region_folder(dimension));
     let mut outside = Vec::new();
     edits.edit(cx, cz, Need::Generated, |chunk| {
+        if y < 0 && chunk.awaits_depths() {
+            return Err(edit_error(format!(
+                "the game has still to make the land below y 0 in chunk {cx}, {cz}; a block set there would be lost"
+            )));
+        }
         let placed = place_in_chunk(chunk, [([x, y, z], state)])?;
         outside = placed.outside;
         Ok(placed.changed > 0)

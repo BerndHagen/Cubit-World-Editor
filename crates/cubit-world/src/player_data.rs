@@ -199,6 +199,12 @@ fn root_of(file: &str) -> Result<&'static [&'static str]> {
             .and_then(|f| f.strip_suffix(".dat"))
             .is_some_and(|uuid| crate::players::parse_uuid(uuid).is_some())
     });
+    // Up to 1.7.5 by the player's name.
+    let named = named
+        || file
+            .strip_prefix("players/")
+            .and_then(|f| f.strip_suffix(".dat"))
+            .is_some_and(|name| !name.is_empty() && !name.contains(['/', '\\', ':']));
     if named { Ok(&[]) } else { Err(data_error(format!("{file} is not a player's file"))) }
 }
 
@@ -211,8 +217,14 @@ fn player_tag<'f>(files: &'f mut Files<'_>, file: &str) -> Result<&'f mut Tag> {
 /// Reads one player's values and items.
 pub fn read_player(world: &std::path::Path, file: &str) -> Result<PlayerData> {
     let mut files = Files::new(world);
-    let file_version = file_version(&mut files, file)?;
+    let mut file_version = file_version(&mut files, file)?;
     let tag = player_tag(&mut files, file)?;
+    // Of before 1.13: shown as 1.13.2 has them, and not changed (such a world is read only).
+    let editable = file_version >= cubit_chunk::FLATTENING;
+    if !editable && let Tag::Compound(c) = &mut *tag {
+        cubit_datafix::legacy::player(c, file_version, &mut cubit_datafix::Report::default());
+        file_version = cubit_datafix::legacy::FLATTENED;
+    }
     let player = tag.as_compound().ok_or_else(|| data_error(format!("{file} holds no player")))?;
     let mut values = Vec::new();
     for f in FIELDS {
@@ -222,7 +234,7 @@ pub fn read_player(world: &std::path::Path, file: &str) -> Result<PlayerData> {
             walk(tag, f.path).and_then(|t| decode(t, f.encoding))
         };
         if let Some(value) = value {
-            values.push(PlayerValue { key: f.key, value, editable: !f.read_only });
+            values.push(PlayerValue { key: f.key, value, editable: editable && !f.read_only });
         }
     }
     let equipment = player.get_compound("equipment");
@@ -260,7 +272,7 @@ pub fn read_player(world: &std::path::Path, file: &str) -> Result<PlayerData> {
         items,
         equipment_compound: equipment.is_some(),
         respawn: crate::respawn::read_respawn(player),
-        editable: true,
+        editable,
     })
 }
 

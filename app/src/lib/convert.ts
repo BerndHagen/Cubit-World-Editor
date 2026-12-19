@@ -44,6 +44,7 @@ export function madeText(r: ConvertReport): string {
 export function convertReportText(from: string, result: ConvertResult, target: string): string {
   const r = result.report;
   const lines = [`Cubit conversion: ${from}`, `To ${target}: ${result.folder ?? ''}`, '', madeText(r)];
+  if (r.shallow > 0) lines.push(`Chunks without land below y 0, which the game had still to make: ${r.shallow}`);
   if (r.unfinished > 0) lines.push(`Chunks the game had not finished, left for the new one: ${r.unfinished}`);
   if (r.outside > 0) lines.push(`Blocks above or below what it can hold, left out: ${r.outside}`);
   const part = (title: string, items: string[]) => {

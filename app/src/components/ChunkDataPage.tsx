@@ -45,8 +45,8 @@ const PLAIN: Record<string, [number, number, number]> = {
 
 type View = 'tags' | 'sections';
 
-/** Why a world of 1.12 is shown and not changed. */
-const READ_ONLY_WHY = 'A world of 1.12, shown as the game upgrades it to 1.13: its chunks as 1.12 stores them, their blocks by their 1.13 names. Cubit does not change worlds of 1.12 yet; the game upgrades the world when 1.13 or later opens it.';
+/** Why a world from before 1.13 is shown and not changed. */
+const READ_ONLY_WHY = 'A world from before 1.13, shown as the game upgrades it: its chunks as they are stored, their blocks by their 1.13 names. Cubit does not change such a world; the game upgrades it when 1.13 or later opens it.';
 
 interface Props {
   world: WorldInfo;
@@ -60,7 +60,7 @@ interface Props {
   recent: string[];
   /** The editor can take an operation now. */
   ready: boolean;
-  /** A world Cubit reads only (one of 1.12): every tag and kind shown, nothing offered to change. */
+  /** A world Cubit reads only (one from before 1.13): every tag and kind shown, nothing offered to change. */
   readOnly: boolean;
   /** Changes with the editor's history: the chunk is read again. */
   epoch: string;

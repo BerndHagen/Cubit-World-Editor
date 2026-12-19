@@ -18,6 +18,7 @@ import { EYE_HEIGHT } from '../src/lib/players';
 import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
+import type { Updates } from './updates';
 import type { WorldPictures } from './worldPictures';
 import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeChunkOperation, NativeObjectEditSpec, NativeObjectKey, NativeObjectOperation, NativeRegion, NativeRemoveEntitiesOperation, NativeRestoreOperation, NativeSignSide, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeConvertJob, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
@@ -155,6 +156,8 @@ function isPlayerFile(file: unknown): file is string {
     typeof file === 'string' &&
     (file === 'level.dat' ||
       /^(playerdata|players\/data)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.dat$/.test(file) ||
+      // Up to 1.7.5 by the player's name.
+      /^players\/[^/\\:]+\.dat$/.test(file) ||
       // A Bedrock world's players, by the key of their record in its database.
       file === '~local_player' ||
       /^player_server_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(file))
@@ -187,7 +190,8 @@ export function middleChunk(positions: ArrayLike<number>): [number, number] {
   return best;
 }
 
-export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, structures: StructureLibrary, pictures: WorldPictures, games: GameServers, isTrustedUrl: (url: string) => boolean): void {
+export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, structures: StructureLibrary, pictures: WorldPictures, games: GameServers,
+  updates: Updates, isTrustedUrl: (url: string) => boolean): void {
   const trusted = (event: IpcMainInvokeEvent) => {
     const frame = event.senderFrame;
     if (!frame || frame !== win.webContents.mainFrame || !isTrustedUrl(frame.url)) {
@@ -195,7 +199,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     }
   };
   /** The game version whose files draw a world: a Bedrock world's blocks are read as a Java version's. */
-  // A Bedrock world, or a Java world of 1.12, is drawn with another version's game files.
+  // A Bedrock world, or a Java world from before 1.13, is drawn with another version's game files.
   const drawnAs = (info: WorldInfo | undefined | null) => info?.drawnAs ?? info?.version;
   const handle = (channel: string, fn: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) =>
     ipcMain.handle(channel, (event, ...args) => {
@@ -234,6 +238,11 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, logFile: logPath(), notices, source: SOURCE_URL };
   });
   handle('about:open-source', () => shell.openExternal(SOURCE_URL));
+  handle('updates:state', () => updates.state());
+  handle('updates:daily', () => updates.daily());
+  handle('updates:ask', () => updates.ask());
+  handle('updates:automatic', (_e, value) => updates.setAutomatic(value === true));
+  handle('updates:open', () => shell.openExternal(updates.page()));
   handle('about:show-log', () => shell.showItemInFolder(logPath()));
 
   // The text editing commands of the context menus, done as the keyboard's would be, on what has focus.
@@ -518,6 +527,12 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       const [cx, cz] = middleChunk(positions);
       start = [cx * 16 + 8, 100, cz * 16 + 8];
     }
+    // Never inside a tree or rock: up from a spawn's height, in the Nether wherever there is room under its roof.
+    if (!given) {
+      const at = start.map(Math.floor) as [number, number, number];
+      const [low, high] = dimension === 'nether' ? [34, 118] : [at[1], at[1] + 160];
+      start[1] += opened.clearHeight(at[0], at[1], at[2], low, high) - at[1];
+    }
     // At the edge of the land the game has made it faces the land, as the library's picture does; a place asked for keeps its own way.
     const yaw = given ? null : opened.facingLand(Math.floor(start[0]), Math.floor(start[2]), PREVIEW_RADIUS);
     textures = opened.textures();
@@ -597,7 +612,6 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return viewer.mesh(value as number[]);
   });
 
-  handle('viewer:too-old', () => viewer?.tooOld() ?? 0);
   handle('viewer:worldgen', () => {
     if (!viewer) throw new Error('No world is open for viewing');
     return viewer.worldgen();

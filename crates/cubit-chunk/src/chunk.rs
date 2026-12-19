@@ -579,7 +579,18 @@ impl Chunk {
     pub fn is_finished(&self) -> bool {
         self.status().is_none_or(|s| {
             matches!(s.trim_start_matches("minecraft:"), "full" | "fullchunk" | "postprocessed")
-        })
+        }) || self.awaits_depths()
+    }
+
+    /// Whether the chunk is finished land of before 1.18 whose part below
+    /// y 0 the game has still to make. That is how 1.18 and later leave
+    /// every older chunk they upgrade (Optimize World, `--forceUpgrade`)
+    /// until somebody goes there: its status says it is empty, and
+    /// `below_zero_retrogen` how far it was made before.
+    pub fn awaits_depths(&self) -> bool {
+        self.level().get_compound("below_zero_retrogen").and_then(|r| r.get_str("target_status")).is_some_and(
+            |s| matches!(s.trim_start_matches("minecraft:"), "spawn" | "heightmaps" | "light" | "full"),
+        )
     }
 
     /// How far generation got, such as `minecraft:full` or, before 1.14, `postprocessed`.

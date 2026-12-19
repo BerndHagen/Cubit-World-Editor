@@ -74,11 +74,96 @@ fn json_to_nbt(json: &Json) -> Tag {
             let mut c = Compound::new();
             for (k, v) in entries {
                 let v = json_to_nbt(v);
-                c.insert(k.as_str(), if k == "extra" || k == "with" { v } else { simplify_inner(v) });
+                let (k, v) = match (k.as_str(), &v) {
+                    ("clickEvent", Tag::Compound(e)) => ("click_event", Tag::Compound(click_up(e))),
+                    ("hoverEvent", Tag::Compound(e)) => ("hover_event", Tag::Compound(hover_up(e))),
+                    (k, _) => (k, v),
+                };
+                c.insert(k, if k == "extra" || k == "with" { v } else { simplify_inner(v) });
             }
             Tag::Compound(c)
         }
     }
+}
+
+/// What a click does since 1.21.5: its value under a name of the action's own.
+fn click_key(action: &str) -> &'static str {
+    match action {
+        "open_url" => "url",
+        "open_file" => "path",
+        "run_command" | "suggest_command" => "command",
+        "change_page" => "page",
+        _ => "value",
+    }
+}
+
+fn click_up(e: &Compound) -> Compound {
+    let mut out = e.clone();
+    let action = e.get_str("action").unwrap_or_default();
+    if let Some(v) = out.remove("value") {
+        let page = v.as_str().and_then(|s| s.parse::<i32>().ok()).filter(|_| action == "change_page");
+        out.insert(click_key(action), page.map_or(v, Tag::Int));
+    }
+    out
+}
+
+fn click_down(e: &Compound) -> Compound {
+    let mut out = e.clone();
+    let action = e.get_str("action").unwrap_or_default();
+    if let Some(v) = out.remove(click_key(action)) {
+        let v = v.as_i64().map_or(v, |n| Tag::String(n.to_string().as_str().into()));
+        out.insert("value", v);
+    }
+    out
+}
+
+/// What shows under the pointer: `contents` (`value` before 1.16), whose
+/// parts 1.21.5 keeps in the event itself for an item and an entity.
+fn hover_up(e: &Compound) -> Compound {
+    let mut out = e.clone();
+    let shown = out.remove("contents").or_else(|| out.remove("value"));
+    match (e.get_str("action"), shown) {
+        (Some("show_item"), Some(Tag::String(id))) => _ = out.insert("id", Tag::String(id)),
+        (Some("show_item"), Some(Tag::Compound(item))) => {
+            for (k, v) in item.iter() {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+        (Some("show_entity"), Some(Tag::Compound(entity))) => {
+            for (k, v) in entity.iter() {
+                let k = match k.as_str() {
+                    Some("type") => "id".into(),
+                    Some("id") => "uuid".into(),
+                    _ => k.clone(),
+                };
+                out.insert(k, v.clone());
+            }
+        }
+        (_, Some(v)) => _ = out.insert("value", simplify(v)),
+        _ => {}
+    }
+    out
+}
+
+fn hover_down(e: &Compound) -> Compound {
+    let action = e.get_str("action").unwrap_or_default();
+    let mut out = Compound::new();
+    out.insert("action", Tag::String(action.into()));
+    if let Some(v) = e.get("value") {
+        out.insert("contents", v.clone());
+        return out;
+    }
+    let mut contents = Compound::new();
+    for (k, v) in e.iter().filter(|(k, _)| k.as_str() != Some("action")) {
+        let k = match (action, k.as_str()) {
+            ("show_entity", Some("id")) => "type".into(),
+            ("show_entity", Some("uuid")) => "id".into(),
+            _ => k.clone(),
+        };
+        contents.insert(k, v.clone());
+    }
+    out.insert("contents", Tag::Compound(contents));
+    out
 }
 
 /// A list of tags, wrapping each item that is not a compound as `{"": item}`
@@ -125,7 +210,17 @@ fn nbt_to_json(tag: &Tag) -> Json {
                 return nbt_to_json(inner);
             }
             Json::Object(
-                c.iter().map(|(k, v)| (k.as_str().unwrap_or_default().to_owned(), nbt_to_json(v))).collect(),
+                c.iter()
+                    .map(|(k, v)| match (k.as_str().unwrap_or_default(), v) {
+                        ("click_event", Tag::Compound(e)) => {
+                            ("clickEvent".to_owned(), nbt_to_json(&Tag::Compound(click_down(e))))
+                        }
+                        ("hover_event", Tag::Compound(e)) => {
+                            ("hoverEvent".to_owned(), nbt_to_json(&Tag::Compound(hover_down(e))))
+                        }
+                        (k, v) => (k.to_owned(), nbt_to_json(v)),
+                    })
+                    .collect(),
             )
         }
         Tag::ByteArray(v) => Json::Array(v.iter().map(|b| Json::Number(f64::from(*b))).collect()),

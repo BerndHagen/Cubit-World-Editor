@@ -250,12 +250,8 @@ impl Conversion<'_> {
             Target::Bedrock => {
                 if let Some(host) = self.host_of(&found.players, options, &mut people) {
                     let host = host?;
-                    match self.saved(source, host)? {
-                        Some((doc, from)) => {
-                            self.to_bedrock(settings, host, doc, from, &regions, &mut people)?;
-                        }
-                        None => people.notes.push(before_1_13(1)),
-                    }
+                    let (doc, from) = self.saved(source, host)?;
+                    self.to_bedrock(settings, host, doc, from, &regions, &mut people)?;
                 }
             }
         }
@@ -296,17 +292,23 @@ impl Conversion<'_> {
         Some(Ok(p))
     }
 
-    /// A Java player's data as saved, with its data version; `None` where
-    /// they last played before 1.13.
-    fn saved(&self, source: &Path, player: &Player) -> Result<Option<(Compound, i32)>> {
+    /// A Java player's data as saved, with its data version; one who last
+    /// played before 1.13 as 1.13.2 has them.
+    fn saved(&self, source: &Path, player: &Player) -> Result<(Compound, i32)> {
         let doc = if player.file == "level.dat" {
             crate::level_data(source)?.get_compound("Player").cloned()
         } else {
             read_compound(&source.join(&player.file))
         };
-        let doc = doc.ok_or_else(|| error(format!("{} could not be read", player.file)))?;
-        let from = int(&doc, "DataVersion").unwrap_or_else(|| self.stage.world_version());
-        Ok((from >= FLATTENED).then_some((doc, from)))
+        let mut doc = doc.ok_or_else(|| error(format!("{} could not be read", player.file)))?;
+        let of_world = if self.stage.is_flattened() { 0 } else { self.stage.world_version() };
+        let from = int(&doc, "DataVersion").unwrap_or(of_world);
+        if from < FLATTENED {
+            let mut report = cubit_datafix::Report::default();
+            cubit_datafix::legacy::player(&mut doc, from, &mut report);
+            return Ok((doc, cubit_datafix::legacy::FLATTENED));
+        }
+        Ok((doc, from))
     }
 
     // ----- Where they stand
@@ -396,12 +398,9 @@ impl Conversion<'_> {
         people: &mut People,
     ) -> Result<()> {
         let split = version >= DIMENSIONS_FOLDER;
-        let (mut files, mut host, mut old, mut moved) = (Vec::new(), None, 0, Vec::new());
+        let (mut files, mut host, mut moved) = (Vec::new(), None, Vec::new());
         for p in players {
-            let Some((mut c, from)) = self.saved(source, p)? else {
-                old += 1;
-                continue;
-            };
+            let (mut c, from) = self.saved(source, p)?;
             let (dimension, at, stayed) = self.place(p, settings, regions);
             if !stayed {
                 moved.push(named(p));
@@ -427,9 +426,6 @@ impl Conversion<'_> {
                 });
             }
             files.extend(uuid.map(|uuid| (player_file(uuid, version), c)));
-        }
-        if old > 0 {
-            people.notes.push(before_1_13(old));
         }
         if !moved.is_empty() {
             people.notes.push(moved_note(&moved));
@@ -860,11 +856,6 @@ fn carried(c: &mut Compound, version: i32, lost: &mut BTreeMap<String, u64>) {
         v.insert("Entity", Tag::Compound(e));
         c.insert("RootVehicle", Tag::Compound(v));
     }
-}
-
-fn before_1_13(n: usize) -> String {
-    let (who, is) = if n == 1 { ("The player", "is") } else { ("Players", "are") };
-    format!("{who} who last played before 1.13 {is} not converted: their items are kept by number.")
 }
 
 fn moved_note(who: &[String]) -> String {

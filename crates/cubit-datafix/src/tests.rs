@@ -560,3 +560,283 @@ fn maps_keep_their_decorations_and_explorer_maps_became_their_own_items() {
     assert_eq!(numbers, [7, 8, 0]);
     assert!(report.lost.contains_key("explorer map colour"));
 }
+
+// ----- As tools/gate/upgrade.mjs measured them on the 1.18.2 to 26.3 servers.
+
+fn parsed(text: &str) -> Compound {
+    match cubit_nbt::snbt::parse(text) {
+        Ok(Tag::Compound(c)) => c,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The data as text, the tags of each compound in order: which came first says nothing.
+fn shown(c: &Compound) -> String {
+    fn sorted(tag: &Tag) -> Tag {
+        match tag {
+            Tag::Compound(c) => {
+                let mut keys: Vec<_> = c.iter().collect();
+                keys.sort_by_key(|(k, _)| k.to_string());
+                let mut out = Compound::new();
+                for (k, v) in keys {
+                    out.insert(k.clone(), sorted(v));
+                }
+                Tag::Compound(out)
+            }
+            Tag::List(l) if l.kind() == TagKind::Compound => list(l.iter().map(sorted).collect()),
+            other => other.clone(),
+        }
+    }
+    cubit_nbt::snbt::to_snbt(&sorted(&Tag::Compound(c.clone())))
+}
+
+/// `old` upgraded must be `new`, and come back as `old`, with nothing lost.
+fn both_ways(change: fn(&mut Compound, i32, i32, &mut Report), old: (i32, &str), new: (i32, &str)) {
+    let mut data = parsed(old.1);
+    let mut r = Report::default();
+    change(&mut data, old.0, new.0, &mut r);
+    assert_eq!(shown(&data), shown(&parsed(new.1)), "up");
+    change(&mut data, new.0, old.0, &mut r);
+    assert_eq!(shown(&data), shown(&parsed(old.1)), "down");
+    assert!(r.lost.is_empty(), "{:?}", r.lost);
+}
+
+#[test]
+fn a_spawner_keeps_what_it_spawns() {
+    both_ways(
+        block_entity,
+        (
+            2586,
+            r#"{id:"minecraft:mob_spawner",SpawnData:{id:"minecraft:zombie"},SpawnPotentials:[{Weight:2,Entity:{id:"minecraft:pig"}}]}"#,
+        ),
+        (
+            2975,
+            r#"{id:"minecraft:mob_spawner",SpawnData:{entity:{id:"minecraft:zombie"}},SpawnPotentials:[{weight:2,data:{entity:{id:"minecraft:pig"}}}]}"#,
+        ),
+    );
+}
+
+#[test]
+fn a_head_keeps_its_face() {
+    both_ways(
+        block_entity,
+        (
+            2230,
+            r#"{id:"minecraft:skull",Owner:{Name:"Steve",Id:"00000000-0000-0001-0000-0000000000ff",Properties:{textures:[{Value:"eA=="}]}}}"#,
+        ),
+        (
+            5023,
+            r#"{id:"minecraft:skull",profile:{name:"Steve",id:[I;0,1,0,255],properties:[{name:"textures",value:"eA=="}]}}"#,
+        ),
+    );
+}
+
+#[test]
+fn beacons_locks_hives_and_gateways_take_their_names() {
+    both_ways(
+        block_entity,
+        (2586, r#"{id:"minecraft:beacon",Primary:1,Secondary:10}"#),
+        (
+            3839,
+            r#"{id:"minecraft:beacon",primary_effect:"minecraft:speed",secondary_effect:"minecraft:regeneration"}"#,
+        ),
+    );
+    both_ways(
+        block_entity,
+        (2586, r#"{id:"minecraft:chest",Lock:"key"}"#),
+        (5023, r#"{id:"minecraft:chest",lock:{components:{"minecraft:custom_name":"key"}}}"#),
+    );
+    both_ways(
+        block_entity,
+        (
+            2586,
+            r#"{id:"minecraft:beehive",FlowerPos:{X:1,Y:2,Z:3},Bees:[{EntityData:{id:"minecraft:bee"},TicksInHive:10,MinOccupationTicks:600}]}"#,
+        ),
+        (
+            3839,
+            r#"{id:"minecraft:beehive",flower_pos:[I;1,2,3],bees:[{entity_data:{id:"minecraft:bee"},ticks_in_hive:10,min_ticks_in_hive:600}]}"#,
+        ),
+    );
+    both_ways(
+        block_entity,
+        (2586, r#"{id:"minecraft:end_gateway",ExitPortal:{X:5,Y:70,Z:5}}"#),
+        (3839, r#"{id:"minecraft:end_gateway",exit_portal:[I;5,70,5]}"#),
+    );
+}
+
+#[test]
+fn an_item_keeps_its_modifiers_rules_effects_and_contents() {
+    both_ways(
+        item,
+        (
+            2586,
+            r#"{id:"minecraft:iron_sword",Count:1b,tag:{AttributeModifiers:[{AttributeName:"minecraft:generic.max_health",UUID:[I;1,2,3,4],Name:"minecraft:00000001-0000-0002-0000-000300000004",Amount:2.5d,Operation:1,Slot:"mainhand"}],HideFlags:2}}"#,
+        ),
+        (
+            5023,
+            r#"{id:"minecraft:iron_sword",count:1,components:{"minecraft:attribute_modifiers":[{type:"minecraft:max_health",amount:2.5d,operation:"add_multiplied_base",slot:"mainhand",id:"minecraft:00000001-0000-0002-0000-000300000004"}],"minecraft:tooltip_display":{hidden_components:["minecraft:attribute_modifiers"]}}}"#,
+        ),
+    );
+    both_ways(
+        item,
+        (
+            2586,
+            r#"{id:"minecraft:iron_pickaxe",Count:1b,tag:{CanDestroy:["minecraft:stone","minecraft:oak_log[axis=x]"]}}"#,
+        ),
+        (
+            5023,
+            r#"{id:"minecraft:iron_pickaxe",count:1,components:{"minecraft:can_break":[{blocks:"minecraft:stone"},{blocks:"minecraft:oak_log",state:{axis:"x"}}]}}"#,
+        ),
+    );
+    both_ways(
+        item,
+        (
+            2586,
+            r#"{id:"minecraft:suspicious_stew",Count:1b,tag:{Effects:[{EffectId:1,EffectDuration:100}]}}"#,
+        ),
+        (
+            5023,
+            r#"{id:"minecraft:suspicious_stew",count:1,components:{"minecraft:suspicious_stew_effects":[{id:"minecraft:speed",duration:100}]}}"#,
+        ),
+    );
+    both_ways(
+        item,
+        (3463, r#"{id:"minecraft:tropical_fish_bucket",Count:1b,tag:{BucketVariantTag:65536}}"#),
+        (
+            5023,
+            r#"{id:"minecraft:tropical_fish_bucket",count:1,components:{"minecraft:bucket_entity_data":{},"minecraft:tropical_fish/pattern":"kob","minecraft:tropical_fish/base_color":"orange","minecraft:tropical_fish/pattern_color":"white"}}"#,
+        ),
+    );
+    both_ways(
+        item,
+        (
+            2586,
+            r#"{id:"minecraft:chest",Count:1b,tag:{BlockEntityTag:{LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:5L}}}"#,
+        ),
+        (
+            3839,
+            r#"{id:"minecraft:chest",count:1,components:{"minecraft:container_loot":{loot_table:"minecraft:chests/simple_dungeon",seed:5L}}}"#,
+        ),
+    );
+}
+
+#[test]
+fn entities_keep_modifiers_places_and_owners() {
+    // Two of the bonuses the game rolls for itself are one since 1.21.
+    let mut cow = parsed(
+        r#"{id:"minecraft:cow",Attributes:[{Name:"generic.followRange",Base:16.0d,Modifiers:[{Name:"Random spawn bonus",Amount:0.25d,Operation:1,UUIDMost:1L,UUIDLeast:2L},{Name:"Random spawn bonus",Amount:0.5d,Operation:1,UUIDMost:3L,UUIDLeast:4L}]}]}"#,
+    );
+    entity(&mut cow, 1631, 5023, &mut Report::default());
+    assert_eq!(
+        cow,
+        parsed(
+            r#"{id:"minecraft:cow",attributes:[{id:"minecraft:follow_range",base:16.0d,modifiers:[{id:"minecraft:random_spawn_bonus",amount:0.75d,operation:"add_multiplied_base"}]}]}"#
+        )
+    );
+    both_ways(
+        entity,
+        (2230, r#"{id:"minecraft:item",Thrower:{M:4294967298L,L:12884901892L}}"#),
+        (5023, r#"{id:"minecraft:item",Thrower:[I;1,2,3,4]}"#),
+    );
+    both_ways(
+        entity,
+        (2586, r#"{id:"minecraft:bee",HivePos:{X:1,Y:2,Z:3}}"#),
+        (3839, r#"{id:"minecraft:bee",hive_pos:[I;1,2,3]}"#),
+    );
+    both_ways(
+        entity,
+        (2586, r#"{id:"minecraft:cat",CatType:7}"#),
+        (3839, r#"{id:"minecraft:cat",variant:"minecraft:ragdoll"}"#),
+    );
+    both_ways(
+        entity,
+        (
+            3839,
+            r#"{id:"minecraft:turtle",HomePosX:1,HomePosY:64,HomePosZ:2,TravelPosX:0,TravelPosY:0,TravelPosZ:0,HasEgg:0b}"#,
+        ),
+        (5023, r#"{id:"minecraft:turtle",home_pos:[I;1,64,2],has_egg:0b}"#),
+    );
+}
+
+#[test]
+fn a_click_on_text_goes_by_its_new_names() {
+    both_ways(
+        entity,
+        (
+            4189,
+            r#"{id:"minecraft:pig",CustomName:'{"text":"a","clickEvent":{"action":"run_command","value":"/say x"}}'}"#,
+        ),
+        (
+            4671,
+            r#"{id:"minecraft:pig",CustomName:{text:"a",click_event:{action:"run_command",command:"/say x"}}}"#,
+        ),
+    );
+}
+
+// ----- From before 1.12 (tools/gate/old-chunks.mjs, the 1.13.2 and 26.3 servers).
+
+#[test]
+fn data_of_1_8_reads_as_1_13_2() {
+    let entity = |text: &str, version: i32| {
+        let mut e = parsed(text);
+        old::entity(&mut e, version);
+        legacy::entity(&mut e, &mut Report::default());
+        e
+    };
+    let bow = entity(
+        r#"{id:"Skeleton",SkeletonType:1b,HealF:7.0f,Health:7s,Equipment:[{id:261s,Damage:0s,Count:1b},{},{},{},{}],DropChances:[0.5f,0.0f,0.0f,0.0f,0.0f]}"#,
+        0,
+    );
+    assert_eq!(bow.get_str("id"), Some("minecraft:wither_skeleton"));
+    assert_eq!(bow.get("Health"), Some(&Tag::Float(7.0)));
+    assert_eq!(
+        bow.get("HandItems"),
+        parsed(r#"{i:[{id:"minecraft:bow",Count:1b,tag:{Damage:0}},{}]}"#).get("i")
+    );
+    assert!(!bow.contains_key("ArmorDropChances") && bow.contains_key("HandDropChances"));
+    // Who rode is carried by what was ridden.
+    let spider = entity(r#"{id:"Skeleton",Riding:{id:"Spider"}}"#, 0);
+    assert_eq!(spider.get_str("id"), Some("minecraft:spider"));
+    let rider =
+        spider.get_list("Passengers").and_then(|l| l.items().first()).and_then(Tag::as_compound).unwrap();
+    assert_eq!(rider.get_str("id"), Some("minecraft:skeleton"));
+    // 1.10 knew its horses by number; a horse of 1.12 is one already.
+    assert_eq!(entity(r#"{id:"EntityHorse",Type:3}"#, 512).get_str("id"), Some("minecraft:zombie_horse"));
+    assert_eq!(entity(r#"{id:"minecraft:horse",Variant:3}"#, 1343).get_str("id"), Some("minecraft:horse"));
+
+    let item = |text: &str, version: i32| {
+        let mut i = parsed(text);
+        old::item(&mut i, version);
+        legacy::item(&mut i, &mut Report::default());
+        i
+    };
+    // A thrown potion of healing, with and without a tag: the 1.13.2 server makes water of the second.
+    for tag in ["", ",tag:{k:1b}"] {
+        let potion = item(&format!("{{id:373s,Damage:16389s,Count:1b{tag}}}"), 0);
+        assert_eq!(potion.get_str("id"), Some("minecraft:splash_potion"));
+        assert_eq!(potion.get_compound("tag").and_then(|t| t.get_str("Potion")), Some("minecraft:healing"));
+    }
+    assert_eq!(
+        item(r#"{id:"minecraft:spawn_egg",Damage:50s,Count:1b}"#, 0).get_str("id"),
+        Some("minecraft:creeper_spawn_egg")
+    );
+    assert_eq!(
+        item(r#"{id:355s,Damage:0s,Count:1b}"#, 0).get_str("id"),
+        Some("minecraft:red_bed"),
+        "red was the only bed"
+    );
+    assert_eq!(
+        item(r#"{id:"minecraft:bed",Damage:0s,Count:1b}"#, 1343).get_str("id"),
+        Some("minecraft:white_bed")
+    );
+
+    let mut sign = parsed(
+        r#"{id:"Sign",Text1:"Hello",Text2:"",Text3:"{text:\"lenient\"}",Text4:"{\"text\":\"json\"}"}"#,
+    );
+    old::block_entity(&mut sign, 0);
+    let lines = ["Text1", "Text2", "Text3", "Text4"].map(|k| sign.get_str(k).unwrap_or_default().to_owned());
+    assert_eq!(
+        lines,
+        [r#"{"text":"Hello"}"#, r#"{"text":""}"#, r#"{"text":"lenient"}"#, r#"{"text":"json"}"#]
+    );
+}

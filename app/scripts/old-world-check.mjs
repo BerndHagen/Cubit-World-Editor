@@ -1,0 +1,140 @@
+// A world of Minecraft 1.8 or older in the built app: one this check writes
+// as 1.7 stored it, with no data version anywhere, items by number and its
+// player in players/<name>.dat.
+//
+// The library says which Minecraft it is of and that it is read only.
+// Opened, the view draws its land and starts in the open, though a block of
+// leaves stands where the camera would be. World data lists the player by
+// name, with what they carry by its names of today, and offers nothing to
+// change. Nothing in the world's folder changes. A folder in the form of
+// before 1.2 says that Cubit does not open it.
+//
+//   node scripts/old-world-check.mjs [output folder]
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+
+import { byte, double, float, int, ints, list, long, nbt, region, short } from '../../tools/gate/nbt-write.mjs';
+import { launchApp, resize, stepDone } from './harness.mjs';
+
+const out = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), 'cubit-old-world-check'));
+mkdirSync(out, { recursive: true });
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push(ok);
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+  stepDone(name);
+};
+
+// ----- The world: 8 by 8 chunks of grass on stone, leaves in the air above the spawn.
+const saves = mkdtempSync(path.join(os.tmpdir(), 'cubit-old-saves-'));
+const world = path.join(saves, 'Old World');
+mkdirSync(path.join(world, 'region'), { recursive: true });
+mkdirSync(path.join(world, 'players'));
+const SPAWN = [64, 64, 64];
+const section = (y, blockAt) => {
+  const blocks = Buffer.alloc(4096);
+  for (let i = 0; i < 4096; i++) blocks[i] = blockAt(i & 15, y * 16 + (i >> 8), (i >> 4) & 15);
+  return { Y: byte(y), Blocks: blocks, Data: Buffer.alloc(2048), BlockLight: Buffer.alloc(2048), SkyLight: Buffer.alloc(2048, 255) };
+};
+const chunk = (cx, cz) => ({
+  Level: {
+    xPos: int(cx), zPos: int(cz), LastUpdate: long(1), TerrainPopulated: byte(1), LightPopulated: byte(1),
+    HeightMap: ints(Array(256).fill(64)), Biomes: Buffer.alloc(256, 1),
+    Sections: list(
+      ...[0, 1, 2].map((y) => section(y, () => 1)),
+      section(3, (_x, y) => (y === 63 ? 2 : 3)),
+      // Leaves 20 blocks above the ground and 12 thick, where the camera starts.
+      ...(cx === 4 && cz === 4 ? [section(5, (_x, y) => (y >= 84 ? 18 : 0))] : []),
+    ),
+    TileEntities: list(), Entities: list({ id: 'Pig', Pos: list(double(cx * 16 + 8), double(64), double(cz * 16 + 8)), Motion: list(double(0), double(0), double(0)), Rotation: list(float(0), float(0)), Health: short(10) }),
+  },
+});
+writeFileSync(path.join(world, 'region', 'r.0.0.mca'), region(Array.from({ length: 64 }, (_, i) => [i % 8, i >> 3, chunk(i % 8, i >> 3)])));
+const level = (version) => gzipSync(nbt({ Data: { LevelName: 'Old World', version: int(version), RandomSeed: long(5), SpawnX: int(SPAWN[0]), SpawnY: int(SPAWN[1]), SpawnZ: int(SPAWN[2]), Time: long(6000), DayTime: long(6000), GameType: int(0), LastPlayed: long(1_400_000_000_000) } }));
+writeFileSync(path.join(world, 'level.dat'), level(19133));
+writeFileSync(
+  path.join(world, 'players', 'Steve.dat'),
+  gzipSync(nbt({
+    Pos: list(double(66.5), double(64), double(66.5)), Motion: list(double(0), double(0), double(0)), Rotation: list(float(0), float(0)), Dimension: int(0), Health: short(18), HealF: float(17.5), foodLevel: int(20),
+    Inventory: list(...[[0, 276, 5], [1, 35, 14], [2, 373, 16389], [100, 301, 0]].map(([slot, id, damage]) => ({ Slot: byte(slot), id: short(id), Damage: short(damage), Count: byte(1) }))),
+    EnderItems: list(),
+  })),
+);
+const beta = path.join(saves, 'Beta World');
+mkdirSync(path.join(beta, 'region'), { recursive: true });
+writeFileSync(path.join(beta, 'level.dat'), level(19132));
+writeFileSync(path.join(beta, 'region', 'r.0.0.mcr'), Buffer.alloc(8192));
+const files = () => {
+  const all = new Map();
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name !== 'session.lock') all.set(path.relative(saves, p), readFileSync(p));
+    }
+  };
+  walk(saves);
+  return all;
+};
+const before = files();
+
+const harness = await launchApp({ saves, stallSeconds: 240 });
+const { page, consoleErrors } = harness;
+const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`) });
+const text = async (selector) => (await page.locator(selector).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+const pick = async (folder) => {
+  await page.locator(`[data-world="${folder.replace(/\\/g, '\\\\')}"]`).first().click();
+  await page.locator('.details-open').waitFor({ timeout: 20000 });
+};
+
+try {
+  await resize(page, 1600, 900);
+  await pick(world);
+  const details = await text('aside.details');
+  check('The library says what it is of and that it is read only', /1\.8 or older/.test(details) && /None, from before 1\.9/.test(details) && /read only/.test(details), details.slice(0, 220));
+  await page.locator('.details-open').click();
+  const drawn = await page
+    .waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 240000 })
+    .then(() => true, () => false);
+  await page.waitForTimeout(3000);
+  await shot('view');
+  const footer = await text('.world-view-status');
+  check('The view draws its land', drawn && /Drawn with the 1\.13\.2 /.test(footer), footer.slice(0, 120));
+  const height = Number(/^-?[\d.]+ (-?[\d.]+) /.exec(footer)?.[1] ?? NaN);
+  check('It starts in the open, above the leaves at the spawn', height >= 99, `height ${height}`);
+
+  await page.getByRole('button', { name: /^World data/ }).click();
+  const steve = page.locator('.world-data:not(.chunk-data) button').filter({ hasText: /^Steve/ }).first();
+  await steve.waitFor({ timeout: 20000 });
+  await steve.click();
+  await page.waitForTimeout(1500);
+  const slots = await page.locator('.world-data:not(.chunk-data)').evaluate((e) => [...e.querySelectorAll('[title], [aria-label]')].map((x) => `${x.getAttribute('title') ?? ''} ${x.getAttribute('aria-label') ?? ''}`).join(' | '));
+  const named = ['Diamond Sword', 'Red Wool', 'Splash Potion', 'Leather Boots'].filter((n) => !new RegExp(n, 'i').test(slots));
+  check('The player is listed by name, with their items by the names of today', named.length === 0, named.length ? `missing ${named.join(', ')} in ${slots.slice(0, 300)}` : '');
+  const editing = await page.locator('.world-data:not(.chunk-data)').getByRole('button', { name: /To the world spawn|Where the camera is|Clear/ }).count();
+  check('Nothing of them is offered to change', editing === 0, `${editing} buttons`);
+  await shot('player');
+  await page.locator('.world-data:not(.chunk-data) .world-data-toolbar').getByRole('button', { name: 'World' }).click();
+  await page.getByRole('button', { name: 'Library' }).first().click();
+
+  await pick(beta);
+  await page.locator('.details-open').click();
+  const told = await page
+    .waitForFunction(() => /older than 1\.2 last saved this world/.test(document.body.innerText), null, { timeout: 30000 })
+    .then(() => true, () => false);
+  check('A world of before 1.2 says why it does not open', told);
+  await shot('beta');
+  check('No errors in the console', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
+} catch (error) {
+  await shot('error').catch(() => {});
+  check('Run completes', false, String(error?.message ?? error).split(/\r?\n/)[0]);
+}
+await harness.close();
+const after = files();
+const changed = [...after].filter(([f, b]) => !before.get(f)?.equals(b)).map(([f]) => f);
+check("Nothing in the worlds' folders changed", changed.length === 0 && after.size === before.size, changed.slice(0, 5).join(', '));
+rmSync(saves, { recursive: true, force: true });
+console.log(`${results.filter(Boolean).length} of ${results.length} passed`);
+process.exit(results.every(Boolean) ? 0 : 1);

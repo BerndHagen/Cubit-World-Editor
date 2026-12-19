@@ -1937,7 +1937,8 @@ export function EditPanel(props: Props) {
                 </>
               )}{' '}
               in {formatCount(preview.chunks)} {preview.chunks === 1 ? 'chunk' : 'chunks'}
-              {preview.ungenerated > 0 && <>; {formatCount(preview.ungenerated)} chunks not generated are left alone</>}.
+              {preview.ungenerated > 0 && <>; {formatCount(preview.ungenerated)} chunks not generated are left alone</>}
+              {preview.awaiting > 0 && <>; nothing below y 0 in {formatCount(preview.awaiting)} {preview.awaiting === 1 ? 'chunk' : 'chunks'}, where the game has still to make the land</>}.
               {preview.removed.length > 0 && (
                 <span className="edit-warning">
                   {' '}

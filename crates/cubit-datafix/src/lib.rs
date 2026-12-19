@@ -24,7 +24,11 @@ use std::collections::BTreeMap;
 
 use cubit_nbt::{Compound, List, Tag, TagKind};
 
+mod gear;
+mod held;
 pub mod legacy;
+mod living;
+pub mod old;
 mod player;
 mod steps;
 mod text;
@@ -77,6 +81,7 @@ pub fn block_entity(data: &mut Compound, from: i32, to: i32, report: &mut Report
     let before = data.clone();
     let span = Span { from, to };
     walk_compound(data, span, report);
+    held::entities_inside(data, span, report);
     steps::block_entity(data, span, report);
     if *data != before {
         report.changed += 1;
@@ -116,6 +121,10 @@ fn convert_entity(data: &mut Compound, span: Span, report: &mut Report) {
     if let Some(p) = passengers {
         data.insert("Passengers", p);
     }
+    held::entities_inside(data, span, report);
+    if let Some(Tag::Compound(held)) = data.get_mut("TileEntityData") {
+        steps::block_entity(held, span, report);
+    }
     steps::entity(data, span, report);
 }
 
@@ -143,7 +152,55 @@ pub(crate) fn convert_item(item: &mut Compound, span: Span, report: &mut Report)
             item.insert(key, inner);
         }
     }
+    // What a block or an entity made of it would keep: the part before 1.20.5, when it is a tag of
+    // the item, and the part since, when it is a component.
+    let split = steps::V1_20_5;
+    let parts = [
+        Span { from: span.from.min(split - 1), to: span.to.min(split - 1) },
+        Span { from: span.from.max(split), to: span.to.max(split) },
+    ];
+    let (before, after) = if span.from < span.to { (parts[0], parts[1]) } else { (parts[1], parts[0]) };
+    data_of_item(item, before, report);
     steps::item(item, span, report);
+    data_of_item(item, after, report);
+}
+
+/// Converts the block entity and entity data an item carries, whose items are done.
+fn data_of_item(item: &mut Compound, span: Span, report: &mut Report) {
+    if span.from == span.to {
+        return;
+    }
+    let id = item.get_str("id").unwrap_or_default().to_owned();
+    for (holder, block, entity) in [
+        ("tag", "BlockEntityTag", "EntityTag"),
+        ("components", "minecraft:block_entity_data", "minecraft:entity_data"),
+    ] {
+        let Some(Tag::Compound(held)) = item.get_mut(holder) else { continue };
+        if holder == "components" {
+            held::entities_inside(held, span, report);
+        }
+        for (key, kind) in
+            [(block, steps::block_entity_of(&id).map(str::to_owned)), (entity, steps::entity_of(&id))]
+        {
+            let Some(Tag::Compound(data)) = held.get_mut(key) else { continue };
+            // The kind is the item's where the data does not say.
+            if !data.contains_key("id")
+                && let Some(kind) = &kind
+            {
+                data.insert("id", string(kind));
+            }
+            held::entities_inside(data, span, report);
+            if key == block {
+                steps::block_entity(data, span, report);
+            } else {
+                steps::entity(data, span, report);
+            }
+            // An older game's own items do not repeat their kind, and do not stack with one that does.
+            if holder == "tag" && span.to < span.from && kind.as_deref() == data.get_str("id") {
+                data.remove("id");
+            }
+        }
+    }
 }
 
 /// Converts every item stack inside a tag.

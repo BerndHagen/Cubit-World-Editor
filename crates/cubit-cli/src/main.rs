@@ -380,6 +380,7 @@ Usage:
                                 Put the world back to a backup. The current
                                 state is backed up first.
   cubit help                    Show this text
+  cubit version                 Show the version of this program
 
 Backups are kept in CUBIT_BACKUPS, by default %LOCALAPPDATA%\\Cubit\\backups on
 Windows and ~/.local/share/cubit/backups elsewhere; stages in CUBIT_STAGES, by
@@ -461,6 +462,10 @@ fn main() -> ExitCode {
         ["recover", world] => recover(Path::new(world)),
         ["backups", world] => backups(Path::new(world)),
         ["restore", world, id] => restore(Path::new(world), id),
+        ["version" | "--version" | "-V"] => {
+            println!("cubit {}", env!("CARGO_PKG_VERSION"));
+            Ok(true)
+        }
         [] | ["help" | "--help" | "-h"] => {
             println!("{USAGE}");
             Ok(true)
@@ -1442,6 +1447,11 @@ fn print_summary(verb: &str, s: &Summary) {
     } else {
         String::new()
     };
+    let awaiting = if s.awaiting > 0 {
+        format!(", nothing below y 0 in {} chunks, where the game has still to make the land", s.awaiting)
+    } else {
+        String::new()
+    };
     let biomes = if s.biomes > 0 { format!(", {} biome cells", s.biomes) } else { String::new() };
     let entities = match s.entities {
         0 => String::new(),
@@ -1457,7 +1467,7 @@ fn print_summary(verb: &str, s: &Summary) {
         println!("{verb}: {} - {} chunks deleted{kept}{ungenerated} ({} ms).", s.name, s.deleted, s.millis);
     } else {
         println!(
-            "{verb}: {} - {} blocks{entities}{biomes} in {} chunks{ungenerated} ({} ms).",
+            "{verb}: {} - {} blocks{entities}{biomes} in {} chunks{ungenerated}{awaiting} ({} ms).",
             s.name, s.blocks, s.chunks, s.millis
         );
     }
@@ -1504,6 +1514,9 @@ fn convert_command(world: &Path, out: &Path, target: &str, rest: &[&str]) -> Res
         r.players,
         started.elapsed().as_millis()
     );
+    if r.shallow > 0 {
+        println!("{} chunks have no land below y 0: the source's game had still to make it.", r.shallow);
+    }
     if r.unfinished > 0 {
         println!("{} chunks the game had not finished are left for the new one to make.", r.unfinished);
     }
@@ -1586,9 +1599,6 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
                     String::new()
                 }
             );
-            if found.unread > 0 {
-                println!("{} chunks from before 1.12 left out: Cubit does not read them", found.unread);
-            }
         }
         ["count", x1, y1, z1, x2, y2, z2, rest @ ..] if rest.len() <= 2 => {
             let v: [i32; 6] = whole_numbers(&[x1, y1, z1, x2, y2, z2])?;

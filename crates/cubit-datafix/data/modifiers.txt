@@ -1,0 +1,21 @@
+# The attribute modifiers the game itself gives, by their UUID before 1.21 and
+# their name since, as the 26.3 server upgrades them (tools/gate/upgrade.mjs).
+91aeaa56-376b-4498-935b-2f7f68070635	minecraft:effect.speed
+b9766b59-9566-4402-bc1f-2ee2a276d836	minecraft:baby
+020e0dfb-87ae-4653-9556-831010e291a0	minecraft:attacking
+03c3c89d-7037-4b42-869f-b146bcb64d2e	minecraft:effect.luck
+1eaf83ff-7207-4596-b37a-d7a07b3ec4ce	minecraft:powder_snow
+22653b89-116e-49dc-9b6b-9971489b5be5	minecraft:effect.weakness
+49455a49-7ec5-45ba-b886-3b90b23a1718	minecraft:attacking
+55fced67-e92a-486e-9800-b47f202c4386	minecraft:effect.mining_fatigue
+5cd17e52-a79a-43d3-a529-90fde04b181e	minecraft:drinking
+5d6f0ba2-1186-46ac-b896-c61c5cee99cc	minecraft:effect.health_boost
+648d7064-6a60-4f59-8abe-c2c23a6dd7a9	minecraft:effect.strength
+662a6b8d-da3e-4c1c-8813-96ea6097278d	minecraft:sprinting
+7107de5e-7ce8-4030-940e-514c1f160890	minecraft:effect.slowness
+766bfa64-11f3-11ea-8d71-362b9e155667	minecraft:baby
+7e0292f2-9434-48d5-a29f-9583af7df27f	minecraft:covered
+87f46a96-686f-4796-b035-22e16ee9e038	minecraft:enchantment.soul_speed
+9e362924-01de-4ddd-a2b2-d0f7a405a174	minecraft:suffocating
+af8b6e3f-3328-4c0a-aa36-5ba2bb9dbef3	minecraft:effect.haste
+cc5af142-2bd2-4215-b636-2605aed11727	minecraft:effect.unluck

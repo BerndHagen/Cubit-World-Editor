@@ -15,6 +15,7 @@ import { loadNative } from './native';
 import { Settings } from './settings';
 import { GameServers } from './gameServer';
 import { StructureLibrary } from './structures';
+import { Updates } from './updates';
 import { WorldPictures } from './worldPictures';
 
 const devServer = process.env['VITE_DEV_SERVER_URL'];
@@ -89,7 +90,7 @@ async function createWindow(): Promise<void> {
   const structures = new StructureLibrary(settings, path.join(app.getPath('userData'), 'structure-pictures'));
   const pictures = new WorldPictures(path.join(app.getPath('userData'), 'world-pictures'));
   const games = new GameServers(settings, native);
-  registerIpc(win, native, library, structures, pictures, games, isTrustedUrl);
+  registerIpc(win, native, library, structures, pictures, games, new Updates(settings, app.getVersion()), isTrustedUrl);
 
   if (devServer) await win.loadURL(devServer);
   else await win.loadFile(indexFile);

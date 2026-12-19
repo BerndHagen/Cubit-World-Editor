@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
 import { CubitMark } from './Icon';
+import type { UpdateState } from '../shared/api';
 import './AboutDialog.css';
 
 type Info = Awaited<ReturnType<typeof api.about.info>>;
@@ -11,15 +12,30 @@ type Info = Awaited<ReturnType<typeof api.about.info>>;
  * it is no product of Mojang's, where its log is, and the notices of the
  * work of others it is built from. Esc closes it; focus goes back.
  */
-export function AboutDialog({ onClose }: { onClose(): void }) {
+export function AboutDialog({ onClose, onUpdate }: { onClose(): void; onUpdate(state: UpdateState): void }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [update, setUpdate] = useState<UpdateState | null>(null);
+  /** The question to GitHub: on its way, answered just now, or why there is no answer. */
+  const [asked, setAsked] = useState<'asking' | 'answered' | { problem: string } | null>(null);
   const close = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     api.about.info().then(setInfo, (e: Error) => setError(e.message));
+    api.updates.state().then(setUpdate, () => undefined);
   }, []);
+  const ask = () => {
+    setAsked('asking');
+    api.updates.ask().then(
+      (u) => {
+        setUpdate(u);
+        setAsked('answered');
+        onUpdate(u);
+      },
+      (e: Error) => setAsked({ problem: e.message }),
+    );
+  };
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -30,7 +46,7 @@ export function AboutDialog({ onClose }: { onClose(): void }) {
         e.stopPropagation();
         onClose();
       } else if (e.key === 'Tab' && dialog.current) {
-        const stops = [...dialog.current.querySelectorAll<HTMLElement>('button, summary, pre')];
+        const stops = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), input, summary, pre')];
         const i = stops.indexOf(document.activeElement as HTMLElement);
         e.preventDefault();
         stops[(i + (e.shiftKey ? stops.length - 1 : 1)) % stops.length]?.focus();
@@ -58,6 +74,34 @@ export function AboutDialog({ onClose }: { onClose(): void }) {
           Free software under the GNU General Public License, version 3 or later: you may use, share and change it under its terms. It comes with no warranty. Cubit is not an official
           Minecraft product and is not approved by or associated with Mojang or Microsoft.
         </p>
+        {update && (
+          <div className="about-update">
+            <span role="status">
+              {asked === 'asking'
+                ? 'Asking GitHub for the latest version...'
+                : typeof asked === 'object' && asked
+                  ? asked.problem
+                  : update.available
+                    ? `Cubit ${update.available} is available.`
+                    : asked === 'answered' || update.checkedAt
+                      ? 'This is the latest version.'
+                      : 'Not yet checked for a newer version.'}
+            </span>
+            {update.available ? (
+              <button className="button" onClick={() => void api.updates.open()}>
+                Open its page
+              </button>
+            ) : (
+              <button className="button" disabled={asked === 'asking'} onClick={ask}>
+                Check for updates
+              </button>
+            )}
+            <label>
+              <input type="checkbox" checked={update.automatic} onChange={(e) => void api.updates.setAutomatic(e.target.checked).then(setUpdate)} />
+              Check once a day when Cubit starts. It only asks GitHub for the latest version number.
+            </label>
+          </div>
+        )}
         {info && (
           <dl className="about-facts">
             <dt>Runs on</dt>

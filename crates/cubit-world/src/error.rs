@@ -18,8 +18,8 @@ pub enum Error {
     MissingLevelData { path: PathBuf },
     /// An edit cannot be made, such as a block in a chunk not generated yet.
     Edit { reason: String },
-    /// A chunk from before 1.13 in a newer world is in the way: one Cubit does
-    /// not read, or does not change. Says where and what to do.
+    /// A chunk from before 1.13 in a newer world is in the way, which Cubit
+    /// does not change. Says where and what to do.
     OldChunk { reason: String },
     /// A long operation was stopped before it finished; it changed nothing.
     Cancelled,

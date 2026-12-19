@@ -267,10 +267,21 @@ pub fn level_data(world: &Path) -> Result<Compound> {
         .ok_or(Error::MissingLevelData { path })
 }
 
-/// The data version that last saved the world, from its `level.dat`;
-/// `None` when it has none.
+/// The data version that last saved the world, from its `level.dat`: 0, as
+/// the game takes it, for a world of 1.2 to 1.8, which wrote none. `None`
+/// for a world of before 1.2, kept in the old region files (`.mcr`).
 pub fn data_version(world: &Path) -> Result<Option<i32>> {
-    Ok(level_data(world)?.get_i64("DataVersion").and_then(|v| i32::try_from(v).ok()))
+    Ok(data_version_of(&level_data(world)?))
+}
+
+/// [`data_version`] of a `level.dat`'s data.
+pub(crate) fn data_version_of(level: &cubit_nbt::Compound) -> Option<i32> {
+    /// What `level.dat` calls the storage 1.2 brought, its region files `.mca`.
+    const ANVIL: i64 = 19133;
+    match level.get_i64("DataVersion") {
+        Some(v) => i32::try_from(v).ok(),
+        None => (level.get_i64("version") == Some(ANVIL)).then_some(0),
+    }
 }
 
 #[cfg(test)]

@@ -64,6 +64,11 @@ export function App() {
   const filterInput = useRef<HTMLInputElement>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  /** The newer Cubit that is out, if one is. */
+  const [newer, setNewer] = useState<string | null>(null);
+  useEffect(() => {
+    api.updates.daily().then((u) => setNewer(u.available), () => undefined);
+  }, []);
   /** The details pane's width, as the user drags it; kept between sessions. */
   const detailsSize = usePanelSize('details', 384, 300, 640);
   const pictures = useWorldPictures(viewing === null && dataOf === null);
@@ -398,7 +403,7 @@ export function App() {
         )}
       </div>
       {shortcutsOpen && <ShortcutsDialog groups={LIBRARY_SHORTCUTS} onClose={() => setShortcutsOpen(false)} />}
-      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
+      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} onUpdate={(u) => setNewer(u.available)} />}
       {dragging && <DropOverlay title="Drop to add to the library" detail="A world folder, a folder of worlds such as a backup, or a server's folder. Nothing is copied or moved." />}
       {discarding && (
         <ConfirmDialog title={`Discard the unsaved changes in ${entryName(discarding)}?`} confirm="Discard" danger onConfirm={discard} onCancel={() => setDiscarding(null)}>
@@ -410,6 +415,11 @@ export function App() {
         {running && <span>Checking a world…</span>}
         <span className="statusbar-spacer" />
         <span>Drop a world folder anywhere to add it</span>
+        {newer && (
+          <button className="statusbar-about statusbar-update" onClick={() => void api.updates.open()} title={`Cubit ${newer} is out and you have ${api.version}. Opens its page, with what is new and the download.`}>
+            Cubit {newer} is available
+          </button>
+        )}
         <button className="statusbar-about" onClick={() => setAboutOpen(true)} title="About Cubit: version, licence, log file and notices">
           Cubit {api.version}
         </button>

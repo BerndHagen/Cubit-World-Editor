@@ -79,7 +79,7 @@ try {
   await page.mouse.click(view.x + view.width * 0.55, view.y + view.height * 0.85);
   await page.getByRole('button', { name: /^Apply/ }).first().click();
   const refused = await page
-    .waitForFunction(() => /does not change them yet/.test(document.querySelector('.edit-error')?.textContent ?? ''), null, { timeout: 30000 })
+    .waitForFunction(() => /does not change them/.test(document.querySelector('.edit-error')?.textContent ?? ''), null, { timeout: 30000 })
     .then(() => true, () => false);
   const staged = await text('.world-view-edit-state .badge');
   check('A fill is refused with the reason, and nothing is staged', refused && staged === 'No unsaved changes', `${await text('.edit-error')} / ${staged}`);

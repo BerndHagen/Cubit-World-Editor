@@ -113,8 +113,6 @@ pub struct WorldSource {
     overlay: Option<Overlay>,
     regions: RegionCache,
     chunks: ChunkCache,
-    /// Chunks met that a Minecraft too old for Cubit to read saved.
-    too_old: Mutex<std::collections::HashSet<(i32, i32)>>,
 }
 
 impl std::fmt::Debug for WorldSource {
@@ -132,7 +130,6 @@ impl WorldSource {
             overlay: None,
             regions: Mutex::new(Bounded::new(REGION_CACHE)),
             chunks: Mutex::new(Bounded::new(CHUNK_CACHE)),
-            too_old: Mutex::default(),
         }
     }
 
@@ -195,7 +192,6 @@ impl WorldSource {
             }
         }
         self.chunks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
-        self.too_old.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         self.regions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
 
@@ -290,7 +286,7 @@ impl WorldSource {
         let stored = region.chunk(index).ok()??;
         let raw = stored.decompress().ok()?;
         let doc = cubit_nbt::from_slice_prefix(&raw, cubit_nbt::Flavor::Java).ok()?.0;
-        // A chunk of 1.12 is read flattened; its facts say the version it was saved by.
+        // A chunk from before 1.13 is read flattened; its facts say the version it was saved by.
         let saved_by =
             doc.tag.as_compound().and_then(|c| c.get_i64("DataVersion")).and_then(|v| i32::try_from(v).ok());
         let chunk = cubit_datafix::legacy::readable_chunk(doc).ok()?;
@@ -324,21 +320,8 @@ impl WorldSource {
         let stored = region.chunk(ChunkIndex::new(local(cx), local(cz))?).ok()??;
         let raw = stored.decompress().ok()?;
         let doc = cubit_nbt::from_slice_prefix(&raw, cubit_nbt::Flavor::Java).ok()?.0;
-        match cubit_datafix::legacy::readable_chunk(doc) {
-            Ok(chunk) => Some(Arc::new(ViewChunk::new(&chunk))),
-            Err(cubit_chunk::ChunkError::Unsupported { .. }) => {
-                self.too_old.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert((cx, cz));
-                None
-            }
-            Err(_) => None,
-        }
-    }
-
-    /// How many of the chunks asked for so far are left blank because a
-    /// Minecraft too old for Cubit to read (before 1.12) saved them: a world
-    /// played since keeps such chunks where nobody went again.
-    pub fn too_old(&self) -> usize {
-        self.too_old.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
+        let chunk = cubit_datafix::legacy::readable_chunk(doc).ok()?;
+        Some(Arc::new(ViewChunk::new(&chunk)))
     }
 
     /// How many chunks and region files the caches hold, for measurements.

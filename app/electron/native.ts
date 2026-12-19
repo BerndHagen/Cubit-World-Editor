@@ -138,9 +138,9 @@ export interface NativeViewer {
   panorama(x: number, y: number, z: number, radius: number): Promise<{ mesh: Buffer; ground?: number | null; nearby?: number | null; columns: number; towardLand?: number | null }>;
   /** The yaw facing the chunks within `radius` chunks of block x, z where they do not lie all around it. */
   facingLand(x: number, z: number, radius: number): number | null;
+  /** The height nearest to block y, from `low` to `high`, where a camera at x, z is inside nothing; y where there is none. */
+  clearHeight(x: number, y: number, z: number, low: number, high: number): number;
   chunkPositions(): number[];
-  /** How many chunks looked at so far are left blank, saved by a Minecraft before 1.12. */
-  tooOld(): number;
 }
 
 export interface NativePlayer {

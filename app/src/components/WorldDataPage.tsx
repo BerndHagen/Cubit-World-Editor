@@ -905,7 +905,7 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
         </span>
         <span className="world-data-k">Saved by</span>
         <span>
-          {world.edition === 'bedrock' ? `Minecraft Bedrock ${world.version ?? '(version unknown)'}` : `${world.version ? `Minecraft ${world.version}` : 'Unknown version'}, data version ${data.dataVersion}`}
+          {world.edition === 'bedrock' ? `Minecraft Bedrock ${world.version ?? '(version unknown)'}` : `${world.version ? `Minecraft ${world.version}` : 'Unknown version'}${data.dataVersion ? `, data version ${data.dataVersion}` : ''}`}
         </span>
         {lastPlayed > 0 && (
           <>

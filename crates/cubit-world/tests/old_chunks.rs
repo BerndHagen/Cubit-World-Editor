@@ -18,7 +18,7 @@ use cubit_world::clipboard::Clipboard;
 use cubit_world::region::Region as Blocks;
 use cubit_world::stage::{Operation, Pattern, Progress, Selection, Stage, Staged, staged_in};
 use cubit_world::transform::Transform;
-use cubit_world::{Dimension, Error, mask::Mask};
+use cubit_world::{Dimension, mask::Mask};
 
 /// A chunk of stone at y 0 to 15 as 1.12 (`Some(1343)`) or 1.8 (`None`) saved it.
 fn old_chunk(cx: i32, version: Option<i32>) -> Vec<u8> {
@@ -128,20 +128,16 @@ fn land_beside_old_chunks_is_edited_and_they_stay() {
 }
 
 #[test]
-fn a_search_reads_1_12_and_counts_what_it_leaves_out() {
+fn a_search_and_a_count_read_land_from_before_1_13() {
     let dir = TempDir::new("old-chunks-find");
     let world = mixed(&dir.0);
     let stage = Stage::open(&dir.0.join("stage"), &world).unwrap();
     let stone = Mask::parse("stone", stage.world_version()).unwrap();
     let found = stage.find(Dimension::Overworld, &stone, None, [0, 0, 0], &Progress::new()).unwrap();
-    assert_eq!(
-        (found.total, found.unread),
-        (4096, 1),
-        "the stone of 1.12 is found, the chunk of 1.8 left out"
-    );
+    assert_eq!(found.total, 2 * 4096, "the stone of 1.12 and that of 1.8");
     let all = Blocks::Box(Selection::between([32, 0, 0], [40, 10, 10]));
-    let refused = stage.distribution(Dimension::Overworld, &all, &Progress::new());
-    assert!(matches!(refused, Err(Error::OldChunk { .. })), "a count of land Cubit cannot read says so");
+    let counted = stage.distribution(Dimension::Overworld, &all, &Progress::new()).unwrap();
+    assert!(counted.counts.iter().any(|(s, n)| s.name == "minecraft:stone" && *n == 9 * 11 * 11));
 }
 
 #[test]
@@ -156,22 +152,52 @@ fn old_chunks_can_be_deleted() {
     assert_eq!(staged_in(&stage_dir, Dimension::Overworld, 2, 0).unwrap(), Some(Staged::Gone));
 }
 
-/// The fixture's chunk 0, 0 as the game leaves land it only began to make.
-#[test]
-fn land_the_game_only_began_is_left_alone() {
-    let dir = TempDir::new("unfinished");
-    let world = world(&dir.0);
+/// The fixture world, the root of its chunk 0, 0 changed.
+fn with_chunk(dir: &Path, change: impl Fn(&mut Compound)) -> std::path::PathBuf {
+    let world = world(dir);
     let path = world.join("region/r.0.0.mca");
     let at = ChunkIndex::new(0, 0).unwrap();
     let nbt = Region::open(&path).unwrap().chunk(at).unwrap().unwrap().decompress().unwrap().to_vec();
     let mut doc = cubit_nbt::from_slice_prefix(&nbt, Flavor::Java).unwrap().0;
-    doc.tag.as_compound_mut().unwrap().insert("Status", text("minecraft:structure_starts"));
+    change(doc.tag.as_compound_mut().unwrap());
     let nbt = cubit_nbt::to_vec(&doc, Flavor::Java).unwrap();
     let mut builder = RegionBuilder::new();
     let data = Cow::Owned(Compression::Zlib.compress(&nbt).unwrap());
     builder.insert(at, StoredChunk { compression: Compression::Zlib, external: false, data, timestamp: 0 });
     std::fs::write(&path, builder.build().unwrap().region).unwrap();
+    world
+}
 
+/// Chunk 0, 0 as Optimize World leaves land of before 1.18 until somebody goes
+/// there: finished from y 0 up, the part below still to make (tools/gate/depths.mjs).
+#[test]
+fn land_that_awaits_its_depths_is_edited_from_0_up() {
+    let dir = TempDir::new("awaits-depths");
+    let world = with_chunk(&dir.0, |root| {
+        root.insert("Status", text("minecraft:empty"));
+        let before = compound(vec![("target_status", text("minecraft:spawn"))]);
+        root.insert("below_zero_retrogen", Tag::Compound(before));
+    });
+    let stage_dir = dir.0.join("stage");
+    let mut stage = Stage::open(&stage_dir, &world).unwrap();
+    let done = stage.apply(&fill([4, -2, 4], [4, 70, 4], "gold_block")).unwrap();
+    assert!(done.blocks > 0);
+    assert_eq!((done.ungenerated, done.awaiting), (0, 1), "edited, and below 0 left alone");
+    assert!(stage.height_range(Dimension::Overworld, 4, 4).unwrap().is_some_and(|h| h.0 >= 0));
+    let set = |y: i32| {
+        cubit_world::edit::set_block(&world, Dimension::Overworld, [8, y, 8], &"gold_block".parse().unwrap())
+    };
+    assert!(set(-1).unwrap_err().to_string().contains("below y 0"));
+    assert!(set(70).is_ok());
+}
+
+/// The fixture's chunk 0, 0 as the game leaves land it only began to make.
+#[test]
+fn land_the_game_only_began_is_left_alone() {
+    let dir = TempDir::new("unfinished");
+    let world = with_chunk(&dir.0, |root| {
+        root.insert("Status", text("minecraft:structure_starts"));
+    });
     let stage_dir = dir.0.join("stage");
     let mut stage = Stage::open(&stage_dir, &world).unwrap();
     let done = stage.apply(&fill([4, 70, 4], [5, 70, 5], "gold_block")).unwrap();

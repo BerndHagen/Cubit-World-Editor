@@ -525,7 +525,7 @@ pub fn read_world_data(world: &Path) -> Result<WorldData> {
 /// commit fail rather than be overwritten.
 pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change>> {
     if crate::data_version(world)?.is_some_and(|v| v < cubit_chunk::FLATTENING) {
-        return Err(data_error("Cubit reads worlds of 1.12 and does not change them yet"));
+        return Err(data_error("Cubit reads worlds from before 1.13 and does not change them"));
     }
     let mut files = Files::new(world);
     let mut touched: Vec<String> = Vec::new();

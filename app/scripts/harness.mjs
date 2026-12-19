@@ -74,7 +74,7 @@ export async function launchApp({ saves, port = 9339, debug = false, env = {}, s
   const exe = process.env.CUBIT_APP_EXE;
   const app = spawn(exe ?? electronPath, [...(exe ? [] : ['.']), `--remote-debugging-port=${port}`], {
     cwd: exe ? path.dirname(exe) : appDir,
-    env: { ...process.env, ...env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData, CUBIT_BACKUPS: backups, CUBIT_STAGES: stages, CUBIT_IGNORE_OS_MOUSE: '1' },
+    env: { ...process.env, CUBIT_RELEASES_URL: 'none', ...env, CUBIT_SAVES: saves, CUBIT_USER_DATA: userData, CUBIT_BACKUPS: backups, CUBIT_STAGES: stages, CUBIT_IGNORE_OS_MOUSE: '1' },
     stdio: 'ignore',
   });
   let browser;

@@ -21,7 +21,7 @@
 //!
 //! - **MCEdit schematic** (`.schematic`), as MCEdit and WorldEdit wrote it
 //!   before 1.13, with numeric block ids: read only, flattened into 1.13.2's
-//!   form as the game flattens a 1.12 chunk ([`cubit_datafix::legacy`]).
+//!   form as the game flattens a chunk from before 1.13 ([`cubit_datafix::legacy`]).
 //!
 //! A copy holding Bedrock data saved in one of the Java formats has it
 //! converted to Java 26.3's first.

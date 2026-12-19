@@ -313,6 +313,41 @@ pub struct Translation {
     pub data_lost: Vec<(String, u64)>,
 }
 
+/// A block saved by the game at `from` as the game at `target` has it
+/// ([`state_for_version`]), with what one reading of the same properties
+/// means in the other: before 1.16 a redstone wire joined to nothing, or on
+/// one side only, ran straight on; since, it says so, and one that says
+/// nothing is a dot that powers nothing beside it. And 1.13's stone slab is
+/// the smooth one since 1.14, whose stone slab is another.
+pub fn state_between(state: &BlockState, from: i32, target: i32) -> Option<BlockState> {
+    const SMOOTH: i32 = 1952;
+    const CROSS: i32 = 2566;
+    if state.name == "minecraft:stone_slab" && from < SMOOTH && target >= SMOOTH {
+        let smooth = BlockState { name: "minecraft:smooth_stone_slab".into(), ..state.clone() };
+        return state_for_version(&smooth, target);
+    }
+    if state.name == "minecraft:smooth_stone_slab" && from >= SMOOTH && target < SMOOTH {
+        let slab = BlockState { name: "minecraft:stone_slab".into(), ..state.clone() };
+        return state_for_version(&slab, target);
+    }
+    let mut s = state_for_version(state, target)?;
+    if s.name == "minecraft:redstone_wire" && from < CROSS && target >= CROSS {
+        let joined = |side: &str| s.property(side).is_some_and(|v| v != "none");
+        let (across, along) = (joined("east") || joined("west"), joined("north") || joined("south"));
+        for (key, value) in &mut s.properties {
+            let straight = match key.as_str() {
+                "east" | "west" => !along,
+                "north" | "south" => !across,
+                _ => false,
+            };
+            if straight && value == "none" {
+                "side".clone_into(value);
+            }
+        }
+    }
+    Some(s)
+}
+
 /// The state in the form the game at `target` has it; `None` when that
 /// version has no such block. Renames go whichever way the target needs;
 /// the 1.16 wall sides, the 1.16 jigsaw orientation and the 1.17 water
@@ -535,7 +570,7 @@ impl Clipboard {
         let mut remap: Vec<u16> = Vec::with_capacity(self.palette.len());
         let mut unknown_slots: Vec<bool> = Vec::with_capacity(self.palette.len());
         for state in &self.palette {
-            match state_for_version(state, target) {
+            match state_between(state, self.data_version, target) {
                 Some(s) => {
                     if &s != state {
                         translation.changed += 1;

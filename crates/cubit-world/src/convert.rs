@@ -34,7 +34,7 @@ use cubit_chunk::{BlockState, Chunk, Encode, EntityChunk, PalettedContainer, Sto
 use cubit_nbt::{Compound, Flavor, List, NamedTag, Tag, TagKind};
 use cubit_registry::{Collision, PlacedBlockEntity};
 
-use crate::clipboard::{Clipboard, NOTHING, is_air, state_for_version};
+use crate::clipboard::{Clipboard, NOTHING, is_air, state_between, state_for_version};
 use crate::region::Region;
 use crate::stage::{Progress, RegionCache, RegionChunks, Selection, Stage, parallel};
 use crate::world_data::{DataEdit, Value, WorldData};
@@ -174,6 +174,9 @@ pub struct Report {
     pub players: u64,
     /// Chunks the source's game had not finished, left for the new one to make.
     pub unfinished: u64,
+    /// Chunks whose land below y 0 the source's game had still to make: the
+    /// new world, which goes as deep, has none there.
+    pub shallow: u64,
     pub entities: u64,
     pub block_entities: u64,
     /// Blocks the target does not have, what stands in for each, and how many.
@@ -204,6 +207,7 @@ struct Tally {
     lost: BTreeMap<String, u64>,
     chunks: u64,
     unfinished: u64,
+    shallow: u64,
     entities: u64,
     block_entities: u64,
     outside: u64,
@@ -311,6 +315,7 @@ impl Conversion<'_> {
             chunks: t.chunks,
             players: people.count,
             unfinished: t.unfinished,
+            shallow: t.shallow,
             entities: t.entities,
             block_entities: t.block_entities,
             replaced,
@@ -398,6 +403,7 @@ impl Conversion<'_> {
         }
         let mut own = Tally { chunks: 1, ..Tally::default() };
         let (low, high) = self.target.heights(dimension);
+        own.shallow = u64::from(low < 0 && chunk.awaits_depths());
         let sections: Vec<i32> =
             chunk.sections().iter().filter(|s| s.blocks.is_some()).map(|s| s.y).collect();
         let from = sections.iter().min().map_or(low, |s| s * 16);
@@ -711,8 +717,9 @@ impl Conversion<'_> {
                         let chunk = self.stage.current_chunk(*dimension, key.0, key.1, &cache).ok()??;
                         let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
                         let state = chunk.block(local(at[0]), at[1], local(at[2])).filter(|_| d == bd)?;
-                        let state = cubit_registry::complete(state, chunk.data_version());
-                        let state = state_for_version(&state, self.target.form())?;
+                        let from = chunk.data_version();
+                        let state = cubit_registry::complete(state, from);
+                        let state = state_between(&state, from, self.target.form())?;
                         Some(cubit_registry::complete(&state, self.target.form()).into_owned())
                     };
                     let made_ref = &made;
@@ -895,6 +902,7 @@ fn merge(into: &mut Tally, from: Tally) {
     into.entities += from.entities;
     into.block_entities += from.block_entities;
     into.outside += from.outside;
+    into.shallow += from.shallow;
 }
 
 /// The edits that give the new world the source's settings and rules, as

@@ -1,5 +1,6 @@
 //! The 3D viewer's link to the Rust core: assets, meshing and chunk reading.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -645,6 +646,30 @@ fn toward_land(land: &[(i32, i32)], area: usize) -> Option<f64> {
     (dx.hypot(dz) > 8.0).then(|| (-dx).atan2(-dz))
 }
 
+/// The height nearest to `y`, from `low` to `high`, where a camera at `x`,
+/// `z` has nothing within three blocks of it: not inside a tree or rock.
+/// The higher of two as near; `y` where there is none.
+fn clear_height(source: &WorldSource, [x, y, z]: [i32; 3], low: i32, high: i32) -> i32 {
+    const AROUND: i32 = 3;
+    let empty = |h: i32| {
+        (x - AROUND..=x + AROUND).all(|bx| {
+            (z - AROUND..=z + AROUND).all(|bz| {
+                let Some(chunk) = source.chunk(bx.div_euclid(16), bz.div_euclid(16)) else { return true };
+                let local = |v: i32| v.rem_euclid(16).unsigned_abs() as usize;
+                chunk.block(local(bx), h, local(bz)).is_none_or(cubit_mesh::is_air)
+            })
+        })
+    };
+    let mut known: HashMap<i32, bool> = HashMap::new();
+    let mut clear = |h: i32| {
+        (low..=high).contains(&h)
+            && (h - AROUND..=h + AROUND).all(|l| *known.entry(l).or_insert_with(|| empty(l)))
+    };
+    (0..=(high - y).max(y - low).max(0))
+        .find_map(|d| [y + d, y - d].into_iter().find(|&h| clear(h)))
+        .unwrap_or(y)
+}
+
 /// The highest block at or below `y` in the column at `x`, `z` that has two
 /// blocks of room above it: where a player stands. Leaves count as room, as
 /// the game's own spawn rule leaves them out (its `MOTION_BLOCKING_NO_LEAVES`
@@ -772,11 +797,12 @@ impl Task for OpenTask {
     }
 }
 
-/// Why a Java world of this data version (none before 1.9) does not open;
-/// null for one that does. Asked before its game files are fetched.
+/// Why a Java world of this data version (none before 1.2, 0 from there to
+/// 1.8) does not open; null for one that does. Asked before its game files
+/// are fetched.
 #[napi]
 pub fn world_too_old(data_version: Option<i32>) -> Option<&'static str> {
-    (data_version.unwrap_or(0) < cubit_datafix::legacy::OLDEST_CHUNK).then_some(cubit_world::WORLD_TOO_OLD)
+    data_version.is_none().then_some(cubit_world::WORLD_TOO_OLD)
 }
 
 /// Opens a dimension of a world, `overworld`, `nether` or `end`, with client
@@ -1350,10 +1376,11 @@ impl Viewer {
         toward_land(&land, area.len())
     }
 
-    /// How many chunks looked at so far are left blank, saved by a Minecraft before 1.12.
+    /// The height nearest to block y, from `low` to `high`, where a camera at
+    /// x, z is inside nothing; y where there is none.
     #[napi]
-    pub fn too_old(&self) -> u32 {
-        u32::try_from(self.source.too_old()).unwrap_or(u32::MAX)
+    pub fn clear_height(&self, x: i32, y: i32, z: i32, low: i32, high: i32) -> i32 {
+        clear_height(&self.source, [x, y, z], low, high)
     }
 
     /// Every chunk that exists, as x, z pairs, from the region headers.

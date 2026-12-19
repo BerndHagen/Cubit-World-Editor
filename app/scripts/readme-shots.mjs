@@ -1,5 +1,6 @@
 // Takes the README's screenshots from the built app, on copies of worlds: the
-// 3D view, a fill staged, the library and a player's page. Nothing is saved
+// library, the 3D view, a fill staged, a planted forest, the schematic library
+// on some of the game's own structures and a player's page. Nothing is saved
 // into the worlds given, and no real player is shown: the host of New World
 // gets an invented UUID, and items for the picture, in its copy.
 //
@@ -25,8 +26,20 @@ const HEIGHT = 900;
 /** The first picture's camera: how far the mouse turns it, in pixels, and how long it rises. */
 const TURN = [330, 130];
 const RISE_MS = 900;
+/** Where the forest is planted, and how the camera turns and rises to show it. */
+const FOREST = { 'From X': -130, 'From Y': 60, 'From Z': -110, 'To X': 40, 'To Y': 130, 'To Z': 60 };
+const FOREST_TURN = [0, 60];
+const FOREST_RISE_MS = 700;
+const STRUCTURES = [
+  'igloo/top', 'pillager_outpost/watchtower', 'shipwreck/with_mast', 'end_city/ship',
+  ...['big_house_1', 'library_1', 'temple_3', 'stable_1', 'weaponsmith_1', 'butcher_shop_2'].map((h) => `village/plains/houses/plains_${h}`),
+  ...['armorer_1', 'temple_1', 'medium_house_1', 'library_1'].map((h) => `village/savanna/houses/savanna_${h}`),
+  ...['temple_1', 'weaponsmith_1', 'library_1'].map((h) => `village/desert/houses/desert_${h}`),
+  ...['library_1', 'medium_house_1'].map((h) => `village/snowy/houses/snowy_${h}`),
+];
 
-const temp = mkdtempSync(path.join(os.tmpdir(), 'cubit-shots-'));
+// In the folder of no one: the pictures show paths, and one's own name is none of theirs.
+const temp = mkdtempSync(path.join(process.env.PUBLIC ?? os.tmpdir(), 'Cubit-'));
 const saves = path.join(temp, 'saves');
 mkdirSync(saves);
 for (const name of ['BuildMuseum', 'New World', '26.3']) {
@@ -61,7 +74,7 @@ for (const file of ['level.dat', `playerdata/${PLAYER}.dat`]) {
 }
 const cubit = path.join(repoDir, 'target', 'release', process.platform === 'win32' ? 'cubit.exe' : 'cubit');
 const items = [
-  ['head', 'netherite_helmet', 1], ['chest', 'elytra', 1], ['legs', 'netherite_leggings', 1], ['feet', 'netherite_boots', 1], ['offhand', 'totem_of_undying', 1],
+  ['head', 'netherite_helmet', 1], ['chest', 'elytra', 1], ['legs', 'netherite_leggings', 1], ['feet', 'netherite_boots', 1], ['offhand', 'shield', 1],
   [0, 'netherite_sword', 1], [1, 'netherite_pickaxe', 1], [2, 'bow', 1], [3, 'oak_log', 64], [4, 'stone_bricks', 64],
   [5, 'lantern', 32], [6, 'cooked_beef', 48], [7, 'firework_rocket', 64], [8, 'water_bucket', 1],
   [9, 'diamond', 23], [10, 'emerald', 41], [11, 'iron_ingot', 64], [12, 'gold_ingot', 18], [13, 'redstone', 64], [14, 'lapis_lazuli', 37],
@@ -77,7 +90,13 @@ execFileSync(cubit, [
   'damage', 'inventory', '1', '412',
 ], { env: { ...process.env, CUBIT_BACKUPS: path.join(temp, 'backups') }, stdio: 'inherit' });
 
-const harness = await launchApp({ saves, stallSeconds: 240 });
+// Structures of the game itself, for the schematic library: from the test corpus (tools/structures/fetch.mjs).
+const corpus = process.env.CUBIT_CORPUS ?? path.join(process.env.LOCALAPPDATA ?? os.homedir(), 'Cubit', 'corpus');
+const structures = path.join(temp, 'Schematics');
+mkdirSync(structures);
+for (const file of STRUCTURES) cpSync(path.join(corpus, 'structures', 'vanilla', '26.3', 'data', 'minecraft', 'structure', `${file}.nbt`), path.join(structures, `${path.basename(file)}.nbt`));
+
+const harness = await launchApp({ saves, stallSeconds: 240, settings: { structureFolder: structures } });
 // The invented player's profile, as if looked up already, so the app asks Mojang nothing about it.
 const skins = path.join(harness.userData, 'skins');
 mkdirSync(skins, { recursive: true });
@@ -151,6 +170,50 @@ try {
   await page.mouse.up({ button: 'right' });
   await page.waitForTimeout(8000);
   await shot('view');
+
+  // ----- The schematic library, each file as a picture.
+  await press('Control+o');
+  await page.locator('.structure-card').first().waitFor({ timeout: 30000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('.structure-card')].slice(0, 12).every((c) => c.querySelector('.structure-art img') || c.querySelector('.structure-note')?.textContent), null, { timeout: 120000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  await shot('schematics');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(500);
+
+  // ----- A forest planted on a selection of a world as the game made it.
+  await page.getByRole('button', { name: 'Library' }).first().click();
+  await page.locator('[data-world$="26.3"]').first().click();
+  await page.locator('.details-open').click();
+  await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? '') && !/to load/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
+  await press('b');
+  for (const at of [[0.5, 0.75], [0.55, 0.8]]) {
+    await page.mouse.move(canvas.x + canvas.width * at[0], canvas.y + canvas.height * at[1]);
+    await page.waitForTimeout(400);
+    await page.mouse.click(canvas.x + canvas.width * at[0], canvas.y + canvas.height * at[1]);
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (const [name, v] of Object.entries(FOREST)) {
+      const field = page.getByRole('textbox', { name, exact: true });
+      await field.fill(String(v));
+      await field.press('Enter');
+    }
+  }
+  await press('Shift+G');
+  await page.getByRole('combobox', { name: 'Terrain action' }).selectOption('forest');
+  const add = page.getByRole('combobox', { name: 'Add a kind of tree' });
+  await page.waitForFunction(() => document.querySelectorAll('select[aria-label="Add a kind of tree"] option').length > 10, null, { timeout: 10000 });
+  for (const kind of ['birch', 'cherry', 'large_oak']) await add.selectOption(kind);
+  await press('Control+Enter');
+  await page.waitForFunction(() => /1 unsaved change/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 120000 });
+  await page.mouse.move(...middle);
+  await page.mouse.down({ button: 'right' });
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(FOREST_RISE_MS);
+  await page.keyboard.up('Space');
+  await page.mouse.move(middle[0] + FOREST_TURN[0], middle[1] + FOREST_TURN[1], { steps: 20 });
+  await page.mouse.up({ button: 'right' });
+  await page.waitForTimeout(9000);
+  await shot('forest');
 
   // ----- A player's inventory, from the library.
   const library = page.getByRole('button', { name: 'Library' });

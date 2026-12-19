@@ -1,167 +1,182 @@
-# <img src="images/cubit-logo.svg" alt="" width="40" align="top"> Cubit
+<p align="center">
+  <img src="images/cubit-logo.svg" alt="Cubit Logo" width="128" />
+</p>
 
-Cubit is a free world editor for Minecraft on Windows. Open a world, fly through it in 3D with the game's own textures, and change it: fill and replace blocks, copy buildings between worlds, shape the land, plant forests, or fix a player's inventory. You need no server, no mods and no commands, and the game does not have to run.
+<h1 align="center">Cubit - Minecraft World Editor</h1>
 
-It works with Java worlds from 1.13 to 26.3 and with Bedrock worlds. If you know WorldEdit, you will recognise its patterns, masks and brushes; here you see what you select before you change it.
+<p align="center">
+  <b>Open your Minecraft worlds in 3D, reshape them, and fix what the game won't let you.</b><br>
+  <b>Free and open source, for Java and Bedrock, without a server, mods or commands.</b>
+</p>
 
-![A museum of builds seen from above in Cubit: tools along the top, the Fill settings and block palette on the right, the edit history below](images/cubit-view.png)
+<p align="center">
+  <img src="https://img.shields.io/badge/Java%20Edition-1.13%20to%2026.3-62B47A?style=flat-square" alt="Minecraft Java Edition 1.13 to 26.3">&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Bedrock%20Edition-1.18%2B-4C9BD6?style=flat-square" alt="Minecraft Bedrock Edition 1.18 and later">&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%C2%B7%2011-9f9f9f?style=flat-square" alt="Platform: Windows 10 and 11">&nbsp;&nbsp;
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License: GPL-3.0"></a>&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Rust-1.89-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.89">&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron 45">
+</p>
 
-**Your worlds are safe to try things on.** Edits are only previewed in Cubit until you press Save, with undo and redo, and Cubit backs the world up before it first changes it. See [How Cubit protects your worlds](#how-cubit-protects-your-worlds).
+**Cubit** is a world editor for Minecraft on Windows. It shows a world in 3D with the game's own textures. You fly through it as in creative mode, select an area and change it: fill and replace blocks, copy buildings from one world to another, shape the land, plant forests, or bring back land from the world's seed. It also edits what isn't a block: game rules, chests, signs, mobs, and each player's position, health and items.
 
-## Install
+You see every change before it counts. Edits stay in Cubit, with undo and redo, until you press **Save**, and the world is backed up before its first change. If you know WorldEdit, its patterns, masks and expressions work here too.
 
-> [!NOTE]
-> The first release, 0.1.0, is being prepared. Until it appears on the [Releases](https://github.com/BerndHagen/Cubit-World-Editor/releases) page, you can [build Cubit from source](#build-from-source).
+> **Cubit 0.1.0, the first release, is being prepared.** It will appear on the [Releases](https://github.com/BerndHagen/Cubit-World-Editor/releases) page. Until then, you can [build Cubit from source](#build-from-source).
 
-You need Windows 10 or 11 (64-bit) and a graphics card that supports DirectX 12. Choose one download:
+## Features
 
-| Download | For |
-| --- | --- |
-| **Installer** (`…-setup.exe`) | Most people. Adds Cubit to the Start menu; uninstall it in Windows' Settings. |
-| **Portable** (`Cubit-…-win-x64.zip`) | Running without installing, such as from a USB drive. Unpack it and start `Cubit.exe`; everything it writes stays in the `data` folder beside it. |
-| **Command line** (`Cubit-CLI-…zip`) | [Scripts and servers](#command-line). |
+**Exploring**
 
-Cubit is not code-signed yet, so Windows may warn about an unknown app when you start it. Choose **More info**, then **Run anyway**. To check your download first, compare it with `SHA256SUMS.txt` on the same page.
+- **World library** with a picture of every world, its version, size, players and backups; add other folders or server worlds by dropping them onto the window
+- **3D view** with the game's textures, creative-mode flight, bookmarks, a map, and a cut-away view for looking inside buildings and caves
+- **Find and count** any block across a whole world, such as every diamond ore or every chest
 
-Cubit draws worlds with the textures of your installed Minecraft Java Edition. If it isn't installed, Cubit downloads the files it needs from Mojang when you first open a world.
+**Building**
 
-## Your first edit
+- **Selections** by box, ellipsoid, cylinder, lasso or magic wand, several at once
+- **Fill and replace** with mixed patterns, limited by WorldEdit masks, such as `##logs` for every log
+- **Copy and paste** with turning and mirroring; chests keep their contents, and signs and mobs come along
+- **Schematics:** open and save `.schem`, `.litematic`, `.nbt` and `.mcstructure`, open old `.schematic` files, and browse a folder of them as pictures
 
-This fills a part of a world with glass. Nothing is written into the world until the last step.
+**Landscape**
 
-1. **Close the world in Minecraft.** Cubit does not write to a world the game has open.
-2. **Open it in Cubit.** The library lists the worlds in your Minecraft folder. Choose one and press **Open**.
-3. **Fly there.** Click the view to look around, then use <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, <kbd>Space</kbd> and <kbd>Shift</kbd>, as in creative mode. <kbd>Esc</kbd> gives the mouse back.
-4. **Select a box.** Press <kbd>B</kbd> and drag over the blocks. Drag a face of the box to resize it.
-5. **Fill it.** Press <kbd>Shift</kbd>+<kbd>F</kbd>, choose a block from the palette and press **Apply**.
-6. **Save, or don't.** <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes the fill, **Discard** drops every edit, and <kbd>Ctrl</kbd>+<kbd>S</kbd> writes them into the world.
+- **Twelve terrain brushes** to raise, lower, erode, smooth out and paint the land
+- **Trees and forests** of 28 kinds, grown the way the game grows them
+- **Regenerate from the seed:** puts a selection back as the game first made it, caves and ores included
+- **Structures and features:** place a village, a temple or an ore vein with the game's own generator
 
-![A box of light blue glass in the world, listed in the history as one unsaved change, with the Save button at the top right](images/cubit-fill.png)
+**Worlds and players**
 
-*After step 5: the glass is in the view and in the history, but not yet in the world's files.*
+- **Players:** move someone who is stuck, set health and experience, or give back lost items with their names and enchantments
+- **World settings:** game rules, difficulty, time, weather and the spawn point
+- **Convert** a whole world to an older Java version, or between Java and Bedrock, as a new world
+- **Shrink** a world by deleting chunks or keeping only the area you choose
 
-<kbd>F1</kbd> lists every shortcut.
+## Table of Contents
 
-## What you can do
+1. [Getting Started](#getting-started)
+   - [Install Cubit](#install-cubit)
+   - [Make Your First Edit](#make-your-first-edit)
+   - [Controls](#controls)
+2. [Supported Worlds](#supported-worlds)
+3. [Keeping Your Worlds Safe](#keeping-your-worlds-safe)
+4. [Troubleshooting](#troubleshooting)
+5. [Command Line](#command-line)
+6. [For Developers](#for-developers)
+   - [Build from Source](#build-from-source)
+   - [Project Structure](#project-structure)
+   - [How Cubit Is Tested](#how-cubit-is-tested)
+7. [License](#license)
+8. [Screenshots](#screenshots)
 
-### Find and check your worlds
+## Getting Started
 
-The library shows each world as a picture taken at its spawn point. From here you open a world, check it for damage, convert it, or restore a backup. Worlds kept elsewhere, server folders included, can be dropped onto the window.
+### Install Cubit
 
-![The library with three worlds; the details of the chosen one on the right, with Check world, World data and Convert](images/cubit-library.png)
+You need Windows 10 or 11 (64-bit) and a graphics card that supports DirectX 12.
 
-### Build and shape
+| Download | Use it to |
+|----------|-----------|
+| `Cubit-<version>-win-x64-setup.exe` | install Cubit with a Start menu entry |
+| `Cubit-<version>-win-x64.zip` | run Cubit without installing it, for example from a USB drive: unpack it and start `Cubit.exe` |
+| `Cubit-CLI-<version>-win-x64.zip` | use the [command line](#command-line) in scripts |
 
-| To… | Use |
-| --- | --- |
-| select exactly what you mean | box, ellipsoid, cylinder, lasso or magic wand, several at once |
-| change blocks | fill and replace with mixed patterns, such as 70% stone bricks and 30% cracked ones |
-| limit an edit to certain blocks | WorldEdit's masks: `##logs` for all logs, `>grass_block` for what stands on grass |
-| shape terrain | twelve brushes, smoothing, overlays, and WorldEdit's formulas |
-| plant | 28 kinds of tree, one at a time or as a mixed forest |
-| fix water and lava | drain an area, or settle flowing water and lava into still blocks |
-| undo damage | restore only the selected area from a backup, or regenerate it from the world's seed |
-| add what the game generates | place a village, a temple or an ore vein with the game's own generator |
-| shrink a world | delete chunks, or keep one area and drop the rest |
+> Cubit is not code-signed, so Windows SmartScreen may show *"Windows protected your PC"*. Click **More info**, then **Run anyway**. `SHA256SUMS.txt`, next to the downloads, lets you check a file first.
 
-Regenerating and placing use Minecraft's own server, in a separate temporary world. Cubit downloads it from Mojang the first time, after asking you to accept the Minecraft EULA.
+Cubit uses the textures of your installed Minecraft Java Edition. If it isn't installed, Cubit downloads the files it needs from Mojang when you first open a world.
 
-### Move builds between worlds
+### Make Your First Edit
 
-Copy a build, open another world and paste it, turned or mirrored. Chests keep their contents, and signs and mobs come along. If the other world is an older version or the other edition, Cubit translates the blocks and items and names those it had to replace.
+This fills part of a world with glass. Nothing reaches the world until the last step.
 
-To share a build or use a downloaded one, save and open these files:
+1. Close the world in Minecraft. Cubit never saves into a world that is being played.
+2. Choose the world in Cubit's library and click **Open**.
+3. Click the view to look around, and fly with **W A S D**, **Space** and **Shift**. **Esc** gives you the mouse back.
+4. Press **B** and drag a box over some blocks. Drag a side of the box to resize it.
+5. Press **Shift+F**, pick a block on the right and click **Apply**. The result appears in the view and in the history below.
+6. Press **Ctrl+S** to save it into the world, or **Ctrl+Z** to undo it.
 
-| Format | Used by | Open | Save |
-| --- | --- | --- | --- |
-| `.schem` | WorldEdit, FastAsyncWorldEdit | yes | yes |
-| `.litematic` | Litematica | yes | yes |
-| `.nbt` | Minecraft's structure blocks | yes | yes |
-| `.mcstructure` | Bedrock's structure blocks | yes | yes |
-| `.schematic` | MCEdit and old WorldEdit (before 1.13) | yes | no |
+### Controls
 
-### Change settings, players and items
+| Key | Action | Key | Action |
+|-----|--------|-----|--------|
+| **B** / **O** / **M** | Box, lasso, magic wand | **Ctrl+C** / **X** / **V** | Copy, cut, paste |
+| **Shift+F** / **R** | Fill, replace | **Ctrl+O** | Schematic library |
+| **P** / **U** | Pencil, brush | **Ctrl+G** | Go to coordinates or a player |
+| **I** | Inspect a chest, sign or mob | **E** / **Q** | Up or down one floor |
+| **Shift+G** | Terrain and forests | **X** | Cut away everything above you |
+| **Shift+R** | Restore from a backup or the seed | **F1** | All shortcuts |
 
-**World data** holds what is not a block: game mode and difficulty, game rules, time and weather, and every player. Move a player who is stuck, give back lost items, or change an item's name and enchantments. The **Inspect** tool does the same in the world for chests, signs, mobs and spawners.
+## Supported Worlds
 
-![A player's page: position, health and abilities on the left, the inventory on the right with a named pickaxe and its enchantments](images/cubit-player.png)
+| World | View and copy | Edit | Convert to |
+|-------|:---:|:---:|------------|
+| Java 1.13 to 26.3 | Yes | Yes | Older Java versions from 1.14.4, or Bedrock |
+| Java 1.12 | Yes | No | Bedrock |
+| Java before 1.12 | No | No | - |
+| Bedrock 1.18 and later | Yes | Yes | Java |
 
-### Convert a whole world
+- **Older worlds:** open them once in Minecraft and choose **Edit > Optimize World**. That upgrades the whole world, and Cubit can then edit it.
+- **Worlds played across many versions** often still contain old land, because Minecraft only upgrades what players visit. Cubit leaves land from before 1.13 untouched and tells you when it meets some. **Optimize World** fixes this too.
+- **Version limits:** regenerating from the seed needs a Java world from 1.13, and placing structures and features one from 1.19. Both use Minecraft's own server, which Cubit downloads from Mojang after asking you to accept the Minecraft EULA.
+- **Not supported:** scripts and plugins, and worlds whose chunks a mod stores in its own compression.
 
-**Convert** makes a new world for an older Java version, or for the other edition, and leaves the original alone. The result lists every kind of block that had to be replaced. Maps, statistics, advancements and data packs are not converted. For a *newer* Java version you don't need Cubit: Minecraft upgrades a world when it opens it.
+The [capability inventory](docs/capability-inventory.md) compares Cubit with WorldEdit and Amulet in detail.
 
-## Which worlds work
+## Keeping Your Worlds Safe
 
-| World | Open and look | Edit | Convert to |
-| --- | --- | --- | --- |
-| Java 1.13 to 26.3 | yes | yes | an older Java version (1.14.4 or later), or Bedrock |
-| Java 1.12 | yes | no | Bedrock |
-| Java before 1.12 | no | no | Open it in a newer Minecraft first, which upgrades it |
-| Bedrock 1.18 and later | yes | yes | Java |
-| Bedrock before 1.18 | not tested; worlds before 1.2.13 do not open | not tested | not tested |
+- **Nothing is written until you save.** Unsaved edits are kept separately and survive closing the app.
+- **Every world is backed up** before its first change. To go back, select the world in the library and click **Restore** next to a backup. You can also restore just a selected area.
+- **Cubit and Minecraft never write at the same time.** Saving waits while the game or a server has the world open.
+- **A power cut doesn't leave broken files.** Cubit finishes an interrupted save the next time it sees the world, and never over something you played in the meantime.
 
-Minecraft upgrades a world piece by piece, as players go there, so a world that is years old often still has land from before 1.13. Cubit shows such land from 1.12, leaves older land blank and says so, and changes neither. To edit it, choose **Edit > Optimize World** in Minecraft's world list once, which upgrades the whole world.
+Cubit is new software, so keep your own copy of worlds that matter to you.
 
-Some tools need a certain version: regenerating from the seed works on Java worlds from 1.13, and placing the game's features and structures on Java worlds from 1.19.
-
-Not supported: worlds whose chunks a mod compresses in its own format, and scripts or plugins for Cubit. Compared with WorldEdit, its noise functions and the `#region` and `#clipboard` masks are missing. The [capability inventory](docs/capability-inventory.md) compares Cubit with WorldEdit and Amulet feature by feature.
-
-## How Cubit protects your worlds
-
-- **Nothing is written until you save.** Unsaved edits live in a folder of their own, outside the world, and are still there after a restart.
-- **A backup comes first.** Cubit backs the world up before its first change. To go back, choose the world in the library and press **Restore** under Backups.
-- **The game and Cubit never write at the same time.** Saving waits while Minecraft or a server has the world open.
-- **An interrupted save repairs itself.** If the power fails while saving, no file is left half-written, and Cubit finishes the save when it next sees the world. If you played there in between, what you played is kept.
-
-These promises are tested with Minecraft itself. About fifty [test programs](tools/gate/README.md) edit a world with Cubit, start Mojang's official server on it and ask the server whether every block, chest and mob is where it should be. They cover Java versions from 1.13.2 to 26.3 and the Bedrock server.
-
-Cubit is still new software. Keep your own copy of any world you could not bear to lose.
-
-<details>
-<summary><b>Where Cubit keeps its files</b></summary>
-
-| What | Installed app |
-| --- | --- |
+| Stored by the installed app | Location |
+|-----------------------------|----------|
 | Backups | `%LOCALAPPDATA%\Cubit\backups` |
 | Unsaved edits | `%LOCALAPPDATA%\Cubit\stages` |
-| Settings, pictures and the log | `%APPDATA%\Cubit` |
+| Settings and log | `%APPDATA%\Cubit` |
 
-The portable app keeps all of this in its `data` folder. Uninstalling leaves these folders in place, so your backups are not lost.
+Uninstalling keeps these folders. The portable version stores everything in its own `data` folder instead.
 
-</details>
+## Troubleshooting
 
-## Common questions
+| Problem | Solution |
+|---------|----------|
+| Saving waits, or **Back up now** is disabled | The world is still open in Minecraft or on a server. Close it there. |
+| A world is missing from the library | Your launcher may keep worlds in another folder. Click **Add world** or drop the folder onto the window. |
+| "Chunks too old to show" appears in the status bar | That land was never upgraded. Use **Optimize World** in Minecraft, as described under [Supported Worlds](#supported-worlds). |
+| A server world won't save | Stop the server first. Worlds with separate Nether and End folders, as Paper makes them, open as one. |
+| A world looks wrong after an edit | Restore its backup, then [open an issue](https://github.com/BerndHagen/Cubit-World-Editor/issues) with the world's version and what you did. |
 
-**The Save button waits, or Back up now is greyed out.** The world is still open in Minecraft or on a server. Close it there first.
+Security problems can be [reported privately](SECURITY.md).
 
-**My world is not in the library.** Cubit looks in the standard Minecraft folders. For a launcher that keeps worlds elsewhere, press **Add world** or drop the folder onto the window.
+## Command Line
 
-**Does it work on a server's world?** Yes, while the server is stopped. If the server keeps the Nether and the End in separate folders, as Paper does, Cubit opens all three as one world.
-
-**A world looks wrong after an edit.** Restore the backup first, then please [open an issue](https://github.com/BerndHagen/Cubit-World-Editor/issues) with the world's version and what you did. Report security problems [privately](SECURITY.md).
-
-## Command line
-
-`cubit.exe` does the same work from scripts. Edits are staged here too and reach the world with `save`:
+`cubit.exe` does the same work in scripts. Edits are collected first and written with `save`:
 
 ```sh
-# Read every block, item and mob and report damage; this changes nothing
+# Read every block, item and mob and report damage; changes nothing
 cubit verify "MyWorld"
 
-# Replace all logs in an area, save a copy of a house as a file, then write the edit into the world
+# Replace all logs in an area, then save
 cubit stage "MyWorld" replace 0 -64 0 30 100 30 "##logs" stone_bricks
-cubit stage "MyWorld" export 0 60 0 30 90 30 house.schem
 cubit stage "MyWorld" save
 
-# Convert a structure file for Litematica
+# Export an area as a schematic, and convert one for Litematica
+cubit stage "MyWorld" export 0 60 0 30 90 30 house.schem
 cubit structure house.schem house.litematic
 ```
 
 `cubit help` lists every command.
 
-## Build from source
+## For Developers
 
-Install [Rust](https://rustup.rs/) 1.89 or newer and [Node.js](https://nodejs.org/) 24 or newer, then:
+### Build from Source
+
+Requires [Rust](https://rustup.rs/) 1.89 or newer and [Node.js](https://nodejs.org/) 24 or newer.
 
 ```sh
 git clone https://github.com/BerndHagen/Cubit-World-Editor.git
@@ -171,35 +186,75 @@ npm run build
 npm start
 ```
 
-For the command line alone, run `cargo build --release` in the main folder; Node.js is not needed. `npm run package` makes the installer and the portable zip.
+| Command | Result |
+|---------|--------|
+| `npm run package` (in `app`) | Installer and portable zip in `app/release` |
+| `cargo build --release` | The command line alone, in `target/release`; needs no Node.js |
+| `cargo test --workspace` | Tests of the core |
+| `npm test` (in `app`) | Tests of the interface's logic |
 
-Cubit's core is written in Rust, in [`crates`](crates); the app around it is Electron and React, in [`app`](app). To contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md). How each part reads and writes worlds is described in [What works today, in detail](docs/what-works.md).
+### Project Structure
 
-<details>
-<summary><b>The crates and their licences</b></summary>
+```text
+app/                     Desktop app: Electron, React and TypeScript
+app/scripts/             Checks that drive the real app, and the README's screenshots
+crates/cubit-world/      Editing, schematics, converting and world data
+crates/cubit-session/    Backups, Minecraft's world lock and safe saving
+crates/cubit-anvil/      Java region files
+crates/cubit-chunk/      Blocks, biomes and entities of a Java chunk
+crates/cubit-nbt/        Minecraft's data format
+crates/cubit-bedrock/    Bedrock worlds
+crates/cubit-leveldb/    The database Bedrock worlds are stored in
+crates/cubit-datafix/    Moving data from one game version to another
+crates/cubit-registry/   Blocks, items and game rules of every version
+crates/cubit-assets/     The game's models and textures
+crates/cubit-json/       The game's JSON files
+crates/cubit-mesh/       What the 3D view and the icons draw
+crates/cubit-node/       Connects the core to the app
+crates/cubit-cli/        The command line
+docs/                    How each part works, and the comparison with other editors
+tools/gate/              Tests judged by Minecraft's own servers
+```
 
-| Folder | Contents | Licence |
-| --- | --- | --- |
-| `crates/cubit-nbt` | NBT codec | MIT or Apache-2.0 |
-| `crates/cubit-anvil` | Java region files | MIT or Apache-2.0 |
-| `crates/cubit-chunk` | Typed chunk model: blocks, biomes, height maps, entities | MIT or Apache-2.0 |
-| `crates/cubit-json` | Strict JSON for the game's models, block states and text | MIT or Apache-2.0 |
-| `crates/cubit-assets` | Block models, block states and textures from the game | MIT or Apache-2.0 |
-| `crates/cubit-mesh` | Meshes of chunks for the 3D view | MIT or Apache-2.0 |
-| `crates/cubit-registry` | Blocks, items, enchantments, game rules and more of each game version | MIT or Apache-2.0 |
-| `crates/cubit-datafix` | Block entity data, entities and items brought from one game version to another | MIT or Apache-2.0 |
-| `crates/cubit-session` | Game lock, write journal and backups | MIT or Apache-2.0 |
-| `crates/cubit-leveldb` | The LevelDB databases of Bedrock worlds | MIT or Apache-2.0 |
-| `crates/cubit-bedrock` | Bedrock worlds: chunk keys, sub-chunks, heightmaps, biomes, `level.dat` | MIT or Apache-2.0 |
-| `crates/cubit-world` | World discovery, the world check, world data, structure files and edits | MIT or Apache-2.0 |
-| `crates/cubit-cli` | The `cubit` command | GPL-3.0-or-later |
-| `crates/cubit-node` | Node-API bindings for the desktop app | GPL-3.0-or-later |
-| `app` | The desktop app (Electron, React, TypeScript) | GPL-3.0-or-later |
+### How Cubit Is Tested
 
-</details>
+Minecraft itself decides whether Cubit is right. More than fifty [server tests](tools/gate/README.md) change a world with Cubit, start Mojang's official server on it, and ask the server whether every block, item and mob is where it should be. They cover Java versions from 1.13.2 to 26.3 and the Bedrock server.
 
-## Licence
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to report problems and send changes, and [What works today](docs/what-works.md) describes how each part reads and writes worlds.
 
-The app and the command line are free software under the [GNU GPL, version 3 or later](LICENSE). The other crates can be used in your own tools under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE). Cubit's translation between Bedrock and Java blocks builds on [GeyserMC's mappings](https://github.com/GeyserMC/mappings), used under [their MIT licence](crates/cubit-registry/data/bedrock-mappings-LICENSE.txt).
+## License
 
-Cubit is not an official Minecraft product. It is not approved by or associated with Mojang or Microsoft, and ships none of the game's textures or models.
+The app and the command line are distributed under the [GNU General Public License v3.0](LICENSE) or later. All other crates are also available under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), so you can use them in your own tools. Translating between Bedrock and Java blocks builds on [GeyserMC's mappings](https://github.com/GeyserMC/mappings) ([MIT](crates/cubit-registry/data/bedrock-mappings-LICENSE.txt)).
+
+Cubit is not an official Minecraft product. It is not approved by or associated with Mojang or Microsoft, and it includes none of the game's textures or models.
+
+## Screenshots
+
+Click a picture to see it in full size. They show test worlds and an invented player.
+
+<table>
+  <tr>
+    <th>Cubit - World Library</th>
+    <th>Cubit - 3D View</th>
+  </tr>
+  <tr>
+    <td><a href="images/cubit-library.png"><img src="images/cubit-library.png" alt="The library with three worlds and the details of the selected one" width="450"></a></td>
+    <td><a href="images/cubit-view.png"><img src="images/cubit-view.png" alt="A museum of builds seen from above in the 3D view" width="450"></a></td>
+  </tr>
+  <tr>
+    <th>Cubit - Fill and History</th>
+    <th>Cubit - Forest Planting</th>
+  </tr>
+  <tr>
+    <td><a href="images/cubit-fill.png"><img src="images/cubit-fill.png" alt="A box filled with light blue glass, listed in the history as unsaved" width="450"></a></td>
+    <td><a href="images/cubit-forest.png"><img src="images/cubit-forest.png" alt="A forest of cherry, oak and birch trees planted on a hillside" width="450"></a></td>
+  </tr>
+  <tr>
+    <th>Cubit - Schematic Library</th>
+    <th>Cubit - Player and Items</th>
+  </tr>
+  <tr>
+    <td><a href="images/cubit-schematics.png"><img src="images/cubit-schematics.png" alt="Schematics shown as pictures in the schematic library" width="450"></a></td>
+    <td><a href="images/cubit-player.png"><img src="images/cubit-player.png" alt="A player's position, health, inventory and an enchanted pickaxe" width="450"></a></td>
+  </tr>
+</table>

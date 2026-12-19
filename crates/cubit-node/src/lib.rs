@@ -136,6 +136,8 @@ pub struct ScanEntry {
     pub in_use: bool,
     /// Edits staged in Cubit that the world does not have yet.
     pub staged: Option<StagedInfo>,
+    /// What became of a save that had been interrupted, for the log.
+    pub interrupted: Option<String>,
 }
 
 /// Edits staged for a world and not saved: what the library says about them.
@@ -180,17 +182,28 @@ impl Task for ScanTask {
                 if cubit_bedrock::is_bedrock_world(&path) {
                     return match bedrock_info(&path) {
                         Ok(info) => {
-                            ScanEntry { folder, world: Some(info), error: None, in_use, staged: None }
+                            ScanEntry { folder, world: Some(info), error: None, in_use, staged: None, interrupted: None }
                         }
-                        Err(e) => ScanEntry { folder, world: None, error: Some(e), in_use, staged: None },
+                        Err(e) => ScanEntry { folder, world: None, error: Some(e), in_use, staged: None, interrupted: None },
                     };
                 }
+                // A save a power cut stopped is finished as soon as the world is seen again.
+                let finished =
+                    if in_use { Ok(None) } else { cubit_world::stage::finish_interrupted_save(&path) };
+                let interrupted = match finished {
+                    Ok(None) => None,
+                    Ok(Some(r)) if r.superseded > 0 => Some(
+                        "a save was interrupted and the world played since: the rest of that save was dropped".to_owned(),
+                    ),
+                    Ok(Some(_)) => Some("an interrupted save was finished".to_owned()),
+                    Err(e) => Some(format!("an interrupted save could not be finished: {e}")),
+                };
                 let staged = staged_info(&path);
                 match result {
                     Ok(summary) => {
-                        ScanEntry { folder, world: Some(summary.into()), error: None, in_use, staged }
+                        ScanEntry { folder, world: Some(summary.into()), error: None, in_use, staged, interrupted }
                     }
-                    Err(e) => ScanEntry { folder, world: None, error: Some(e.to_string()), in_use, staged },
+                    Err(e) => ScanEntry { folder, world: None, error: Some(e.to_string()), in_use, staged, interrupted },
                 }
             })
             .collect())

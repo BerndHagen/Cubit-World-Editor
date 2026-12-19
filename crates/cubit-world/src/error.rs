@@ -18,6 +18,9 @@ pub enum Error {
     MissingLevelData { path: PathBuf },
     /// An edit cannot be made, such as a block in a chunk not generated yet.
     Edit { reason: String },
+    /// A chunk from before 1.13 in a newer world is in the way: one Cubit does
+    /// not read, or does not change. Says where and what to do.
+    OldChunk { reason: String },
     /// A long operation was stopped before it finished; it changed nothing.
     Cancelled,
     /// A structure file cannot be read or written, and why.
@@ -39,7 +42,7 @@ impl fmt::Display for Error {
                 write!(f, "{} has no level.dat; it is not a Java world folder", path.display())
             }
             Self::MissingLevelData { path } => write!(f, "{} has no Data compound", path.display()),
-            Self::Edit { reason } => f.write_str(reason),
+            Self::Edit { reason } | Self::OldChunk { reason } => f.write_str(reason),
             Self::Cancelled => f.write_str("stopped before it finished; nothing was changed"),
             Self::Structure { reason } => write!(f, "the structure file cannot be used: {reason}"),
         }

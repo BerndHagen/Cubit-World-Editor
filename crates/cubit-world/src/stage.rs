@@ -30,6 +30,7 @@
 //! it from another thread and can stop it: a stopped operation is rolled
 //! back as a failed one is, and leaves the stage as it was.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
@@ -135,10 +136,49 @@ impl Pattern {
 use crate::mask::Around;
 pub use crate::mask::Mask;
 
-/// The block at a position of a chunk, with every property: air in a
+/// A block of a chunk saved at `saved_by`, in the form of game version
+/// `version`: with every property, and by that version's name. A world played
+/// since an upgrade keeps chunks of older versions where nobody went again.
+fn seen_as(block: &BlockState, saved_by: i32, version: i32) -> Cow<'_, BlockState> {
+    if saved_by != version
+        && let Some(state) =
+            crate::clipboard::state_for_version(&cubit_registry::complete(block, saved_by), version)
+    {
+        return Cow::Owned(state);
+    }
+    cubit_registry::complete(block, saved_by)
+}
+
+/// A block of game version `version` as a chunk saved at `saved_by` stores
+/// it; one that version did not have stays as it is, which the game's
+/// upgrade of the chunk leaves alone.
+fn stored_as(block: &BlockState, version: i32, saved_by: i32) -> Cow<'_, BlockState> {
+    if saved_by != version
+        && let Some(state) = crate::clipboard::state_for_version(block, saved_by)
+    {
+        return Cow::Owned(state);
+    }
+    Cow::Borrowed(block)
+}
+
+/// A block entity's data from the form of version `from` into that of `to`.
+fn data_as(data: &Compound, from: i32, to: i32) -> Compound {
+    let mut data = data.clone();
+    cubit_datafix::block_entity(&mut data, from, to, &mut cubit_datafix::Report::default());
+    data
+}
+
+/// An entity from the form of version `from` into that of `to`.
+fn entity_as(entity: &Compound, from: i32, to: i32) -> Compound {
+    let mut entity = entity.clone();
+    cubit_datafix::entity(&mut entity, from, to, &mut cubit_datafix::Report::default());
+    entity
+}
+
+/// The block at a position of a chunk as version `version` has it, with every property: air in a
 /// section the chunk does not keep within its heights; `None` outside them
 /// or outside the chunk.
-fn block_of(chunk: &Chunk, [x, y, z]: [i32; 3]) -> Option<BlockState> {
+fn block_of(chunk: &Chunk, [x, y, z]: [i32; 3], version: i32) -> Option<BlockState> {
     if (x.div_euclid(16), z.div_euclid(16)) != chunk.position() {
         return None;
     }
@@ -148,7 +188,7 @@ fn block_of(chunk: &Chunk, [x, y, z]: [i32; 3]) -> Option<BlockState> {
     }
     let air = BlockState::new("minecraft:air");
     let block = chunk.block(local(x), y, local(z)).unwrap_or(&air);
-    Some(cubit_registry::complete(block, chunk.data_version()).into_owned())
+    Some(seen_as(block, chunk.data_version(), version).into_owned())
 }
 
 /// The biome at a position of a chunk, by name.
@@ -168,6 +208,8 @@ fn biome_of(chunk: &Chunk, [x, y, z]: [i32; 3]) -> Option<String> {
 /// pass only reads, the chunks around it as the stage has them.
 struct Near<'a> {
     chunk: &'a Chunk,
+    /// The game version whose names and states the mask is written in: the world's.
+    version: i32,
     /// Reads other chunks; `None` in a pass that stages, where another
     /// chunk may already hold the operation's own blocks.
     others: Option<(&'a Stage, Dimension, &'a RegionCache)>,
@@ -175,12 +217,17 @@ struct Near<'a> {
 }
 
 impl<'a> Near<'a> {
-    fn chunk(chunk: &'a Chunk) -> Self {
-        Self { chunk, others: None, read: std::cell::RefCell::default() }
+    fn chunk(chunk: &'a Chunk, version: i32) -> Self {
+        Self { chunk, version, others: None, read: std::cell::RefCell::default() }
     }
 
     fn reading(stage: &'a Stage, dimension: Dimension, regions: &'a RegionCache, chunk: &'a Chunk) -> Self {
-        Self { chunk, others: Some((stage, dimension, regions)), read: std::cell::RefCell::default() }
+        Self {
+            chunk,
+            version: stage.world_version,
+            others: Some((stage, dimension, regions)),
+            read: std::cell::RefCell::default(),
+        }
     }
 
     fn with<T>(&self, at: [i32; 3], f: impl Fn(&Chunk) -> Option<T>) -> Option<T> {
@@ -199,7 +246,7 @@ impl<'a> Near<'a> {
 
 impl Around for Near<'_> {
     fn block(&self, at: [i32; 3]) -> Option<BlockState> {
-        self.with(at, |c| block_of(c, at))
+        self.with(at, |c| block_of(c, at, self.version))
     }
     fn biome(&self, at: [i32; 3]) -> Option<String> {
         self.with(at, |c| biome_of(c, at))
@@ -232,6 +279,8 @@ impl MaskBits {
 /// staged, so each chunk sees its neighbours as they were.
 struct ReadyMask<'a> {
     mask: &'a Mask,
+    /// The world's game version, whose blocks the mask names.
+    version: i32,
     planned: Option<HashMap<(i32, i32), MaskBits>>,
 }
 
@@ -244,7 +293,7 @@ impl ReadyMask<'_> {
         if self.mask.by_state() {
             return self.mask.matches(block);
         }
-        self.mask.matches_at(&Near::chunk(chunk), at, block)
+        self.mask.matches_at(&Near::chunk(chunk, self.version), at, block)
     }
 }
 
@@ -292,6 +341,8 @@ pub struct Found {
     pub positions: Vec<([i32; 3], BlockState)>,
     pub total: u64,
     pub chunks: u64,
+    /// Chunks left out, as a Minecraft too old for Cubit to read saved them.
+    pub unread: u64,
 }
 
 /// Follows a long operation from another thread and can stop it.
@@ -1216,12 +1267,9 @@ impl Stage {
         if cubit_bedrock::is_bedrock_world(world) {
             return Self::open_with(dir, world, cubit_bedrock::JAVA_DOCUMENT_VERSION, None, true);
         }
-        let world_version = data_version(world)?
-            .ok_or_else(|| stage_error("level.dat has no data version; Cubit reads worlds from 1.12 on"))?;
+        let world_version = data_version(world)?.ok_or_else(|| stage_error(crate::WORLD_TOO_OLD))?;
         if world_version < cubit_datafix::legacy::OLDEST_CHUNK {
-            return Err(stage_error(format!(
-                "data version {world_version} is older than 1.12; Cubit reads worlds from 1.12 on"
-            )));
+            return Err(stage_error(crate::WORLD_TOO_OLD));
         }
         let layout = Layout::of(world)?;
         let flattened = world_version < cubit_chunk::FLATTENING;
@@ -1472,7 +1520,13 @@ impl Stage {
                 }
                 if let (Some(tally), Some(b)) = (per_index, blocks) {
                     for (state, n) in b.palette().iter().zip(tally).filter(|(_, n)| *n > 0) {
-                        *counts.entry(state.clone()).or_default() += n;
+                        let saved_by = chunk.as_ref().map_or(self.world_version, Chunk::data_version);
+                        let state = if saved_by == self.world_version {
+                            state.clone()
+                        } else {
+                            seen_as(state, saved_by, self.world_version).into_owned()
+                        };
+                        *counts.entry(state).or_default() += n;
                     }
                 }
                 if air_here > 0 {
@@ -1521,7 +1575,7 @@ impl Stage {
                 let palette: Vec<BlockState> = blocks
                     .palette()
                     .iter()
-                    .map(|b| cubit_registry::complete(b, version).into_owned())
+                    .map(|b| seen_as(b, version, self.world_version).into_owned())
                     .collect();
                 let hits: Vec<bool> = if around.is_some() {
                     vec![true; palette.len()]
@@ -1625,7 +1679,7 @@ impl Stage {
                             continue;
                         }
                         let state = chunk.block(local(x), y, local(z)).unwrap_or(&air);
-                        let state = cubit_registry::complete(state, chunk.data_version()).into_owned();
+                        let state = seen_as(state, chunk.data_version(), self.world_version).into_owned();
                         let next = u16::try_from(palette.len()).unwrap_or(NOTHING);
                         let i = *lookup.entry(state.clone()).or_insert_with(|| {
                             palette.push(state);
@@ -1643,18 +1697,18 @@ impl Stage {
                     inside.then(|| {
                         (
                             [p[0] - selection.min[0], p[1] - selection.min[1], p[2] - selection.min[2]],
-                            b.nbt().clone(),
+                            data_as(b.nbt(), chunk.data_version(), self.world_version),
                         )
                     })
                 })
                 .collect();
-            // Entities whose position is in the box: in the chunk itself
-            // before 1.17, in its entity chunk since.
-            let mut mobs: Vec<Compound> =
-                chunk.entities().filter(|e| in_region(e, region)).map(|e| e.nbt().clone()).collect();
-            if let Some(entity_chunk) = self.current_entities(dimension, cx, cz, regions)? {
+            // Entities whose position is in the box.
+            let mut mobs: Vec<Compound> = Vec::new();
+            for (list, saved_by) in self.entities_at(dimension, (cx, cz), Some(&chunk), regions)? {
                 mobs.extend(
-                    entity_chunk.entities().filter(|e| in_region(e, region)).map(|e| e.nbt().clone()),
+                    list.iter()
+                        .filter(|e| in_region(&cubit_chunk::Entity::new(e), region))
+                        .map(|e| entity_as(e, saved_by, self.world_version)),
                 );
             }
             Ok((palette, cells, entities, mobs))
@@ -1741,7 +1795,7 @@ impl Stage {
             .as_ref()
             .and_then(|c| {
                 let b = c.block(local(start[0]), start[1], local(start[2]))?;
-                (!is_air(b)).then(|| cubit_registry::complete(b, c.data_version()).into_owned())
+                (!is_air(b)).then(|| seen_as(b, c.data_version(), self.world_version).into_owned())
             })
             .ok_or_else(|| stage_error("there is no block there to select"))?;
         // Each section of a chunk as the blocks in it that are the target.
@@ -1755,7 +1809,7 @@ impl Stage {
                     .iter()
                     .map(|b| {
                         b.name == target.name
-                            && (!exact || *cubit_registry::complete(b, chunk.data_version()) == target)
+                            && (!exact || *seen_as(b, chunk.data_version(), self.world_version) == target)
                     })
                     .collect();
                 if !hit.contains(&true) {
@@ -2248,6 +2302,29 @@ impl Stage {
         Ok(changes.len())
     }
 
+    /// Whether the world already holds every staged chunk as staged: the
+    /// edits were saved, and what stopped Cubit came before it let the stage go.
+    pub fn is_saved(&self) -> Result<bool> {
+        if !self.has_changes() || self.is_bedrock() {
+            return Ok(false);
+        }
+        let regions = RegionCache::default();
+        for area in Area::ALL {
+            let dir = self.dir.join("chunks").join(area.name());
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries {
+                let path = entry.map_err(|e| Error::io(&dir, e))?.path();
+                let Some((cx, cz)) = parse_chunk_name(&path) else { continue };
+                let gone = path.extension().is_some_and(|e| e == "gone");
+                let staged = if gone { None } else { Some(read_z(&path)?) };
+                if regions.world_chunk(self.layout.root(), &self.area_folder(area), cx, cz)? != staged {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// Removes the stage folder: after a commit, or to discard the edits.
     pub fn close(self) -> Result<()> {
         remove_dir(&self.dir)
@@ -2450,7 +2527,9 @@ impl Stage {
                 Edit::Move { from, .. } => Some(from.chunk_test(cx, cz)),
                 _ => None,
             };
-            let Some(mut chunk) = self.current_chunk(op.dimension, cx, cz, &regions)? else {
+            let Some(mut chunk) =
+                self.current_chunk(op.dimension, cx, cz, &regions)?.filter(Chunk::is_finished)
+            else {
                 return Ok(Outcome::Ungenerated);
             };
             let smoothed = match &smoothing {
@@ -2502,7 +2581,7 @@ impl Stage {
                             (Edit::Fill { pattern, .. }, _) => {
                                 if let Some(mask) = &edit_mask {
                                     let current = chunk.block(local(x), y, local(z)).unwrap_or(&air);
-                                    let current = cubit_registry::complete(current, chunk.data_version());
+                                    let current = seen_as(current, chunk.data_version(), self.world_version);
                                     if !mask.matches(&chunk, [x, y, z], &current) {
                                         continue;
                                     }
@@ -2549,8 +2628,12 @@ impl Stage {
                                     }
                                 }
                                 if let Some(data) = copied.get(&source) {
-                                    entities.push(Clipboard::placed_entity(data, [x, y, z]));
-                                    let stored = cubit_registry::for_storage(state, chunk.data_version());
+                                    entities.push(Clipboard::placed_entity(
+                                        &data_as(data, self.world_version, chunk.data_version()),
+                                        [x, y, z],
+                                    ));
+                                    let state = stored_as(state, self.world_version, chunk.data_version());
+                                    let stored = cubit_registry::for_storage(&state, chunk.data_version());
                                     if chunk.block(local(x), y, local(z)) == Some(&stored) {
                                         same_block.insert([x, y, z]);
                                     }
@@ -2575,7 +2658,7 @@ impl Stage {
                             ) => {}
                             (Edit::Fluids(fluids), _) => {
                                 let current = chunk.block(local(x), y, local(z)).unwrap_or(&air);
-                                let current = cubit_registry::complete(current, chunk.data_version());
+                                let current = seen_as(current, chunk.data_version(), self.world_version);
                                 if let Some(next) = fluids.apply(&current) {
                                     fluid_blocks.push(([x, y, z], next));
                                 }
@@ -2603,7 +2686,9 @@ impl Stage {
                                     let now = match chunk.stored_biome(lx, read_at, lz) {
                                         Some(cubit_chunk::StoredBiome::Name(n)) => Some(n.to_owned()),
                                         Some(cubit_chunk::StoredBiome::Id(id)) => {
-                                            target.table.name_of(id).map(str::to_owned)
+                                            cubit_registry::biomes(chunk.data_version())
+                                                .name_of(id)
+                                                .map(str::to_owned)
                                         }
                                         None => None,
                                     };
@@ -2611,9 +2696,17 @@ impl Stage {
                                         continue;
                                     }
                                 }
-                                let biome = match &target.stored {
-                                    BiomeValue::Name(n) => cubit_chunk::StoredBiome::Name(n),
-                                    BiomeValue::Id(id) => cubit_chunk::StoredBiome::Id(*id),
+                                // A chunk from before 1.18 stores its version's number for it.
+                                let biome = match storage {
+                                    Some(cubit_chunk::BiomeStorage::Sections) => {
+                                        cubit_chunk::StoredBiome::Name(&target.name)
+                                    }
+                                    _ => match cubit_registry::biomes(chunk.data_version())
+                                        .id_of(&target.name)
+                                    {
+                                        Some(id) => cubit_chunk::StoredBiome::Id(id),
+                                        None => continue,
+                                    },
                                 };
                                 if by_column {
                                     let mut any = false;
@@ -2632,7 +2725,8 @@ impl Stage {
             blocks.extend(smoothed.blocks.iter().map(|(p, s)| (*p, s)));
             if let Some(planned) = terrain_here {
                 for (at, data, same) in &planned.data {
-                    entities.push(Clipboard::placed_entity(data, *at));
+                    let data = data_as(data, self.world_version, chunk.data_version());
+                    entities.push(Clipboard::placed_entity(&data, *at));
                     if *same {
                         same_block.insert(*at);
                     }
@@ -2654,7 +2748,7 @@ impl Stage {
                             !m.matches(
                                 &chunk,
                                 [x, h, z],
-                                &cubit_registry::complete(block, chunk.data_version()),
+                                &seen_as(block, chunk.data_version(), self.world_version),
                             )
                         }) {
                             continue;
@@ -2681,7 +2775,8 @@ impl Stage {
             if let Some(global) = &global_mask {
                 let mut held: HashSet<[i32; 3]> = HashSet::new();
                 blocks.retain(|(p, _)| {
-                    let keep = block_of(&chunk, *p).is_some_and(|b| global.matches(&chunk, *p, &b));
+                    let keep = block_of(&chunk, *p, self.world_version)
+                        .is_some_and(|b| global.matches(&chunk, *p, &b));
                     if !keep {
                         held.insert(*p);
                     }
@@ -2692,6 +2787,20 @@ impl Stage {
                 }
             }
             let before: Vec<Compound> = chunk.block_entities().map(|b| b.nbt().clone()).collect();
+            // Written in the form of the version that saved the chunk: the game upgrades all of it
+            // together when it loads the chunk, and reads what is newer than it wrongly.
+            let stored: HashMap<&BlockState, BlockState> = if chunk.data_version() == self.world_version {
+                HashMap::new()
+            } else {
+                let states: HashSet<&BlockState> = blocks.iter().map(|(_, s)| *s).collect();
+                let as_saved = |s| stored_as(s, self.world_version, chunk.data_version()).into_owned();
+                states.into_iter().map(|s| (s, as_saved(s))).collect()
+            };
+            for (_, s) in &mut blocks {
+                if let Some(own) = stored.get(*s) {
+                    *s = own;
+                }
+            }
             let placed = place_in_chunk(&mut chunk, blocks)?;
             // A pasted block entity's data replaces what the block has; one
             // that differs counts as a change even where the block does not.
@@ -2714,13 +2823,17 @@ impl Stage {
                 chunk.put_block_entities(fresh).map_err(|e| stage_error(e.to_string()))?;
             }
             let mut entity_changes = 0u64;
-            if !entity_files {
+            {
                 let error = |e: cubit_chunk::ChunkError| stage_error(e.to_string());
+                // Also in a world of 1.17 on: a chunk the game has not upgraded keeps its entities itself.
                 if let Some(region) = cleared {
                     entity_changes +=
                         chunk.remove_entities(|e| in_region(e, region) && taken(e)).map_err(error)? as u64;
                 }
-                if let Some(list) = placed_entities.get(&(cx, cz)) {
+                if !entity_files && let Some(list) = placed_entities.get(&(cx, cz)) {
+                    let own = chunk.data_version();
+                    let list: Vec<Compound> =
+                        list.iter().map(|e| entity_as(e, self.world_version, own)).collect();
                     chunk.push_entities(list.clone()).map_err(error)?;
                     entity_changes += list.len() as u64;
                 }
@@ -2729,9 +2842,7 @@ impl Stage {
                 return Ok(Outcome::Unchanged);
             }
             let (lost, gained) = data_change(before, &chunk);
-            if let Some(writer) = writer {
-                self.stage_chunk(writer, op.dimension, &chunk, &regions, &staged_regions)?;
-            }
+            self.stage_chunk(writer, op.dimension, &chunk, &regions, &staged_regions)?;
             Ok(Outcome::Changed {
                 blocks: placed.changed as u64 + data_changed,
                 entities: entity_changes,
@@ -2777,7 +2888,7 @@ impl Stage {
         let fitted = parallel(&neighbours, progress, false, |((cx, cz), positions)| {
             // A chunk changed above is read in its new, staged state; during a
             // preview in its old one, which is the same chunk, counted once.
-            let Some(mut chunk) = self.current_chunk(op.dimension, *cx, *cz, &regions)? else {
+            let Some(mut chunk) = self.neighbour(op.dimension, *cx, *cz, &regions)? else {
                 return Ok(false);
             };
             let added = chunk
@@ -2786,9 +2897,7 @@ impl Stage {
             if added == 0 {
                 return Ok(false);
             }
-            if let Some(writer) = writer {
-                self.stage_chunk(writer, op.dimension, &chunk, &regions, &staged_regions)?;
-            }
+            self.stage_chunk(writer, op.dimension, &chunk, &regions, &staged_regions)?;
             Ok(true)
         })?;
         for ((key, _), fitted) in neighbours.iter().zip(fitted) {
@@ -2823,6 +2932,9 @@ impl Stage {
                     n += entities.remove_entities(|e| in_region(e, region) && taken(e)) as u64;
                 }
                 if let Some(list) = adding {
+                    let own = entities.data_version();
+                    let list: Vec<Compound> =
+                        list.iter().map(|e| entity_as(e, self.world_version, own)).collect();
                     entities.push_entities(list.clone()).map_err(|e| stage_error(e.to_string()))?;
                     n += list.len() as u64;
                 }
@@ -2852,14 +2964,15 @@ impl Stage {
     fn biome_target(&self, biome: &str, only: Option<&[String]>) -> Result<BiomeTarget> {
         let table = cubit_registry::biomes(self.world_version);
         let refuse = |b: &str| stage_error(format!("{b} is not a biome of this world's game version"));
-        let stored = if table.numeric() {
-            BiomeValue::Id(table.id_of(biome).ok_or_else(|| refuse(biome))?)
-        } else if table.knows(biome) || !biome.starts_with("minecraft:") {
-            BiomeValue::Name(biome.to_owned())
+        let known = if table.numeric() {
+            table.id_of(biome).is_some()
         } else {
-            return Err(refuse(biome));
+            table.knows(biome) || !biome.starts_with("minecraft:")
         };
-        Ok(BiomeTarget { stored, only: only.map(|o| o.iter().cloned().collect()), table })
+        if !known {
+            return Err(refuse(biome));
+        }
+        Ok(BiomeTarget { name: biome.to_owned(), only: only.map(|o| o.iter().cloned().collect()) })
     }
 
     /// Every chunk the world keeps, by dimension and region file.
@@ -2898,6 +3011,23 @@ impl Stage {
         decode(&nbt, cx, cz).map(Some)
     }
 
+    /// A chunk beside a changed one, to be asked to fit its border blocks.
+    /// `None` for one the game has not finished making, and for one from before 1.13,
+    /// which the game fits to its neighbours as it upgrades it.
+    fn neighbour(
+        &self,
+        dimension: Dimension,
+        cx: i32,
+        cz: i32,
+        regions: &RegionCache,
+    ) -> Result<Option<Chunk>> {
+        match self.current_chunk(dimension, cx, cz, regions) {
+            Ok(chunk) => Ok(chunk.filter(|c| !c.is_read_only() && c.is_finished())),
+            Err(Error::OldChunk { .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// A mask made ready for an operation's pass ([`ReadyMask`]): one that
     /// looks into other chunks is matched at every position of the
     /// operation's box now, as the stage has them before the operation.
@@ -2909,7 +3039,7 @@ impl Stage {
         progress: &Progress,
     ) -> Result<ReadyMask<'m>> {
         if mask.reach() == 0 {
-            return Ok(ReadyMask { mask, planned: None });
+            return Ok(ReadyMask { mask, version: self.world_version, planned: None });
         }
         let sel = op.selection;
         let chunks: Vec<(i32, i32)> =
@@ -2930,7 +3060,8 @@ impl Stage {
                 for z in min[2]..=max[2] {
                     for x in min[0]..=max[0] {
                         let at = [x, y, z];
-                        if block_of(&chunk, at).is_some_and(|b| mask.matches_at(&view, at, &b))
+                        if block_of(&chunk, at, self.world_version)
+                            .is_some_and(|b| mask.matches_at(&view, at, &b))
                             && let Some(i) = bits.index(at)
                         {
                             bits.bits[i / 64] |= 1 << (i % 64);
@@ -2940,7 +3071,11 @@ impl Stage {
             }
             Ok(Some(((cx, cz), bits)))
         })?;
-        Ok(ReadyMask { mask, planned: Some(planned.into_iter().flatten().collect()) })
+        Ok(ReadyMask {
+            mask,
+            version: self.world_version,
+            planned: Some(planned.into_iter().flatten().collect()),
+        })
     }
 
     /// Each column of a smoothing's region with ground: its height now and
@@ -2981,7 +3116,7 @@ impl Stage {
                             m.matches_at(
                                 &view,
                                 [x, y, z],
-                                &cubit_registry::complete(block, chunk.data_version()),
+                                &seen_as(block, chunk.data_version(), self.world_version),
                             )
                         })
                     });
@@ -3071,6 +3206,11 @@ impl Stage {
                         // A section the chunk does not store holds air, as the game reads it.
                         let state =
                             chunk.block(local(x), y, local(z)).cloned().unwrap_or_else(|| air.clone());
+                        let state = if chunk.data_version() == self.world_version {
+                            state
+                        } else {
+                            seen_as(&state, chunk.data_version(), self.world_version).into_owned()
+                        };
                         cells.push(([x, y, z], state, test.contains([x, y, z])));
                     }
                 }
@@ -3078,7 +3218,9 @@ impl Stage {
             let data = if keep_data {
                 chunk
                     .block_entities()
-                    .filter_map(|b| Some((b.position()?, b.nbt().clone())))
+                    .filter_map(|b| {
+                        Some((b.position()?, data_as(b.nbt(), chunk.data_version(), self.world_version)))
+                    })
                     .filter(|(p, _)| (0..3).all(|a| (min[a]..=max[a]).contains(&p[a])))
                     .collect()
             } else {
@@ -3147,7 +3289,9 @@ impl Stage {
                 Ok(chunk) => chunk.map(|chunk| {
                     let data = chunk
                         .block_entities()
-                        .filter_map(|b| Some((b.position()?, b.nbt().clone())))
+                        .filter_map(|b| {
+                            Some((b.position()?, data_as(b.nbt(), chunk.data_version(), self.world_version)))
+                        })
                         .collect();
                     Arc::new(Source { heights: chunk_heights(&chunk), data, chunk })
                 }),
@@ -3203,10 +3347,10 @@ impl Stage {
                         let Some((at, turn)) = from(p, &solid).filter(|(at, _)| *at != p) else { continue };
                         let Some(there) = chunk_of(at) else { continue };
                         let block = block_at(&there, at);
-                        let full = cubit_registry::complete(&block, there.chunk.data_version());
+                        let full = seen_as(&block, there.chunk.data_version(), self.world_version);
                         let state = if turn.is_identity() { full.into_owned() } else { turn.state(&full) };
                         let now = block_at(&here, p);
-                        let same = *cubit_registry::complete(&now, version) == state;
+                        let same = *seen_as(&now, version, self.world_version) == state;
                         let data = there.data.get(&at);
                         if same && data.is_none() {
                             continue;
@@ -3421,23 +3565,14 @@ impl Stage {
                     out.push(info(ObjectKey::Block(p), b.nbt(), p.map(f64::from), dv, block));
                 }
             }
-            let mut add = |e: &cubit_chunk::Entity<'_>, dv: i32| {
-                if let (Some(u), Some(p)) = (uuid_of(e.nbt()), e.position())
-                    && in_region(e, region)
-                {
-                    out.push(info(ObjectKey::Entity(u), e.nbt(), p, dv, None));
-                }
-            };
-            if self.world_version >= ENTITY_FILES {
-                if let Some(entities) = self.current_entities(dimension, cx, cz, &regions)? {
-                    let dv = entities.data_version();
-                    for e in entities.entities() {
-                        add(&e, dv);
+            for (list, dv) in self.entities_at(dimension, (cx, cz), Some(&chunk), &regions)? {
+                for e in &list {
+                    let e = cubit_chunk::Entity::new(e);
+                    if let (Some(u), Some(p)) = (uuid_of(e.nbt()), e.position())
+                        && in_region(&e, region)
+                    {
+                        out.push(info(ObjectKey::Entity(u), e.nbt(), p, dv, None));
                     }
-                }
-            } else {
-                for e in chunk.entities() {
-                    add(&e, dv);
                 }
             }
             Ok(out)
@@ -3459,7 +3594,7 @@ impl Stage {
     pub fn block_state(&self, dimension: Dimension, p: [i32; 3]) -> Result<Option<(BlockState, i32)>> {
         let regions = self.cache()?;
         let chunk = self.current_chunk(dimension, p[0].div_euclid(16), p[2].div_euclid(16), &regions)?;
-        Ok(chunk.as_ref().and_then(|c| Some((block_of(c, p)?, c.data_version()))))
+        Ok(chunk.as_ref().and_then(|c| Some((block_of(c, p, c.data_version())?, c.data_version()))))
     }
 
     /// The name of the block at `p` as the stage has it now, such as
@@ -3495,19 +3630,11 @@ impl Stage {
                 for (dx, dz) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)]
                 {
                     let (cx, cz) = (ncx + dx, ncz + dz);
-                    let found = if self.world_version >= ENTITY_FILES {
-                        self.current_entities(dimension, cx, cz, &regions)?.and_then(|ec| {
-                            ec.entities()
-                                .find(|e| uuid_of(e.nbt()) == Some(u))
-                                .map(|e| (e.nbt().clone(), ec.data_version()))
-                        })
-                    } else {
-                        self.current_chunk(dimension, cx, cz, &regions)?.and_then(|c| {
-                            c.entities()
-                                .find(|e| uuid_of(e.nbt()) == Some(u))
-                                .map(|e| (e.nbt().clone(), c.data_version()))
-                        })
-                    };
+                    let chunk = self.current_chunk(dimension, cx, cz, &regions)?;
+                    let found = self
+                        .entities_at(dimension, (cx, cz), chunk.as_ref(), &regions)?
+                        .into_iter()
+                        .find_map(|(list, dv)| Some((list.into_iter().find(|e| uuid_of(e) == Some(u))?, dv)));
                     if found.is_some() {
                         return Ok(found);
                     }
@@ -3532,17 +3659,13 @@ impl Stage {
             bounds.chunks().filter(|&(cx, cz)| !region.chunk_test(cx, cz).is_empty()).collect();
         progress.begin(chunks.len());
         let parts = parallel(&chunks, progress, true, |&(cx, cz)| {
-            let list: Vec<Compound> = if self.world_version >= ENTITY_FILES {
-                self.current_entities(dimension, cx, cz, &regions)?
-                    .map(|ec| {
-                        ec.entities().filter(|e| in_region(e, region)).map(|e| e.nbt().clone()).collect()
-                    })
-                    .unwrap_or_default()
-            } else {
-                self.current_chunk(dimension, cx, cz, &regions)?
-                    .map(|c| c.entities().filter(|e| in_region(e, region)).map(|e| e.nbt().clone()).collect())
-                    .unwrap_or_default()
-            };
+            let chunk = self.current_chunk(dimension, cx, cz, &regions)?;
+            let list: Vec<Compound> = self
+                .entities_at(dimension, (cx, cz), chunk.as_ref(), &regions)?
+                .into_iter()
+                .flat_map(|(list, _)| list)
+                .filter(|e| in_region(&cubit_chunk::Entity::new(e), region))
+                .collect();
             Ok(crate::objects::removal_counts(list.iter(), filter))
         })?;
         let mut out = BTreeMap::new();
@@ -3592,9 +3715,7 @@ impl Stage {
                     data.insert(k, Tag::Int(v));
                 }
                 chunk.replace_block_entity(data).map_err(error)?;
-                if let Some(writer) = writer {
-                    self.stage_chunk(writer, dim, &chunk, regions, staged_regions)?;
-                }
+                self.stage_chunk(writer, dim, &chunk, regions, staged_regions)?;
                 summary.blocks = 1;
                 summary.chunks = 1;
             }
@@ -3610,7 +3731,11 @@ impl Stage {
                 if !same && self.current_chunk(dim, pos.0, pos.1, regions)?.is_none() {
                     return Err(stage_error("the game has not generated the chunk it would move to"));
                 }
-                if self.world_version >= ENTITY_FILES {
+                // Since 1.17 in the entity files, but for a chunk the game has not upgraded, which keeps its own.
+                let own_file = self
+                    .current_entities(dim, fcx, fcz, regions)?
+                    .is_some_and(|c| c.entities().any(|e| is_it(&e)));
+                if own_file {
                     let mut old = self.current_entities(dim, fcx, fcz, regions)?.ok_or_else(gone)?;
                     if old.entities().find(|e| is_it(e)).is_some_and(|e| e.nbt() == data) {
                         return Ok(());
@@ -3626,7 +3751,8 @@ impl Stage {
                         let mut new = self
                             .current_entities(dim, pos.0, pos.1, regions)?
                             .unwrap_or_else(|| EntityChunk::empty(self.world_version, pos.0, pos.1));
-                        new.push_entities(vec![data.clone()]).map_err(error)?;
+                        let data = entity_as(data, old.data_version(), new.data_version());
+                        new.push_entities(vec![data]).map_err(error)?;
                         if let Some(writer) = writer {
                             self.stage_entities(writer, dim, &new, regions, staged_regions)?;
                         }
@@ -3647,15 +3773,23 @@ impl Stage {
                         if old.remove_entities(is_it).map_err(error)? != 1 {
                             return Err(gone());
                         }
-                        let mut new = self.current_chunk(dim, pos.0, pos.1, regions)?.ok_or_else(gone)?;
-                        new.push_entities(vec![data.clone()]).map_err(error)?;
-                        if let Some(writer) = writer {
+                        if self.world_version >= ENTITY_FILES {
+                            let mut new = self
+                                .current_entities(dim, pos.0, pos.1, regions)?
+                                .unwrap_or_else(|| EntityChunk::empty(self.world_version, pos.0, pos.1));
+                            let data = entity_as(data, old.data_version(), new.data_version());
+                            new.push_entities(vec![data]).map_err(error)?;
+                            if let Some(writer) = writer {
+                                self.stage_entities(writer, dim, &new, regions, staged_regions)?;
+                            }
+                        } else {
+                            let mut new = self.current_chunk(dim, pos.0, pos.1, regions)?.ok_or_else(gone)?;
+                            let data = entity_as(data, old.data_version(), new.data_version());
+                            new.push_entities(vec![data]).map_err(error)?;
                             self.stage_chunk(writer, dim, &new, regions, staged_regions)?;
                         }
                     }
-                    if let Some(writer) = writer {
-                        self.stage_chunk(writer, dim, &old, regions, staged_regions)?;
-                    }
+                    self.stage_chunk(writer, dim, &old, regions, staged_regions)?;
                 }
                 summary.entities = 1;
                 summary.chunks = if same { 1 } else { 2 };
@@ -3836,13 +3970,11 @@ impl Stage {
         for ((cx, cz), mut positions) in beside {
             positions.sort_unstable();
             positions.dedup();
-            let Some(mut chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else { continue };
+            let Some(mut chunk) = self.neighbour(op.dimension, cx, cz, regions)? else { continue };
             let added = chunk.request_shape_updates(positions).map_err(|e| stage_error(e.to_string()))?;
             if added > 0 {
                 summary.chunks += 1;
-                if let Some(writer) = writer {
-                    self.stage_chunk(writer, op.dimension, &chunk, regions, staged_regions)?;
-                }
+                self.stage_chunk(writer, op.dimension, &chunk, regions, staged_regions)?;
             }
         }
         Ok(())
@@ -3863,20 +3995,36 @@ impl Stage {
             if region.chunk_test(cx, cz).is_empty() {
                 return Ok(out);
             }
-            if self.world_version >= ENTITY_FILES {
-                if let Some(entities) = self.current_entities(dimension, cx, cz, regions)? {
-                    for e in entities.entities().filter(|e| in_region(e, region)) {
-                        crate::entity::uuids_of(e.nbt(), &mut out);
-                    }
-                }
-            } else if let Some(chunk) = self.current_chunk(dimension, cx, cz, regions)? {
-                for e in chunk.entities().filter(|e| in_region(e, region)) {
-                    crate::entity::uuids_of(e.nbt(), &mut out);
+            let chunk = self.current_chunk(dimension, cx, cz, regions)?;
+            for (list, _) in self.entities_at(dimension, (cx, cz), chunk.as_ref(), regions)? {
+                for e in list.iter().filter(|e| in_region(&cubit_chunk::Entity::new(e), region)) {
+                    crate::entity::uuids_of(e, &mut out);
                 }
             }
             Ok(out)
         })?;
         Ok(found.into_iter().flatten().collect())
+    }
+
+    /// The entities of a chunk as the stage has them now, as lists with the
+    /// version each is in the form of: those in the chunk itself (before
+    /// 1.17, and in one the game has not upgraded since) and those in its
+    /// entity chunk.
+    fn entities_at(
+        &self,
+        dimension: Dimension,
+        (cx, cz): (i32, i32),
+        chunk: Option<&Chunk>,
+        regions: &RegionCache,
+    ) -> Result<Vec<(Vec<Compound>, i32)>> {
+        let mut out = Vec::new();
+        if let Some(chunk) = chunk {
+            out.push((chunk.entities().map(|e| e.nbt().clone()).collect(), chunk.data_version()));
+        }
+        if let Some(own) = self.current_entities(dimension, cx, cz, regions)? {
+            out.push((own.entities().map(|e| e.nbt().clone()).collect(), own.data_version()));
+        }
+        Ok(out)
     }
 
     /// The entity chunk as the stage has it now: staged, else from the
@@ -3911,15 +4059,24 @@ impl Stage {
     /// Writes a chunk's new state into the stage, recording its state before
     /// the operation first. `staged_regions` are the region files operations
     /// in effect staged from already, as [`Stage::regions`] gives them.
+    /// Without a writer, a preview, it only checks that the chunk can be
+    /// written, so a preview refuses what applying would.
     fn stage_chunk(
         &self,
-        writer: &OpWriter,
+        writer: Option<&OpWriter>,
         dimension: Dimension,
         chunk: &Chunk,
         regions: &RegionCache,
         staged_regions: &BTreeMap<String, Digest>,
     ) -> Result<()> {
         let (cx, cz) = chunk.position();
+        if chunk.is_read_only() {
+            return Err(stage_error(format!(
+                "{} Cubit shows it but does not change it. {UPGRADE_FIRST}",
+                old_chunk(cx, cz)
+            )));
+        }
+        let Some(writer) = writer else { return Ok(()) };
         let encoded = chunk.to_nbt(Encode::Changed).map_err(|e| stage_error(e.to_string()))?;
         let nbt = cubit_nbt::to_vec(&encoded, Flavor::Java).map_err(|e| stage_error(e.to_string()))?;
         self.stage_document(writer, (Area::blocks(dimension), cx, cz), &nbt, regions, staged_regions)
@@ -3954,7 +4111,8 @@ impl Stage {
             op.selection.chunks().filter(|&(cx, cz)| !op.region.chunk_test(cx, cz).is_empty()).collect();
         progress.begin(chunks.len());
         let made = parallel(&chunks, progress, true, |&(cx, cz)| {
-            if self.current_chunk(op.dimension, cx, cz, regions)?.is_none() {
+            // Not decoded: a chunk too old or too broken to read is deleted as any other.
+            if self.current_part(Area::blocks(op.dimension), cx, cz, regions)?.is_none() {
                 return Ok(false);
             }
             if let Some(writer) = writer {
@@ -4065,12 +4223,21 @@ impl Stage {
             // The nearest found here, the farthest on top so it goes first.
             let mut nearest: BinaryHeap<(i64, [i32; 3], u16)> = BinaryHeap::new();
             let mut states: Vec<BlockState> = Vec::new();
-            let (mut total, mut searched) = (0u64, 0u64);
+            let (mut total, mut searched, mut unread) = (0u64, 0u64, 0u64);
             for &(cx, cz) in chunks {
                 if within.is_some_and(|r| !r.reaches_chunk(cx, cz)) {
                     continue;
                 }
-                let Some(chunk) = self.current_chunk(dimension, cx, cz, &regions)? else { continue };
+                let chunk = match self.current_chunk(dimension, cx, cz, &regions) {
+                    Ok(Some(chunk)) => chunk,
+                    Ok(None) => continue,
+                    // One old chunk does not keep the rest of the world from being searched.
+                    Err(Error::OldChunk { .. }) => {
+                        unread += 1;
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
                 searched += 1;
                 let test = within.map(|r| r.chunk_test(cx, cz));
                 let view = Near::reading(self, dimension, &regions, &chunk);
@@ -4079,7 +4246,7 @@ impl Stage {
                     let palette: Vec<BlockState> = blocks
                         .palette()
                         .iter()
-                        .map(|b| cubit_registry::complete(b, chunk.data_version()).into_owned())
+                        .map(|b| seen_as(b, chunk.data_version(), self.world_version).into_owned())
                         .collect();
                     let hits: Vec<bool> = if positional {
                         vec![true; palette.len()]
@@ -4120,14 +4287,15 @@ impl Stage {
             regions.release(path);
             let positions: Vec<(i64, [i32; 3], BlockState)> =
                 nearest.into_iter().map(|(d, p, s)| (d, p, states[usize::from(s)].clone())).collect();
-            Ok((positions, total, searched))
+            Ok((positions, total, searched, unread))
         })?;
         let mut found = Found::default();
         let mut all: Vec<(i64, [i32; 3], BlockState)> = Vec::new();
-        for (positions, total, searched) in parts {
+        for (positions, total, searched, unread) in parts {
             all.extend(positions);
             found.total += total;
             found.chunks += searched;
+            found.unread += unread;
         }
         all.sort_by_key(|(d, p, _)| (*d, p[1], p[2], p[0]));
         all.truncate(FIND_MAX);
@@ -4458,12 +4626,38 @@ pub fn staged_chunk_in(dir: &Path, dimension: Dimension, cx: i32, cz: i32) -> Re
     }
 }
 
+/// Finishes a save of this world that was stopped in the middle, by a power
+/// cut say, and lets its staged edits go as they are in the world then. What
+/// the game changed since is kept ([`cubit_session::journal::recover`]).
+/// `None` where nothing was interrupted; fails while the game has the world
+/// open.
+pub fn finish_interrupted_save(world: &Path) -> Result<Option<cubit_session::Recovery>> {
+    if cubit_bedrock::is_bedrock_world(world) {
+        return Ok(None);
+    }
+    let layout = Layout::of(world)?;
+    let failed = |e: cubit_session::SessionError| stage_error(e.to_string());
+    if !cubit_session::journal::needs_recovery(layout.root()).map_err(failed)? {
+        return Ok(None);
+    }
+    let store = cubit_session::BackupStore::new(cubit_session::BackupStore::default_location());
+    let recovery = cubit_session::Session::edit_folders(layout.folders(), store).map_err(failed)?.recovery();
+    let dir = Stage::location_for(world)?;
+    if staged_changes_in(&dir, world).is_some() {
+        let stage = Stage::open(&dir, world)?;
+        if stage.is_saved()? {
+            stage.close()?;
+        }
+    }
+    Ok(Some(recovery))
+}
+
 /// The biome at a block of a world, with edits staged and not saved, by
 /// name (before 1.18 the version's name for the stored number); `None`
 /// where the game has not generated the chunk or it keeps no biome there.
 /// Reads only: no stage is opened or made.
 pub fn biome_at(world: &Path, dimension: Dimension, [x, y, z]: [i32; 3]) -> Result<Option<String>> {
-    let version = data_version(world)?.ok_or_else(|| stage_error("level.dat has no data version"))?;
+    let version = data_version(world)?.ok_or_else(|| stage_error(crate::WORLD_TOO_OLD))?;
     let layout = Layout::of(world)?;
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
     let staged = staged_in(&Stage::location_for(world)?, dimension, cx, cz)?;
@@ -4529,15 +4723,9 @@ enum Outcome {
 }
 
 /// A biome as a world stores it: by name since 1.18, by number before.
-enum BiomeValue {
-    Name(String),
-    Id(i32),
-}
-
 struct BiomeTarget {
-    stored: BiomeValue,
+    name: String,
     only: Option<HashSet<String>>,
-    table: &'static cubit_registry::Biomes,
 }
 
 /// A region file as read once for an operation: absent, or its contents and
@@ -5411,8 +5599,25 @@ fn holds_blocks(chunk: &Chunk, y: i32) -> bool {
 /// A block chunk as Cubit reads it; one of 1.12 flattened ([`cubit_datafix::legacy::readable_chunk`]).
 fn decode(nbt: &[u8], cx: i32, cz: i32) -> Result<Chunk> {
     let doc = cubit_nbt::from_slice_prefix(nbt, Flavor::Java).map_err(|e| stage_error(e.to_string()))?.0;
-    cubit_datafix::legacy::readable_chunk(doc).map_err(|e| stage_error(format!("chunk {cx}, {cz}: {e}")))
+    cubit_datafix::legacy::readable_chunk(doc).map_err(|e| match e {
+        cubit_chunk::ChunkError::Unsupported { .. } => Error::OldChunk {
+            reason: format!("{} Cubit does not read it. {UPGRADE_FIRST}", old_chunk(cx, cz)),
+        },
+        e => stage_error(format!("chunk {cx}, {cz}: {e}")),
+    })
 }
+
+/// Where a chunk is that the game has not upgraded since before 1.13.
+fn old_chunk(cx: i32, cz: i32) -> String {
+    format!(
+        "The chunk at X {}, Z {} is still as a Minecraft before 1.13 saved it, though the world is newer.",
+        cx * 16,
+        cz * 16
+    )
+}
+
+/// How a person gets rid of chunks from before 1.13.
+const UPGRADE_FIRST: &str = "Minecraft upgrades every chunk with Edit > Optimize World in its world list (a server with --forceUpgrade); or keep such land out of the selection.";
 
 fn parse_chunk_name(path: &Path) -> Option<(i32, i32)> {
     let name = path.file_name()?.to_str()?;

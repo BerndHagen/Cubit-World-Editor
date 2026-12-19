@@ -1160,6 +1160,8 @@ export interface FindResult {
   found: FoundBlock[];
   total: number;
   chunks: number;
+  /** Chunks left out, as a Minecraft too old for Cubit to read saved them. */
+  unread: number;
   cancelled: boolean;
 }
 
@@ -1379,6 +1381,8 @@ export interface CubitApi {
     palette(): Promise<Palette>;
     /** The features, structures and structure templates of the world's version, which the game's `place` command takes. */
     worldgen(): Promise<WorldgenList>;
+    /** How many chunks looked at so far are left blank, as a Minecraft before 1.12 saved them. */
+    tooOld(): Promise<number>;
     /** The first block along a ray within `maxDistance` blocks; fluids stop it only when asked. */
     pick(origin: [number, number, number], direction: [number, number, number], maxDistance: number, fluids: boolean): Promise<PickHit | null>;
     /** What is known about the place at block x, y, z. */

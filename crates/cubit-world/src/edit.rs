@@ -51,7 +51,7 @@ pub fn set_block(
 ) -> Result<Vec<Change>> {
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
     if data_version(world)?.is_none() {
-        return Err(edit_error("level.dat has no data version; Cubit edits worlds from 1.13 on"));
+        return Err(edit_error(crate::WORLD_TOO_OLD));
     }
     // Changes are relative to the layout's root: the world, or for a server world the folder of its worlds.
     let layout = Layout::of(world)?;
@@ -165,6 +165,14 @@ impl<'w> RegionEdits<'w> {
                 e.insert((chunk, stored.compression, stored.external, false))
             }
         };
+        if !entry.0.is_finished() {
+            return match need {
+                Need::Generated => Err(edit_error(format!(
+                    "the game has not finished making chunk {cx}, {cz}; blocks set there would be lost"
+                ))),
+                Need::IfGenerated => Ok(()),
+            };
+        }
         entry.3 |= change(&mut entry.0)?;
         Ok(())
     }

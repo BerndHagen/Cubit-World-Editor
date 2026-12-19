@@ -550,7 +550,7 @@ pub fn readable_chunk(doc: NamedTag) -> Result<Chunk, ChunkError> {
 /// entities and the blocks above and below, leaves as `LeavesFix` counts
 /// them in the chunk, block entities and entities in their 1.13.2 form, and
 /// the biomes as numbers. Light, ticks and the other tags are kept. The
-/// chunk is for reading: Cubit writes no chunk of 1.12.
+/// chunk is for reading ([`Chunk::for_reading`]): Cubit writes no chunk of 1.12.
 pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, ChunkError> {
     let wrong = |reason: String| ChunkError::Malformed { reason };
     let root = doc.tag.as_compound().ok_or_else(|| wrong("the chunk is not a compound".to_owned()))?;
@@ -708,7 +708,7 @@ pub fn flatten_chunk(doc: &NamedTag, report: &mut Report) -> Result<Chunk, Chunk
         }
         *chunk.blocks_mut(sy * 16)? = PalettedContainer::from_parts(palette, indices)?;
     }
-    Ok(chunk)
+    Ok(chunk.for_reading())
 }
 
 /// Whether the chunk stores section `sy`.

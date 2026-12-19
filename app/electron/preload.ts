@@ -168,6 +168,7 @@ const api: CubitApi = {
     pastePreview: (quarters, mirror) => invoke('viewer:paste-preview', quarters, mirror),
     palette: () => invoke('viewer:palette'),
     worldgen: () => invoke('viewer:worldgen'),
+    tooOld: () => invoke('viewer:too-old'),
     pick: (origin, direction, maxDistance, fluids) => invoke('viewer:pick', origin, direction, maxDistance, fluids),
     placeInfo: (x, y, z) => invoke('viewer:place-info', x, y, z),
     move: (kind, at, direction) => invoke('viewer:move', kind, at, direction),

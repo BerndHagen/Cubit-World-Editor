@@ -141,6 +141,8 @@ pub struct Chunk {
     /// Set when blocks changed in ways the height maps were not updated for;
     /// see [`Chunk::drop_heightmaps`].
     heightmaps_dropped: bool,
+    /// Set on a chunk made for reading only; see [`Chunk::for_reading`].
+    read_only: bool,
 }
 
 fn int(compound: &Compound, key: &str) -> Result<i32, ChunkError> {
@@ -360,11 +362,33 @@ impl Chunk {
             heightmaps,
             relight: false,
             heightmaps_dropped: false,
+            read_only: false,
         })
+    }
+
+    /// Marks the chunk as made for reading: a view of one stored in a form
+    /// Cubit does not write, such as 1.12's. What the game needs beside the
+    /// blocks to load it (its status, the upgrade's unfinished work) is not
+    /// there, so a world it were written into would lose the chunk: the game
+    /// would generate it anew. [`Chunk::to_nbt`] refuses it.
+    #[must_use]
+    pub fn for_reading(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+
+    /// Whether the chunk is for reading only and [`Chunk::to_nbt`] refuses it.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Writes the chunk back into its document.
     pub fn to_nbt(&self, encode: Encode) -> Result<NamedTag, ChunkError> {
+        if self.read_only {
+            return Err(ChunkError::unsupported(
+                "the chunk was saved before 1.13 and is read as 1.13 would upgrade it; it is never written",
+            ));
+        }
         let mut doc = self.doc.clone();
         let packing = Packing::for_data_version(self.data_version);
         let level = level_mut(&mut doc, self.layout)?;
@@ -545,6 +569,17 @@ impl Chunk {
             Layout::Level => root.get_compound("Level").expect("checked when decoded"),
             Layout::Flat => root,
         }
+    }
+
+    /// Whether the game has finished making the chunk. Around the land players
+    /// reached it saves chunks it only began: most hold no block yet. What is
+    /// written into one is lost as the game goes on making it, or taken for
+    /// its terrain, which then is never made. One that says no status is taken
+    /// as finished.
+    pub fn is_finished(&self) -> bool {
+        self.status().is_none_or(|s| {
+            matches!(s.trim_start_matches("minecraft:"), "full" | "fullchunk" | "postprocessed")
+        })
     }
 
     /// How far generation got, such as `minecraft:full` or, before 1.14, `postprocessed`.

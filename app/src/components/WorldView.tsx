@@ -34,7 +34,7 @@ import {
   type ShapeSettings,
 } from '../lib/regions';
 import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as resizeBox, type Face } from '../lib/handles';
-import { formatBytes, formatCount, formatDate } from '../lib/format';
+import { formatBytes, formatCount, formatQuantity, formatDate } from '../lib/format';
 import { FLY_SPEEDS, keptSpeed, stepSpeed } from '../lib/flight';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
 import { EYE_HEIGHT } from '../lib/players';
@@ -241,6 +241,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const distanceRef = useRef(distance);
   const [phase, setPhase] = useState<Phase>({ kind: 'loading', message: 'Opening the world...' });
   const [stats, setStats] = useState<FrameStats & { fps: number; camera: Camera; speed: number; pending: number } | null>(null);
+  /** How many chunks met so far are left blank, saved by a Minecraft before 1.12. */
+  const [tooOld, setTooOld] = useState(0);
   const [locked, setLocked] = useState(false);
   const [hover, setHover] = useState<PickHit | null>(null);
 
@@ -2086,9 +2088,21 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Asked each time the view has caught up: land saved before 1.12, in a world played since, is left blank.
+  const caughtUp = stats !== null && stats.pending === 0;
+  useEffect(() => {
+    if (!caughtUp) return;
+    let live = true;
+    api.viewer.tooOld().then((n) => live && setTooOld(n), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [caughtUp]);
+
   useEffect(() => {
     const element = canvas.current;
     setStats(null);
+    setTooOld(0);
     setHover(null);
     if (!dimension) {
       setPhase({ kind: 'empty' });
@@ -3321,6 +3335,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             <span>
               {formatCount(stats.visible)} of {formatCount(stats.columns)} columns drawn
             </span>
+            {tooOld > 0 && (
+              <span className="world-view-too-old" title="A Minecraft before 1.12 saved them and the game has not upgraded them since, as nobody went there. Cubit does not read them. Minecraft upgrades every chunk with Edit, Optimize World in its world list; a server does with --forceUpgrade.">
+                {formatQuantity(tooOld, 'chunk')} too old to show
+              </span>
+            )}
             {stats.pending > 0 && <span className="world-view-loading">{formatCount(stats.pending)} chunks to load</span>}
             <span>{formatCount(stats.faces + stats.quads)} faces</span>
             <span>{formatBytes(stats.bytes)} on the GPU</span>

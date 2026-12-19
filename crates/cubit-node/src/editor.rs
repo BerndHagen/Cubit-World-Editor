@@ -1606,18 +1606,25 @@ impl Task for SaveTask {
             files = u32::try_from(written).unwrap_or(u32::MAX);
         } else if self.save && stage.has_changes() {
             let (_guard, progress) = RunningGuard::start(&self.running);
-            let changes = stage
-                .changes_with(&mut |done, total| progress.report(1, wide(done), wide(total)))
-                .map_err(error)?;
+            // A save stopped in the middle goes first: these may be its edits.
+            cubit_world::stage::finish_interrupted_save(&stage.layout().main()).map_err(error)?;
+            let prepared = stage.changes_with(&mut |done, total| progress.report(1, wide(done), wide(total)));
+            let changes = match prepared {
+                // Saved already, when what stopped Cubit came right after.
+                Err(_) if stage.is_saved().unwrap_or(false) => Vec::new(),
+                other => other.map_err(error)?,
+            };
             // Refuses while the game has the world open, and backs it up first.
-            let store = BackupStore::new(BackupStore::default_location());
-            let mut session = Session::edit_folders(stage.layout().folders(), store).map_err(error)?;
-            let label = format!("Saved {operations} edit(s) from Cubit");
-            session
-                .commit_with(&changes, &label, &mut |step, done, total| {
-                    progress.report(save_phase(step), wide(done), wide(total));
-                })
-                .map_err(error)?;
+            if !changes.is_empty() {
+                let store = BackupStore::new(BackupStore::default_location());
+                let mut session = Session::edit_folders(stage.layout().folders(), store).map_err(error)?;
+                let label = format!("Saved {operations} edit(s) from Cubit");
+                session
+                    .commit_with(&changes, &label, &mut |step, done, total| {
+                        progress.report(save_phase(step), wide(done), wide(total));
+                    })
+                    .map_err(error)?;
+            }
             files = u32::try_from(changes.len()).unwrap_or(u32::MAX);
         }
         stage.reset().map_err(error)?;
@@ -1648,6 +1655,8 @@ pub struct FindResult {
     pub found: Vec<FoundBlock>,
     pub total: f64,
     pub chunks: f64,
+    /// Chunks left out, as a Minecraft too old for Cubit to read saved them.
+    pub unread: f64,
     pub cancelled: bool,
 }
 
@@ -1788,10 +1797,11 @@ impl Task for FindTask {
                     .collect(),
                 total: to_f64(f.total),
                 chunks: to_f64(f.chunks),
+                unread: to_f64(f.unread),
                 cancelled: false,
             }),
             Err(cubit_world::Error::Cancelled) => {
-                Ok(FindResult { found: Vec::new(), total: 0.0, chunks: 0.0, cancelled: true })
+                Ok(FindResult { found: Vec::new(), total: 0.0, chunks: 0.0, unread: 0.0, cancelled: true })
             }
             Err(e) => Err(error(e)),
         }

@@ -736,7 +736,7 @@ impl Task for OpenTask {
         // The world's own data version decides where its dimensions are.
         let data_version = cubit_world::data_version(&self.world)
             .map_err(error)?
-            .ok_or_else(|| error("level.dat has no data version; Cubit reads worlds from 1.13 on"))?;
+            .ok_or_else(|| error(cubit_world::WORLD_TOO_OLD))?;
         // A server world before 26.1 keeps the Nether and the End in folders of their own.
         let layout = cubit_world::Layout::of(&self.world).map_err(error)?;
         let region_folder = layout.root().join(layout.region_folder(self.dimension));
@@ -758,6 +758,13 @@ impl Task for OpenTask {
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
         Ok(output)
     }
+}
+
+/// Why a Java world of this data version (none before 1.9) does not open;
+/// null for one that does. Asked before its game files are fetched.
+#[napi]
+pub fn world_too_old(data_version: Option<i32>) -> Option<&'static str> {
+    (data_version.unwrap_or(0) < cubit_datafix::legacy::OLDEST_CHUNK).then_some(cubit_world::WORLD_TOO_OLD)
 }
 
 /// Opens a dimension of a world, `overworld`, `nether` or `end`, with client
@@ -1329,6 +1336,12 @@ impl Viewer {
             .map(|&(px, pz)| (px * 16 + 8 - x, pz * 16 + 8 - z))
             .collect();
         toward_land(&land, area.len())
+    }
+
+    /// How many chunks looked at so far are left blank, saved by a Minecraft before 1.12.
+    #[napi]
+    pub fn too_old(&self) -> u32 {
+        u32::try_from(self.source.too_old()).unwrap_or(u32::MAX)
     }
 
     /// Every chunk that exists, as x, z pairs, from the region headers.

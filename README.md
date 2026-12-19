@@ -100,6 +100,8 @@ To share a build or use a downloaded one, save and open these files:
 | Bedrock 1.18 and later | yes | yes | Java |
 | Bedrock before 1.18 | not tested; worlds before 1.2.13 do not open | not tested | not tested |
 
+Minecraft upgrades a world piece by piece, as players go there, so a world that is years old often still has land from before 1.13. Cubit shows such land from 1.12, leaves older land blank and says so, and changes neither. To edit it, choose **Edit > Optimize World** in Minecraft's world list once, which upgrades the whole world.
+
 Some tools need a certain version: regenerating from the seed works on Java worlds from 1.13, and placing the game's features and structures on Java worlds from 1.19.
 
 Not supported: worlds whose chunks a mod compresses in its own format, and scripts or plugins for Cubit. Compared with WorldEdit, its noise functions and the `#region` and `#clipboard` masks are missing. The [capability inventory](docs/capability-inventory.md) compares Cubit with WorldEdit and Amulet feature by feature.
@@ -109,7 +111,7 @@ Not supported: worlds whose chunks a mod compresses in its own format, and scrip
 - **Nothing is written until you save.** Unsaved edits live in a folder of their own, outside the world, and are still there after a restart.
 - **A backup comes first.** Cubit backs the world up before its first change. To go back, choose the world in the library and press **Restore** under Backups.
 - **The game and Cubit never write at the same time.** Saving waits while Minecraft or a server has the world open.
-- **An interrupted save repairs itself.** If the power fails while saving, Cubit finishes or undoes the save the next time, so no file is left half-written.
+- **An interrupted save repairs itself.** If the power fails while saving, no file is left half-written, and Cubit finishes the save when it next sees the world. If you played there in between, what you played is kept.
 
 These promises are tested with Minecraft itself. About fifty [test programs](tools/gate/README.md) edit a world with Cubit, start Mojang's official server on it and ask the server whether every block, chest and mob is where it should be. They cover Java versions from 1.13.2 to 26.3 and the Bedrock server.
 

@@ -392,7 +392,7 @@ impl Conversion<'_> {
         tally: &Mutex<Tally>,
     ) -> Result<Option<Converted>> {
         let Some(chunk) = self.stage.current_chunk(dimension, cx, cz, regions)? else { return Ok(None) };
-        if !finished(&chunk) {
+        if !chunk.is_finished() {
             tally.lock().unwrap_or_else(poisoned).unfinished += 1;
             return Ok(None);
         }
@@ -742,13 +742,6 @@ impl Conversion<'_> {
         }
         bedrock_error(made.db.write(&entities.changes))
     }
-}
-
-/// Whether the game has finished making the chunk.
-fn finished(chunk: &Chunk) -> bool {
-    chunk
-        .status()
-        .is_none_or(|s| matches!(s.trim_start_matches("minecraft:"), "full" | "fullchunk" | "postprocessed"))
 }
 
 /// An entity or block entity without the kinds of mobs and items a Java

@@ -288,3 +288,45 @@ fn hard_kills_at_random_moments_never_mix_states() {
         generations.last().unwrap()
     );
 }
+
+/// The power fails while a save replaces the world's files; the game is then
+/// played before Cubit comes back. What it wrote since is kept.
+#[test]
+fn an_interrupted_commit_is_not_completed_over_what_the_game_wrote_since() {
+    for (path, played) in [("region/r.2.0.mca", contents(90, 700_000)), ("level.dat", contents(91, 3_200))] {
+        let dir = TempDir::new("superseded");
+        write_world(&dir.0, &before());
+        let status = run_child(
+            "child_commit",
+            &[("CUBIT_CRASH_WORLD", dir.0.to_str().unwrap()), ("CUBIT_CRASH_AT", "applied-0")],
+        );
+        assert!(!status.success());
+        assert!(journal::needs_recovery(&dir.0).unwrap());
+        std::fs::write(dir.0.join(path), &played).unwrap();
+        let now = read_world(&dir.0);
+
+        let recovery = journal::recover(&dir.0).unwrap();
+        assert_eq!((recovery.completed, recovery.superseded), (0, 1), "{path}");
+        let kept = read_world(&dir.0);
+        assert_eq!(kept[path], played);
+        let of_world = |m: &BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
+            m.iter().filter(|(p, _)| !p.starts_with(".cubit")).map(|(p, b)| (p.clone(), b.clone())).collect()
+        };
+        assert_eq!(of_world(&kept), of_world(&now), "nothing else is touched");
+        assert!(!journal::needs_recovery(&dir.0).unwrap());
+    }
+}
+
+/// A file the power cut left as zeros is no change of the game's: the save is completed over it.
+#[test]
+fn a_file_a_power_cut_emptied_is_restored() {
+    let dir = TempDir::new("zeroed");
+    write_world(&dir.0, &before());
+    run_child(
+        "child_commit",
+        &[("CUBIT_CRASH_WORLD", dir.0.to_str().unwrap()), ("CUBIT_CRASH_AT", "applied-0")],
+    );
+    std::fs::write(dir.0.join("level.dat"), vec![0u8; 3_000]).unwrap();
+    assert_eq!(journal::recover(&dir.0).unwrap().completed, 1);
+    assert_eq!(read_world(&dir.0), after());
+}

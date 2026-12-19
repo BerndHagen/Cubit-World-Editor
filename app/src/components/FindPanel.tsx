@@ -1,6 +1,6 @@
 import { useMemo, type RefObject } from 'react';
 
-import { formatCount } from '../lib/format';
+import { formatCount, formatQuantity } from '../lib/format';
 import type { Dimension, FindResult } from '../shared/api';
 import './PlacesPanel.css';
 import './FindPanel.css';
@@ -76,6 +76,7 @@ export function FindPanel({ state, onText, onScope, onFind, onClear, onGo, here,
               ? `No ${r.blocks} ${where}: ${formatCount(r.chunks)} chunks looked through.`
               : `${formatCount(r.total)} ${r.blocks} ${where}, in ${formatCount(r.chunks)} chunks looked through${r.total > rows.length ? `; the ${formatCount(rows.length)} nearest listed` : ''}, marked in the view.`
           : 'Looks through every chunk, unsaved edits included; the nearest are listed first.'}
+        {r && !r.cancelled && !problem && r.unread > 0 && ` ${formatQuantity(r.unread, 'chunk')} from before Minecraft 1.12 left out.`}
         {r && !r.cancelled && !problem && (
           <button className="link-button find-clear" onClick={onClear}>
             Clear

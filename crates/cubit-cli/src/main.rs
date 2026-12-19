@@ -1526,6 +1526,12 @@ fn convert_command(world: &Path, out: &Path, target: &str, rest: &[&str]) -> Res
 }
 
 fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
+    // A save a power cut stopped is finished first; its staged edits go with it.
+    match cubit_world::stage::finish_interrupted_save(world) {
+        Ok(Some(recovery)) => report_recovered(recovery),
+        Ok(None) => {}
+        Err(e) => eprintln!("An interrupted save could not be finished: {e}"),
+    }
     let dir = Stage::location_for(world)?;
     let mut stage = Stage::open(&dir, world)?;
     // `--mask <mask>`: the global mask every edit of the command is held to.
@@ -1580,6 +1586,9 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
                     String::new()
                 }
             );
+            if found.unread > 0 {
+                println!("{} chunks from before 1.12 left out: Cubit does not read them", found.unread);
+            }
         }
         ["count", x1, y1, z1, x2, y2, z2, rest @ ..] if rest.len() <= 2 => {
             let v: [i32; 6] = whole_numbers(&[x1, y1, z1, x2, y2, z2])?;
@@ -1823,7 +1832,14 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
                 println!("Saved {applied} operation(s): {written} records of the world's database written.");
                 return Ok(true);
             }
-            let changes = stage.changes()?;
+            let changes = match stage.changes() {
+                Err(_) if stage.is_saved().unwrap_or(false) => {
+                    stage.close()?;
+                    println!("The staged edits are in the world already.");
+                    return Ok(true);
+                }
+                other => other?,
+            };
             let mut session = Session::edit_folders(
                 stage.layout().folders(),
                 BackupStore::new(BackupStore::default_location()),
@@ -2974,12 +2990,21 @@ fn print_translation(from: i32, to: i32, translation: &cubit_world::clipboard::T
 }
 
 fn report_recovery(session: &Session) {
-    let r = session.recovery();
+    report_recovered(session.recovery());
+}
+
+fn report_recovered(r: cubit_session::Recovery) {
     if r.completed > 0 {
         println!("Finished {} change(s) that an earlier session had begun.", r.completed);
     }
     if r.discarded > 0 {
         println!("Discarded {} change(s) that never started writing.", r.discarded);
+    }
+    if r.superseded > 0 {
+        println!(
+            "Left {} interrupted change(s) unfinished: the world was changed since, and finishing would undo that.",
+            r.superseded
+        );
     }
 }
 

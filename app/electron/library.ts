@@ -7,6 +7,7 @@ import path from 'node:path';
 import { app } from 'electron';
 
 import type { AddResult, Library, LibraryEntry, WorldInfo, WorldSource } from '../src/shared/api';
+import { logError } from './log';
 import type { Native, NativeWorldInfo } from './native';
 import type { Settings } from './settings';
 
@@ -154,6 +155,7 @@ export class WorldLibrary {
         if (gameFolder) bedrock.push({ source, account });
         for (const e of scanned) {
           known.set(pathKey(e.folder), e.folder);
+          if (e.interrupted) logError('save', `${e.folder}: ${e.interrupted}`);
           entries.push({
             folder: e.folder,
             source: sourcePath,

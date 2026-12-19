@@ -479,3 +479,8 @@
 .world-view-data[hidden] {
   display: none;
 }
+
+/* Land the view cannot draw, said in the status bar. */
+.world-view-too-old {
+  color: var(--warning);
+}

@@ -90,6 +90,10 @@ pub struct Recovery {
     pub completed: usize,
     /// Prepared changes that never reached their commit point and were dropped.
     pub discarded: usize,
+    /// Committed changes left unfinished, as the world was changed since they
+    /// were interrupted, by the game say: completing them would put old
+    /// contents over new ones. The files stay as they are.
+    pub superseded: usize,
 }
 
 /// Stops the process at a named step when `CUBIT_CRASH_AT` names it. Only
@@ -344,7 +348,26 @@ fn apply_entry(world: &Path, dir: &Path, index: usize, entry: &Entry, check: Che
     Ok(())
 }
 
+/// Whether something else wrote a file of an interrupted commit since: it is
+/// neither as the commit found it nor as the commit leaves it. One that holds
+/// nothing, or only zeros, is what a power cut leaves of a file, not a change.
+fn changed_since(world: &Path, entry: &Entry) -> Result<bool> {
+    let target = target(world, &entry.path)?;
+    let now = base_of(&target)?;
+    let left = entry.new.map_or(Base::Absent, Base::Is);
+    if now == entry.base || now == left {
+        return Ok(false);
+    }
+    if now == Base::Absent {
+        return Ok(true);
+    }
+    let bytes = fs::read(&target).map_err(io_at(&target))?;
+    Ok(bytes.iter().any(|&b| b != 0))
+}
+
 /// Completes or discards interrupted commits. Run it before editing a world.
+/// One whose files were changed since, by the game say, is left as it is and
+/// counted in [`Recovery::superseded`].
 pub fn recover(world: &Path) -> Result<Recovery> {
     let mut recovery = Recovery::default();
     for dir in pending(world)? {
@@ -360,6 +383,17 @@ pub fn recover(world: &Path) -> Result<Recovery> {
             continue;
         }
         let entries = read_manifest(&dir)?;
+        let mut superseded = false;
+        for entry in &entries {
+            superseded |= changed_since(world, entry)?;
+        }
+        if superseded {
+            let done = dir.with_file_name(format!("{name}{DONE_SUFFIX}"));
+            rename(&dir, &done)?;
+            fs::remove_dir_all(&done).map_err(io_at(&done))?;
+            recovery.superseded += 1;
+            continue;
+        }
         for (index, entry) in entries.iter().enumerate() {
             apply_entry(world, &dir, index, entry, Check::Verify)?;
         }

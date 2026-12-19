@@ -30,7 +30,7 @@ use cubit_bedrock::players::{Container as Slots, put_sorted};
 use cubit_bedrock::states::Owner;
 use cubit_nbt::{Compound, Flavor, List, NamedTag, NbtString, Tag};
 
-use super::{Conversion, Target, bedrock_error, error, finished, known, strip, write_gz};
+use super::{Conversion, Target, bedrock_error, error, known, strip, write_gz};
 use crate::entity::random_uuid;
 use crate::layout::DIMENSIONS_FOLDER;
 use crate::players::{Player, format_uuid, host_uuid, read_compound, read_players};
@@ -617,7 +617,7 @@ impl Conversion<'_> {
             // One no other entity has, as the game gives whoever comes off a shoulder.
             put_uuid(&mut e, random_uuid(), world);
             let [cx, cz] = own.unwrap_or([at[0], at[2]]).map(|v| block(v).div_euclid(16));
-            if self.stage.current_chunk(dimension, cx, cz, regions)?.is_some_and(|c| finished(&c)) {
+            if self.stage.current_chunk(dimension, cx, cz, regions)?.is_some_and(|c| c.is_finished()) {
                 people.beside.entry((dimension, cx, cz)).or_default().push(e);
             } else {
                 people.lose([format!("{id} with a player, outside the chunks there are")]);

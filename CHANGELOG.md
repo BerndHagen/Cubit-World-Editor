@@ -37,6 +37,7 @@ The first release: a Windows installer and a portable zip of the app, and the `c
 
 ### Known limitations
 
+- Land in an upgraded world that nobody visited since before 1.13 is shown from 1.12 on and not edited; Minecraft's Optimize World upgrades it.
 - Windows 10 and 11, 64-bit, only. The installer is not code-signed yet, so Windows SmartScreen may warn before it runs.
 - Bedrock worlds in the forms before 1.2.13, Java worlds before 1.12, and chunks compressed by mods with their own algorithm are not read; worlds of 1.12 are not changed.
 - Regenerating from the seed and the game's features and structures run the game's own server, so they need a Java world, a connection to Mojang the first time and your agreement to the Minecraft EULA; features and structures need 1.19 or later (its `place` command), and regenerating 1.13 a selection of at most 17 by 17 chunks, which that version's server, without forceload, makes as its spawn area. What a feature or structure would make beyond the selection is left out.

@@ -8,7 +8,7 @@ use crate::chunk::compounds;
 pub struct BlockEntity<'a>(&'a Compound);
 
 impl<'a> BlockEntity<'a> {
-    pub(crate) fn new(nbt: &'a Compound) -> Self {
+    pub fn new(nbt: &'a Compound) -> Self {
         Self(nbt)
     }
 
@@ -37,7 +37,7 @@ impl<'a> BlockEntity<'a> {
 pub struct Entity<'a>(&'a Compound);
 
 impl<'a> Entity<'a> {
-    pub(crate) fn new(nbt: &'a Compound) -> Self {
+    pub fn new(nbt: &'a Compound) -> Self {
         Self(nbt)
     }
 

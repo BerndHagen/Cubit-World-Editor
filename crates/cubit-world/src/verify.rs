@@ -218,7 +218,7 @@ fn check_model(
             report.warnings.push(finding(
                 file,
                 chunk,
-                format_args!("the chunk model does not decode this chunk: {reason}"),
+                format_args!("kept as it is, its blocks not checked: {reason}"),
             ));
         }
         Err(e) => report.failures.push(finding(file, chunk, format_args!("chunk model: {e}"))),

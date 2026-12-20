@@ -840,3 +840,27 @@ fn data_of_1_8_reads_as_1_13_2() {
         [r#"{"text":"Hello"}"#, r#"{"text":""}"#, r#"{"text":"lenient"}"#, r#"{"text":"json"}"#]
     );
 }
+
+/// What worlds people played in have, and worlds made for tests had not.
+#[test]
+fn leftovers_of_real_worlds() {
+    // Plugins write an attribute without minecraft:.
+    let mut spider = parsed(r#"{id:"minecraft:spider",Attributes:[{Name:"generic.max_health",Base:20.0d}]}"#);
+    entity(&mut spider, 3700, 5023, &mut Report::default());
+    assert_eq!(
+        spider,
+        parsed(r#"{id:"minecraft:spider",attributes:[{id:"minecraft:max_health",base:20.0d}]}"#)
+    );
+    // An allay looks as far as others since 1.21.2.
+    let mut allay =
+        parsed(r#"{id:"minecraft:allay",Attributes:[{Name:"minecraft:generic.follow_range",Base:48.0d}]}"#);
+    entity(&mut allay, 3120, 5023, &mut Report::default());
+    assert_eq!(
+        allay,
+        parsed(r#"{id:"minecraft:allay",attributes:[{id:"minecraft:follow_range",base:16.0d}]}"#)
+    );
+    // A record that stopped keeps how far it got.
+    let mut jukebox = parsed(r#"{id:"minecraft:jukebox",IsPlaying:0b,RecordStartTick:0L,TickCount:63L}"#);
+    block_entity(&mut jukebox, 3120, 5023, &mut Report::default());
+    assert_eq!(jukebox, parsed(r#"{id:"minecraft:jukebox",ticks_since_song_started:63L}"#));
+}

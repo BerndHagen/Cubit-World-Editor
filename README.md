@@ -11,8 +11,8 @@
 
 <p align="center">
   <a href="https://github.com/BerndHagen/Cubit-World-Editor/releases/latest"><img src="https://img.shields.io/github/v/release/BerndHagen/Cubit-World-Editor?style=flat-square&label=Release&color=brightgreen" alt="Latest release"></a>&nbsp;&nbsp;
-  <img src="https://img.shields.io/badge/Java%20Edition-1.13%20to%2026.3-62B47A?style=flat-square" alt="Minecraft Java Edition 1.13 to 26.3">&nbsp;&nbsp;
-  <img src="https://img.shields.io/badge/Bedrock%20Edition-1.18%2B-4C9BD6?style=flat-square" alt="Minecraft Bedrock Edition 1.18 and later">&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Java%20Edition-1.2%20to%2026.3-62B47A?style=flat-square" alt="Minecraft Java Edition 1.2 to 26.3">&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Bedrock%20Edition-all%20versions-4C9BD6?style=flat-square" alt="Minecraft Bedrock Edition, all versions">&nbsp;&nbsp;
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%C2%B7%2011-9f9f9f?style=flat-square" alt="Platform: Windows 10 and 11">&nbsp;&nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License: GPL-3.0"></a>&nbsp;&nbsp;
   <img src="https://img.shields.io/badge/Rust-1.89-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.89">&nbsp;&nbsp;
@@ -38,6 +38,7 @@ You see every change before it counts. Edits stay in Cubit, with undo and redo, 
 - **Selections** by box, ellipsoid, cylinder, lasso or magic wand, several at once
 - **Fill and replace** with mixed patterns, limited by WorldEdit masks, such as `##logs` for every log
 - **Copy and paste** with turning and mirroring; chests keep their contents, and signs and mobs come along
+- **Scripts:** build a maze, light every cave floor or age a castle with the scripts that come with Cubit, or [write your own](docs/scripts.md)
 - **Schematics:** open and save `.schem`, `.litematic`, `.nbt` and `.mcstructure`, open old `.schematic` files, and browse a folder of them as pictures
 
 **Landscape**
@@ -107,6 +108,7 @@ This fills part of a world with glass. Nothing reaches the world until the last 
 | **P** / **U** | Pencil, brush | **Ctrl+G** | Go to coordinates or a player |
 | **I** | Inspect a chest, sign or mob | **E** / **Q** | Up or down one floor |
 | **Shift+G** | Terrain and forests | **X** | Cut away everything above you |
+| **Shift+Y** | Scripts | **Ctrl+F** | Find blocks |
 | **Shift+R** | Restore from a backup or the seed | **F1** | All shortcuts |
 
 ## Supported Worlds
@@ -114,14 +116,15 @@ This fills part of a world with glass. Nothing reaches the world until the last 
 | World | View and copy | Edit | Convert to |
 |-------|:---:|:---:|------------|
 | Java 1.13 to 26.3 | Yes | Yes | Older Java versions from 1.14.4, or Bedrock |
-| Java 1.12 | Yes | No | Bedrock |
-| Java before 1.12 | No | No | - |
-| Bedrock 1.18 and later | Yes | Yes | Java |
+| Java 1.2 to 1.12 | Yes | Yes | Bedrock |
+| Java Alpha and Beta, up to 1.1 | Yes | No | Bedrock |
+| Bedrock, all versions | Yes | Yes | Java |
 
-- **Older worlds:** open them once in Minecraft and choose **Edit > Optimize World**. That upgrades the whole world, and Cubit can then edit it.
-- **Worlds played across many versions** often still contain old land, because Minecraft only upgrades what players visit. Cubit leaves land from before 1.13 untouched and tells you when it meets some. **Optimize World** fixes this too.
+- **Old worlds keep their version.** Cubit saves a 1.8 world as a 1.8 world. Blocks that version doesn't have are left out, and Cubit tells you which.
+- **Fences and glass panes in old worlds** stand unjoined in Cubit's view, because those worlds don't store how they join. In Minecraft they look as always.
+- **Newer worlds played across many versions** often still contain land from before 1.13, because Minecraft only upgrades what players visit. Cubit shows that land but doesn't change it. To edit it, choose **Edit > Optimize World** in Minecraft first.
 - **Version limits:** regenerating from the seed needs a Java world from 1.13, and placing structures and features one from 1.19. Both use Minecraft's own server, which Cubit downloads from Mojang after asking you to accept the Minecraft EULA.
-- **Not supported:** scripts and plugins, and worlds whose chunks a mod stores in its own compression.
+- **Not supported:** plugins, WorldEdit's own CraftScripts, and worlds whose chunks a mod stores in its own compression.
 
 The [capability inventory](docs/capability-inventory.md) compares Cubit with WorldEdit and Amulet in detail.
 

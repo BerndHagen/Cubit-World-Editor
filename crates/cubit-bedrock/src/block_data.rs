@@ -400,10 +400,57 @@ pub fn block_entity(
     Some(if same_block.is_some() { c } else { sorted(&c) })
 }
 
+/// Every head was one block once, whose block entity said which: it reads as
+/// a skeleton's.
+fn old_head(java: BlockState, entity: &Compound) -> BlockState {
+    let (stem, wall) = match path(&java.name) {
+        "skeleton_skull" => ("skull", ""),
+        "skeleton_wall_skull" => ("skull", "wall_"),
+        _ => return java,
+    };
+    let name = match entity.get_i64("SkullType") {
+        Some(1) => format!("minecraft:wither_skeleton_{wall}{stem}"),
+        Some(2) => format!("minecraft:zombie_{wall}head"),
+        Some(3) => format!("minecraft:player_{wall}head"),
+        Some(4) => format!("minecraft:creeper_{wall}head"),
+        Some(5) => format!("minecraft:dragon_{wall}head"),
+        Some(6) => format!("minecraft:piglin_{wall}head"),
+        _ => return java,
+    };
+    BlockState { name, properties: java.properties }
+}
+
+/// The piston heads sticky pistons hold out, by the pistons' block entities:
+/// before 1.16 a head did not say it. Each direction a head may be in, and
+/// the way it faces there.
+pub(crate) fn sticky_heads(entities: &[([i32; 3], Compound)]) -> Vec<([i32; 3], &'static str)> {
+    let out = |e: &Compound| {
+        e.get_str("id") == Some("PistonArm")
+            && e.get_i64("Sticky") == Some(1)
+            && e.get_i64("State").is_some_and(|s| s != 0)
+    };
+    let steps = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+    let of = |p: [i32; 3]| {
+        steps.into_iter().zip(FACINGS).map(move |(d, f)| ([p[0] + d[0], p[1] + d[1], p[2] + d[2]], f))
+    };
+    entities.iter().filter(|(_, e)| out(e)).flat_map(|(p, _)| of(*p)).collect()
+}
+
+/// A block as sticky where it is a piston's head that faces `facing`.
+pub(crate) fn sticky_head(mut java: BlockState, facing: &str) -> BlockState {
+    if java.name == "minecraft:piston_head" && java.property("facing") == Some(facing) {
+        for (_, v) in java.properties.iter_mut().filter(|(k, _)| k == "type") {
+            "sticky".clone_into(v);
+        }
+    }
+    java
+}
+
 /// `java` (read from the block's Bedrock state) as its block entity says,
 /// for the blocks whose Java state Bedrock keeps partly there; any other
 /// state comes back as it is.
 pub fn java_with_entity(java: BlockState, entity: &Compound, at: [i32; 3]) -> BlockState {
+    let java = old_head(java, entity);
     let Some(kind) = kind(&java.name) else { return java };
     let int = |k: &str| entity.get(k).and_then(Tag::as_i64);
     let renamed = |java: BlockState, name: String| BlockState { name, properties: java.properties };
@@ -505,6 +552,50 @@ mod tests {
             s.properties.push(((*k).into(), (*v).into()));
         }
         cubit_registry::complete(&s, table::JAVA_DATA_VERSION).into_owned()
+    }
+
+    #[test]
+    fn an_old_head_is_the_one_its_block_entity_names() {
+        let skull = |kind: i8, r: f32| {
+            let mut e = Compound::new();
+            e.insert("id", Tag::String("Skull".into()));
+            e.insert("SkullType", Tag::Byte(kind));
+            e.insert("Rotation", Tag::Float(r));
+            e
+        };
+        let on_floor = state("minecraft:skeleton_skull", &[]);
+        let creeper = java_with_entity(on_floor.clone(), &skull(4, 90.0), [0; 3]);
+        assert_eq!(
+            (creeper.name.as_str(), creeper.property("rotation")),
+            ("minecraft:creeper_head", Some("4"))
+        );
+        let on_wall = state("minecraft:skeleton_wall_skull", &[("facing", "west")]);
+        let wither = java_with_entity(on_wall.clone(), &skull(1, 0.0), [0; 3]);
+        assert_eq!(
+            (wither.name.as_str(), wither.property("facing")),
+            ("minecraft:wither_skeleton_wall_skull", Some("west"))
+        );
+        // Today's blocks say it themselves.
+        assert_eq!(java_with_entity(on_wall.clone(), &skull(-1, 0.0), [0; 3]), on_wall);
+        let zombie = state("minecraft:zombie_head", &[]);
+        assert_eq!(java_with_entity(zombie.clone(), &skull(4, 0.0), [0; 3]).name, zombie.name);
+        for kind in 1..=6 {
+            let name = java_with_entity(on_floor.clone(), &skull(kind, 0.0), [0; 3]).name;
+            assert!(cubit_registry::knows(table::JAVA_DATA_VERSION, &name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_sticky_pistons_head_is_sticky_where_it_faces_away() {
+        let mut e = Compound::new();
+        e.insert("id", Tag::String("PistonArm".into()));
+        e.insert("Sticky", Tag::Byte(1));
+        e.insert("State", Tag::Byte(2));
+        let heads = sticky_heads(&[([5, 64, 5], e)]);
+        assert!(heads.contains(&([5, 63, 5], "down")) && heads.contains(&([6, 64, 5], "east")));
+        let head = state("minecraft:piston_head", &[("facing", "east")]);
+        assert_eq!(sticky_head(head.clone(), "east").property("type"), Some("sticky"));
+        assert_eq!(sticky_head(head.clone(), "west"), head);
     }
 
     /// Each Java state of each block Bedrock keeps partly in a block entity

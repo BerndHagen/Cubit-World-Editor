@@ -84,6 +84,34 @@ pub(crate) fn java_at(first: &NamedTag, second: Option<&NamedTag>) -> BlockState
     if second.is_some_and(is_water) { waterlogged(state) } else { state }
 }
 
+/// A block entity and where its block is.
+type Placed = ([i32; 3], Compound);
+
+/// Block entities by their position.
+fn placed(entities: Vec<(NamedTag, std::ops::Range<usize>)>) -> Vec<Placed> {
+    let one = |(e, _): (NamedTag, std::ops::Range<usize>)| {
+        let at = position_of(&e)?.map(|v| i32::try_from(v).unwrap_or(i32::MIN));
+        Some((at, e.tag.as_compound()?.clone()))
+    };
+    entities.into_iter().filter_map(one).collect()
+}
+
+/// What tells more of a block than its own state.
+enum Says<'a> {
+    Entity(&'a Compound),
+    /// A sticky piston's head is here if one faces this way.
+    Sticky(&'a str),
+}
+
+impl Says<'_> {
+    fn of(&self, read: BlockState, at: [i32; 3]) -> BlockState {
+        match self {
+            Self::Entity(e) => crate::block_data::java_with_entity(read, e, at),
+            Self::Sticky(facing) => crate::block_data::sticky_head(read, facing),
+        }
+    }
+}
+
 impl World {
     /// A chunk's sub-chunks as Java sections, lowest first, with its biomes;
     /// `None` where the chunk does not exist.
@@ -94,6 +122,7 @@ impl World {
         let data: Option<Data3d> = self.data_3d(dimension, cx, cz)?;
         let lowest = i32::from(lowest_sub_chunk(dimension));
         let entities = self.state_entities(dimension, cx, cz)?;
+        let heads = crate::block_data::sticky_heads(&entities);
         let mut out = Vec::new();
         for sy in -64i8..=63 {
             let Some(sub) = self.sub_chunk(dimension, cx, cz, sy)? else { continue };
@@ -123,14 +152,18 @@ impl World {
                 }
             }
             // Blocks whose block entity keeps part of their Java state.
-            for (at, entity) in &entities {
-                if at[1].div_euclid(16) != i32::from(sy) {
+            let refined = entities.iter().map(|(at, e)| (*at, Says::Entity(e)));
+            let refined = refined.chain(heads.iter().map(|(at, facing)| (*at, Says::Sticky(facing))));
+            for (at, says) in refined {
+                let here = at[1].div_euclid(16) == i32::from(sy)
+                    && (at[0].div_euclid(16), at[2].div_euclid(16)) == (cx, cz);
+                if !here {
                     continue;
                 }
                 let local = |v: i32| v.rem_euclid(16).unsigned_abs() as usize;
                 let i = (local(at[1]) * 16 + local(at[2])) * 16 + local(at[0]);
                 let read = palette[usize::from(indices[i])].clone();
-                let refined = crate::block_data::java_with_entity(read.clone(), entity, *at);
+                let refined = says.of(read.clone(), at);
                 if refined != read {
                     let p = palette.iter().position(|s| *s == refined).unwrap_or_else(|| {
                         palette.push(refined);
@@ -147,22 +180,43 @@ impl World {
 
     /// The chunk's block entities by position, for the blocks whose Java
     /// state they keep part of.
-    pub(crate) fn state_entities(
-        &self,
-        dimension: Dimension,
-        cx: i32,
-        cz: i32,
-    ) -> Result<Vec<([i32; 3], Compound)>> {
+    pub(crate) fn state_entities(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Vec<Placed>> {
         let Some(BlockEntities { entities, .. }) = self.block_entities(dimension, cx, cz)? else {
             return Ok(Vec::new());
         };
-        Ok(entities
-            .into_iter()
-            .filter_map(|(e, _)| {
-                let at = position_of(&e)?.map(|v| i32::try_from(v).unwrap_or(i32::MIN));
-                Some((at, e.tag.as_compound()?.clone()))
-            })
-            .collect())
+        let mut all = placed(entities);
+        // Older versions wrote a double chest's other half into one of its two alone.
+        let is_chest = |e: &Compound| e.get_str("id").is_some_and(|id| id.ends_with("Chest"));
+        let alone = |all: &[Placed]| -> Vec<usize> {
+            let one = |(_, e): &Placed| is_chest(e) && !e.contains_key("pairx");
+            (0..all.len()).filter(|i| one(&all[*i])).collect()
+        };
+        let points_at = |(p, e): &Placed, at: [i32; 3]| {
+            let near = p[1] == at[1] && (p[0] - at[0]).abs() + (p[2] - at[2]).abs() == 1;
+            let pair = [e.get_i64("pairx"), e.get_i64("pairz")];
+            near && is_chest(e) && pair == [Some(i64::from(at[0])), Some(i64::from(at[2]))]
+        };
+        let mut beside: std::collections::HashMap<(i32, i32), Vec<Placed>> = std::collections::HashMap::new();
+        for i in alone(&all) {
+            let at = all[i].0;
+            let mut other = all.iter().find(|o| points_at(o, at)).map(|(p, _)| *p);
+            for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let chunk = ((at[0] + dx).div_euclid(16), (at[2] + dz).div_euclid(16));
+                if other.is_some() || chunk == (cx, cz) {
+                    continue;
+                }
+                if let std::collections::hash_map::Entry::Vacant(e) = beside.entry(chunk) {
+                    let found = self.block_entities(dimension, chunk.0, chunk.1)?;
+                    e.insert(found.map(|b| placed(b.entities)).unwrap_or_default());
+                }
+                other = beside[&chunk].iter().find(|o| points_at(o, at)).map(|(p, _)| *p);
+            }
+            if let Some([x, _, z]) = other {
+                all[i].1.insert("pairx", Tag::Int(x));
+                all[i].1.insert("pairz", Tag::Int(z));
+            }
+        }
+        Ok(all)
     }
 
     /// The Java state a block of the world reads as, its block entity
@@ -172,10 +226,12 @@ impl World {
         let read =
             layers.first().map_or_else(|| BlockState::new("minecraft:air"), |f| java_at(f, layers.get(1)));
         let entities = self.state_entities(dimension, at[0].div_euclid(16), at[2].div_euclid(16))?;
-        Ok(Some(match entities.iter().find(|(p, _)| *p == at) {
-            Some((_, e)) => crate::block_data::java_with_entity(read, e, at),
-            None => read,
-        }))
+        if let Some((_, e)) = entities.iter().find(|(p, _)| *p == at) {
+            return Ok(Some(crate::block_data::java_with_entity(read, e, at)));
+        }
+        let heads = crate::block_data::sticky_heads(&entities);
+        let here = heads.into_iter().filter(|(p, _)| *p == at);
+        Ok(Some(here.fold(read, |read, (_, facing)| crate::block_data::sticky_head(read, facing))))
     }
 
     /// A chunk as a Java chunk's NBT document ([`JAVA_DOCUMENT_VERSION`]),

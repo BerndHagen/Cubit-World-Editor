@@ -1028,8 +1028,10 @@ fn attribute_prefix_up(data: &mut Compound, _: &mut Report) {
 
 /// `minecraft:generic.max_health` as `minecraft:max_health`.
 pub(crate) fn attribute_ungrouped(id: &str) -> String {
+    // Plugins write names without minecraft:, which the game reads as with it.
+    let plain = id.strip_prefix("minecraft:").unwrap_or(id);
     for group in ["generic.", "player.", "zombie.", "horse."] {
-        if let Some(rest) = id.strip_prefix(&format!("minecraft:{group}")) {
+        if let Some(rest) = plain.strip_prefix(group) {
             return format!("minecraft:{rest}");
         }
     }

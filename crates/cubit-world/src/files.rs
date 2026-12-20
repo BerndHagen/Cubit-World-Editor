@@ -120,10 +120,11 @@ pub(crate) fn read_dir(dir: &Path) -> Result<Vec<PathBuf>> {
 /// Visits `dir` and every folder below it, without following links.
 pub(crate) fn walk(dir: &Path, visit: &mut dyn FnMut(&Path) -> Result<()>) -> Result<()> {
     visit(dir)?;
-    for path in read_dir(dir)? {
-        let is_dir = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir());
-        if is_dir {
-            walk(&path, visit)?;
+    for entry in std::fs::read_dir(dir).map_err(|e| Error::io(dir, e))? {
+        // The listing says what each is: asking for every file anew takes far longer.
+        let entry = entry.map_err(|e| Error::io(dir, e))?;
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            walk(&entry.path(), visit)?;
         }
     }
     Ok(())

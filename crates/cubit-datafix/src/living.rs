@@ -444,8 +444,13 @@ fn offers(data: &mut Compound, change: impl Fn(&mut Compound)) {
 // ----- 1.21.5: places and sizes of single kinds
 
 /// 1.21.2: kinds that look for a target as far as others, and a salmon's size.
-const FOLLOWS: [(&str, f64, f64); 4] =
-    [("bee", 48.0, 16.0), ("llama", 40.0, 16.0), ("villager", 48.0, 16.0), ("piglin_brute", 16.0, 12.0)];
+const FOLLOWS: [(&str, f64, f64); 5] = [
+    ("allay", 48.0, 16.0),
+    ("bee", 48.0, 16.0),
+    ("llama", 40.0, 16.0),
+    ("villager", 48.0, 16.0),
+    ("piglin_brute", 16.0, 12.0),
+];
 
 pub(crate) fn entity_1_21_2_up(data: &mut Compound, _: &mut Report) {
     if kind(data) == "salmon" && !data.contains_key("type") {

@@ -41,6 +41,21 @@ pub fn region_paths(folder: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+/// How many chunks each region of a `region` folder holds, by its name as
+/// `.mca`, where every chunk has a file of its own: told by the files'
+/// names, as there may be tens of thousands. `None` for any other folder.
+pub fn chunks_in_files(folder: &Path) -> io::Result<Option<BTreeMap<PathBuf, usize>>> {
+    if !is_block_folder(folder) || !list(folder)?.is_empty() {
+        return Ok(None);
+    }
+    let mut out = BTreeMap::new();
+    for (x, z) in chunk_files(folder)?.into_keys() {
+        let name = format!("r.{}.{}.mca", x.div_euclid(32), z.div_euclid(32));
+        *out.entry(folder.join(name)).or_default() += 1;
+    }
+    Ok((!out.is_empty()).then_some(out))
+}
+
 /// The bytes of a region file by its name as `.mca`: the file's own, or
 /// those of the older form that holds its chunks.
 pub fn read_region(path: &Path) -> io::Result<Vec<u8>> {
@@ -58,13 +73,22 @@ pub fn read_region(path: &Path) -> io::Result<Vec<u8>> {
     if files.iter().any(|p| p.extension().is_some_and(|e| e == "mcr")) {
         return std::fs::read(path.with_extension("mcr"));
     }
+    let Some(world) = folder.parent() else { return Err(missing) };
     let mut builder = RegionBuilder::new();
     let mut any = false;
-    let here = |x: i32, z: i32| (x.div_euclid(32), z.div_euclid(32)) == (rx, rz);
-    for ((x, z), file) in chunk_files(folder)?.into_iter().filter(|((x, z), _)| here(*x, *z)) {
-        let local = |v: i32| usize::try_from(v.rem_euclid(32)).unwrap_or(0);
-        let Some(index) = ChunkIndex::new(local(x), local(z)) else { continue };
-        let data = Cow::Owned(std::fs::read(&file)?);
+    // Each chunk's file is asked for by its name: a world played far and wide
+    // has thousands of folders, too many to look through for every region.
+    for i in 0..1024 {
+        let (lx, lz) = (i % 32, i / 32);
+        let (Some(x), Some(z)) = (rx.checked_mul(32), rz.checked_mul(32)) else { return Err(missing) };
+        let (x, z) = (x + lx, z + lz);
+        let data = match std::fs::read(chunk_file(world, x, z)) {
+            Ok(data) => Cow::Owned(data),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let local = |v: i32| usize::try_from(v).unwrap_or(0);
+        let Some(index) = ChunkIndex::new(local(lx), local(lz)) else { continue };
         builder.insert(
             index,
             StoredChunk { compression: Compression::Gzip, external: false, data, timestamp: 0 },
@@ -90,27 +114,76 @@ fn list(folder: &Path) -> io::Result<Vec<PathBuf>> {
     }
 }
 
+/// [`list`], and nothing for a file that only has a folder's name.
+fn folders(path: &Path) -> io::Result<Vec<PathBuf>> {
+    match list(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotADirectory => Ok(Vec::new()),
+        other => other,
+    }
+}
+
 /// Alpha's chunk files beside a `region` folder that is not there, by chunk.
 fn chunk_files(folder: &Path) -> io::Result<BTreeMap<(i32, i32), PathBuf>> {
     let mut found = BTreeMap::new();
     let Some(world) = folder.parent() else { return Ok(found) };
-    let digits = |p: &Path| {
-        let name = p.file_name().and_then(|n| n.to_str()).filter(|n| (1..=2).contains(&n.len()))?;
-        i32::from_str_radix(name, 36).ok().filter(|n| (0..64).contains(n))
-    };
-    for outer in list(world)? {
-        let Some(x_folder) = digits(&outer).filter(|_| outer.is_dir()) else { continue };
-        for inner in list(&outer)? {
-            let Some(z_folder) = digits(&inner).filter(|_| inner.is_dir()) else { continue };
-            for file in list(&inner)? {
+    let outer: Vec<(i32, PathBuf)> =
+        list(world)?.into_iter().filter_map(|p| Some((digits(&p)?, p))).collect();
+    // Up to 4,096 folders, each a wait for the disk: looked through side by side.
+    let part = outer.len().div_ceil(16).max(1);
+    let parts = std::thread::scope(|scope| {
+        let look = |part| scope.spawn(move || chunks_below(part));
+        let running: Vec<_> = outer.chunks(part).map(look).collect();
+        let gone = |_| Err(io::Error::other("a look through the chunk files failed"));
+        running.into_iter().map(|t| t.join().unwrap_or_else(gone)).collect::<io::Result<Vec<_>>>()
+    })?;
+    for part in parts {
+        found.extend(part);
+    }
+    Ok(found)
+}
+
+/// A folder's name as Alpha's numbers for them, 0 to 63 in base 36.
+fn digits(p: &Path) -> Option<i32> {
+    let name = p.file_name().and_then(|n| n.to_str()).filter(|n| (1..=2).contains(&n.len()))?;
+    i32::from_str_radix(name, 36).ok().filter(|n| (0..64).contains(n))
+}
+
+fn chunks_below(outer: &[(i32, PathBuf)]) -> io::Result<Vec<((i32, i32), PathBuf)>> {
+    let mut found = Vec::new();
+    for (x_folder, outer) in outer {
+        for inner in folders(outer)? {
+            let Some(z_folder) = digits(&inner) else { continue };
+            for file in folders(&inner)? {
                 let Some((x, z)) = chunk_file_name(&file) else { continue };
-                if (x.rem_euclid(64), z.rem_euclid(64)) == (x_folder, z_folder) {
-                    found.insert((x, z), file);
+                if (x.rem_euclid(64), z.rem_euclid(64)) == (*x_folder, z_folder) {
+                    found.push(((x, z), file));
                 }
             }
         }
     }
     Ok(found)
+}
+
+/// Where Alpha kept a chunk.
+fn chunk_file(world: &Path, x: i32, z: i32) -> PathBuf {
+    let folder = |v: i32| base36(v.rem_euclid(64));
+    world.join(folder(x)).join(folder(z)).join(format!("c.{}.{}.dat", base36(x), base36(z)))
+}
+
+fn base36(v: i32) -> String {
+    let mut rest = v.unsigned_abs();
+    let mut out = Vec::new();
+    loop {
+        out.push(char::from_digit(rest % 36, 36).unwrap_or('0'));
+        rest /= 36;
+        if rest == 0 {
+            break;
+        }
+    }
+    if v < 0 {
+        out.push('-');
+    }
+    out.iter().rev().collect()
 }
 
 /// Parses `c.<x>.<z>.dat`, both in base 36.
@@ -123,6 +196,18 @@ fn chunk_file_name(path: &Path) -> Option<(i32, i32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chunks_file_is_named_as_alpha_named_it() {
+        let w = Path::new("w");
+        for (x, z, name) in
+            [(0, 0, "0/0/c.0.0.dat"), (-13, 44, "1f/18/c.-d.18.dat"), (-65, 127, "1r/1r/c.-1t.3j.dat")]
+        {
+            let file = chunk_file(w, x, z);
+            assert_eq!(file, w.join(name));
+            assert_eq!(chunk_file_name(&file), Some((x, z)));
+        }
+    }
     use crate::Region;
 
     fn folder(name: &str) -> PathBuf {
@@ -160,6 +245,8 @@ mod tests {
         let names: Vec<_> =
             paths.iter().map(|p| p.file_name().unwrap().to_str().unwrap().to_owned()).collect();
         assert_eq!(names, ["r.-1.1.mca", "r.0.0.mca", "r.1.-1.mca"]);
+        let counts: Vec<usize> = chunks_in_files(&region).unwrap().unwrap().into_values().collect();
+        assert_eq!(counts, [1, 2, 1]);
         for (x, z) in chunks.map(|(x, z): (i32, i32)| (x, z)) {
             let path = region.join(format!("r.{}.{}.mca", i32::div_euclid(x, 32), i32::div_euclid(z, 32)));
             let read = Region::open(&path).unwrap();

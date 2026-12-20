@@ -17,7 +17,7 @@ mod writer;
 
 pub use compression::Compression;
 pub use error::{Error, Result};
-pub use older::{read_region, region_paths};
+pub use older::{chunks_in_files, read_region, region_paths};
 pub use region::{ChunkIndex, Region, StoredChunk, parse_region_name};
 pub use writer::{BuiltRegion, RegionBuilder};
 

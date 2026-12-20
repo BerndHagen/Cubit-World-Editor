@@ -196,3 +196,54 @@ fn bedrock_entities_are_copied_moved_and_cleared_and_saved() {
     stage.close().unwrap();
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// As a real world of 1.21.130 has it: the game left an arrow's key in the
+/// lists of chunks it flew through.
+#[test]
+fn an_entity_in_two_chunks_lists_is_sound_and_saved_once() {
+    let Some(source) = corpus_world() else {
+        eprintln!("no Bedrock world in the corpus; skipped");
+        return;
+    };
+    let root = scratch("twice");
+    let world_dir = root.join("world");
+    copy_dir(&source, &world_dir);
+    let mut world = cubit_bedrock::World::open(&world_dir).unwrap();
+    let all = world.actors().unwrap().actors;
+    let overworld = BedrockDimension::OVERWORLD;
+    let a = all.iter().find(|a| a.dimension == overworld).unwrap();
+    let (id, home) = (a.unique_id().unwrap(), a.chunk);
+    let key = cubit_bedrock::actors::storage_key_of(id);
+    let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+        .map(|(x, z)| (home.0 + x, home.1 + z))
+        .into_iter()
+        .find(|(x, z)| world.java_entity_document(overworld, *x, *z, 1).is_ok_and(|d| d.is_some()))
+        .unwrap();
+    let mut list = world.actor_list(overworld, beside.0, beside.1).unwrap().unwrap_or_default();
+    list.push(key);
+    let digp = cubit_bedrock::actors::digp_key(overworld, beside.0, beside.1);
+    world.db.write(&[cubit_leveldb::Change::Put(digp, list.concat())]).unwrap();
+    let report = cubit_bedrock::verify(&world);
+    assert!(report.ok(), "{:?}", report.failures);
+    let there = all.len();
+    drop(world);
+
+    let mut stage = Stage::open(&root.join("stage"), &world_dir).unwrap();
+    let source: String = [home, beside]
+        .iter()
+        .map(|(x, z)| format!("world.summon({}, 100, {}, 'armor_stand');", x * 16 + 8, z * 16 + 8))
+        .collect();
+    let input = cubit_world::script::ScriptInput { source: &source, settings: &[], seed: 1, name: "Stands" };
+    let region = Region::Box(Selection::between([0, 100, 0], [0, 100, 0]));
+    let run = stage.run_script(&input, Dimension::Overworld, &region, &Progress::new()).unwrap();
+    stage.apply(&run.operation.unwrap()).unwrap();
+    save(&stage, &world_dir);
+    let world = cubit_bedrock::World::open(&world_dir).unwrap();
+    let after = world.actors().unwrap().actors;
+    assert_eq!(after.iter().filter(|a| a.unique_id() == Some(id)).count(), 1, "once again");
+    assert_eq!(after.len(), there + 2);
+    assert!(cubit_bedrock::verify(&world).ok());
+    drop(world);
+    stage.close().unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+}

@@ -358,9 +358,10 @@ pub(crate) fn lock_text(lock: Option<&mut Tag>, f: fn(&Tag) -> Tag) {
 /// How long a record has played, alone.
 pub(crate) fn jukebox_up(data: &mut Compound, _: &mut Report) {
     if is(data, "jukebox") {
-        let [playing, start, now] = ["IsPlaying", "RecordStartTick", "TickCount"]
+        // Of a record that has stopped too, as the game does.
+        let [_, start, now] = ["IsPlaying", "RecordStartTick", "TickCount"]
             .map(|k| data.remove(k).and_then(|t| t.as_i64()).unwrap_or(0));
-        if playing != 0 && now > start {
+        if now > start {
             data.insert("ticks_since_song_started", Tag::Long(now - start));
         }
     }

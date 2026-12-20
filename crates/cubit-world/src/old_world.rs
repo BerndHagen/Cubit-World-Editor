@@ -24,6 +24,10 @@ pub fn era(world: &Path) -> Result<Option<Era>> {
         return Ok(None);
     }
     let level = crate::level_data(world)?;
+    // Before 1.2 no chunk needs to be looked at, of which an Alpha world has thousands of files.
+    if version < 100 && level.get_i64("version") != Some(19133) {
+        return Ok(None);
+    }
     // Before 1.9 what its chunks keep tells which one. Those saved last may be newer than the first.
     let chunk = if version < 100 { newest_chunk(world, &Layout::of(world)?)? } else { None };
     Ok(Era::of(version, &level, chunk.as_ref()))

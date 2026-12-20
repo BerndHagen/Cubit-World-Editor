@@ -156,8 +156,8 @@ fn seed(folder: &Path, data: &Compound) -> Option<i64> {
 fn folder_size(folder: &Path) -> Result<u64> {
     let mut total = 0u64;
     walk(folder, &mut |dir| {
-        for path in read_dir(dir)? {
-            if let Ok(meta) = std::fs::symlink_metadata(&path)
+        for entry in std::fs::read_dir(dir).map_err(|e| crate::Error::io(dir, e))?.flatten() {
+            if let Ok(meta) = entry.metadata()
                 && meta.is_file()
             {
                 total += meta.len();
@@ -174,12 +174,28 @@ fn region_counts(layout: &Layout) -> Result<RegionCounts> {
     for member in layout.member_dirs() {
         files.extend(region_files(&member)?);
     }
+    // Alpha's chunks, counted by their files' names.
+    let mut named = std::collections::BTreeMap::new();
+    let mut folders: Vec<&Path> = files.iter().filter_map(|(_, p)| p.parent()).collect();
+    folders.dedup();
+    for folder in folders {
+        named.extend(
+            cubit_anvil::chunks_in_files(folder)
+                .map_err(|e| crate::Error::io(folder, e))?
+                .unwrap_or_default(),
+        );
+    }
     for (kind, path) in files {
         match kind {
             RegionKind::Blocks => {
                 counts.block_files += 1;
-                let Ok(region) = Region::open(&path) else { continue };
-                let n = u32::try_from(region.chunks().count()).unwrap_or(0);
+                let n = if let Some(n) = named.get(&path) {
+                    *n
+                } else {
+                    let Ok(region) = Region::open(&path) else { continue };
+                    region.chunks().count()
+                };
+                let n = u32::try_from(n).unwrap_or(0);
                 counts.chunks += n;
                 // The game's dimensions by their folder in either layout; others,
                 // such as those of data packs, count only in the total.

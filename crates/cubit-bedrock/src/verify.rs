@@ -6,9 +6,9 @@
 //! ticks, `level.dat`, entities under `actorprefix` keys and every other
 //! value that is little-endian NBT (players, the scoreboard, villages, maps)
 //! are read and written back. Each chunk's list of entities (`digp`) must
-//! name entities that have records, each once; an entity no list names is
-//! counted apart, as the game does not load it. Other records are counted
-//! as kept unread.
+//! name entities that have records; one in several lists, as the game leaves
+//! arrows that flew off, and one no list names, which it does not load, are
+//! counted apart. Other records are counted as kept unread.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -33,6 +33,8 @@ pub const ENTITIES: &str = "Entities";
 pub const ENTITY_LISTS: &str = "Lists of entities";
 /// Entities no chunk's list names: kept, but the game does not load them.
 pub const UNLISTED_ENTITIES: &str = "Entities in no chunk's list";
+/// Entities the game left in more than one chunk's list.
+const OFTEN_LISTED: &str = "Entities in several chunks' lists";
 /// Every other value that is NBT: entities, players, the scoreboard, villages, maps.
 pub const OTHER_VALUES: &str = "Other values";
 
@@ -205,7 +207,8 @@ pub fn verify(world: &World) -> Report {
                 r.failures.push(format!("entity {} is in a chunk's list but has no record", hex(&storage)))
             }
             (1, true) => {}
-            (n, true) => r.failures.push(format!("entity {} is in {n} chunks' lists", hex(&storage))),
+            // The game leaves one behind where an arrow flies on through land it has not loaded.
+            (_, true) => *r.unread.entry(OFTEN_LISTED.to_owned()).or_default() += 1,
         }
     }
     r

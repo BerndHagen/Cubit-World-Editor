@@ -681,6 +681,10 @@ fn to_bedrock(
         n: &mut usize,
     ) -> Option<Vec<i32>> {
         let mut own = e.clone();
+        // Old versions gave mobs none, and one must be told from the other.
+        if crate::entity::uuid_of(&own).is_none() {
+            crate::entity::give_uuid(&mut own, cubit_bedrock::JAVA_DOCUMENT_VERSION);
+        }
         // A rider without a place of its own is where its vehicle is: the game seats it.
         let passengers: Vec<Compound> = match own.remove("Passengers") {
             Some(Tag::List(l)) => l
@@ -891,5 +895,19 @@ mod tests {
         let (back, _) = new.for_version(4189);
         assert_eq!(back.entities()[0].get_list("HandItems").map(cubit_nbt::List::len), Some(2));
         assert_eq!(old.for_version(4189).1.data_changed, 0, "the same version changes nothing");
+    }
+
+    /// Before 1.4 nothing had a UUID: a Beta world's mobs all became one.
+    #[test]
+    fn mobs_without_a_uuid_are_told_apart() {
+        let cow = cubit_nbt::snbt::parse("{id:\"minecraft:cow\",Pos:[0.5d,64.0d,0.5d]}").unwrap();
+        let cow = cow.as_compound().unwrap().clone();
+        let air = vec![BlockState::new("minecraft:air")];
+        let version = cubit_bedrock::JAVA_DOCUMENT_VERSION;
+        let clip = Clipboard::new([1; 3], air, vec![0], Vec::new(), vec![cow.clone(), cow], [0; 3], version);
+        let (clip, t) = clip.for_world(version, true, None);
+        let ids: Vec<_> = clip.entities().iter().map(crate::entity::uuid_of).collect();
+        assert_eq!((t.converted, ids.len()), (2, 2));
+        assert!(ids[0].is_some() && ids[0] != ids[1]);
     }
 }

@@ -302,12 +302,22 @@ impl World {
             }
         }
         let mut kept: BTreeSet<i64> = BTreeSet::new();
-        for s in &staged {
-            if let Some(id) = s.own
-                && !kept.insert(id)
-            {
-                return Err(refused(format!("entity {id} is staged twice")));
+        let mut twice = None;
+        let mut first: HashMap<i64, &Compound> = HashMap::new();
+        staged.retain(|s| {
+            let Some(id) = s.own else { return true };
+            if kept.insert(id) {
+                first.insert(id, s.bedrock);
+                return true;
             }
+            // The world may name one in several chunks' lists: it stays in the first.
+            if first.get(&id) != Some(&s.bedrock) {
+                twice = Some(id);
+            }
+            false
+        });
+        if let Some(id) = twice {
+            return Err(refused(format!("entity {id} is staged twice")));
         }
         let removed: Vec<i64> = before.keys().copied().filter(|id| !kept.contains(id)).collect();
 

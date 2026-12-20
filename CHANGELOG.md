@@ -2,7 +2,9 @@
 
 All notable changes to Cubit are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org/); until 1.0, a minor version may change how things work.
 
-## Unreleased
+## 0.2.0 - 2026-12-20
+
+Many more worlds open and can be edited, scripts, and the repair of data that 0.1.0 lost between Minecraft versions. If you copied builds between worlds of different versions with 0.1.0, or converted a world with it, look through the list under Fixed.
 
 ### Added
 
@@ -40,6 +42,16 @@ Also:
 
 - The 3D view could start inside a tree, or in the Nether inside rock; it starts in the open.
 - The player page of a world that is read only offered to change it.
+- Attributes a server plugin wrote without `minecraft:`, an allay's range and a stopped record's place come through an upgrade as the game brings them.
+- Check world called a healthy Bedrock world broken where the game had left an arrow in the lists of several chunks.
+
+### Known limitations
+
+- In Java worlds from before 1.13 and Bedrock worlds before the latest versions, fences, glass panes, iron bars, walls and redstone are drawn unjoined, as those worlds do not store how they join. Minecraft joins them as it loads the land; nothing is wrong in the world.
+- Java worlds from before 1.2 are shown, copied from and converted to Bedrock, but not changed. Paintings do not come along into Bedrock.
+- Land from before 1.13 in a newer Java world is shown and not edited; Minecraft's Optimize World upgrades it.
+- Scripts for WorldEdit (CraftScripts) do not run as they are, as they use WorldEdit's own names.
+- Windows 10 and 11, 64-bit, only. The installer is not code-signed, so Windows SmartScreen may warn before it runs.
 
 ## 0.1.0 - 2026-12-19
 

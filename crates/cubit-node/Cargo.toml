@@ -13,6 +13,7 @@ authors.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+cubit-script.workspace = true
 cubit-world.workspace = true
 cubit-nbt.workspace = true
 cubit-chunk.workspace = true

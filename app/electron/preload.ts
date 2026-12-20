@@ -92,6 +92,13 @@ const api: CubitApi = {
       return () => ipcRenderer.off('world:verify-progress', wrapped);
     },
   },
+  scripts: {
+    list: () => invoke('scripts:list'),
+    info: (source) => invoke('scripts:info', source),
+    save: (name, source, replace) => invoke('scripts:save', name, source, replace),
+    openFolder: () => invoke('scripts:open-folder'),
+    help: () => invoke('scripts:help'),
+  },
   structures: {
     list: (folder) => invoke('structures:list', folder),
     chooseFolder: () => invoke('structures:choose-folder'),
@@ -143,6 +150,8 @@ const api: CubitApi = {
     removalCounts: (op) => invoke('editor:removal-counts', op),
     previewRemoveEntities: (op) => invoke('editor:preview-remove-entities', op),
     removeEntities: (op) => invoke('editor:remove-entities', op),
+    previewScript: (op) => invoke('editor:preview-script', op),
+    script: (op) => invoke('editor:script', op),
     previewRestore: (op) => invoke('editor:preview-restore', op),
     restore: (op) => invoke('editor:restore', op),
     previewBrush: (op) => invoke('editor:preview-brush', op),

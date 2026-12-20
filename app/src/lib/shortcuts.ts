@@ -67,6 +67,7 @@ export const VIEW_SHORTCUTS: ShortcutGroup[] = [
       { keys: 'Shift+G', does: 'Terrain' },
       { keys: 'Y', does: 'Biome' },
       { keys: 'Shift+T', does: 'Formula' },
+      { keys: 'Shift+Y', does: 'Script' },
       { keys: 'K', does: 'Stack' },
       { keys: 'Shift+K', does: 'Revolve' },
       { keys: 'V', does: 'Move' },

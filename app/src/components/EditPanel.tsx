@@ -50,6 +50,8 @@ import { biomeLabel } from '../lib/biomes';
 import { Icon } from './Icon';
 import { NumberField } from './NumberField';
 import { ProgressBar } from './ProgressBar';
+import { ScriptSection } from './ScriptSection';
+import type { Scripts } from './useScripts';
 import './EditPanel.css';
 
 interface Props {
@@ -111,6 +113,8 @@ interface Props {
   /** The expression a biome is held to; empty for none. */
   biomeFormula: Pick<FormulaSettings, 'text' | 'origin'>;
   onBiomeFormula(f: Pick<FormulaSettings, 'text' | 'origin'>): void;
+  /** The Script mode: the scripts, the one chosen and what is chosen for it. */
+  scripts: Scripts;
   /** Revolve: how many stand around the axis, the selection the first, and the axis, x and z. */
   revolveCount: number;
   onRevolveCount(n: number): void;
@@ -302,7 +306,7 @@ export function editProblem(
 ): string | null {
   if (!selected) return 'Select blocks first: a box, a lasso or the magic wand.';
   if (mode === 'smooth') return check(ground);
-  if (mode === 'stack' || mode === 'revolve' || mode === 'formula' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore' || mode === 'place' || mode === 'terrain') return null;
+  if (mode === 'stack' || mode === 'revolve' || mode === 'formula' || mode === 'script' || mode === 'biome' || mode === 'naturalize' || mode === 'delete' || mode === 'restore' || mode === 'place' || mode === 'terrain') return null;
   if (mode === 'fluids') return fluids && !fluids.water && !fluids.lava ? 'Choose water, lava or both.' : null;
   // A move's "Leave behind" and hollowing's "Fill the inside with" are blocks, empty for air.
   if (mode === 'move' || mode === 'hollow') return leave.trim() ? blocksProblem(leave) : null;
@@ -325,6 +329,7 @@ const MODE_TITLE: Record<Mode, [string, string]> = {
   terrain: ['Terrain', 'Shift G'],
   biome: ['Biome', 'Y'],
   formula: ['Formula', 'Shift T'],
+  script: ['Script', 'Shift Y'],
   stack: ['Stack', 'K'],
   revolve: ['Revolve', 'Shift K'],
   move: ['Move', 'V'],
@@ -1817,6 +1822,9 @@ export function EditPanel(props: Props) {
     </section>
   );
 
+  /** A script that asks for blocks: the palette fills its setting. */
+  const scripted = mode === 'script' && !painting && !placing && !ruler && props.scripts.active !== null;
+
   const idleText = painting
     ? 'Each stroke is one operation. Nothing is written until you save.'
     : 'Nothing is written until you save.';
@@ -1854,6 +1862,7 @@ export function EditPanel(props: Props) {
           {mode === 'terrain' && terrainModeSection}
           {mode === 'biome' && biomeSection}
           {mode === 'formula' && formulaSection}
+          {mode === 'script' && <ScriptSection scripts={props.scripts} biomes={props.biomes} sheet={props.palette?.sheet ?? null} />}
           {mode === 'revolve' && revolveSection}
           {mode === 'stack' && stackSection}
           {mode === 'move' && moveSection}
@@ -1960,15 +1969,15 @@ export function EditPanel(props: Props) {
           )}
         </div>
       )}
-      {props.palette && (painting ? pencil || brush.action === 'paint' || brush.action === 'splatter' : placing || (!ruler && (mode === 'fill' || mode === 'replace' || mode === 'overlay' || (mode === 'formula' && f.action === 'generate')))) && (
+      {props.palette && (painting ? pencil || brush.action === 'paint' || brush.action === 'splatter' : placing || (!ruler && (mode === 'fill' || mode === 'replace' || mode === 'overlay' || scripted || (mode === 'formula' && f.action === 'generate')))) && (
         <BlockPalette
           entries={props.palette.entries}
           tabs={props.palette.tabs}
           sheet={props.palette.sheet}
           version={props.era ?? props.palette.version}
           recent={props.recent}
-          current={rows[activeRow]?.block ?? ''}
-          onPick={props.onPick}
+          current={scripted ? props.scripts.values[props.scripts.active!] ?? '' : (rows[activeRow]?.block ?? '')}
+          onPick={scripted ? props.scripts.pick : props.onPick}
         />
       )}
     </aside>

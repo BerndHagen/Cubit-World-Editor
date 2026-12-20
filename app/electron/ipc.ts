@@ -10,17 +10,18 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvo
 
 import type { ConvertResult, ConvertTarget, FormulaOrigin, GearSlot, HoleChoice, MobTableEntry, ObjectSlot, SpawnerKey, WorldInfo, BiomeMap, BiomeOperation, DataEdit, DataValue, DetailsChange, EnchantmentTableEntry, ItemDetails, ItemIcons, ItemTableEntry, PaletteEntry, PlaceInfo, PlayerData, RawFileEntry, RawNode, RespawnPoint, SnbtValue, TextLine, WorldData } from '../src/shared/api';
 import { PLACE_DATA_VERSION, type GamePlaceKind, type GamePlacement } from '../src/shared/api';
-import type { ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ChunkData, ChunkOperation, ChunkPart, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
+import type { ScriptInfo, ScriptOperation, ScriptSetting, ClipboardFit, ClipboardInfo, CopyResult, Dimension, BrushOperation, EditOperation, EditResult, MoveOperation, OverlayOperation, Palette, TerrainOperation, PasteOperation, PickHit, PlayerFace, PlayerList, ChunkData, ChunkOperation, ChunkPart, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RegionSpec, RemoveEntitiesOperation, RestoreOperation, SignSide, SmoothOperation, StackOperation, VerifyFinding, VerifyResult, ViewerInfo, WorldPictureResult, WorldPreviewResult } from '../src/shared/api';
 import { jarsFor, localJarsFor } from './gameAssets';
 import { EULA_URL, GAME_SUCCESS, type GameProgress, type GameServers } from './gameServer';
 import { logError, logPath } from './log';
 import { EYE_HEIGHT } from '../src/lib/players';
 import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
+import { SCRIPT_BYTES, type ScriptLibrary } from './scripts';
 import { STRUCTURE_EXTENSIONS, type StructureLibrary } from './structures';
 import type { Updates } from './updates';
 import type { WorldPictures } from './worldPictures';
-import type { Native, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeChunkOperation, NativeObjectEditSpec, NativeObjectKey, NativeObjectOperation, NativeRegion, NativeRemoveEntitiesOperation, NativeRestoreOperation, NativeSignSide, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeConvertJob, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
+import type { Native, NativeScriptOperation, NativeClipboardInfo, NativeDetailsSpec, NativeItemDetails, NativeRawNode, NativeTextLine, NativeTextLineSpec, NativeCopyResult, NativeEditOperation, NativeEditor, NativeEditResult, NativeBiomeOperation, NativeMoveOperation, NativeOverlayOperation, NativePasteOperation, NativeChunkOperation, NativeObjectEditSpec, NativeObjectKey, NativeObjectOperation, NativeRegion, NativeRemoveEntitiesOperation, NativeRestoreOperation, NativeSignSide, NativeSmoothOperation, NativeStackOperation, NativeTerrainOperation, NativeBrushOperation, NativePaletteEntry, NativePaletteLayer, NativeVerifyFinding, NativeConvertJob, NativeVerifyJob, NativeViewer, NativeViewerTextures } from './native';
 
 const MAX_ICON_BYTES = 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -190,8 +191,19 @@ export function middleChunk(positions: ArrayLike<number>): [number, number] {
   return best;
 }
 
+/** What a script says of itself, as the page gets it: what is not there null. */
+export function scriptInfo(native: Native, source: string): ScriptInfo {
+  const i = native.scriptInfo(source);
+  return {
+    name: i.name ?? null,
+    about: i.about ?? null,
+    settings: i.settings.map((s) => ({ key: s.key, label: s.label, kind: s.kind as ScriptSetting['kind'], first: s.first, least: s.least ?? null, most: s.most ?? null, choices: s.choices })),
+    problem: i.problem ?? null,
+  };
+}
+
 export function registerIpc(win: BrowserWindow, native: Native, library: WorldLibrary, structures: StructureLibrary, pictures: WorldPictures, games: GameServers,
-  updates: Updates, isTrustedUrl: (url: string) => boolean): void {
+  updates: Updates, scripts: ScriptLibrary, isTrustedUrl: (url: string) => boolean): void {
   const trusted = (event: IpcMainInvokeEvent) => {
     const frame = event.senderFrame;
     if (!frame || frame !== win.webContents.mainFrame || !isTrustedUrl(frame.url)) {
@@ -237,6 +249,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const notices = await fs.readFile(path.join(resources, 'THIRD-PARTY-NOTICES.txt'), 'utf8').catch(() => null);
     return { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, logFile: logPath(), notices, source: SOURCE_URL };
   });
+  handle('scripts:help', () => shell.openExternal(`${SOURCE_URL}/blob/main/docs/scripts.md`));
   handle('about:open-source', () => shell.openExternal(SOURCE_URL));
   handle('updates:state', () => updates.state());
   handle('updates:daily', () => updates.daily());
@@ -1078,7 +1091,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   const result = (r: NativeEditResult, e: NativeEditor): EditResult => {
     const changed = r.changed.map((c) => ({ dimension: c.dimension as Dimension, x: c.x, z: c.z }));
     if (viewer && changed.length) viewer.forget(changed.flatMap((c) => [c.x, c.z]));
-    return { summary: r.summary ?? null, cancelled: r.cancelled, changed, history: e.history(), notes: r.notes ?? [] };
+    return { summary: r.summary ?? null, cancelled: r.cancelled, changed, history: e.history(), notes: r.notes ?? [], failed: r.failed ?? null };
   };
   /** Waits for an editor step, sending its progress to the page while it runs. */
   const withProgress = async <T>(event: IpcMainInvokeEvent, e: NativeEditor, step: Promise<T>): Promise<T> => {
@@ -1406,7 +1419,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       try {
         op.generated = await generatedWorld(event, e, op, place);
       } catch (error) {
-        if (error instanceof GenerationCancelled) return { summary: null, cancelled: true, changed: [], history: e.history(), notes: [] };
+        if (error instanceof GenerationCancelled) return { summary: null, cancelled: true, changed: [], history: e.history(), notes: [], failed: null };
         throw error;
       }
     }
@@ -1571,6 +1584,34 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   handle('editor:remove-entities', (event, op) => {
     const e = requireEditor();
     return tracked(event, e, e.removeEntities(removeOpOf(op)));
+  });
+  /** A script's run as the page sends it: its text, what its settings are, and where. */
+  const scriptOf = (value: unknown): NativeScriptOperation => {
+    const v = value as Partial<ScriptOperation> | null;
+    if (!v || typeof v.name !== 'string' || v.name.length > 200 || typeof v.source !== 'string' || v.source.length > SCRIPT_BYTES) throw new Error('Running a script needs a name and its text, at most 1 MB');
+    if (!Array.isArray(v.settings) || v.settings.length > 200 || !v.settings.every((s) => typeof s?.key === 'string' && typeof s.value === 'string' && s.value.length <= 10_000)) throw new Error('A script\'s settings are keys and values');
+    if (!Number.isInteger(v.seed) || v.seed! < 0 || v.seed! > 0xffffffff) throw new Error('A script\'s seed is a whole number');
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), source: v.source, settings: v.settings.map((s) => ({ key: s.key, value: s.value })), seed: v.seed! };
+  };
+  handle('editor:preview-script', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.previewScript(scriptOf(op)));
+  });
+  handle('editor:script', (event, op) => {
+    const e = requireEditor();
+    return tracked(event, e, e.script(scriptOf(op)));
+  });
+  handle('scripts:list', () => scripts.list());
+  handle('scripts:info', (_e, value) => {
+    const source = requireString(value, 'script');
+    if (source.length > SCRIPT_BYTES) throw new Error('A script is text of at most 1 MB');
+    return scriptInfo(native, source);
+  });
+  handle('scripts:save', (_e, name, source, replace) => scripts.save(name, source, replace));
+  // The folder alone: the system would run a script it was asked to open.
+  handle('scripts:open-folder', async () => {
+    const failure = await shell.openPath(await scripts.ready());
+    if (failure) throw new Error(failure);
   });
   handle('editor:preview-restore', (event, op) => restoreStep(event, false, op));
   handle('editor:restore', (event, op) => restoreStep(event, true, op));

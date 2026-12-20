@@ -89,6 +89,8 @@ Usage:
                                 blocks, entities and points of interest, each
                                 tag a line, then each section's kinds of
                                 block and biome
+  cubit script <file.js>       Show what a script is for and the settings it
+                                takes, and whether it reads as a script
   cubit structure <file> count [blocks]
                                 How many of each block the file holds
   cubit structure <file> [<out-file>]
@@ -195,6 +197,12 @@ Usage:
                [raw|center|at=x,y,z] [nether|end]
                                 each block taken from where the expression
                                 leaves x, y and z, such as y-=0.2*sin(x*5)
+      script <file.js> <x1> <y1> <z1> <x2> <y2> <z2> [<setting>=<value>]...
+                             [seed=<n>] [nether|end]
+                                run a script over the box and stage what it
+                                sets as one operation; docs/scripts.md tells
+                                what scripts can do. It reaches nothing but
+                                the world
       revolve <x1> <y1> <z1> <x2> <y2> <z2> <count> <x> <z> [nether|end]
                                 the box repeated to count copies evenly around
                                 an upright axis; 10 is the middle of block 10,
@@ -430,6 +438,7 @@ fn main() -> ExitCode {
         ["structure", file, "count", rest @ ..] if rest.len() <= 1 && rest.iter().all(|w| *w == "blocks") => {
             structure_count(Path::new(file), !rest.is_empty())
         }
+        ["script", file] => script_info(Path::new(file)),
         ["structure", file] => structure_info(Path::new(file)),
         ["structure", file, out] => structure_convert(Path::new(file), Path::new(out)),
         ["game-world", world, dest, rest @ ..] => game_world(Path::new(world), Path::new(dest), rest),
@@ -1483,6 +1492,66 @@ fn print_summary(verb: &str, s: &Summary) {
     }
 }
 
+/// What a script says of itself.
+fn script_info(file: &Path) -> Result<bool> {
+    let source = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    if let Some(e) = cubit_world::script::problem(&source) {
+        eprintln!("{}: {e}", file.display());
+        return Ok(false);
+    }
+    let head = cubit_script::Head::read(&source)?;
+    println!("{}", head.name.as_deref().unwrap_or("No name"));
+    if let Some(about) = &head.about {
+        println!("{about}");
+    }
+    for s in &head.settings {
+        println!("  {}={}\t{}\t{}", s.key, s.kind.first(), s.kind.name(), s.label);
+    }
+    Ok(true)
+}
+
+/// Runs a script over a box and prints what it prints; nothing where it changes nothing.
+fn run_script(stage: &Stage, file: &Path, rest: &[&str]) -> Result<Option<Operation>> {
+    let source = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let (corners, rest) =
+        rest.split_at_checked(6).ok_or("script needs a file and a box: x1 y1 z1 x2 y2 z2")?;
+    let v: [i32; 6] = whole_numbers(corners)?;
+    let (mut settings, mut seed, mut dimension) = (Vec::new(), 1, None);
+    for word in rest {
+        match word.split_once('=') {
+            Some(("seed", n)) => seed = n.parse().map_err(|_| format!("{n} is not a whole number"))?,
+            Some((key, value)) => settings.push((key.to_owned(), value.to_owned())),
+            None => dimension = Some(word),
+        }
+    }
+    let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
+    let name = file.file_stem().map_or_else(|| "Script".to_owned(), |n| n.to_string_lossy().into_owned());
+    let input = cubit_world::script::ScriptInput { source: &source, settings: &settings, seed, name: &name };
+    let show = |lines: &[String]| lines.iter().for_each(|l| println!("{l}"));
+    match stage.run_script(&input, parse_dimension(dimension)?, &region, &Progress::new()) {
+        Ok(run) => {
+            show(&run.lines);
+            if run.more_lines > 0 {
+                println!("... and {} more lines", run.more_lines);
+            }
+            if run.operation.is_none() {
+                let missed = match run.ungenerated {
+                    0 => String::new(),
+                    n => format!("; the game has not generated {n} of the chunks it would change"),
+                };
+                println!("{name}: nothing changed{missed}.");
+            }
+            Ok(run.operation)
+        }
+        Err(e) => {
+            if let cubit_world::script::ScriptFailure::Script { lines, .. } = &e {
+                show(lines);
+            }
+            Err(format!("{}: {e}", file.display()).into())
+        }
+    }
+}
+
 /// How many found blocks `cubit stage ... find` lists.
 const FOUND_SHOWN: usize = 50;
 
@@ -1811,6 +1880,14 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
+            print_summary("Would change", &preview(&stage, op)?);
+        }
+        ["script", file, rest @ ..] => {
+            let Some(op) = run_script(&stage, Path::new(file), rest)? else { return Ok(true) };
+            print_summary("Staged", &apply(&mut stage, op)?);
+        }
+        ["preview", "script", file, rest @ ..] => {
+            let Some(op) = run_script(&stage, Path::new(file), rest)? else { return Ok(true) };
             print_summary("Would change", &preview(&stage, op)?);
         }
         ["preview", "import", file, rest @ ..] => {

@@ -8,12 +8,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, session } from 'electron';
 
-import { registerIpc } from './ipc';
+import { registerIpc, scriptInfo } from './ipc';
 import { logError } from './log';
 import { WorldLibrary } from './library';
 import { loadNative } from './native';
 import { Settings } from './settings';
 import { GameServers } from './gameServer';
+import { ScriptLibrary } from './scripts';
 import { StructureLibrary } from './structures';
 import { Updates } from './updates';
 import { WorldPictures } from './worldPictures';
@@ -90,7 +91,8 @@ async function createWindow(): Promise<void> {
   const structures = new StructureLibrary(settings, path.join(app.getPath('userData'), 'structure-pictures'));
   const pictures = new WorldPictures(path.join(app.getPath('userData'), 'world-pictures'));
   const games = new GameServers(settings, native);
-  registerIpc(win, native, library, structures, pictures, games, new Updates(settings, app.getVersion()), isTrustedUrl);
+  const scripts = new ScriptLibrary(path.join(app.getPath('userData'), 'scripts'), (source) => scriptInfo(native, source));
+  registerIpc(win, native, library, structures, pictures, games, new Updates(settings, app.getVersion()), scripts, isTrustedUrl);
 
   if (devServer) await win.loadURL(devServer);
   else await win.loadFile(indexFile);

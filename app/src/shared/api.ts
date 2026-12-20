@@ -1197,6 +1197,52 @@ export interface EditResult {
   history: HistoryEntry[];
   /** What the user should know about what was done, as sentences: for a restore, what the backup did not have or what changed form. */
   notes: string[];
+  /** Why a script did not run to its end, with the line; nothing changed, and `notes` are what it printed until then. */
+  failed: string | null;
+}
+
+/** One thing a script asks for before it runs, from its `@setting` lines. */
+export interface ScriptSetting {
+  key: string;
+  label: string;
+  kind: 'number' | 'integer' | 'text' | 'yesno' | 'choice' | 'block' | 'blocks' | 'biome';
+  /** What it is at first, as text; `yes` or `no` for a yes or no. */
+  first: string;
+  least: number | null;
+  most: number | null;
+  /** What a choice offers. */
+  choices: string[];
+}
+
+/** What a script says of itself in the comments at its top, and why it cannot run. */
+export interface ScriptInfo {
+  name: string | null;
+  about: string | null;
+  settings: ScriptSetting[];
+  /** `line` counts from 1; 0 where the problem stands nowhere in the text. */
+  problem: { message: string; line: number } | null;
+}
+
+/** A script of the user's: its file's name without `.js`, and its text. */
+export interface ScriptFile {
+  file: string;
+  source: string;
+  info: ScriptInfo;
+}
+
+export interface ScriptFolder {
+  folder: string;
+  files: ScriptFile[];
+}
+
+/** A run of a script over a region. The same text, settings and seed make the same. */
+export interface ScriptOperation {
+  name: string;
+  dimension: Dimension;
+  region: RegionSpec;
+  source: string;
+  settings: { key: string; value: string }[];
+  seed: number;
 }
 
 /** One operation of the history. */
@@ -1433,6 +1479,18 @@ export interface CubitApi {
    * Staged editing of one world: edits are kept apart from it, with undo and
    * redo, and written only by `save`. The viewer shows the staged world.
    */
+  scripts: {
+    /** The user's scripts, by name. */
+    list(): Promise<ScriptFolder>;
+    /** What a script's text says of itself, and whether it reads as a script. */
+    info(source: string): Promise<ScriptInfo>;
+    /** Saves a script under a name; one there already only with `replace`. */
+    save(name: string, source: string, replace: boolean): Promise<ScriptFolder>;
+    /** Opens the scripts' folder in the file manager. */
+    openFolder(): Promise<void>;
+    /** Opens the guide to writing scripts in the browser. */
+    help(): Promise<void>;
+  };
   structures: {
     /** The structure files of `folder`, or of the library's own folder when null. */
     list(folder: string | null): Promise<StructureFolder>;
@@ -1518,6 +1576,10 @@ export interface CubitApi {
     /** The world's backups, newest first, Bedrock worlds' included: what a region can be restored from. */
     backups(): Promise<BackupInfo[]>;
     /** Restoring a region from a backup: what it would change, and staged. */
+    /** Runs a script and counts what it would change. */
+    previewScript(op: ScriptOperation): Promise<EditResult>;
+    /** Runs a script and stages what it makes as one step. */
+    script(op: ScriptOperation): Promise<EditResult>;
     previewRestore(op: RestoreOperation): Promise<EditResult>;
     restore(op: RestoreOperation): Promise<EditResult>;
     previewMove(op: MoveOperation): Promise<EditResult>;

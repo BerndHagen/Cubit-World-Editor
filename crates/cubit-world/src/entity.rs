@@ -99,6 +99,19 @@ fn set_uuid(c: &mut Compound, uuid: u128) {
     }
 }
 
+/// Gives an entity a UUID in the form of version `data_version`.
+pub(crate) fn give_uuid(c: &mut Compound, data_version: i32) {
+    // 20w10a, before 1.16: one int array in place of two longs.
+    const INT_ARRAY: i32 = 2504;
+    if data_version >= INT_ARRAY {
+        c.insert("UUID", Tag::IntArray(vec![0; 4]));
+    } else {
+        c.insert("UUIDMost", Tag::Long(0));
+        c.insert("UUIDLeast", Tag::Long(0));
+    }
+    set_uuid(c, random_uuid());
+}
+
 /// A random version 4 UUID.
 pub(crate) fn random_uuid() -> u128 {
     let mut out = 0u128;

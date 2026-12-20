@@ -172,6 +172,23 @@ export interface NativeEditResult {
   changed: { dimension: string; x: number; z: number }[];
   cancelled: boolean;
   notes: string[];
+  failed?: string | null;
+}
+
+export interface NativeScriptOperation {
+  name: string;
+  dimension: Dimension;
+  region: NativeRegion;
+  source: string;
+  settings: { key: string; value: string }[];
+  seed: number;
+}
+
+export interface NativeScriptInfo {
+  name?: string | null;
+  about?: string | null;
+  settings: { key: string; label: string; kind: string; first: string; least?: number | null; most?: number | null; choices: string[] }[];
+  problem?: { message: string; line: number } | null;
 }
 
 export interface NativeObjectKey {
@@ -479,6 +496,8 @@ export interface NativeEditor {
   removalCounts(op: NativeRemoveEntitiesOperation): Promise<{ id: string; count: number }[]>;
   previewRemoveEntities(op: NativeRemoveEntitiesOperation): Promise<NativeEditResult>;
   removeEntities(op: NativeRemoveEntitiesOperation): Promise<NativeEditResult>;
+  previewScript(op: NativeScriptOperation): Promise<NativeEditResult>;
+  script(op: NativeScriptOperation): Promise<NativeEditResult>;
   previewRestore(op: NativeRestoreOperation): Promise<NativeEditResult>;
   restore(op: NativeRestoreOperation): Promise<NativeEditResult>;
   previewBrush(op: NativeBrushOperation): Promise<NativeEditResult>;
@@ -502,6 +521,7 @@ export interface NativeEditor {
 }
 
 export interface Native {
+  scriptInfo(source: string): NativeScriptInfo;
   scanWorlds(folder: string): Promise<NativeScanEntry[]>;
   /** Drops the edits staged for a world; the world is not touched. */
   discardStaged(folder: string): Promise<void>;

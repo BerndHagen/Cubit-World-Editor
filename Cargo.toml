@@ -20,6 +20,7 @@ cubit-world = { path = "crates/cubit-world" }
 cubit-session = { path = "crates/cubit-session" }
 cubit-leveldb = { path = "crates/cubit-leveldb" }
 cubit-bedrock = { path = "crates/cubit-bedrock" }
+cubit-script = { path = "crates/cubit-script" }
 flate2 = "1"
 
 # Hashing and compression are far too slow unoptimised, even in tests and
@@ -37,6 +38,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.cubit-mesh]
+opt-level = 3
+
+[profile.dev.package.cubit-script]
 opt-level = 3
 
 [workspace.lints.rust]

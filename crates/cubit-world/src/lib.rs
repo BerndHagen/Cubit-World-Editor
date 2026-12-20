@@ -33,6 +33,7 @@ pub mod players;
 pub mod raw_data;
 pub mod region;
 pub mod respawn;
+pub mod script;
 pub mod shape;
 pub mod stage;
 pub mod structure;

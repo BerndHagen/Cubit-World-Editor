@@ -639,6 +639,85 @@ pub struct EditResult {
     /// What the user should know about what was done, as sentences: for a
     /// restore, what the backup did not have or what changed form.
     pub notes: Vec<String>,
+    /// Why a script did not run to its end, with the line; it changed nothing,
+    /// and `notes` are what it printed until then.
+    pub failed: Option<String>,
+}
+
+/// A script over a region ([`cubit_world::script`]).
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct ScriptOperation {
+    /// Its name in the history where the script gives itself none.
+    pub name: String,
+    pub dimension: String,
+    pub region: RegionSpec,
+    pub source: String,
+    /// What its settings are, by key; the others are as the script has them.
+    pub settings: Vec<ScriptValue>,
+    /// Starts its random numbers.
+    pub seed: u32,
+}
+
+/// What one setting of a script is, as text.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct ScriptValue {
+    pub key: String,
+    pub value: String,
+}
+
+/// What a script says of itself ([`cubit_script::Head`]), and why it cannot run.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct ScriptInfo {
+    pub name: Option<String>,
+    pub about: Option<String>,
+    pub settings: Vec<ScriptSetting>,
+    pub problem: Option<ScriptProblem>,
+}
+
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct ScriptProblem {
+    pub message: String,
+    /// From 1; 0 where it stands nowhere in the script.
+    pub line: u32,
+}
+
+/// One thing a script asks for.
+#[napi(object)]
+#[derive(Clone, Debug)]
+pub struct ScriptSetting {
+    pub key: String,
+    pub label: String,
+    /// `number`, `integer`, `text`, `yesno`, `choice`, `block`, `blocks` or `biome`.
+    pub kind: String,
+    /// What it is at first, as text: `yes` or `no` for a yes or no.
+    pub first: String,
+    pub least: Option<f64>,
+    pub most: Option<f64>,
+    /// What a choice offers.
+    pub choices: Vec<String>,
+}
+
+/// Reads what a script says of itself, and whether it is one.
+#[napi]
+pub fn script_info(source: String) -> ScriptInfo {
+    use cubit_script::{Head, Kind};
+    let problem =
+        cubit_world::script::problem(&source).map(|e| ScriptProblem { message: e.message, line: e.line });
+    let head = Head::read(&source).unwrap_or_default();
+    let settings = head.settings.iter().map(|s| {
+        let (least, most) = match &s.kind {
+            Kind::Number { least, most, .. } => (*least, *most),
+            _ => (None, None),
+        };
+        let choices = if let Kind::Choice(all) = &s.kind { all.clone() } else { Vec::new() };
+        let (kind, first) = (s.kind.name().to_owned(), s.kind.first());
+        ScriptSetting { key: s.key.clone(), label: s.label.clone(), kind, first, least, most, choices }
+    });
+    ScriptInfo { settings: settings.collect(), name: head.name, about: head.about, problem }
 }
 
 /// How far the running step has come: chunks, or for a magic wand the
@@ -1149,8 +1228,23 @@ enum Step {
         spec: RestoreSpec,
         apply: bool,
     },
+    /// What a script makes, built by running it.
+    Script {
+        spec: ScriptSpec,
+        apply: bool,
+    },
     Undo,
     Redo,
+}
+
+#[derive(Debug)]
+struct ScriptSpec {
+    name: String,
+    dimension: Dimension,
+    region: Region,
+    source: String,
+    settings: Vec<(String, String)>,
+    seed: u64,
 }
 
 #[derive(Debug)]
@@ -1382,7 +1476,13 @@ impl Task for EditTask {
         let mut stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let step = self.step.take().ok_or_else(|| error("this edit ran already"))?;
         let (_guard, progress) = RunningGuard::start(&self.running);
-        let none = || EditResult { summary: None, changed: Vec::new(), cancelled: false, notes: Vec::new() };
+        let none = || EditResult {
+            summary: None,
+            changed: Vec::new(),
+            cancelled: false,
+            notes: Vec::new(),
+            failed: None,
+        };
         let mut notes = Vec::new();
         // An edit held to the global mask says so in the history.
         let global = self.global_mask.clone();
@@ -1402,15 +1502,46 @@ impl Task for EditTask {
                     notes = n;
                     if apply { Step::Apply(op) } else { Step::Preview(op) }
                 }
+                Step::Script { spec, apply } => {
+                    use cubit_world::script::{ScriptFailure, ScriptInput};
+                    let input = ScriptInput {
+                        source: &spec.source,
+                        settings: &spec.settings,
+                        seed: spec.seed,
+                        name: &spec.name,
+                    };
+                    let run = match stage.run_script(&input, spec.dimension, &spec.region, &progress) {
+                        Ok(run) => run,
+                        Err(ScriptFailure::World(e)) => return Err(e),
+                        Err(ScriptFailure::Script { error, lines }) => {
+                            let failed = Some(error.to_string());
+                            return Ok(EditResult { notes: lines, failed, ..none() });
+                        }
+                    };
+                    notes = run.lines;
+                    if run.more_lines > 0 {
+                        notes.push(format!("... and {} more lines", run.more_lines));
+                    }
+                    let Some(op) = run.operation else {
+                        let summary = Summary {
+                            name: spec.name.clone(),
+                            ungenerated: run.ungenerated,
+                            ..Summary::default()
+                        };
+                        return Ok(EditResult { summary: Some((&summary).into()), notes, ..none() });
+                    };
+                    if apply { Step::Apply(op) } else { Step::Preview(op) }
+                }
                 other => other,
             };
             Ok(match step {
-                Step::Stack { .. } | Step::Move { .. } | Step::Restore { .. } => none(),
+                Step::Stack { .. } | Step::Move { .. } | Step::Restore { .. } | Step::Script { .. } => none(),
                 Step::Preview(op) => EditResult {
                     summary: Some((&stage.preview_with(&held(op), &progress)?).into()),
                     changed: Vec::new(),
                     cancelled: false,
                     notes: std::mem::take(&mut notes),
+                    failed: None,
                 },
                 Step::Apply(op) => {
                     let before = stage.applied();
@@ -1426,6 +1557,7 @@ impl Task for EditTask {
                         changed: chunks,
                         cancelled: false,
                         notes: std::mem::take(&mut notes),
+                        failed: None,
                     }
                 }
                 Step::Undo => match stage.undo_with(&progress)? {
@@ -1434,6 +1566,7 @@ impl Task for EditTask {
                         changed: changed(&stage.history()[stage.applied()].chunks),
                         cancelled: false,
                         notes: Vec::new(),
+                        failed: None,
                     },
                     None => none(),
                 },
@@ -1443,6 +1576,7 @@ impl Task for EditTask {
                         changed: changed(&stage.history()[stage.applied() - 1].chunks),
                         cancelled: false,
                         notes: Vec::new(),
+                        failed: None,
                     },
                     None => none(),
                 },
@@ -1513,6 +1647,7 @@ impl Task for CopyTask {
                         changed: chunks,
                         cancelled: false,
                         notes: Vec::new(),
+                        failed: None,
                     });
                 }
                 // A cut stopped while clearing keeps nothing: neither the copy nor the change.
@@ -2088,6 +2223,17 @@ impl Editor {
         })
     }
 
+    fn script_spec(&self, op: ScriptOperation) -> Result<ScriptSpec> {
+        Ok(ScriptSpec {
+            dimension: dimension(&op.dimension)?,
+            region: region(&op.region, &self.wand)?,
+            name: op.name,
+            source: op.source,
+            settings: op.settings.into_iter().map(|s| (s.key, s.value)).collect(),
+            seed: u64::from(op.seed),
+        })
+    }
+
     fn task(&self, step: Step) -> AsyncTask<EditTask> {
         AsyncTask::new(EditTask {
             stage: self.stage.clone(),
@@ -2272,6 +2418,18 @@ impl Editor {
     #[napi]
     pub fn restore(&self, op: RestoreOperation) -> Result<AsyncTask<EditTask>> {
         Ok(self.task(Step::Restore { spec: self.restore_spec(&op)?, apply: true }))
+    }
+
+    /// Runs a script over a region and counts what it would change.
+    #[napi]
+    pub fn preview_script(&self, op: ScriptOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Script { spec: self.script_spec(op)?, apply: false }))
+    }
+
+    /// Runs a script over a region and stages what it makes as one operation.
+    #[napi]
+    pub fn script(&self, op: ScriptOperation) -> Result<AsyncTask<EditTask>> {
+        Ok(self.task(Step::Script { spec: self.script_spec(op)?, apply: true }))
     }
 
     /// Counts what a move would change.

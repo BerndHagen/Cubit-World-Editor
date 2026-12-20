@@ -154,6 +154,8 @@ try {
   await field('Move by X').press('Enter');
   await page.keyboard.press('Control+Enter');
   await waitChanges(3).catch(() => {});
+  // The field follows the selection a frame after the history shows the step.
+  await page.waitForFunction(() => document.querySelector('input[aria-label="From X"]')?.value === '-244', null, { timeout: 5000 }).catch(() => {});
   const moved = Number(await field('From X').inputValue());
   check('A move takes both, and the selection follows', moved === -244, `From X ${moved}`);
   await page.getByRole('button', { name: /^Fill/ }).first().click();

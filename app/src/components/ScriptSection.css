@@ -1,0 +1,141 @@
+.script-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.script-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.script-field > label {
+  color: var(--text-soft);
+}
+
+.script-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  align-items: center;
+  padding: 1px;
+  border-radius: var(--radius-sm);
+}
+
+.script-text.blocks {
+  grid-template-columns: 22px minmax(0, 1fr);
+}
+
+/* The setting the palette fills. */
+.script-text.active {
+  background: var(--accent-tint);
+}
+
+.script-links {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0 0 -6px;
+}
+
+.script-fields .edit-field-row {
+  grid-template-columns: minmax(0, 1fr) 72px;
+}
+
+.script-again {
+  margin-top: 6px;
+}
+
+.script-printed {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--input);
+  font-size: var(--text-sm);
+  line-height: 17px;
+  user-select: text;
+}
+
+.script-editor {
+  display: flex;
+  flex-direction: column;
+  width: min(920px, calc(100vw - 48px));
+  height: min(720px, calc(100vh - 80px));
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 45%);
+}
+
+.script-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.script-editor-head h2 {
+  margin: 0 8px 0 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.script-editor-head .edit-block {
+  width: 260px;
+}
+
+.script-editor-text {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  background: var(--input);
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+.script-editor-lines {
+  margin: 0;
+  padding: 8px 8px 8px 12px;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-align: right;
+  border-right: 1px solid var(--line);
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.script-editor-text textarea {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre;
+  overflow: auto;
+  tab-size: 2;
+}
+
+.script-editor-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.script-editor-state {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-muted);
+  line-height: 18px;
+}

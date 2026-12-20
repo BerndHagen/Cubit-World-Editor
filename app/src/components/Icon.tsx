@@ -54,6 +54,8 @@ const paths = {
   hollow: 'M2 2h12v12H2zM5.5 5.5h5v5h-5z',
   naturalize: 'M2 7.5h12M2 10.5h12M2 13.5h12M3.5 7.5l1-3 1 3M7 7.5l1-4 1 4M10.5 7.5l1-3 1 3',
   deleteChunks: 'M2 2h12v12H2zM8 2v12M2 8h12M10 10l3 3M13 10l-3 3',
+  // A page of lines with a run mark: scripts.
+  script: 'M3 1.5h7l3 3v3M3 1.5v13h4.5M5.5 5h4M5.5 8h3M9.5 9.5l4.5 2.5-4.5 2.5z',
   // A drop over a level surface: draining and settling water and lava.
   formula: 'M2 13.5c2 0 2.4-1.3 3-5l.6-3.5c.4-2.2 1.2-3 2.9-2.7M3.5 6.5h5M9 8.5l4.5 5M13.5 8.5l-4.5 5',
   revolve: 'M8 6.5v3M6.8 1.5h2.4v2.4H6.8zM6.8 12.1h2.4v2.4H6.8zM1.5 6.8h2.4v2.4H1.5zM12.1 6.8h2.4v2.4h-2.4z',

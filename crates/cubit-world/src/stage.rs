@@ -110,9 +110,14 @@ impl Pattern {
         Ok(Self { entries, total })
     }
 
-    pub(crate) fn pick(&self, [x, y, z]: [i32; 3]) -> &BlockState {
+    pub(crate) fn pick(&self, p: [i32; 3]) -> &BlockState {
+        &self.entries[self.pick_place(p)].0
+    }
+
+    /// Which of its blocks, in their order, a position gets.
+    pub(crate) fn pick_place(&self, [x, y, z]: [i32; 3]) -> usize {
         if self.entries.len() == 1 {
-            return &self.entries[0].0;
+            return 0;
         }
         // SplitMix64 of the position: well spread, the same on every run.
         let mut h = i64::from(x).cast_unsigned().wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -124,13 +129,13 @@ impl Pattern {
         h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
         h ^= h >> 31;
         let mut point = h % self.total;
-        for (state, weight) in &self.entries {
+        for (i, (_, weight)) in self.entries.iter().enumerate() {
             if point < u64::from(*weight) {
-                return state;
+                return i;
             }
             point -= u64::from(*weight);
         }
-        &self.entries[self.entries.len() - 1].0
+        self.entries.len() - 1
     }
 }
 
@@ -140,7 +145,7 @@ pub use crate::mask::Mask;
 /// A block of a chunk saved at `saved_by`, in the form of game version
 /// `version`: with every property, and by that version's name. A world played
 /// since an upgrade keeps chunks of older versions where nobody went again.
-fn seen_as(block: &BlockState, saved_by: i32, version: i32) -> Cow<'_, BlockState> {
+pub(crate) fn seen_as(block: &BlockState, saved_by: i32, version: i32) -> Cow<'_, BlockState> {
     if saved_by != version
         && let Some(state) =
             crate::clipboard::state_between(&cubit_registry::complete(block, saved_by), saved_by, version)
@@ -165,7 +170,7 @@ fn stored_as(block: &BlockState, version: i32, saved_by: i32) -> Cow<'_, BlockSt
 /// The data of a chunk's block entity in the form of `version`. Before
 /// 1.13.2 a trapped chest's was a chest's, which later versions put to no
 /// trapped chest: it is named for its block.
-fn seen_data(b: &cubit_chunk::BlockEntity<'_>, chunk: &Chunk, version: i32) -> Compound {
+pub(crate) fn seen_data(b: &cubit_chunk::BlockEntity<'_>, chunk: &Chunk, version: i32) -> Compound {
     const TRAPPED: i32 = 1624;
     let mut data = data_as(b.nbt(), chunk.data_version(), version);
     if chunk.data_version() < TRAPPED
@@ -210,8 +215,27 @@ fn block_of(chunk: &Chunk, [x, y, z]: [i32; 3], version: i32) -> Option<BlockSta
     Some(seen_as(block, chunk.data_version(), version).into_owned())
 }
 
+/// Sets the biome of a block's cell by name, or of the cells of its column at
+/// these heights; whether that changed anything. A chunk from before 1.18
+/// stores its version's number for it.
+fn set_biome(chunk: &mut Chunk, [x, z]: [usize; 2], y: i32, layers: Option<&[i32]>, name: &str) -> bool {
+    let biome = if chunk.biome_storage() == Some(cubit_chunk::BiomeStorage::Sections) {
+        cubit_chunk::StoredBiome::Name(name)
+    } else {
+        match cubit_registry::biomes(chunk.data_version()).id_of(name) {
+            Some(id) => cubit_chunk::StoredBiome::Id(id),
+            None => return false,
+        }
+    };
+    match layers {
+        // Every one of them, whichever changes.
+        Some(layers) => layers.iter().filter(|layer| chunk.set_biome(x, **layer, z, biome)).count() > 0,
+        None => chunk.set_biome(x, y, z, biome),
+    }
+}
+
 /// The biome at a position of a chunk, by name.
-fn biome_of(chunk: &Chunk, [x, y, z]: [i32; 3]) -> Option<String> {
+pub(crate) fn biome_of(chunk: &Chunk, [x, y, z]: [i32; 3]) -> Option<String> {
     if (x.div_euclid(16), z.div_euclid(16)) != chunk.position() {
         return None;
     }
@@ -588,6 +612,8 @@ pub enum Edit {
     /// The region's entities the filter takes removed, riders with them
     /// (WorldEdit's `/remove` and `/butcher`).
     RemoveEntities(crate::objects::RemoveFilter),
+    /// Everything a script set ([`crate::script`]), worked out beforehand.
+    Script(Arc<crate::script::Made>),
 }
 
 /// The largest radius of a [`Hole`].
@@ -2485,7 +2511,13 @@ impl Stage {
             | Edit::Prune { .. }
             | Edit::SetObject { .. }
             | Edit::Chunk(_)
+            | Edit::Script(_)
             | Edit::RemoveEntities(_) => None,
+        };
+        // What a script made.
+        let made = match &op.edit {
+            Edit::Script(made) => Some(made),
+            _ => None,
         };
         // A biome edit: what its chunks store for the biome, and which biomes it replaces.
         let biome_edit = match &op.edit {
@@ -2537,12 +2569,14 @@ impl Stage {
         let cleared: Option<&Region> = match &op.edit {
             Edit::Cut | Edit::Restore { .. } | Edit::RemoveEntities(_) => Some(&op.region),
             Edit::Move { from, .. } => Some(from),
+            Edit::Script(made) if !made.removed.is_empty() => Some(&op.region),
             _ => None,
         };
         let clear_entities = cleared.is_some();
         // Which of the cleared region's entities go: all, but for a removal by kind.
         let taken = |e: &cubit_chunk::Entity<'_>| match &op.edit {
             Edit::RemoveEntities(filter) => filter.removes(e.nbt()),
+            Edit::Script(made) => crate::objects::uuid_of(e.nbt()).is_some_and(|u| made.removed.contains(&u)),
             _ => true,
         };
         // A move reads only the chunks it comes from and goes to, not those
@@ -2580,7 +2614,14 @@ impl Stage {
                 }
             }
         }
-        let chunks: Vec<(i32, i32)> = sel.chunks().collect();
+        if let Some(made) = made {
+            placed_entities.extend(made.added.iter().map(|(at, all)| (*at, all.clone())));
+        }
+        // A script's work lies in its own chunks, however far apart they are.
+        let chunks: Vec<(i32, i32)> = match made {
+            Some(made) => made.touched.clone(),
+            None => sel.chunks().collect(),
+        };
         progress.begin(chunks.len());
         let awaiting = AtomicU64::new(0);
         let absent: Mutex<BTreeMap<String, u64>> = Mutex::default();
@@ -2610,7 +2651,7 @@ impl Stage {
             else {
                 return Ok(Outcome::Ungenerated);
             };
-            if chunk.awaits_depths() && sel.min[1] < 0 && !test.is_empty() {
+            if made.is_none() && chunk.awaits_depths() && sel.min[1] < 0 && !test.is_empty() {
                 awaiting.fetch_add(1, Ordering::Relaxed);
             }
             let smoothed = match &smoothing {
@@ -2656,7 +2697,17 @@ impl Stage {
             };
             let mut biome_cells: HashSet<[i32; 3]> = HashSet::new();
             let mut biome_changes = 0u64;
-            for y in sel.min[1]..=sel.max[1] {
+            if let Some(made) = made {
+                for (_, ([x, y, z], name)) in made.chunks.get(&(cx, cz)).into_iter().flat_map(|c| &c.biomes) {
+                    let name = made.biome_names.get(*name as usize).map_or("", String::as_str);
+                    let at = [local(*x), local(*z)];
+                    let layers = by_column.then_some(column_layers.as_slice());
+                    biome_changes += u64::from(set_biome(&mut chunk, at, *y, layers, name));
+                }
+            }
+            // What is worked out beforehand by place needs no look at every block.
+            let heights = if made.is_some() { 0..0 } else { sel.min[1]..sel.max[1] + 1 };
+            for y in heights {
                 if !holds_blocks(&chunk, y) {
                     continue;
                 }
@@ -2741,6 +2792,7 @@ impl Stage {
                                 | Edit::Prune { .. }
                                 | Edit::SetObject { .. }
                                 | Edit::Chunk(_)
+                                | Edit::Script(_)
                                 | Edit::RemoveEntities(_),
                                 _,
                             ) => {}
@@ -2784,27 +2836,9 @@ impl Stage {
                                         continue;
                                     }
                                 }
-                                // A chunk from before 1.18 stores its version's number for it.
-                                let biome = match storage {
-                                    Some(cubit_chunk::BiomeStorage::Sections) => {
-                                        cubit_chunk::StoredBiome::Name(&target.name)
-                                    }
-                                    _ => match cubit_registry::biomes(chunk.data_version())
-                                        .id_of(&target.name)
-                                    {
-                                        Some(id) => cubit_chunk::StoredBiome::Id(id),
-                                        None => continue,
-                                    },
-                                };
-                                if by_column {
-                                    let mut any = false;
-                                    for &layer in &column_layers {
-                                        any |= chunk.set_biome(lx, layer, lz, biome);
-                                    }
-                                    biome_changes += u64::from(any);
-                                } else if chunk.set_biome(lx, y, lz, biome) {
-                                    biome_changes += 1;
-                                }
+                                let layers = by_column.then_some(column_layers.as_slice());
+                                let set = set_biome(&mut chunk, [lx, lz], y, layers, &target.name);
+                                biome_changes += u64::from(set);
                             }
                         }
                     }
@@ -2820,6 +2854,16 @@ impl Stage {
                     }
                 }
                 blocks.extend(planned.blocks.iter().map(|(p, s)| (*p, s)));
+            }
+            if let Some(made) = made {
+                for (at, (data, same)) in made.chunks.get(&(cx, cz)).into_iter().flat_map(|c| &c.data) {
+                    let data = data_as(data, self.world_version, chunk.data_version());
+                    entities.push(Clipboard::placed_entity(&data, *at));
+                    if *same {
+                        same_block.insert(*at);
+                    }
+                }
+                blocks.extend(made.blocks((cx, cz)));
             }
             if let Edit::Overlay { pattern, layers, .. } = &op.edit {
                 for z in z0..=z1 {
@@ -2967,6 +3011,7 @@ impl Stage {
             })
         })?;
         summary.awaiting = awaiting.into_inner();
+        summary.ungenerated = made.map_or(0, |m| m.ungenerated);
         summary.absent = absent.into_inner().unwrap_or_else(PoisonError::into_inner);
         let mut changed: BTreeSet<(i32, i32)> = BTreeSet::new();
         let mut generated: HashSet<(i32, i32)> = HashSet::new();
@@ -2979,7 +3024,8 @@ impl Stage {
                 generated.insert((cx, cz));
             }
             match outcome {
-                Outcome::Ungenerated => summary.ungenerated += 1,
+                // A script's are told with it: it looks at chunks beside those it changes.
+                Outcome::Ungenerated => summary.ungenerated += u64::from(made.is_none()),
                 Outcome::Unchanged => {}
                 Outcome::Changed { blocks, entities, biomes, lost: l, gained: g, outside } => {
                     summary.blocks += blocks;
@@ -3089,6 +3135,14 @@ impl Stage {
             return Err(refuse(biome));
         }
         Ok(BiomeTarget { name: biome.to_owned(), only: only.map(|o| o.iter().cloned().collect()) })
+    }
+
+    /// Why a biome cannot be set in this world.
+    pub(crate) fn check_biome(&self, biome: &str) -> Result<()> {
+        if self.bedrock.is_some() && cubit_registry::bedrock::bedrock_biome(biome).is_none() {
+            return Err(stage_error(format!("Bedrock has no biome {biome}")));
+        }
+        self.biome_target(biome, None).map(|_| ())
     }
 
     /// Every chunk the world keeps, by dimension and region file.
@@ -5712,7 +5766,7 @@ fn chunk_block(chunk: &Chunk, p: [i32; 3]) -> Option<&BlockState> {
 /// `Level` layout (before 1.18), else from its lowest to its highest section
 /// with blocks (the game stores every section of its height since 1.18); from
 /// 0 where the game has still to make what is below.
-fn chunk_heights(chunk: &Chunk) -> Option<(i32, i32)> {
+pub(crate) fn chunk_heights(chunk: &Chunk) -> Option<(i32, i32)> {
     match chunk.layout() {
         cubit_chunk::Layout::Level => Some((0, 255)),
         cubit_chunk::Layout::Flat => {

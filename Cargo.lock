@@ -95,6 +95,7 @@ dependencies = [
  "cubit-chunk",
  "cubit-nbt",
  "cubit-registry",
+ "cubit-script",
  "cubit-session",
  "cubit-world",
 ]
@@ -148,6 +149,7 @@ dependencies = [
  "cubit-mesh",
  "cubit-nbt",
  "cubit-registry",
+ "cubit-script",
  "cubit-session",
  "cubit-world",
  "napi",
@@ -162,6 +164,10 @@ dependencies = [
  "cubit-chunk",
  "cubit-nbt",
 ]
+
+[[package]]
+name = "cubit-script"
+version = "0.1.0"
 
 [[package]]
 name = "cubit-session"
@@ -183,6 +189,7 @@ dependencies = [
  "cubit-leveldb",
  "cubit-nbt",
  "cubit-registry",
+ "cubit-script",
  "cubit-session",
  "flate2",
 ]

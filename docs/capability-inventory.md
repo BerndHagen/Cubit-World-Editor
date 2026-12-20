@@ -118,7 +118,7 @@ Sources, read in full on 2026-12-08:
 | Undo, redo, kept across sessions, cancellable jobs | WorldEdit `/undo`, `/redo` | **Have** (staged until saved) |
 | Search for a block in the palette by name or tag | WorldEdit `/searchitem` | **Have** |
 | Find a block in the world | (MCEdit Unified) | **Have** (2026-12-15): blocks by name and state in a dimension or the selection, unsaved edits included, counted, the nearest listed and marked in the view, Go to each (`cubit stage ... find`) |
-| Scripts or plugins | WorldEdit CraftScripts; Amulet Python operations | **Missing** |
+| Scripts or plugins | WorldEdit CraftScripts; Amulet Python operations | **Have** (2026-12-20): scripts in JavaScript's syntax over a selection (Shift+Y, `cubit stage ... script`), with settings as a form, an editor, printed output and six that come with Cubit; blocks, masks, biomes, block data, items, signs and entities of Java and Bedrock worlds; one undoable step; run by Cubit's own interpreter without files, network or other programs, with limits on memory and always cancellable ([guide](scripts.md)). No plugins of native code: such a one could do anything on the computer |
 | Command line | (neither) | **Have** (`cubit stage`, `set-block`, `verify`) |
 
 ## What this says
@@ -134,5 +134,5 @@ Cubit's base is strong where the two references are weak: exact writing with a c
 7. Chunks: done (delete, prune, and every stored tag of a Java chunk on Chunk data).
 8. Brushes: features (raise, lower, erode, dilate, morph, gravity, snow, splatter, extinguish, heightmap, stamping the copy, forests and single trees, flora and the state cycler done).
 9. Backups: done (whole worlds and selections).
-10. Scripting.
+10. Scripting: done.
 11. Java before 1.13: chunk tags, players and land from the seed, and shapes settled as the game settles them (reading and editing done).

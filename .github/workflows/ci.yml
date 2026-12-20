@@ -24,6 +24,9 @@ jobs:
         env:
           # The session lock is checked against a real Java FileChannel lock.
           CUBIT_REQUIRE_JAVA: "1"
+      # Cubit's script interpreter against Node.js, the same programs run by both.
+      - if: matrix.os == 'ubuntu-latest'
+        run: node tools/gate/script.mjs --programs 10000
 
   app:
     runs-on: windows-latest

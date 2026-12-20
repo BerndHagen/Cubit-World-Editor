@@ -60,6 +60,7 @@ import { boxLines, editName, entityAt, keyText, nearOf, objectBox, sameKey, stat
 import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_WORDS, NO_PINS, pinsFor, togglePin, type Pins } from '../lib/biomes';
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
+import { useScripts } from './useScripts';
 import { Splitter, usePanelSize } from './Splitter';
 import { useContextMenu } from './ContextMenu';
 import { ShortcutsDialog } from './ShortcutsDialog';
@@ -338,6 +339,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [backups, setBackups] = useState<BackupInfo[] | null>(null);
   const [restoreBackup, setRestoreBackup] = useState<string | null>(null);
   const [restoreNotes, setRestoreNotes] = useState<string[]>([]);
+  const scripts = useScripts(mode === 'script');
   const [restoreFrom, setRestoreFrom] = useState<'backup' | 'seed'>('backup');
   /** When the user agreed to the Minecraft EULA, which running the game's server asks; undefined until read. */
   const [eulaAccepted, setEulaAccepted] = useState<string | null | undefined>(undefined);
@@ -989,7 +991,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setPreview(null);
     setEditNote(null);
     setRestoreNotes([]);
-  }, [terrainAction, brush, restoreBackup, restoreFrom, placeKind, placeId, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, formula, biomeFormula, revolveCount, revolveAxis, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
+  }, [scripts.chosen, scripts.values, scripts.seed, terrainAction, brush, restoreBackup, restoreFrom, placeKind, placeId, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, formula, biomeFormula, revolveCount, revolveAxis, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -1033,7 +1035,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         if (r.cancelled) setEditNote('Cancelled; nothing changed.');
         else {
           after?.(r);
-          if (kind === 'apply' && r.summary && r.summary.blocks === 0 && r.summary.entities === 0 && r.summary.deleted === 0 && r.summary.biomes === 0) setEditNote(unchanged);
+          const missing = r.summary?.ungenerated ?? 0;
+          const where = missing > 0 ? ` ${formatCount(missing)} ${missing === 1 ? 'chunk is' : 'chunks are'} not generated and left alone.` : '';
+          if (kind === 'apply' && r.summary && r.summary.blocks === 0 && r.summary.entities === 0 && r.summary.deleted === 0 && r.summary.biomes === 0) setEditNote(unchanged + where);
           else if (kind === 'apply' && r.summary && r.summary.removed.length > 0) setEditNote(`Removed ${removedText(r.summary.removed)}, with what they held. Undo brings them back.`);
           if (kind === 'apply' && r.summary && r.summary.absent.length > 0) setEditNote(`Left out, as this world's Minecraft does not have it: ${absentText(r.summary.absent, 5)}.`);
         }
@@ -1188,7 +1192,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     ? placingProblem()
     : mode === 'paste'
       ? pasteProblem(clipboard, pasteAt)
-      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave, fluids, masks.check) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'formula' ? formulaProblem : mode === 'revolve' ? (revolveAxis ? null : 'Say where the axis is: X and Z.') : mode === 'biome' ? (biomeTrouble ?? (biomeFormula.text.trim() ? expressions.check(biomeFormula.text) : null)) : mode === 'restore' ? restoreProblem : mode === 'place' ? placeProblem : null)));
+      : (editProblem(mode, region !== null, rows, mask, ground, overlayOn, mode === 'hollow' ? hollowInside : moveLeave, fluids, masks.check) ?? (mode === 'move' ? moveProblem(moveBy) : mode === 'formula' ? formulaProblem : mode === 'script' ? scripts.problem : mode === 'revolve' ? (revolveAxis ? null : 'Say where the axis is: X and Z.') : mode === 'biome' ? (biomeTrouble ?? (biomeFormula.text.trim() ? expressions.check(biomeFormula.text) : null)) : mode === 'restore' ? restoreProblem : mode === 'place' ? placeProblem : null)));
   const canRun = ready && problem === null;
   /** The operation the inspector describes, as the step that previews it and the one that applies it, and what follows applying it. */
   const currentSteps = (): { name: string; preview(): Promise<EditResult>; apply(): Promise<EditResult>; after?(): void } | null => {
@@ -1223,6 +1227,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       const op = biomeOperation(dimension, held, biome, biomeOnly);
       return { name: op.name, preview: () => api.editor.previewBiome(op), apply: () => api.editor.setBiome(op) };
     }
+    if (mode === 'script') return scripts.steps(dimension, region);
     if (mode === 'formula' && formula.action === 'generate') {
       const op = generateOperation(dimension, bounds, region, formula, rows);
       return { name: op.name, preview: () => api.editor.preview(op), apply: () => api.editor.apply(op) };
@@ -2068,7 +2073,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'g') chooseMode('smooth');
     else if (key === 'k') chooseMode(e.shiftKey ? 'revolve' : 'stack');
     else if (key === 't') chooseMode(e.shiftKey ? 'formula' : 'overlay');
-    else if (key === 'y') chooseMode('biome');
+    else if (key === 'y') chooseMode(e.shiftKey ? 'script' : 'biome');
     else if (key === 'v') chooseMode('move');
     else if (e.key === 'Backspace' && tool === 'lasso' && shape && shape.kind !== 'wand') setShape(lassoUndo(shape));
     else if (e.key === 'Backspace' && tool === 'line' && linePoints.length > 0) setLinePoints(linePoints.slice(0, -1));
@@ -2881,6 +2886,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <ToolButton icon="place" label="Game feature" keys="Shift+P" detail="Has the game place one of its features or structures in the selection: a tree, an ore vein, a village, a temple." pressed={!inspectsTool && mode === 'place'} onClick={() => chooseMode('place')} />
         <ToolButton icon="biome" label="Biome" keys="Y" detail="Sets the biome of the selection; the brush paints biomes too." pressed={!inspectsTool && mode === 'biome'} onClick={() => chooseMode('biome')} />
         <ToolButton icon="formula" label="Formula" keys="Shift+T" detail="Makes a shape from an expression of x, y and z, or deforms the selection by one." pressed={!inspectsTool && mode === 'formula'} onClick={() => chooseMode('formula')} />
+        <ToolButton icon="script" label="Script" keys="Shift+Y" detail="Runs a script over the selection: one of Cubit's, such as a gradient, a maze or hills, or your own." pressed={!inspectsTool && mode === 'script'} onClick={() => chooseMode('script')} />
         <ToolButton icon="stack" label="Stack" keys="K" pressed={!inspectsTool && mode === 'stack'} onClick={() => chooseMode('stack')} />
         <ToolButton icon="revolve" label="Revolve" keys="Shift+K" detail="Repeats the selection evenly around an upright axis." pressed={!inspectsTool && mode === 'revolve'} onClick={() => chooseMode('revolve')} />
         <ToolButton icon="move" label="Move" keys="V" detail="Moves the selection's blocks, block data and entities." pressed={!inspectsTool && mode === 'move'} onClick={() => chooseMode('move')} />
@@ -3186,6 +3192,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         restoreBackup={restoreBackup}
         onRestoreBackup={setRestoreBackup}
         restoreNotes={restoreNotes}
+        scripts={scripts}
         restoreFrom={restoreFrom}
         onRestoreFrom={setRestoreFrom}
         gameVersion={world.version ?? null}

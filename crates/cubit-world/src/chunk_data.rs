@@ -9,7 +9,8 @@
 //! game drops or misreads. The blocks and biomes of a section are packed
 //! numbers; they are told as kinds with their counts and changed by
 //! [`ChunkEdit::ReplaceBlock`] and [`ChunkEdit::ReplaceBiome`], after the
-//! changes to tags. A chunk must still read as one once changed.
+//! changes to tags. A chunk must still read as one once changed. Bedrock's
+//! chunks are told in [`crate::bedrock_chunk`].
 
 use std::collections::BTreeMap;
 
@@ -84,6 +85,10 @@ pub struct ChunkData {
     /// Lowest and highest surface block, where the chunk keeps its height map.
     pub surface: Option<(i32, i32)>,
     pub data_version: Option<i32>,
+    /// Of a Bedrock chunk: what the game keeps of it for itself, shown only,
+    /// its size, and the number of the chunk's form.
+    pub records: Option<(RawNode, u64)>,
+    pub form: Option<i64>,
 }
 
 /// What a tag is to this page; `None` for one changed like any other.

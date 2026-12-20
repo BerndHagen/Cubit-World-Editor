@@ -2797,6 +2797,8 @@ pub struct ChunkDataView {
     pub data_version: Option<i32>,
     /// Its version's name, such as `1.21.11`.
     pub version: Option<String>,
+    /// Of a Bedrock chunk, the number of its form.
+    pub form: Option<i32>,
 }
 
 #[derive(Debug)]
@@ -2821,12 +2823,15 @@ impl Task for ChunkDataTask {
             parts: d
                 .parts
                 .into_iter()
-                .map(|p| ChunkPart {
-                    part: p.part.name().to_owned(),
-                    root: crate::raw_node_info(p.tree),
-                    bytes: p.bytes as f64,
+                .map(|p| (p.part.name(), p.tree, p.bytes))
+                .chain(d.records.map(|(tree, bytes)| ("records", tree, bytes)))
+                .map(|(part, tree, bytes)| ChunkPart {
+                    part: part.to_owned(),
+                    root: crate::raw_node_info(tree),
+                    bytes: bytes as f64,
                 })
                 .collect(),
+            form: d.form.and_then(|f| i32::try_from(f).ok()),
             sections: d
                 .sections
                 .into_iter()

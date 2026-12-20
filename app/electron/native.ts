@@ -252,6 +252,7 @@ export interface NativeChunkData {
   surface?: number[];
   dataVersion?: number;
   version?: string;
+  form?: number;
 }
 
 export interface NativeChunkOperation {

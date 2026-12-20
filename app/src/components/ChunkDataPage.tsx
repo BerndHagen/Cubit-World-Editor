@@ -1,9 +1,10 @@
 /**
- * Chunk data: everything the game stores of one chunk of a Java world, on a
- * page of its own over the world view. On the left a map of the land around
+ * Chunk data: everything the game stores of one chunk, on a page of its own
+ * over the world view. On the left a map of the land around
  * it to go from chunk to chunk, and what the chunk is; in the middle its
  * tags as Raw data shows a file's (its blocks and land, its mobs and items,
- * its points of interest), or its sections as kinds of block and biome with
+ * its points of interest; of a Bedrock chunk its block data, its mobs and
+ * items, and the records only the game changes), or its sections as kinds of block and biome with
  * their counts, each kind replaced at once; on the right the changes
  * waiting. Apply makes them one step of the editor's history, undone like
  * any other; the world is written when the view saves.
@@ -12,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '../api';
 import { biomeLabel } from '../lib/biomes';
-import { carriedState, chunkEdits, describeChunkTag, FIXED_WHY, landPixels, PACKED_WHY, PART_FOLDER, PART_LABEL, projectSection, replacementKey, sectionWords, splitState, withReplacement, type Replacement } from '../lib/chunkData';
+import { BEDROCK_FIXED_WHY, carriedState, chunkEdits, describeChunkTag, FIXED_WHY, landPixels, PACKED_WHY, PART_FOLDER, partLabel, projectSection, replacementKey, sectionWords, splitState, withReplacement, type Replacement } from '../lib/chunkData';
 import { formatCount } from '../lib/format';
 import { kindName } from '../lib/objects';
 import { duration, regionFile } from '../lib/places';
@@ -139,12 +140,14 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
 
   // ----- Tags: changes as Raw data makes them, each part a file.
   const parts = data?.parts ?? [];
+  const bedrock = world.edition === 'bedrock';
+  const labelOf = useCallback((file: string) => partLabel(file as ChunkPart, bedrock) ?? file, [bedrock]);
   const source = useMemo<RawSource>(
     () => ({
       list: async () => parts.map((p) => ({ file: p.part, bytes: p.bytes })),
       read: async (file) => {
         const p = parts.find((x) => x.part === file);
-        if (!p) throw new Error(`the game keeps no ${PART_LABEL[file as ChunkPart]?.toLowerCase() ?? file} of this chunk`);
+        if (!p) throw new Error(`the game keeps no ${labelOf(file).toLowerCase()} of this chunk`);
         return p.root;
       },
     }),
@@ -153,7 +156,7 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
     [data],
   );
   const region = regionFile(at[0] * 16, at[1] * 16);
-  const rawBase = (file: string, path: string[]) => ({ file, path, label: [PART_LABEL[file as ChunkPart] ?? file, ...path].join(' > '), section: 'tags', where: PART_LABEL[file as ChunkPart] ?? file, writtenTo: `${PART_FOLDER[file as ChunkPart] ?? file}/${region}` });
+  const rawBase = (file: string, path: string[]) => ({ file, path, label: [labelOf(file), ...path].join(' > '), section: 'tags', where: labelOf(file), writtenTo: bedrock ? "The world's database" : `${PART_FOLDER[file as ChunkPart] ?? file}/${region}` });
   const appends = useRef(0);
   const rawHandlers = {
     onSet: (file: string, path: string[], node: RawNode, text: string, kind: string) => {
@@ -174,10 +177,10 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
   const known = (code: string): KnownTag =>
     code === 'blocks' || code === 'biomes'
       ? { label: code === 'blocks' ? 'Blocks' : 'Biomes', waiting: null, page: 'Blocks by section', go: () => setView('sections'), why: PACKED_WHY }
-      : { label: '', waiting: null, page: null, why: FIXED_WHY };
-  const locks = useCallback((code: string) => code === 'blocks' || code === 'biomes', []);
+      : { label: '', waiting: null, page: null, why: bedrock ? BEDROCK_FIXED_WHY : FIXED_WHY };
+  const locks = useCallback((code: string) => code === 'blocks' || code === 'biomes' || code === 'own', []);
   const describe = useCallback((file: string, path: readonly string[], node: RawNode | null) => describeChunkTag(file as ChunkPart, path, node), []);
-  const fileLabel = useCallback((file: string) => PART_LABEL[file as ChunkPart] ?? null, []);
+  const fileLabel = useCallback((file: string) => labelOf(file), [labelOf]);
 
   // ----- Apply: one operation, one step of the history.
   const projected = useMemo(() => (data ? data.sections.map((s) => ({ section: s, blocks: projectSection(s, 'block', replacements), biomes: projectSection(s, 'biome', replacements) })) : []), [data, replacements]);
@@ -289,12 +292,16 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
             <dd>
               {at[1] * 16} to {at[1] * 16 + 15}
             </dd>
-            <dt>Region file</dt>
-            <dd className="mono">{region}</dd>
+            {!bedrock && (
+              <>
+                <dt>Region file</dt>
+                <dd className="mono">{region}</dd>
+              </>
+            )}
             {data && (
               <>
-                <dt>Saved by</dt>
-                <dd>{data.version ?? (data.dataVersion !== null ? `data version ${data.dataVersion}` : 'unknown')}</dd>
+                <dt>{bedrock ? 'Chunk form' : 'Saved by'}</dt>
+                <dd>{bedrock ? (data.form ?? 'before 1.0') : (data.version ?? (data.dataVersion !== null ? `data version ${data.dataVersion}` : 'unknown'))}</dd>
                 {status && (
                   <>
                     <dt>How far made</dt>
@@ -317,7 +324,7 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
                 )}
                 {data.parts.map((p) => (
                   <span key={p.part} className="chunk-fact-pair">
-                    <dt>{PART_LABEL[p.part]}</dt>
+                    <dt>{labelOf(p.part)}</dt>
                     <dd>{sizeText(p.bytes)}</dd>
                   </span>
                 ))}

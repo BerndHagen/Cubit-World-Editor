@@ -8,6 +8,7 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 
 - Java worlds from 1.2 to 1.12 are edited: blocks, block data, entities, biomes, copies, schematics, restored backups, settings and game rules, undo and redo as in newer worlds. Cubit shows them by the block names of 1.13 and saves them the way their own Minecraft keeps them, its light with them, and leaves all that was not edited as it was, the blocks of mods too. What a world's Minecraft does not have yet is left out of an edit and named, before it is applied. Their chunks' tags and their players are shown, not changed, and regenerating from the seed needs a world of 1.13 or later.
 - Bedrock worlds of every version open and are edited, where before they had to be from 1.18 on: 1.0 and later, and the older form of the Pocket Edition. A chunk no newer version has loaded keeps its form. Below y 0 the game has its land still to make, so nothing is set there, and Cubit says so. An edited chunk needs today's Bedrock.
+- Chunk data works on Bedrock worlds: a chunk's chests, signs and other block data and its mobs and items tag by tag, its blocks and biomes by section, and the records the game keeps for itself, which are shown only.
 - Every older Java world opens, from Alpha on. Those from before 1.2, which no later game writes, are read only: shown in 3D, searched, counted, copied from, exported and converted to Bedrock. Players and what they carry are shown for every old world, those kept by name up to 1.7.5 included. Land from before 1.12 in a newer world is no longer left blank, and Check world reads the blocks of old chunks too.
 - Cubit tells when a newer version is out. It asks GitHub for the latest version number once a day as it starts; About asks at once and turns the daily question off.
 - Converting a world from before 1.13 to Bedrock brings its player along.
@@ -30,6 +31,8 @@ Copies, schematics, restored selections and converted worlds between Minecraft v
 Bedrock worlds:
 
 - Blocks and items a version before today's saved, in chunks nobody has been to since, read by their names of today: a wool with a colour is red wool. They showed as unknown blocks, and their items as missing.
+- A chest filled over with the same chest kept its items, though the edit said they would go.
+- `cubit biome-at` reads Bedrock worlds.
 - Signs, heads, flower pots and spawners saved by older versions show their text, turn, plant and mob.
 
 Also:

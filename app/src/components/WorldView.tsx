@@ -1044,7 +1044,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     [track],
   );
   const openChunk = () => {
-    if (bedrock || !dimension) return;
+    if (!dimension) return;
     setChunkStart(chunkLook ? [chunkLook.x, chunkLook.z] : cameraChunk);
     setChunkMounted(true);
     setChunkOpen(true);
@@ -2833,8 +2833,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <button
           className="button world-view-page"
           onClick={openChunk}
-          aria-disabled={bedrock || !dimension}
-          title={bedrock ? 'Chunk data shows the stored tags of Java worlds; Bedrock keeps its chunks differently' : "Everything the game stores of the camera's chunk: its tags, its blocks by section, its mobs and items and its points of interest"}
+          aria-disabled={!dimension}
+          title={bedrock ? "Everything the game stores of the camera's chunk: its blocks by section, its block data, its mobs and items and its own records" : "Everything the game stores of the camera's chunk: its tags, its blocks by section, its mobs and items and its points of interest"}
         >
           <Icon name="chunk" />
           <span className="world-view-label">Chunk data</span>

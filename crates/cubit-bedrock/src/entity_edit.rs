@@ -136,6 +136,34 @@ impl Actor {
     }
 }
 
+/// The Bedrock record a wrapper carries, at the place the wrapper has: where
+/// it stands ([`Actor::feet`] the other way round), how it moves and faces.
+pub fn record_in_place(wrapper: &Compound) -> Option<Compound> {
+    let mut c = wrapper.get_compound("bedrock")?.clone();
+    if let Some([x, y, z]) = three(wrapper, "Pos") {
+        let identifier = c.get_str("identifier").unwrap_or_default();
+        let offset = cubit_registry::bedrock::entity_height_offset(identifier);
+        #[allow(clippy::cast_possible_truncation)] // The game keeps floats.
+        let y = f64::from(y as f32 + offset);
+        c.insert("Pos", floats([x, y, z]));
+    }
+    if let Some(m) = three(wrapper, "Motion") {
+        c.insert("Motion", floats(m));
+    }
+    if let Some(r) = wrapper.get("Rotation") {
+        c.insert("Rotation", r.clone());
+    }
+    Some(c)
+}
+
+/// Where a record's entity stands and how it moves, as its wrapper has them;
+/// `None` without a position.
+pub fn place_of_record(record: &Compound) -> Option<([f64; 3], Option<[f64; 3]>)> {
+    let nbt = NamedTag::new(Tag::Compound(record.clone()));
+    let actor = Actor { dimension: Dimension::OVERWORLD, chunk: (0, 0), stored: Stored::InChunk(0), nbt };
+    Some((actor.feet()?, three(record, "Motion")))
+}
+
 /// A staged chunk of entities: its wrapped entities as the stage left them.
 #[derive(Clone, Debug)]
 pub struct EntityChunkEdit {
@@ -327,20 +355,7 @@ impl World {
         for s in &staged {
             let id = s.own.or_else(|| new_ids.get(s.uuid).copied()).unwrap_or(-1);
             let is_new = s.own.is_none();
-            let mut c = s.bedrock.clone();
-            let identifier = c.get_str("identifier").unwrap_or_default().to_owned();
-            if let Some([x, y, z]) = three(s.wrapper, "Pos") {
-                let offset = f64::from(cubit_registry::bedrock::entity_height_offset(&identifier));
-                #[allow(clippy::cast_possible_truncation)] // The game keeps floats.
-                let y = f64::from(y as f32 + offset as f32);
-                c.insert("Pos", floats([x, y, z]));
-            }
-            if let Some(m) = three(s.wrapper, "Motion") {
-                c.insert("Motion", floats(m));
-            }
-            if let Some(r) = s.wrapper.get("Rotation") {
-                c.insert("Rotation", r.clone());
-            }
+            let mut c = record_in_place(s.wrapper).unwrap_or_else(|| s.bedrock.clone());
             let refs = s.wrapper.get_compound(ENTITY_REFS);
             for key in ["LeasherID", "OwnerNew"] {
                 if c.get(key).is_some() {

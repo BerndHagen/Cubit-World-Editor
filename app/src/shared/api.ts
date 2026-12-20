@@ -969,7 +969,8 @@ export interface BrushOperation {
 }
 
 /** Where the game keeps a chunk: its blocks and land, its entities (since 1.17), its points of interest (since 1.14). */
-export type ChunkPart = 'blocks' | 'entities' | 'poi';
+/** Where a chunk's data is kept: a Java chunk's three files, or a Bedrock chunk's block data, its mobs and items, and the records only the game changes. */
+export type ChunkPart = 'blocks' | 'entities' | 'poi' | 'records';
 
 /** What one 16 high section of a chunk holds, most first; biomes by name since 1.18. */
 export interface ChunkSection {
@@ -991,6 +992,8 @@ export interface ChunkData {
   dataVersion: number | null;
   /** Its version's name, such as 1.21.11. */
   version: string | null;
+  /** Of a Bedrock chunk, the number of its form, such as 42. */
+  form: number | null;
 }
 
 /** Each column's highest block, row by row from the north-west, by its place in `blocks` (65535 for none), and its height. */

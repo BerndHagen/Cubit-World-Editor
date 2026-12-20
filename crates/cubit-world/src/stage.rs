@@ -3930,11 +3930,9 @@ impl Stage {
         (cx, cz): (i32, i32),
         regions: &RegionCache,
     ) -> Result<BTreeMap<Part, NamedTag>> {
-        if self.is_bedrock() {
-            return Err(stage_error("Cubit shows the stored data of Java chunks only"));
-        }
         let mut docs = BTreeMap::new();
-        for part in Part::ALL {
+        // Bedrock keeps its points of interest by village, not by chunk.
+        for part in Part::ALL.into_iter().filter(|p| !(self.is_bedrock() && *p == Part::Poi)) {
             if let Some(nbt) = self.current_part(Area { dimension, part }, cx, cz, regions)? {
                 let doc = cubit_nbt::from_slice_prefix(&nbt, Flavor::Java)
                     .map_err(|e| stage_error(format!("{} of chunk {cx}, {cz}: {e}", part.name())))?
@@ -3949,8 +3947,12 @@ impl Stage {
     /// the game has not generated it. One whose blocks do not read still
     /// shows its tags.
     pub fn chunk_data(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<ChunkData>> {
-        let docs = self.chunk_parts(dimension, (cx, cz), &self.cache()?)?;
+        let regions = self.cache()?;
+        let docs = self.chunk_parts(dimension, (cx, cz), &regions)?;
         let Some(blocks) = docs.get(&Part::Blocks) else { return Ok(None) };
+        if let Some(store) = &regions.bedrock {
+            return bedrock_chunk_data(&store.world, bedrock_dimension(dimension), (cx, cz), &docs).map(Some);
+        }
         let chunk = cubit_datafix::legacy::readable_chunk(blocks.clone());
         let mut parts = Vec::new();
         for (&part, doc) in &docs {
@@ -3973,6 +3975,8 @@ impl Stage {
                 .and_then(|v| i32::try_from(v).ok())
                 .or_else(|| chunk.as_ref().ok().map(Chunk::data_version)),
             damage: chunk.err().map(|e| e.to_string()),
+            records: None,
+            form: None,
         }))
     }
 
@@ -4062,7 +4066,11 @@ impl Stage {
                 self.biome_target(to, None)?;
             }
         }
-        let changed = crate::chunk_data::apply(docs, edits, at)?;
+        let changed = if self.is_bedrock() {
+            crate::bedrock_chunk::apply(docs, edits, at)?
+        } else {
+            crate::chunk_data::apply(docs, edits, at)?
+        };
         summary.blocks = changed.blocks;
         summary.biomes = changed.biomes;
         if changed.docs.is_empty() {
@@ -4760,19 +4768,26 @@ pub fn finish_interrupted_save(world: &Path) -> Result<Option<cubit_session::Rec
 /// where the game has not generated the chunk or it keeps no biome there.
 /// Reads only: no stage is opened or made.
 pub fn biome_at(world: &Path, dimension: Dimension, [x, y, z]: [i32; 3]) -> Result<Option<String>> {
-    let version = data_version(world)?;
-    let layout = Layout::of(world)?;
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
-    let staged = staged_in(&Stage::location_for(world)?, dimension, cx, cz)?;
-    let nbt = match staged {
+    let bedrock = cubit_bedrock::is_bedrock_world(world);
+    let version = if bedrock { cubit_bedrock::JAVA_DOCUMENT_VERSION } else { data_version(world)? };
+    let stored = || -> Result<Option<Vec<u8>>> {
+        if !bedrock {
+            let layout = Layout::of(world)?;
+            return RegionCache::default().world_chunk(
+                layout.root(),
+                &layout.region_folder(dimension),
+                cx,
+                cz,
+            );
+        }
+        let opened = cubit_bedrock::World::open(world).map_err(|e| stage_error(e.to_string()))?;
+        BedrockStore::new(Arc::new(opened), &Layout::single(world, version)).document(dimension, cx, cz)
+    };
+    let nbt = match staged_in(&Stage::location_for(world)?, dimension, cx, cz)? {
         Some(Staged::Document(nbt)) => nbt,
         Some(Staged::Gone) => return Ok(None),
-        None => match RegionCache::default().world_chunk(
-            layout.root(),
-            &layout.region_folder(dimension),
-            cx,
-            cz,
-        )? {
+        None => match stored()? {
             Some(nbt) => nbt,
             None => return Ok(None),
         },
@@ -5147,7 +5162,18 @@ pub fn bedrock_data_in(clipboard: &Clipboard) -> (usize, usize) {
 /// Why an operation cannot be done to a Bedrock world yet, before it is done.
 fn bedrock_refusal(op: &Operation) -> Result<()> {
     match &op.edit {
-        Edit::Chunk(_) => Err(stage_error("Cubit changes the stored data of Java chunks only")),
+        Edit::Chunk(edits) => edits.iter().try_for_each(|e| match e {
+            ChunkEdit::ReplaceBlock { to, .. } => {
+                let to = cubit_registry::complete(to, cubit_bedrock::JAVA_DOCUMENT_VERSION);
+                let known = cubit_registry::bedrock::bedrock_state(&to)
+                    .is_some_and(|b| cubit_registry::bedrock::in_game(b.name));
+                known.then_some(()).ok_or_else(|| stage_error(format!("Bedrock has no {}", to.name)))
+            }
+            ChunkEdit::ReplaceBiome { to, .. } if cubit_registry::bedrock::bedrock_biome(to).is_none() => {
+                Err(stage_error(format!("Bedrock has no biome {to}")))
+            }
+            _ => Ok(()),
+        }),
         Edit::Biome { biome, .. } => match cubit_registry::bedrock::bedrock_biome(biome) {
             Some(_) => Ok(()),
             None => Err(stage_error(format!(
@@ -5177,6 +5203,42 @@ fn bedrock_refusal(op: &Operation) -> Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+/// Everything stored of one Bedrock chunk, with the edits staged ([`crate::bedrock_chunk`]).
+fn bedrock_chunk_data(
+    world: &cubit_bedrock::World,
+    dimension: cubit_bedrock::Dimension,
+    at: (i32, i32),
+    docs: &BTreeMap<Part, NamedTag>,
+) -> Result<ChunkData> {
+    let records = crate::bedrock_chunk::records(world, dimension, at)?;
+    let bytes = records.as_ref().map_or([0; 3], |(_, b)| *b);
+    let chunk = docs.get(&Part::Blocks).map(|d| Chunk::from_nbt(d.clone()));
+    let chunk = chunk.transpose().map_err(|e| stage_error(e.to_string()))?;
+    let form = records.as_ref().and_then(|(tree, _)| {
+        tree.children.iter().find(|c| c.name == "Version")?.value.as_ref()?.trim_end_matches('b').parse().ok()
+    });
+    let heights = world.data_3d(dimension, at.0, at.1).ok().flatten().map(|d| d.heights);
+    let floor = i32::from(cubit_bedrock::lowest_sub_chunk(dimension)) * 16;
+    Ok(ChunkData {
+        parts: docs
+            .iter()
+            .map(|(&part, doc)| {
+                let bytes = if part == Part::Blocks { bytes[0] } else { bytes[1] };
+                Ok(PartData { part, tree: crate::bedrock_chunk::tree(part, doc)?, bytes })
+            })
+            .collect::<Result<_>>()?,
+        sections: chunk.as_ref().map(crate::chunk_data::sections).unwrap_or_default(),
+        damage: None,
+        surface: heights.and_then(|h| {
+            let top = |v: &i16| floor + i32::from(*v) - 1;
+            Some((top(h.iter().min()?), top(h.iter().max()?)))
+        }),
+        data_version: None,
+        records: records.map(|(tree, _)| (tree, bytes[2])),
+        form,
+    })
 }
 
 /// Whether a block entity in a Bedrock world's Java document holds Java
@@ -5258,6 +5320,19 @@ fn bedrock_differences(
                 at,
                 data: bedrock.clone(),
             });
+        }
+    }
+    // A block that stays and has lost what it held.
+    for entity in before.block_entities().filter(|e| e.nbt().get_compound("bedrock").is_some()) {
+        let Some(at) = entity.position() else { continue };
+        let kept = after.block_entity_at(at).is_some_and(|b| b.nbt().get_compound("bedrock").is_some());
+        let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
+        let block = |c: &Chunk| {
+            let b = c.block(local(at[0]), at[1], local(at[2]))?;
+            Some(cubit_registry::complete(b, version).into_owned())
+        };
+        if !kept && block(before) == block(after) {
+            edits.emptied.push((bd, at));
         }
     }
     Ok(())

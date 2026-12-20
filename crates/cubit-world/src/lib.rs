@@ -5,6 +5,7 @@
 //! writes back exactly. It never writes to a world itself: [`edit`] turns
 //! edits into journal changes for a `cubit_session::Session` to commit.
 
+mod bedrock_chunk;
 pub mod bedrock_data;
 pub mod chunk_data;
 pub mod clipboard;

@@ -1617,6 +1617,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       surface: d.surface ? [d.surface[0]!, d.surface[1]!] : null,
       dataVersion: d.dataVersion ?? null,
       version: d.version ?? null,
+      form: d.form ?? null,
     };
   });
   handle('editor:land', (_e, dimension, x, z, radius) => {

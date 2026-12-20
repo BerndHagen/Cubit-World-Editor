@@ -11,16 +11,20 @@ import { kindName } from './objects.ts';
 import type { Pending } from './worldData.ts';
 
 /** The parts in the order the page lists them. */
-export const PARTS: readonly ChunkPart[] = ['blocks', 'entities', 'poi'];
+export const PARTS: readonly ChunkPart[] = ['blocks', 'entities', 'poi', 'records'];
 
 export const PART_LABEL: Record<ChunkPart, string> = {
   blocks: 'Blocks and land',
   entities: 'Mobs and items',
   poi: 'Points of interest',
+  records: "The game's own records",
 };
 
+/** A Bedrock chunk's blocks are packed records, so of its first part only the block data is tags. */
+export const partLabel = (part: ChunkPart, bedrock: boolean) => (bedrock && part === 'blocks' ? 'Block data' : PART_LABEL[part]);
+
 /** Where the game keeps each part, for the page's notes. */
-export const PART_FOLDER: Record<ChunkPart, string> = { blocks: 'region', entities: 'entities', poi: 'poi' };
+export const PART_FOLDER: Record<ChunkPart, string> = { blocks: 'region', entities: 'entities', poi: 'poi', records: 'db' };
 
 /** Tags by their name, the same wherever they are. */
 const NAMES: Record<string, string> = {
@@ -122,6 +126,48 @@ const NAMES: Record<string, string> = {
   type: 'Kind',
   pos: 'Block',
   free_tickets: 'Places free',
+  // Bedrock's.
+  BlockEntities: 'Chests, signs and other block data',
+  identifier: 'Kind',
+  UniqueID: 'Identity',
+  definitions: 'What its kind is made of',
+  IsBaby: 'Is young',
+  Variant: 'Look',
+  MarkVariant: 'Second look',
+  Color: 'Colour',
+  Color2: 'Second colour',
+  Armor: 'Armour',
+  Mainhand: 'Held item',
+  Offhand: 'Held in the other hand',
+  ChestItems: 'Inventory',
+  LinksTag: 'Riders',
+  LeasherID: 'Who holds its lead',
+  OwnerNew: 'Owner',
+  Persistent: 'Stays when players are far',
+  internalComponents: 'How the game files it',
+  FrontText: 'Front of the sign',
+  BackText: 'Back of the sign',
+  IsWaxed: 'Waxed',
+  Version: "The chunk's form",
+  FinalizedState: 'How far the game made it',
+  PendingTicks: 'Blocks waiting for their update',
+  RandomTicks: 'Blocks waiting for a random update',
+  Heights: 'Height above the highest block of each column',
+  SubChunks: 'Sections as they are packed',
+  Form: 'Form it is packed in',
+  BitsPerBlock: 'Bits for each block, by layer',
+  Kinds: 'Kinds of block, by layer',
+  Bytes: 'Size in the database',
+  BiomeState: 'Snow of each biome',
+  HardcodedSpawners: 'Where structures spawn mobs',
+  BorderBlocks: 'Border blocks',
+  Checksums: 'Checksums',
+  MetaDataHash: 'Which metadata it uses',
+  GenerationSeed: 'Seed it was made with',
+  BlendingData: 'Blending with land of older versions',
+  AABBVolumes: 'Areas of its structures',
+  ActorDigestVersion: 'Form of its list of mobs',
+  LegacyTerrain: 'Its blocks, as before 1.0',
 };
 
 /** A tag's value as a number, such as 4 for 4b; null for others. */
@@ -155,11 +201,15 @@ export function describeChunkTag(part: ChunkPart, path: readonly string[], node:
       const y = numberOf(child(node, 'Y'));
       return y === null ? null : sectionWords(y);
     }
+    if (parent === 'SubChunks') {
+      const y = numberOf(child(node, 'Y'));
+      return y === null ? null : sectionWords(y);
+    }
     if (parent === 'Entities' || parent === 'Passengers') {
-      const id = textOf(child(node, 'id'));
+      const id = textOf(child(node, 'id') ?? child(node, 'identifier'));
       return id ? kindName(id) : null;
     }
-    if (parent === 'block_entities' || parent === 'TileEntities') {
+    if (parent === 'block_entities' || parent === 'TileEntities' || parent === 'BlockEntities') {
       const id = textOf(child(node, 'id'));
       const at = ['x', 'y', 'z'].map((k) => numberOf(child(node, k)));
       return id ? `${kindName(id)}${at.every((n) => n !== null) ? ` at ${at.join(' ')}` : ''}` : null;
@@ -181,6 +231,7 @@ export function describeChunkTag(part: ChunkPart, path: readonly string[], node:
 
 /** Why a known tag of a chunk is not changed as a tag. */
 export const FIXED_WHY = 'The game would drop or misread the chunk with another value: where it is, its version and how its sections are laid out stay as they are.';
+export const BEDROCK_FIXED_WHY = 'The game keeps it for itself, or it says where a thing is, which one it is and whom it names: a move, a copy and Inspect change those.';
 export const PACKED_WHY = "Packed numbers: change the section's kinds under Blocks by section.";
 
 /** A kind of block or biome replaced in a section, waiting. */

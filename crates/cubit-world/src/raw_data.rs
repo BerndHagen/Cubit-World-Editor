@@ -56,6 +56,8 @@ pub enum Known {
     Respawn,
     /// In a chunk: a tag that stays as it is.
     Fixed,
+    /// In a Bedrock chunk: what the game keeps for itself, with all in it.
+    Own,
     /// In a chunk: a section's packed blocks.
     Blocks,
     /// In a chunk: a section's packed biomes.
@@ -63,7 +65,7 @@ pub enum Known {
 }
 
 impl Known {
-    /// As the app names it: `setting:difficulty`, `rule:keepInventory`, `player:health`, `items`, `respawn`, `fixed`, `blocks`, `biomes`.
+    /// As the app names it: `setting:difficulty`, `rule:keepInventory`, `player:health`, `items`, `respawn`, `fixed`, `own`, `blocks`, `biomes`.
     pub fn code(&self) -> String {
         match self {
             Self::Setting(k) => format!("setting:{k}"),
@@ -72,6 +74,7 @@ impl Known {
             Self::Items => "items".to_owned(),
             Self::Respawn => "respawn".to_owned(),
             Self::Fixed => "fixed".to_owned(),
+            Self::Own => "own".to_owned(),
             Self::Blocks => "blocks".to_owned(),
             Self::Biomes => "biomes".to_owned(),
         }

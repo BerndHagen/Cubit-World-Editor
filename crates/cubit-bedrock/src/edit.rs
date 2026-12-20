@@ -103,6 +103,9 @@ pub struct SetBiome {
 pub struct Edits {
     pub blocks: Vec<SetBlock>,
     pub block_entities: Vec<PutBlockEntity>,
+    /// Blocks that lose their data though they stay, such as a chest emptied:
+    /// they get what a new one has.
+    pub emptied: Vec<(Dimension, [i32; 3])>,
     pub biomes: Vec<SetBiome>,
 }
 
@@ -112,6 +115,7 @@ pub struct Edits {
 struct ChunkEdits<'a> {
     blocks: Vec<&'a SetBlock>,
     block_entities: Vec<&'a PutBlockEntity>,
+    emptied: Vec<[i32; 3]>,
     biomes: Vec<([i32; 3], [i32; 3], u32)>,
 }
 
@@ -374,6 +378,13 @@ impl World {
                 .block_entities
                 .push(e);
         }
+        for &(dimension, at) in &edits.emptied {
+            by_chunk
+                .entry((dimension.0, at[0].div_euclid(16), at[2].div_euclid(16)))
+                .or_default()
+                .emptied
+                .push(at);
+        }
         for b in &edits.biomes {
             let id = table::bedrock_biome(&b.biome).ok_or_else(|| {
                 refused(format!(
@@ -573,6 +584,19 @@ impl World {
                 block_data::block_entity(&s, put.at, Some(&put.data), paired(dimension, put.at, &s))
             }) {
                 put.data = data;
+            }
+        }
+        for &at in edits.emptied.iter().filter(|at| !changed_to.contains_key(*at)) {
+            if puts.iter().any(|p| p.at == at) {
+                continue;
+            }
+            changed_at.push(at);
+            // What the block's own state says of it stays.
+            let state = self.java_block_at(dimension, at)?;
+            if let Some(data) =
+                state.and_then(|s| block_data::block_entity(&s, at, None, paired(dimension, at, &s)))
+            {
+                puts.push(PutBlockEntity { dimension, at, data });
             }
         }
         for (at, state) in &changed_to {

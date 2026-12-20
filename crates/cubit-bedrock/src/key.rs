@@ -101,7 +101,7 @@ impl ChunkKey {
     /// spawners of trial chambers) and structure records under chunks it has
     /// planned but not generated yet, around the generated ones.
     pub fn marks_generated_chunk(&self) -> bool {
-        self.tag == tag::VERSION || self.tag == tag::LEGACY_VERSION
+        matches!(self.tag, tag::VERSION | tag::LEGACY_VERSION | tag::LEGACY_TERRAIN)
     }
 
     /// The record `tag` of a chunk.

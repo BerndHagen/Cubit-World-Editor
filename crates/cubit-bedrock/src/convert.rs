@@ -184,6 +184,7 @@ pub fn plain_text(t: &Tag) -> (String, bool) {
 /// A Bedrock item stack as a Java stack; `None` for an empty slot or an
 /// item Java has not (named in `left_out`).
 pub fn java_stack(b: &Compound, left_out: &mut Vec<String>) -> Option<Compound> {
+    let b = &*crate::old_items::stack(b);
     let name = b.get_str("Name").filter(|n| !n.is_empty())?;
     let count = b.get_i64("Count").unwrap_or(1);
     if count <= 0 {
@@ -560,7 +561,7 @@ pub fn java_entity_for(wrapper: &Compound, pets: &mut Pets, left_out: &mut Vec<S
             && table::entity_of_bedrock(identifier, b.get_i64("Variant"))
                 .is_some_and(|t| t.variant.is_some()))
             || (key == "OwnerNew" && v.as_i64() == Some(-1))
-            || fresh.and_then(|f| f.get(key)) == Some(v)
+            || fresh.and_then(|f| f.get(key)).map_or_else(|| says_nothing(v), |f| f == v)
         {
             continue;
         }

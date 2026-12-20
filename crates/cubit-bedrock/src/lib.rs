@@ -3,14 +3,15 @@
 //! the world's LevelDB database ([`cubit_leveldb`]).
 //!
 //! Every record this crate decodes writes back byte for byte; [`verify`]
-//! checks that for a whole world. The forms are those of worlds since 1.18
-//! (sub-chunks of versions 1, 8 and 9, `Data3D` biomes); the forms before
-//! 1.2.13 and the old world type's 2D biomes are recognised and not read.
+//! checks that for a whole world. Worlds of every version are read, their block
+//! states in today's form ([`upgrade`]); a chunk keeps the form it has when
+//! Cubit writes it, so far as the game still takes it.
 
 pub mod actors;
 pub mod block_data;
 pub mod block_entities;
 pub mod convert;
+pub mod data_2d;
 pub mod data_3d;
 pub mod delete;
 pub mod edit;
@@ -19,15 +20,19 @@ pub mod fresh;
 pub mod java;
 pub mod key;
 pub mod looks;
+pub mod old_block_entities;
+pub mod old_items;
 pub mod players;
 pub mod states;
 pub mod storage;
 pub mod structure;
 pub mod sub_chunk;
+pub mod upgrade;
 pub mod verify;
 pub mod world;
 
 pub use actors::{Actor, ChunkActors, Stored};
+pub use data_2d::Data2d;
 pub use data_3d::{Biomes, Data3d};
 pub use edit::{BLOCK_STATE_VERSION, Edits, PutBlockEntity, SetBiome, SetBlock};
 pub use entity_edit::{BEDROCK_ENTITY, ENTITY_REFS, EntityChanges, EntityChunkEdit, with_world_start_count};

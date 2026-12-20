@@ -232,7 +232,9 @@ impl Player {
         } else {
             list.items().get(usize::from(slot)).and_then(Tag::as_compound)
         }?;
-        c.get_str("Name").filter(|n| !n.is_empty()).map(|_| c)
+        let name = c.get_str("Name").filter(|n| !n.is_empty());
+        let number = c.get_i64("id").filter(|n| *n != 0);
+        (name.is_some() || number.is_some()).then_some(c)
     }
 
     /// Puts `stack` into a slot, `None` emptying it as the game does
@@ -371,6 +373,7 @@ fn refused(e: impl std::fmt::Display) -> Error {
 /// A stack as stored, read; `None` for an empty slot (no `Name`, as the
 /// game keeps one).
 pub fn read_stack(item: &Compound) -> Option<Stack> {
+    let item = &*crate::old_items::stack(item);
     let id = item.get_str("Name").filter(|n| !n.is_empty())?;
     let tag = item.get_compound("tag");
     let display = tag.and_then(|t| t.get_compound("display"));

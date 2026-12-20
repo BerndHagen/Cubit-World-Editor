@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use cubit_leveldb::Db;
 use cubit_nbt::{Flavor, NamedTag};
 
+use crate::data_2d::Data2d;
 use crate::data_3d::Data3d;
 use crate::key::{ChunkKey, Dimension, tag};
 use crate::sub_chunk::SubChunk;
@@ -111,7 +112,8 @@ pub fn lowest_sub_chunk(dimension: Dimension) -> i8 {
 }
 
 /// A chunk's block entity record: its bytes, and each block entity in it
-/// with the span of its bytes.
+/// as today's game has it ([`crate::old_block_entities`]) with the span of
+/// its bytes.
 #[derive(Clone, Debug)]
 pub struct BlockEntities {
     pub bytes: Vec<u8>,
@@ -241,8 +243,14 @@ impl World {
     /// (all air, or a chunk not generated).
     pub fn sub_chunk(&self, dimension: Dimension, cx: i32, cz: i32, sy: i8) -> Result<Option<SubChunk>> {
         let key = ChunkKey::sub_chunk(dimension, cx, cz, sy);
-        let Some(bytes) = self.db.get(&key.to_bytes())? else { return Ok(None) };
-        SubChunk::read(&bytes).map(Some).map_err(|e| Error::Corrupt {
+        let read = match self.db.get(&key.to_bytes())? {
+            Some(bytes) => SubChunk::read(&bytes).map(Some),
+            None => match self.terrain(dimension, cx, cz)? {
+                Some(bytes) if (0..8).contains(&sy) => SubChunk::of_terrain(&bytes, sy),
+                _ => return Ok(None),
+            },
+        };
+        read.map_err(|e| Error::Corrupt {
             what: format!("sub-chunk {cx} {sy} {cz} of the {}", dimension.name()),
             reason: e.to_string(),
         })
@@ -253,8 +261,7 @@ impl World {
     /// chunk does not exist.
     pub fn blocks_at(&self, dimension: Dimension, [x, y, z]: [i32; 3]) -> Result<Option<Vec<NamedTag>>> {
         let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
-        let has = |t| self.db.contains(&ChunkKey::new(dimension, cx, cz, t).to_bytes());
-        if !has(tag::VERSION) && !has(tag::LEGACY_VERSION) {
+        if !self.has_chunk(dimension, cx, cz) {
             return Ok(None);
         }
         let Ok(sy) = i8::try_from(y.div_euclid(16)) else { return Ok(Some(Vec::new())) };
@@ -272,10 +279,51 @@ impl World {
             .unwrap_or_default())
     }
 
-    /// A chunk's `Data3D` record.
+    /// A chunk's one record of blocks of before 1.0; `None` for any later chunk.
+    pub(crate) fn terrain(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Vec<u8>>> {
+        let key = ChunkKey::new(dimension, cx, cz, tag::LEGACY_TERRAIN).to_bytes();
+        if self.db.contains(&key) { Ok(self.db.get(&key)?) } else { Ok(None) }
+    }
+
+    /// Whether the game has the chunk (a version record, or the one record
+    /// of a chunk of before 1.0).
+    pub fn has_chunk(&self, dimension: Dimension, cx: i32, cz: i32) -> bool {
+        [tag::VERSION, tag::LEGACY_VERSION, tag::LEGACY_TERRAIN]
+            .into_iter()
+            .any(|t| self.db.contains(&ChunkKey::new(dimension, cx, cz, t).to_bytes()))
+    }
+
+    /// Whether a chunk is as a version before 1.18 left it, in the Overworld
+    /// from y 0 up: today's game makes the land below when it loads the chunk.
+    pub fn is_shallow(&self, dimension: Dimension, cx: i32, cz: i32) -> bool {
+        self.has_chunk(dimension, cx, cz)
+            && !self.db.contains(&ChunkKey::new(dimension, cx, cz, tag::DATA_3D).to_bytes())
+    }
+
+    /// The heights and biomes of a chunk of before 1.18.
+    pub fn data_2d(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Data2d>> {
+        for (t, coloured) in [(tag::DATA_2D, false), (tag::DATA_2D_LEGACY, true)] {
+            let Some(bytes) = self.db.get(&ChunkKey::new(dimension, cx, cz, t).to_bytes())? else { continue };
+            return Data2d::read(&bytes, coloured)
+                .map(Some)
+                .map_err(|reason| Error::Corrupt { what: format!("Data2D of chunk {cx} {cz}"), reason });
+        }
+        let Some(terrain) = self.terrain(dimension, cx, cz)? else { return Ok(None) };
+        // Its heights are bytes there, with the biomes and their colours after them.
+        let at = terrain.len().saturating_sub(256 + 1024);
+        let mut record: Vec<u8> = terrain[at..].iter().take(256).flat_map(|h| [*h, 0]).collect();
+        record.extend_from_slice(&terrain[(at + 256).min(terrain.len())..]);
+        Data2d::read(&record, true)
+            .map(Some)
+            .map_err(|reason| Error::Corrupt { what: format!("the terrain of chunk {cx} {cz}"), reason })
+    }
+
+    /// A chunk's `Data3D` record, or what one of before 1.18 holds as one.
     pub fn data_3d(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Data3d>> {
         let key = ChunkKey::new(dimension, cx, cz, tag::DATA_3D);
-        let Some(bytes) = self.db.get(&key.to_bytes())? else { return Ok(None) };
+        let Some(bytes) = self.db.get(&key.to_bytes())? else {
+            return Ok(self.data_2d(dimension, cx, cz)?.map(|d| d.to_3d(dimension)));
+        };
         Data3d::read(&bytes)
             .map(Some)
             .map_err(|reason| Error::Corrupt { what: format!("Data3D of chunk {cx} {cz}"), reason })
@@ -311,6 +359,14 @@ impl World {
                     what: format!("block entities of chunk {cx} {cz}"),
                     reason: e.to_string(),
                 })?;
+            // In today's form; an untouched one keeps its bytes when the record is written.
+            let today = entity.tag.as_compound().map(crate::old_block_entities::today);
+            let entity = match today {
+                Some(std::borrow::Cow::Owned(c)) => {
+                    NamedTag { name: entity.name, tag: cubit_nbt::Tag::Compound(c) }
+                }
+                _ => entity,
+            };
             entities.push((entity, at..at + used));
             at += used;
         }

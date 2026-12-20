@@ -2643,10 +2643,17 @@ impl Stage {
             // and generates every column the same at all heights; a biome
             // edit there changes whole columns. The Nether and the End read
             // their cells by height, as every dimension does from 1.18.
-            let by_column =
-                storage == Some(cubit_chunk::BiomeStorage::Cells) && op.dimension == Dimension::Overworld;
-            let column_layers =
-                chunk.legacy_biomes().map_or(0, |ids| i32::try_from(ids.len() / 16).unwrap_or(0));
+            // So are those of a Bedrock chunk of before 1.18, one for each column.
+            let flat = self.bedrock.is_some() && chunk.awaits_depths();
+            let by_column = flat
+                || storage == Some(cubit_chunk::BiomeStorage::Cells) && op.dimension == Dimension::Overworld;
+            let column_layers: Vec<i32> = if flat {
+                chunk.sections().iter().flat_map(|s| (0..4).map(move |n| s.y * 16 + n * 4)).collect()
+            } else {
+                let layers =
+                    chunk.legacy_biomes().map_or(0, |ids| i32::try_from(ids.len() / 16).unwrap_or(0));
+                (0..layers).map(|n| n * 4).collect()
+            };
             let mut biome_cells: HashSet<[i32; 3]> = HashSet::new();
             let mut biome_changes = 0u64;
             for y in sel.min[1]..=sel.max[1] {
@@ -2698,8 +2705,8 @@ impl Stage {
                                         if let Some(biome) = from.stored_biome(lx, read_at, lz) {
                                             if by_column {
                                                 let mut any = false;
-                                                for layer in 0..column_layers {
-                                                    any |= chunk.set_biome(lx, layer * 4, lz, biome);
+                                                for &layer in &column_layers {
+                                                    any |= chunk.set_biome(lx, layer, lz, biome);
                                                 }
                                                 biome_changes += u64::from(any);
                                             } else if chunk.set_biome(lx, y, lz, biome) {
@@ -2791,8 +2798,8 @@ impl Stage {
                                 };
                                 if by_column {
                                     let mut any = false;
-                                    for layer in 0..column_layers {
-                                        any |= chunk.set_biome(lx, layer * 4, lz, biome);
+                                    for &layer in &column_layers {
+                                        any |= chunk.set_biome(lx, layer, lz, biome);
                                     }
                                     biome_changes += u64::from(any);
                                 } else if chunk.set_biome(lx, y, lz, biome) {

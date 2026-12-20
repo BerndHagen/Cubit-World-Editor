@@ -91,6 +91,14 @@ and asks the server about the block above each position, so Cubit's reading
 of the placed blocks, the widths and the server's answers at the random
 positions must fail. Needs `cargo build --release -p cubit-cli`.
 
+`bedrock-old.mjs` opens the worlds Mojang's servers of 1.6.1 to 1.18.2 made
+(`tools/corpus/bedrock-old.mjs`): today's server upgrades a copy of each, and
+Cubit must read the old one as it reads that; Cubit edits another copy, and
+the server finds every edit, the mob removed gone and the one copied there.
+`bedrock-upgrade.mjs` has the server load every block state of 17 older
+versions beside what Cubit makes of each, and `bedrock-old-items.mjs` old
+item stacks in barrels and old block entities. Each has a `--negative`.
+
 `bedrock-write.mjs` checks what `crates/cubit-bedrock` writes (`cubit
 set-block` on a Bedrock world). The server makes a world, loads the chunks of
 its ticking areas and changes each, as it saves a chunk it generated only once

@@ -72,6 +72,7 @@ name = "cubit-bedrock"
 version = "0.1.0"
 dependencies = [
  "cubit-chunk",
+ "cubit-json",
  "cubit-leveldb",
  "cubit-nbt",
  "cubit-registry",

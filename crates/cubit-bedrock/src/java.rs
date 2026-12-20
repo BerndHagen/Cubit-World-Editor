@@ -15,7 +15,7 @@ use cubit_chunk::BlockState;
 use cubit_nbt::{Compound, List, NamedTag, Tag};
 
 use crate::data_3d::Data3d;
-use crate::key::{ChunkKey, Dimension, tag};
+use crate::key::{ChunkKey, Dimension};
 use crate::storage;
 use crate::world::{BlockEntities, Error, Result, World, highest_sub_chunk, lowest_sub_chunk, position_of};
 
@@ -31,8 +31,13 @@ pub struct JavaSection {
 }
 
 /// A Bedrock state's name and properties as text, bytes as 0 and 1, as the
-/// translation tables key them.
+/// translation tables key them, in today's form ([`crate::upgrade`]).
 pub fn state_parts(state: &NamedTag) -> (String, Vec<(String, String)>) {
+    stored_parts(&crate::upgrade::state(state))
+}
+
+/// [`state_parts`] of a state as it is stored.
+pub(crate) fn stored_parts(state: &NamedTag) -> (String, Vec<(String, String)>) {
     let Some(root) = state.tag.as_compound() else { return (String::new(), Vec::new()) };
     let name = root.get_str("name").unwrap_or_default().to_owned();
     let props = root
@@ -83,8 +88,7 @@ impl World {
     /// A chunk's sub-chunks as Java sections, lowest first, with its biomes;
     /// `None` where the chunk does not exist.
     pub fn java_sections(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<Option<Vec<JavaSection>>> {
-        let has = |t| self.db.contains(&ChunkKey::new(dimension, cx, cz, t).to_bytes());
-        if !has(tag::VERSION) && !has(tag::LEGACY_VERSION) {
+        if !self.has_chunk(dimension, cx, cz) {
             return Ok(None);
         }
         let data: Option<Data3d> = self.data_3d(dimension, cx, cz)?;
@@ -219,6 +223,12 @@ impl World {
         root.insert("zPos", Tag::Int(cz));
         root.insert("yPos", Tag::Int(low));
         root.insert("Status", Tag::String("minecraft:full".into()));
+        // As a Java chunk says that the game has its land below y 0 still to make.
+        if low < 0 && self.is_shallow(dimension, cx, cz) {
+            let mut rest = Compound::new();
+            rest.insert("target_status", Tag::String("minecraft:full".into()));
+            root.insert("below_zero_retrogen", Tag::Compound(rest));
+        }
         root.insert("sections", Tag::List(list_of(sections)?));
         root.insert("block_entities", Tag::List(list_of(entities)?));
         root.insert("Heightmaps", Tag::Compound(Compound::new()));
@@ -232,6 +242,8 @@ impl World {
             .filter_map(ChunkKey::parse)
             .filter(|k| k.dimension == dimension && k.marks_generated_chunk())
             .map(|k| (k.x, k.z))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
             .collect()
     }
 }

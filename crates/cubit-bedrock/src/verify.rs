@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use cubit_nbt::Flavor;
 
 use crate::actors::{self, hex};
+use crate::data_2d::Data2d;
 use crate::data_3d::Data3d;
 use crate::key::{ChunkKey, tag};
 use crate::sub_chunk::SubChunk;
@@ -155,6 +156,13 @@ pub fn verify(world: &World) -> Report {
                 Ok(_) => fail(&mut r, "does not write back the same".to_owned()),
                 Err(e) => fail(&mut r, e),
             },
+            Some(k) if k.tag == tag::DATA_2D || k.tag == tag::DATA_2D_LEGACY => {
+                match Data2d::read(&value, k.tag == tag::DATA_2D_LEGACY) {
+                    Ok(d) if d.write() == value => *r.checked.entry(HEIGHTS_AND_BIOMES).or_default() += 1,
+                    Ok(_) => fail(&mut r, "does not write back the same".to_owned()),
+                    Err(e) => fail(&mut r, e),
+                }
+            }
             Some(k)
                 if matches!(
                     k.tag,

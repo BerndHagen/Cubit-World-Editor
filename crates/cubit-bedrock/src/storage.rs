@@ -55,6 +55,26 @@ pub fn unpack(bits: u8, words: &[u8]) -> Option<Vec<u16>> {
     Some(out)
 }
 
+/// The bits of the words of a storage no index uses, by word, where any is
+/// set: today's game leaves them 0, 1.16 left what was there before.
+pub fn unused(bits: u8, words: &[u8]) -> Vec<(u16, u32)> {
+    if bits == 0 {
+        return Vec::new();
+    }
+    let per_word = 32 / usize::from(bits);
+    let words = words.as_chunks::<4>().0;
+    let mut out = Vec::new();
+    for (n, w) in words.iter().enumerate() {
+        let held = per_word.min(VOLUME - n * per_word) * usize::from(bits);
+        let left = u64::from(u32::from_le_bytes(*w)) >> held << held;
+        if left != 0 {
+            #[allow(clippy::cast_possible_truncation)] // A word's own bits, of at most 4096 words.
+            out.push((n as u16, left as u32));
+        }
+    }
+    out
+}
+
 /// Packs `indices` into words of `bits` bits, unused bits zero, as the game writes them.
 pub fn pack(bits: u8, indices: &[u16]) -> Vec<u8> {
     if bits == 0 {

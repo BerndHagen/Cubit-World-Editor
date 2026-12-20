@@ -21,7 +21,8 @@
 //! one less, so the game's next load takes the next one and never makes an
 //! id Cubit gave. A copy names the entities copied with it where the
 //! original named theirs; it rides nothing and carries no rider that was not
-//! copied with it, and it has no target.
+//! copied with it, and it has no target. A chunk of before 1.18.30 keeps its
+//! entities in one record of its own (tag 50), and Cubit writes them there.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -169,9 +170,7 @@ struct Staged<'a> {
 
 impl World {
     /// A chunk's entities as a Java entity chunk document (see the module):
-    /// `None` where the chunk has none and no list of them. Refused where
-    /// the chunk keeps its entities in the old form (its record 50), which
-    /// Cubit reads but does not edit.
+    /// `None` where the chunk has none and no list of them.
     pub fn java_entity_document(
         &self,
         dimension: Dimension,
@@ -209,24 +208,26 @@ impl World {
 
     /// The changes saving `chunks` makes (see the module), worked out
     /// against the world as it is. Refused for a Java entity (one from a
-    /// Java world), for a chunk in the old form or not generated, and where
+    /// Java world), for a chunk not generated, and where
     /// `level.dat` has no `worldStartCount` to take new ids from.
     pub fn entity_edit(&self, chunks: &[EntityChunkEdit]) -> Result<EntityChanges> {
         // The world's entities in the staged chunks.
         let mut before: HashMap<i64, Actor> = HashMap::new();
         let mut lists: BTreeMap<(i32, i32, i32), Vec<[u8; 8]>> = BTreeMap::new();
+        // The chunks that keep theirs in one record, and what it will hold.
+        let mut records: BTreeMap<(i32, i32, i32), Vec<u8>> = BTreeMap::new();
         for e in chunks {
             let found = self.actors_in(e.dimension, e.cx, e.cz)?;
-            if found.actors.iter().any(|a| matches!(a.stored, Stored::InChunk(_))) {
-                return Err(refused(format!(
-                    "chunk {} {} keeps its entities in the old form, which Cubit does not edit",
-                    e.cx, e.cz
-                )));
+            let place = (e.dimension.0, e.cx, e.cz);
+            let in_chunk = found.actors.iter().any(|a| matches!(a.stored, Stored::InChunk(_)));
+            if in_chunk || self.keeps_entities_in_chunk(e.dimension, e.cx, e.cz)? {
+                records.insert(place, Vec::new());
             }
-            lists.insert(
-                (e.dimension.0, e.cx, e.cz),
-                self.actor_list(e.dimension, e.cx, e.cz)?.unwrap_or_default(),
-            );
+            if let Some(list) = self.actor_list(e.dimension, e.cx, e.cz)? {
+                lists.insert(place, list);
+            } else if !records.contains_key(&place) {
+                lists.insert(place, Vec::new());
+            }
             for a in found.actors {
                 if let Some(id) = a.unique_id() {
                     before.insert(id, a);
@@ -393,15 +394,15 @@ impl World {
         }
 
         // Records: removed, new and changed entities.
+        let own_record = |id: &i64| before.get(id).is_some_and(|a| matches!(a.stored, Stored::Own(_)));
         for id in &removed {
-            out.changes.push(Change::Delete(actor_key(storage_key_of(*id))));
+            if own_record(id) {
+                out.changes.push(Change::Delete(actor_key(storage_key_of(*id))));
+            }
             out.removed += 1;
         }
         for (dimension, (cx, cz), id, c) in &puts {
-            let generated = [tag::VERSION, tag::LEGACY_VERSION]
-                .iter()
-                .any(|t| self.db.contains(&ChunkKey::new(*dimension, *cx, *cz, *t).to_bytes()));
-            if !generated {
+            if !self.has_chunk(*dimension, *cx, *cz) {
                 return Err(refused(format!(
                     "chunk {cx} {cz} of the {} is not generated: the game has not made it yet",
                     dimension.name()
@@ -409,12 +410,25 @@ impl World {
             }
             let unchanged = before.get(id).and_then(|a| a.nbt.tag.as_compound()) == Some(c);
             let moved = before.get(id).is_some_and(|a| a.chunk != (*cx, *cz) || a.dimension != *dimension);
-            if unchanged && !moved {
+            let record = records.get_mut(&(dimension.0, *cx, *cz));
+            if unchanged && !moved && record.is_none() {
                 continue;
             }
             let bytes = cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(c.clone())), Flavor::Bedrock)
                 .map_err(|e| refused(e.to_string()))?;
-            out.changes.push(Change::Put(actor_key(storage_key_of(*id)), bytes));
+            let key = actor_key(storage_key_of(*id));
+            if let Some(record) = record {
+                // One of a record of its own that comes into such a chunk leaves it.
+                if own_record(id) {
+                    out.changes.push(Change::Delete(key));
+                }
+                record.extend_from_slice(&bytes);
+                if unchanged && !moved {
+                    continue;
+                }
+            } else {
+                out.changes.push(Change::Put(key, bytes));
+            }
             if before.contains_key(id) {
                 out.rewritten += 1;
             } else {
@@ -429,11 +443,15 @@ impl World {
         }
         for (dimension, (cx, cz), id, _) in &puts {
             let key = storage_key_of(*id);
+            let in_record = records.contains_key(&(dimension.0, *cx, *cz));
             // An entity of the world staged in another chunk than its own leaves its list.
             for (place, list) in &mut now {
-                if *place != (dimension.0, *cx, *cz) {
+                if in_record || *place != (dimension.0, *cx, *cz) {
                     list.retain(|k| *k != key);
                 }
+            }
+            if in_record {
+                continue;
             }
             let list = now.entry((dimension.0, *cx, *cz)).or_default();
             if !list.contains(&key) {
@@ -446,7 +464,29 @@ impl World {
             }
             out.changes.push(Change::Put(digp_key(Dimension(*d), *cx, *cz), list.concat()));
         }
+        for ((d, cx, cz), record) in records {
+            let key = ChunkKey::new(Dimension(d), cx, cz, tag::ENTITY).to_bytes();
+            let stored = if self.db.contains(&key) { self.db.get(&key)? } else { None };
+            if stored.as_deref().unwrap_or_default() != record.as_slice() {
+                out.changes.push(if record.is_empty() {
+                    Change::Delete(key)
+                } else {
+                    Change::Put(key, record)
+                });
+            }
+        }
         Ok(out)
+    }
+
+    /// Whether a chunk is of a version that keeps its entities in one record
+    /// of the chunk (tag 50): before 1.18.30, whose chunks are of version 40.
+    fn keeps_entities_in_chunk(&self, dimension: Dimension, cx: i32, cz: i32) -> Result<bool> {
+        for t in [tag::VERSION, tag::LEGACY_VERSION] {
+            if let Some(v) = self.db.get(&ChunkKey::new(dimension, cx, cz, t).to_bytes())? {
+                return Ok(v.first().is_some_and(|v| *v < 40));
+            }
+        }
+        Ok(self.has_chunk(dimension, cx, cz))
     }
 }
 

@@ -13,6 +13,7 @@ cubit-leveldb.workspace = true
 cubit-nbt.workspace = true
 cubit-chunk.workspace = true
 cubit-registry.workspace = true
+cubit-json.workspace = true
 
 [lints]
 workspace = true

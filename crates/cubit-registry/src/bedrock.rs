@@ -91,6 +91,11 @@ pub fn key(name: &str, properties: &[(String, String)]) -> String {
     format!("{name}[{}]", pairs.join(","))
 }
 
+/// Whether the block map has a block of the name.
+pub fn is_known(name: &str) -> bool {
+    table().by_name.contains_key(name)
+}
+
 /// The Java state a Bedrock state is read as; `None` for a block Java does not have.
 pub fn java_state(name: &str, properties: &[(String, String)]) -> Option<BlockState> {
     let t = table();

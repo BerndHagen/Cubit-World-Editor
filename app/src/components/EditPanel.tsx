@@ -9,6 +9,7 @@ import {
   boxVolume,
   blocksProblem,
   patternProblem,
+  absentText,
   removedText,
   shares,
   type Corners,
@@ -224,6 +225,8 @@ interface Props {
   /** What one biome cell covers in this world, in a sentence, and its unit in counts. */
   biomeCellWords: string;
   biomeUnit: 'cell' | 'column';
+  /** For a world from before 1.13: its Minecraft, such as 1.8, which has fewer blocks and things. */
+  era: string | undefined;
   /** Why the biome cannot be set, or null; for a biome stroke, which has no Preview. */
   biomeProblem: string | null;
   rows: PatternRow[];
@@ -1939,6 +1942,12 @@ export function EditPanel(props: Props) {
               in {formatCount(preview.chunks)} {preview.chunks === 1 ? 'chunk' : 'chunks'}
               {preview.ungenerated > 0 && <>; {formatCount(preview.ungenerated)} chunks not generated are left alone</>}
               {preview.awaiting > 0 && <>; nothing below y 0 in {formatCount(preview.awaiting)} {preview.awaiting === 1 ? 'chunk' : 'chunks'}, where the game has still to make the land</>}.
+              {preview.absent.length > 0 && (
+                <span className="edit-warning" title={absentText(preview.absent)}>
+                  {' '}
+                  Left out, as Minecraft {props.era ?? 'this old'} does not have it: {absentText(preview.absent, 5)}.
+                </span>
+              )}
               {preview.removed.length > 0 && (
                 <span className="edit-warning">
                   {' '}
@@ -1956,7 +1965,7 @@ export function EditPanel(props: Props) {
           entries={props.palette.entries}
           tabs={props.palette.tabs}
           sheet={props.palette.sheet}
-          version={props.palette.version}
+          version={props.era ?? props.palette.version}
           recent={props.recent}
           current={rows[activeRow]?.block ?? ''}
           onPick={props.onPick}

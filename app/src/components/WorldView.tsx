@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
-import { boxSize, columnsToRedraw, maskLabel, maskList, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
+import { boxSize, columnsToRedraw, maskLabel, absentText, maskList, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
 import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, StrokeCover, strokeLines, surfaceLines, strokeRegion, selectionTerrainOperation, terrainStroke, TERRAIN_ACTIONS, treeAt, tipAt, tipLines, tipName, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
 import { boxHint, convexAdd, DEFAULT_HOLE, growingBox, HULL_POINTS, joinedBounds, joinedRegion, lassoAdd, lassoAs, lassoLines, lassoReach, lassoUndo, outlinePoints, PARTS_MAX, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type BoxForm, type SelectionPart, type Shape, type StackDirection } from '../lib/selection';
@@ -66,7 +66,7 @@ import { ShortcutsDialog } from './ShortcutsDialog';
 import { VIEW_SHORTCUTS } from '../lib/shortcuts';
 import { WorldDataPage, type Marks } from './WorldDataPage';
 import { ChunkDataPage } from './ChunkDataPage';
-import { lookoutFor, markerLines, petOwnerKey, readsOnly, spawnOf } from '../lib/worldData';
+import { lookoutFor, markerLines, ofOldForm, petOwnerKey, readsOnly, spawnOf } from '../lib/worldData';
 import { Icon, type IconName } from './Icon';
 import { useMaskCheck } from './useMaskCheck';
 import { DEFAULT_FORMULA, deformOperation, formulaRegion, generateOperation, revolveLines, revolveOperation, type FormulaSettings } from '../lib/formula';
@@ -470,8 +470,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const seedProblem =
     bedrock
       ? 'Generating from the seed works on Java worlds.'
-      : readsOnly(world)
-        ? 'Cubit does not change worlds of this version.'
+      : ofOldForm(world)
+        ? 'Generating from the seed works on worlds of 1.13 and later.'
         : !world.version
           ? "This world's version is not known, so Cubit cannot tell which server of the game generates its land."
           : eulaAccepted === undefined
@@ -483,7 +483,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const placeProblem =
     bedrock
       ? "The game's features and structures are placed in Java worlds."
-      : !readsOnly(world) && world.dataVersion !== undefined && world.dataVersion < PLACE_DATA_VERSION
+      : world.dataVersion !== undefined && world.dataVersion < PLACE_DATA_VERSION
         ? `Minecraft ${world.version ?? ''} has no place command: the game's features and structures need a world of 1.19 or later.`
         : !placeId.trim()
           ? `Name the ${placeKind} to place, such as ${placeKind === 'feature' ? 'minecraft:oak' : placeKind === 'structure' ? 'minecraft:village_plains' : 'minecraft:igloo/top'}.`
@@ -1035,6 +1035,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           after?.(r);
           if (kind === 'apply' && r.summary && r.summary.blocks === 0 && r.summary.entities === 0 && r.summary.deleted === 0 && r.summary.biomes === 0) setEditNote(unchanged);
           else if (kind === 'apply' && r.summary && r.summary.removed.length > 0) setEditNote(`Removed ${removedText(r.summary.removed)}, with what they held. Undo brings them back.`);
+          if (kind === 'apply' && r.summary && r.summary.absent.length > 0) setEditNote(`Left out, as this world's Minecraft does not have it: ${absentText(r.summary.absent, 5)}.`);
         }
       } catch (e) {
         setEditError((e as Error).message);
@@ -2815,8 +2816,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           </span>
         )}
         {readsOnly(world) && (
-          <span className="badge" title="A world from before 1.13, shown as the game upgrades it and drawn with the 1.13.2 game files. Looking, copying, counting, finding, exporting and converting to Bedrock work; Cubit does not change the world itself. The game upgrades it when 1.13 or later opens it.">
-            {world.version ?? 'Before 1.13,'} read only
+          <span className="badge" title="A world from before 1.2, shown as the game upgrades it and drawn with the 1.13.2 game files. Looking, copying, counting, finding, exporting and converting to Bedrock work; Cubit does not change the world itself. Minecraft 1.2 to 1.12 convert its files when they open it, and Cubit can edit it from then on.">
+            Before 1.2, read only
+          </span>
+        )}
+        {world.era && (
+          <span className="badge" title={`A world of Minecraft ${world.era}: shown by the block names of 1.13.2 and drawn with its game files, and saved the way Minecraft ${world.era} keeps it. What ${world.era} does not have is left out of an edit and named.`}>
+            Minecraft {world.era}
           </span>
         )}
         <button className="button world-view-page" onClick={openData} title={bedrock ? "The world's settings, game rules and players: game mode, difficulty, spawn, time, weather" : "The world's settings and game rules: game mode, difficulty, spawn, time, weather"}>
@@ -3263,6 +3269,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         biomes={biomes}
         biomeCellWords={CELL_WORDS[cellKind]}
         biomeUnit={cellKind === 'cell' ? 'cell' : 'column'}
+        era={world.era}
         biomeProblem={biomeTrouble}
         rows={rows}
         onRows={setRows}
@@ -3374,7 +3381,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             biomes={biomes}
             recent={recent}
             ready={ready}
-            readOnly={readsOnly(world)}
+            readOnly={ofOldForm(world)}
             epoch={`${historyKey}:${history.length}`}
             hidden={!chunkOpen}
             onClose={() => {

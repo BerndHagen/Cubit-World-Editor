@@ -11,6 +11,7 @@ export interface NativeWorldInfo {
   folder: string;
   edition: string;
   drawnAs?: string | null;
+  era?: string | null;
   name: string;
   version?: string | null;
   dataVersion?: number | null;

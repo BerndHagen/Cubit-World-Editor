@@ -181,6 +181,20 @@ function pluralBlock(id: string, n: number): string {
   return /(s|x|ch|sh)$/.test(name) ? `${name}es` : `${name}s`;
 }
 
+/** What an edit leaves out because the world's Minecraft does not have it, the most first: "40 kelp, 2 tridents"; `most` kinds, the rest counted. */
+export function absentText(absent: readonly { id: string; count: number }[], most = Infinity): string {
+  const parts = [...absent]
+    .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id))
+    .map(({ id, count }) => {
+      // The core's words, with which Minecraft lacks it in brackets: `name of a minecraft:pig (...)`.
+      const what = id.replace(/ \([^)]*\)$/, '');
+      const plain = what.replace(/minecraft:/g, '').replace(/_/g, ' ');
+      return `${formatCount(count)} × ${plain}`;
+    });
+  if (parts.length <= most) return parts.join(', ');
+  return `${parts.slice(0, most).join(', ')} and ${formatCount(parts.length - most)} more kinds`;
+}
+
 /** The block entities an operation removes, in words, most first: "2 chests and 1 sign"; empty for none. */
 export function removedText(removed: readonly { id: string; count: number }[]): string {
   const parts = [...removed].sort((a, b) => b.count - a.count || a.id.localeCompare(b.id)).map((r) => `${formatCount(r.count)} ${pluralBlock(r.id, r.count)}`);

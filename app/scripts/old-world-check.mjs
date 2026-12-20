@@ -2,7 +2,8 @@
 // as 1.7 stored it, with no data version anywhere, items by number and its
 // player in players/<name>.dat.
 //
-// The library says which Minecraft it is of and that it is read only.
+// The library says which Minecraft it is of, and of the worlds of Beta and
+// Alpha that they are read only.
 // Opened, the view draws its land and starts in the open, though a block of
 // leaves stands where the camera would be. World data lists the player by
 // name, with what they carry by its names of today, and offers nothing to
@@ -106,7 +107,7 @@ try {
   await resize(page, 1600, 900);
   await pick(world);
   const details = await text('aside.details');
-  check('The library says what it is of and that it is read only', /1\.8 or older/.test(details) && /None, from before 1\.9/.test(details) && /read only/.test(details), details.slice(0, 220));
+  check('The library says what it is of', /1\.8 or older/.test(details) && /None, from before 1\.9/.test(details) && !/read only/.test(details), details.slice(0, 220));
   await page.locator('.details-open').click();
   const drawn = await page
     .waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 240000 })
@@ -134,6 +135,7 @@ try {
 
   for (const [name, folder] of [['Beta', beta], ['Alpha', alpha]]) {
     await pick(folder);
+    check(`The library says that a world of ${name} is read only`, /read only/.test(await text('aside.details')));
     await page.locator('.details-open').click();
     const shown = await page
       .waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 120000 })

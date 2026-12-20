@@ -204,8 +204,8 @@ export function WorldDetails({ entry, poster, check, busy, onOpen, onOpenAt, onC
             ) : (
               <>
                 <Fact label="Data version">{w.dataVersion === 0 ? 'None, from before 1.9' : (w.dataVersion ?? 'Unknown')}</Fact>
-                {/* A world from before 1.13: read as the game upgrades it, not changed. */}
-                {w.drawnAs && <Fact label="Read as">{`Java ${w.drawnAs}, read only`}</Fact>}
+                {/* A world from before 1.13: read as the game upgrades it, and not changed where it is from before 1.2. */}
+                {w.drawnAs && <Fact label="Read as">{w.era ? `Java ${w.drawnAs}` : `Java ${w.drawnAs}, read only`}</Fact>}
               </>
             )}
             <Fact label="Size">{formatBytes(w.sizeBytes)}</Fact>

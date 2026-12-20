@@ -177,6 +177,8 @@ Usage:
                                 the world stands with the staged edits, the
                                 most first, with each one's share; blocks
                                 counts each block once whatever its state
+      blocks                    in a world from before 1.13, every block
+                                state its Minecraft has
       trim <x1> <y1> <z1> <x2> <y2> <z2> [mask] [nether|end]
                                 the smallest box holding the box's blocks
                                 the mask matches, or every block but air
@@ -1475,6 +1477,10 @@ fn print_summary(verb: &str, s: &Summary) {
         let list: Vec<String> = s.removed.iter().map(|(id, n)| format!("{n} {id}")).collect();
         println!("  Removes block data: {}.", list.join(", "));
     }
+    if !s.absent.is_empty() {
+        let list: Vec<String> = s.absent.iter().map(|(name, n)| format!("{n} {name}")).collect();
+        println!("  Left out, as this world's Minecraft does not have it: {}.", list.join(", "));
+    }
 }
 
 /// How many found blocks `cubit stage ... find` lists.
@@ -1607,6 +1613,12 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
             let d = stage.distribution(dimension, &region, &cubit_world::stage::Progress::new())?;
             print_distribution(&d, by_block);
+        }
+        ["blocks"] => {
+            let era = stage.era().ok_or("blocks is for worlds from before Minecraft 1.13")?;
+            for state in era.blocks() {
+                println!("{state}");
+            }
         }
         ["trim", x1, y1, z1, x2, y2, z2, rest @ ..] if rest.len() <= 2 => {
             let v: [i32; 6] = whole_numbers(&[x1, y1, z1, x2, y2, z2])?;

@@ -400,5 +400,8 @@ export function lookoutFor([x, y, z]: Vec3): { position: Vec3; yaw: number; pitc
 /** The data version of the flattening (1.13's snapshots): worlds older than it keep numeric block ids. */
 export const FLATTENING = 1451;
 
-/** Whether Cubit reads a world only: a Java world of before the flattening (1.12), shown as 1.13.2 upgrades it. */
-export const readsOnly = (w: Pick<WorldInfo, 'edition' | 'dataVersion'>) => w.edition === 'java' && w.dataVersion !== undefined && w.dataVersion < FLATTENING;
+/** A Java world of before the flattening (1.12 and older), shown and edited as 1.13.2 upgrades it and saved in its own form. */
+export const ofOldForm = (w: Pick<WorldInfo, 'edition' | 'dataVersion'>) => w.edition === 'java' && w.dataVersion !== undefined && w.dataVersion < FLATTENING;
+
+/** Whether Cubit only reads a world: one from before 1.2, whose files no later game writes. */
+export const readsOnly = (w: Pick<WorldInfo, 'edition' | 'dataVersion' | 'era'>) => ofOldForm(w) && !w.era;

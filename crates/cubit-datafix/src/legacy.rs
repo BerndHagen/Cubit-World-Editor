@@ -59,36 +59,37 @@ const BLOCK_RENAMES: [(&str, &str); 4] = [
     ("minecraft:flowing_lava", "minecraft:lava"),
     ("minecraft:melon_block", "minecraft:melon"),
 ];
-const ITEM_RENAMES_1474: [(&str, &str); 1] = [("minecraft:purple_shulker_box", "minecraft:shulker_box")];
-const ITEM_RENAMES_1490: [(&str, &str); 3] = [
+pub(crate) const ITEM_RENAMES_1474: [(&str, &str); 1] =
+    [("minecraft:purple_shulker_box", "minecraft:shulker_box")];
+pub(crate) const ITEM_RENAMES_1490: [(&str, &str); 3] = [
     ("minecraft:melon_block", "minecraft:melon"),
     ("minecraft:melon", "minecraft:melon_slice"),
     ("minecraft:speckled_melon", "minecraft:glistering_melon_slice"),
 ];
 
 #[derive(Default)]
-struct Tables {
-    blocks: Vec<&'static str>,
-    fix: HashSet<u16>,
-    single: HashMap<&'static str, &'static str>,
-    maps: HashMap<(&'static str, &'static str), &'static str>,
-    items: HashMap<i64, &'static str>,
-    flatten: HashMap<&'static str, &'static str>,
-    ids: HashSet<&'static str>,
-    damage: HashSet<&'static str>,
-    entities: HashMap<&'static str, &'static str>,
-    block_entities: HashMap<&'static str, &'static str>,
-    spawn_eggs: HashMap<&'static str, &'static str>,
-    enchantments: HashMap<i64, &'static str>,
-    paintings: HashMap<&'static str, &'static str>,
-    falling: HashMap<&'static str, i64>,
-    nameable: HashSet<&'static str>,
-    rename_entity: HashMap<&'static str, &'static str>,
-    rename_block: HashMap<&'static str, &'static str>,
-    rename_item: HashMap<&'static str, &'static str>,
+pub(crate) struct Tables {
+    pub(crate) blocks: Vec<&'static str>,
+    pub(crate) fix: HashSet<u16>,
+    pub(crate) single: HashMap<&'static str, &'static str>,
+    pub(crate) maps: HashMap<(&'static str, &'static str), &'static str>,
+    pub(crate) items: HashMap<i64, &'static str>,
+    pub(crate) flatten: HashMap<&'static str, &'static str>,
+    pub(crate) ids: HashSet<&'static str>,
+    pub(crate) damage: HashSet<&'static str>,
+    pub(crate) entities: HashMap<&'static str, &'static str>,
+    pub(crate) block_entities: HashMap<&'static str, &'static str>,
+    pub(crate) spawn_eggs: HashMap<&'static str, &'static str>,
+    pub(crate) enchantments: HashMap<i64, &'static str>,
+    pub(crate) paintings: HashMap<&'static str, &'static str>,
+    pub(crate) falling: HashMap<&'static str, i64>,
+    pub(crate) nameable: HashSet<&'static str>,
+    pub(crate) rename_entity: HashMap<&'static str, &'static str>,
+    pub(crate) rename_block: HashMap<&'static str, &'static str>,
+    pub(crate) rename_item: HashMap<&'static str, &'static str>,
 }
 
-fn tables() -> &'static Tables {
+pub(crate) fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(|| {
         let mut t = Tables { blocks: vec!["minecraft:air"; 4096], ..Tables::default() };
@@ -728,6 +729,11 @@ fn red_beds(ids: &[u16], origin: [i32; 3], block_entities: &mut Vec<([i32; 3], C
             block_entities.push((p, old::red_bed([p[0] + origin[0], p[1], p[2] + origin[2]])));
         }
     }
+}
+
+/// The number of an item before 1.8, as [`crate::numeric`] writes one.
+pub(crate) fn item_number(name: &str) -> Option<i32> {
+    crate::before::item_number(name).and_then(|n| i32::try_from(n).ok())
 }
 
 /// The name 1.8 gave an item known by number before.

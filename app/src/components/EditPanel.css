@@ -236,6 +236,8 @@
 }
 
 .edit-status {
+  /* As tall as what it says: a least height alone would let the palette be laid over its second line. */
+  flex: none;
   padding: 8px 12px 12px;
   min-height: 36px;
   line-height: 18px;

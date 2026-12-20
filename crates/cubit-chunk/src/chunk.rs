@@ -143,6 +143,9 @@ pub struct Chunk {
     heightmaps_dropped: bool,
     /// Set on a chunk made for reading only; see [`Chunk::for_reading`].
     read_only: bool,
+    /// Set where the document does not hold the sections' blocks, so that
+    /// writing puts in all of them; see [`Chunk::for_staging`].
+    whole: bool,
 }
 
 fn int(compound: &Compound, key: &str) -> Result<i32, ChunkError> {
@@ -363,6 +366,7 @@ impl Chunk {
             relight: false,
             heightmaps_dropped: false,
             read_only: false,
+            whole: false,
         })
     }
 
@@ -374,6 +378,17 @@ impl Chunk {
     #[must_use]
     pub fn for_reading(mut self) -> Self {
         self.read_only = true;
+        self
+    }
+
+    /// A chunk made for reading to be edited all the same, where its own
+    /// document is not what will be written: a stage keeps it so, and
+    /// saving puts the changes into the chunk as the world stores it. Every
+    /// section is written, as the document holds none of their blocks.
+    #[must_use]
+    pub fn for_staging(mut self) -> Self {
+        self.read_only = false;
+        self.whole = true;
         self
     }
 
@@ -389,6 +404,7 @@ impl Chunk {
                 "the chunk was saved before 1.13 and is read as 1.13 would upgrade it; it is never written",
             ));
         }
+        let encode = if self.whole { Encode::All } else { encode };
         let mut doc = self.doc.clone();
         let packing = Packing::for_data_version(self.data_version);
         let level = level_mut(&mut doc, self.layout)?;

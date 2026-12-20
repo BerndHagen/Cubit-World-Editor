@@ -9,6 +9,8 @@ export interface WorldInfo {
   edition: 'java' | 'bedrock';
   /** The Java version whose blocks and game files the world is read and drawn as when not its own: a Bedrock world's, and 1.13.2 for a Java world from before 1.13. */
   drawnAs?: string | undefined;
+  /** For a Java world from before 1.13 that Cubit writes to: the Minecraft whose blocks and things it has, such as 1.8. Without it such a world is read only. */
+  era?: string | undefined;
   name: string;
   version?: string | undefined;
   dataVersion?: number | undefined;
@@ -1129,6 +1131,8 @@ export interface EditSummary {
   entities: number;
   /** Block entities whose data it removes (a chest with its contents, a sign with its text), by type; data moved to another block is not counted. */
   removed: { id: string; count: number }[];
+  /** What the world's Minecraft (before 1.13) does not have and the edit left out, named, with how many. */
+  absent: { id: string; count: number }[];
   /** Biome cells whose biome it changes (columns before 1.15, and in the overworld of 1.15 to 1.17). */
   biomes: number;
   /** Chunks deleted, for the game to make anew. */

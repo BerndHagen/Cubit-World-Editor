@@ -91,7 +91,7 @@ impl Stage {
         }
         if self.is_flattened() {
             return Err(Error::Edit {
-                reason: "Cubit reads worlds from before 1.13 and does not change them".to_owned(),
+                reason: "only worlds of 1.13 and later can be generated anew from their seed".to_owned(),
             });
         }
         if dest.exists() && std::fs::read_dir(dest).map_err(|e| Error::io(dest, e))?.next().is_some() {

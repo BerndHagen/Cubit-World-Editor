@@ -109,6 +109,7 @@ function toWorldInfo(w: NativeWorldInfo): WorldInfo {
     dimensionFolders: w.dimensionFolders,
     edition: w.edition === 'bedrock' ? 'bedrock' : 'java',
     drawnAs: opt(w.drawnAs),
+    era: opt(w.era),
   };
 }
 

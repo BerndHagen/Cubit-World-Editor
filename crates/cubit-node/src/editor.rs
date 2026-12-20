@@ -591,6 +591,8 @@ pub struct EditSummary {
     /// Chunks whose part below y 0 the game has still to make, where the box
     /// reaches there; nothing is set there.
     pub awaiting: f64,
+    /// What a world of before 1.13 has not, by name with how many; left out.
+    pub absent: Vec<RemovedData>,
     /// Entities added or removed.
     pub entities: f64,
     /// Block entities whose data it removes, such as chests with their
@@ -699,6 +701,11 @@ impl From<&Summary> for EditSummary {
             chunks: to_f64(s.chunks),
             ungenerated: to_f64(s.ungenerated),
             awaiting: to_f64(s.awaiting),
+            absent: s
+                .absent
+                .iter()
+                .map(|(id, &n)| RemovedData { id: id.clone(), count: to_f64(n) })
+                .collect(),
             entities: to_f64(s.entities),
             removed: s
                 .removed

@@ -31,10 +31,10 @@ const corpus = path.resolve(
 
 /** Worlds in the corpus: the last release of each major version, releases that changed how data is stored, and format variants. */
 const WORLDS = [
-  // Before the flattening, with numeric block ids: Cubit does not open the
-  // world (no verify), the gates use its server to make legacy data the game
-  // upgrades itself (tools/gate/legacy.mjs).
-  { id: '1.12.2', version: '1.12.2', legacy: true },
+  // Before the flattening, with numeric block ids: the last release of each
+  // since region files took today's form, whose servers judge what Cubit
+  // writes to such worlds (tools/gate/old-edit.mjs).
+  ...['1.2.5', '1.3.2', '1.4.7', '1.5.2', '1.6.4', '1.7.10', '1.8.9', '1.9.4', '1.10.2', '1.11.2', '1.12.2'].map((v) => ({ id: v, version: v, legacy: true })),
   { id: '1.13.2', version: '1.13.2' },
   { id: '1.14.4', version: '1.14.4' },
   { id: '1.15.2', version: '1.15.2' },
@@ -191,7 +191,7 @@ function runServer({ java, cwd, version, logFile }) {
         const wait = commands.length > 0 ? 90000 : 10000;
         setTimeout(() => {
           stage = 'saving';
-          send('save-all flush');
+          send(compareVersions(version, '1.9') >= 0 ? 'save-all flush' : 'save-all');
         }, wait);
         setTimeout(() => {
           stage = 'stopping';
@@ -205,7 +205,7 @@ function runServer({ java, cwd, version, logFile }) {
     server.on('exit', (code) => {
       clearTimeout(timer);
       writeFileSync(logFile, output);
-      if (code === 0 && /Saving chunks/.test(output)) resolve(output);
+      if (code === 0 && /Saving (chunks|worlds)/.test(output)) resolve(output);
       else reject(new Error(`server ${version} exited with ${code}; see ${logFile}`));
     });
   });

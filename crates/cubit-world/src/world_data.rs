@@ -503,7 +503,9 @@ pub fn read_world_data(world: &Path) -> Result<WorldData> {
             }
         }
     }
-    for info in &table.rules {
+    // A world of before 1.13 stores every rule its Minecraft has; the table tells 1.13's.
+    let old = data_version < cubit_chunk::FLATTENING;
+    for info in table.rules.iter().filter(|_| !old) {
         if !rules.iter().any(|r| r.id == info.id) {
             rules.push(Rule {
                 id: info.id.to_owned(),
@@ -514,8 +516,7 @@ pub fn read_world_data(world: &Path) -> Result<WorldData> {
         }
     }
     rules.sort_by(|a, b| a.id.cmp(&b.id));
-    // Cubit changes nothing of a world of before 1.13 yet.
-    let editable = data_version >= cubit_chunk::FLATTENING;
+    let editable = !old || crate::old_world::era(world)?.is_some();
     Ok(WorldData { data_version, settings, rules, rules_file, editable })
 }
 
@@ -525,7 +526,18 @@ pub fn read_world_data(world: &Path) -> Result<WorldData> {
 /// commit fail rather than be overwritten.
 pub fn world_data_changes(world: &Path, edits: &[DataEdit]) -> Result<Vec<Change>> {
     if crate::data_version(world)? < cubit_chunk::FLATTENING {
-        return Err(data_error("Cubit reads worlds from before 1.13 and does not change them"));
+        if crate::old_world::era(world)?.is_none() {
+            return Err(data_error("Cubit reads worlds from before 1.2 and does not change them"));
+        }
+        // Players are read in 1.13.2's form; a raw change is made to the file as it is.
+        if edits
+            .iter()
+            .any(|e| !matches!(e, DataEdit::Raw(_) | DataEdit::Setting { .. } | DataEdit::Rule { .. }))
+        {
+            return Err(data_error(
+                "Cubit shows the players of worlds from before 1.13 and changes them only as raw data",
+            ));
+        }
     }
     let mut files = Files::new(world);
     let mut touched: Vec<String> = Vec::new();

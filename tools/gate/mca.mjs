@@ -1,7 +1,7 @@
 // Reads the blocks of a Java world of 1.18 on without Cubit: region files,
 // their chunks and the palettes in them, as far as a gate that compares
 // what Cubit makes with what the game made needs it.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync, inflateSync } from 'node:zlib';
 
@@ -51,6 +51,54 @@ export function readNbt(b) {
   const root = b.readInt8(p++);
   text();
   return value(root);
+}
+
+/** The `Level` of chunk `i` of a region file's bytes, from before 1.13; null where it has none. */
+function oldChunk(b, i) {
+  const at = b.length >= 8192 ? b.readUIntBE(4 * i, 3) * 4096 : 0;
+  if (!at) return null;
+  const raw = b.subarray(at + 5, at + 4 + b.readUInt32BE(at));
+  return readNbt(b[at + 4] === 1 ? gunzipSync(raw) : inflateSync(raw)).Level;
+}
+
+/**
+ * What differs outside the box between a region folder of before 1.13 as it
+ * was and after a save, light and height maps apart: those of the whole chunk and
+ * of its neighbours may change.
+ */
+export function untouched(before, after, [x1, y1, z1, x2, y2, z2]) {
+  const out = [];
+  const inside = (x, y, z) => x >= x1 && x <= x2 && y >= y1 && y <= y2 && z >= z1 && z <= z2;
+  const text = (v) => JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? `${x}` : x));
+  const things = (l, key, at) => (l[key] ?? []).filter((t) => !inside(...at(t))).map(text).sort().join();
+  const names = [...new Set([...readdirSync(before), ...readdirSync(after)])].filter((f) => f.endsWith('.mca'));
+  const files = (folder, name) => (existsSync(path.join(folder, name)) ? readFileSync(path.join(folder, name)) : Buffer.alloc(0));
+  const pairs = names.map((n) => [n, files(before, n), files(after, n)]).filter(([, a, b]) => !a.equals(b));
+  for (const [name, was, now] of pairs) for (let n = 0; n < 1024; n++) {
+    const [a, b] = [oldChunk(was, n), oldChunk(now, n)];
+    const key = a ? `${a.xPos},${a.zPos}` : `${n} of ${name}`;
+    if (!a && !b) continue;
+    if (!a || !b) {
+      out.push(`chunk ${key} is ${a ? 'gone' : 'new'}`);
+      continue;
+    }
+    const sections = new Map([a, b].flatMap((l, i) => l.Sections.map((s) => [`${i}:${s.Y}`, s])));
+    for (let y = 0; y < 16; y++) {
+      const [s, t] = [sections.get(`0:${y}`), sections.get(`1:${y}`)];
+      if (!s && !t) continue;
+      const block = (c, i) => (c ? ((c.Blocks[i] & 255) << 4) | ((c.Data[i >> 1] >> (4 * (i & 1))) & 15) | (c.Add ? ((c.Add[i >> 1] >> (4 * (i & 1))) & 15) << 12 : 0) : 0);
+      for (let i = 0; i < 4096; i++)
+        if (block(s, i) !== block(t, i) && !inside(a.xPos * 16 + (i & 15), y * 16 + (i >> 8), a.zPos * 16 + ((i >> 4) & 15))) {
+          out.push(`a block of section ${y} of chunk ${key}: ${block(s, i)} is ${block(t, i)}`);
+          break;
+        }
+    }
+    if (things(a, 'TileEntities', (t) => [t.x, t.y, t.z]) !== things(b, 'TileEntities', (t) => [t.x, t.y, t.z])) out.push(`block entities of chunk ${key}`);
+    if (things(a, 'Entities', (t) => t.Pos.map(Math.floor)) !== things(b, 'Entities', (t) => t.Pos.map(Math.floor))) out.push(`entities of chunk ${key}`);
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)]))
+      if (!['Sections', 'TileEntities', 'Entities', 'HeightMap'].includes(k) && text(a[k]) !== text(b[k])) out.push(`${k} of chunk ${key}: ${text(a[k])?.slice(0, 60)} is ${text(b[k])?.slice(0, 60)}`);
+  }
+  return out;
 }
 
 /** A state in the commands' notation, properties in order; 26.3 names its parts in lower case. */

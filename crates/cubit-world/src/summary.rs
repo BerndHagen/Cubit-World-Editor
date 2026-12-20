@@ -64,6 +64,9 @@ pub struct WorldSummary {
     pub version: Option<String>,
     /// The data version number that last saved the world.
     pub data_version: Option<i32>,
+    /// For a world of before 1.13 that Cubit edits, which Minecraft it
+    /// writes it for, such as `1.8` ([`crate::old_world::era`]).
+    pub era: Option<String>,
     pub game_mode: Option<GameMode>,
     pub hardcore: bool,
     /// When the world was last played, in milliseconds since the Unix epoch.
@@ -104,6 +107,7 @@ pub fn read_summary(folder: &Path) -> Result<WorldSummary> {
             .map(str::to_owned)
             .or_else(|| (data_version == 0).then(|| "1.8 or older".to_owned())),
         data_version: Some(data_version),
+        era: crate::old_world::era(folder)?.map(cubit_datafix::numeric::Era::name),
         game_mode: data.get_i64("GameType").and_then(GameMode::from_id),
         hardcore: hardcore(data),
         last_played: data.get_i64("LastPlayed"),

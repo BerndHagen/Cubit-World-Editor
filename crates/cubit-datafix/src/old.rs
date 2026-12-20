@@ -43,6 +43,19 @@ fn tables() -> &'static Tables {
     })
 }
 
+/// The damage value of each potion and spawn egg, the lowest of several.
+pub(crate) fn by_damage() -> (HashMap<&'static str, i64>, HashMap<&'static str, i64>) {
+    let turned = |m: &HashMap<i64, &'static str>| {
+        let mut out: HashMap<&'static str, i64> = HashMap::new();
+        for (n, name) in m {
+            out.entry(*name).and_modify(|at| *at = (*at).min(*n)).or_insert(*n);
+        }
+        out
+    };
+    let t = tables();
+    (turned(&t.potions), turned(&t.eggs))
+}
+
 fn string(s: &str) -> Tag {
     Tag::String(s.into())
 }

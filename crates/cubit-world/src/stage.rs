@@ -39,6 +39,7 @@ use std::time::Instant;
 
 use cubit_anvil::{ChunkIndex, Region as RegionFile};
 use cubit_chunk::{BlockState, Chunk, Encode, EntityChunk};
+use cubit_datafix::numeric::Era;
 use cubit_nbt::{Compound, Flavor, List, NamedTag, Tag, TagKind};
 use cubit_session::Change;
 use cubit_session::hash::{Digest, digest};
@@ -1190,6 +1191,9 @@ pub struct Summary {
     /// make ([`Chunk::awaits_depths`]); the selection reaches there, and
     /// nothing is set there, as the game would put its land over it.
     pub awaiting: u64,
+    /// Blocks a world of before 1.13 has not, by name with how many; they
+    /// are left out.
+    pub absent: BTreeMap<String, u64>,
     /// Entities added or removed.
     pub entities: u64,
     /// Block entities whose data the operation removes, such as a chest
@@ -1234,8 +1238,11 @@ pub struct Stage {
     layout: Layout,
     world_version: i32,
     /// A world from before 1.13: read as 1.13.2 has it after the
-    /// upgrade, at that version, and never changed.
+    /// upgrade, at that version.
     flattened: bool,
+    /// Which Minecraft such a world is of, where Cubit writes to it: saving
+    /// puts changes back in that one's form ([`crate::old_world`]).
+    era: Option<Era>,
     applied: usize,
     pending: Pending,
     /// Every recorded operation, applied or undone, oldest first.
@@ -1293,10 +1300,16 @@ impl Stage {
         let read_as = if flattened { cubit_datafix::legacy::FLATTENED } else { world_version };
         let mut stage = Self::open_with(dir, world, read_as, Some(layout), false)?;
         stage.flattened = flattened;
+        stage.era = crate::old_world::era(world)?;
         Ok(stage)
     }
 
-    /// Whether the world is of before 1.13: read as 1.13.2 has it, never changed.
+    /// Which Minecraft of before 1.13 the world is of, where Cubit writes to it.
+    pub fn era(&self) -> Option<Era> {
+        self.era
+    }
+
+    /// Whether the world is of before 1.13: read as 1.13.2 has it.
     pub fn is_flattened(&self) -> bool {
         self.flattened
     }
@@ -1331,6 +1344,7 @@ impl Stage {
             layout,
             world_version,
             flattened: false,
+            era: None,
             applied: 0,
             pending: Pending::None,
             history: Vec::new(),
@@ -2005,6 +2019,9 @@ impl Stage {
             }
         }
         let regions = self.regions();
+        if let Some(era) = self.era {
+            self.in_old_form(era, &mut by_region)?;
+        }
         let mut changes = Vec::new();
         // Points of interest of deleted block chunks go with them, by their region file.
         let mut poi: BTreeMap<(Dimension, i32, i32), BTreeSet<ChunkIndex>> = BTreeMap::new();
@@ -2050,9 +2067,12 @@ impl Stage {
                 Err(e) => return Err(Error::io(&file, e)),
             };
             let read_digest = bytes.as_deref().map_or_else(absent_digest, digest);
-            let staged_from = regions
-                .get(&path)
-                .ok_or_else(|| stage_error(format!("{path} has staged chunks but no recorded digest")))?;
+            // A region with nothing staged is written for the light of its border alone.
+            let staged_from = match regions.get(&path) {
+                Some(d) => d,
+                None if self.era.is_some() => &read_digest,
+                None => return Err(stage_error(format!("{path} has staged chunks but no recorded digest"))),
+            };
             if read_digest != *staged_from {
                 return Err(stage_error(format!(
                     "{path} changed since its chunks were staged, perhaps in the game; saving would overwrite that"
@@ -2132,6 +2152,45 @@ impl Stage {
             report(done, total);
         }
         Ok(changes)
+    }
+
+    /// Puts the staged chunks of a world of before 1.13 into the form its
+    /// Minecraft stores, the chunks beside them whose light changes with them.
+    fn in_old_form(
+        &self,
+        era: Era,
+        by_region: &mut BTreeMap<(Area, i32, i32), Vec<StagedChunk>>,
+    ) -> Result<()> {
+        let regions = self.cache()?;
+        for dimension in Dimension::ALL {
+            let area = Area::blocks(dimension);
+            let mut staged: Vec<(ChunkPos, Vec<u8>)> = Vec::new();
+            let mut gone: BTreeSet<ChunkPos> = BTreeSet::new();
+            for (_, chunks) in by_region.iter_mut().filter(|((a, ..), _)| *a == area) {
+                for (cx, cz, document) in std::mem::take(chunks) {
+                    match document {
+                        Some(nbt) => staged.push(((cx, cz), nbt)),
+                        None => _ = gone.insert((cx, cz)),
+                    }
+                }
+            }
+            if staged.is_empty() && gone.is_empty() {
+                continue;
+            }
+            let folder = self.layout.region_folder(dimension);
+            let stored = |(cx, cz): ChunkPos| regions.world_chunk(self.layout.root(), &folder, cx, cz);
+            let mut report = cubit_datafix::Report::default();
+            let written = crate::old_world::written(era, dimension, &staged, &gone, &stored, &mut report)?;
+            let region = |cx: i32, cz: i32| (area, cx.div_euclid(32), cz.div_euclid(32));
+            for ((cx, cz), nbt) in written {
+                by_region.entry(region(cx, cz)).or_default().push((cx, cz, Some(nbt)));
+            }
+            for (cx, cz) in gone {
+                by_region.entry(region(cx, cz)).or_default().push((cx, cz, None));
+            }
+        }
+        by_region.retain(|_, chunks| !chunks.is_empty());
+        Ok(())
     }
 
     /// The world the stage edits: its main folder.
@@ -2365,9 +2424,9 @@ impl Stage {
     fn run(&self, op: &Operation, writer: Option<&OpWriter>, progress: &Progress) -> Result<Summary> {
         let started = Instant::now();
         let mut summary = Summary { name: op.name.clone(), ..Summary::default() };
-        if self.flattened {
+        if self.flattened && self.era.is_none() {
             return Err(stage_error(
-                "Cubit reads worlds from before 1.13 and does not change them; the game upgrades the world when 1.13 or later opens it",
+                "Cubit reads worlds from before 1.2 and does not change them; the game upgrades the world when a later version opens it",
             ));
         }
         if self.bedrock.is_some() {
@@ -2524,6 +2583,7 @@ impl Stage {
         let chunks: Vec<(i32, i32)> = sel.chunks().collect();
         progress.begin(chunks.len());
         let awaiting = AtomicU64::new(0);
+        let absent: Mutex<BTreeMap<String, u64>> = Mutex::default();
         let outcomes = parallel(&chunks, progress, true, |&(cx, cz)| {
             let test = op.region.chunk_test(cx, cz);
             if test.is_empty() && !placed_entities.contains_key(&(cx, cz)) {
@@ -2822,6 +2882,32 @@ impl Stage {
                     *s = own;
                 }
             }
+            if let Some(era) = self.era {
+                let mut known: HashMap<&BlockState, bool> = HashMap::new();
+                let mut left: BTreeMap<String, u64> = BTreeMap::new();
+                let mut without: HashSet<[i32; 3]> = HashSet::new();
+                blocks.retain(|(p, s)| {
+                    let has = *known.entry(s).or_insert_with(|| era.number(s).is_some());
+                    if !has {
+                        *left.entry(s.name.to_string()).or_default() += 1;
+                        without.insert(*p);
+                    }
+                    has
+                });
+                // Nor what such a block holds, which would be the data of what stays there.
+                entities.retain(|e| !entity_position(e).is_some_and(|p| without.contains(&p)));
+                let mut report = cubit_datafix::Report::default();
+                for e in &entities {
+                    era.losses(e, false, &mut report);
+                }
+                for e in placed_entities.get(&(cx, cz)).into_iter().flatten() {
+                    era.losses(e, true, &mut report);
+                }
+                let mut absent = absent.lock().unwrap_or_else(PoisonError::into_inner);
+                for (name, n) in left.into_iter().chain(report.lost) {
+                    *absent.entry(name).or_default() += n;
+                }
+            }
             let placed = place_in_chunk(&mut chunk, blocks)?;
             // A pasted block entity's data replaces what the block has; one
             // that differs counts as a change even where the block does not.
@@ -2874,6 +2960,7 @@ impl Stage {
             })
         })?;
         summary.awaiting = awaiting.into_inner();
+        summary.absent = absent.into_inner().unwrap_or_else(PoisonError::into_inner);
         let mut changed: BTreeSet<(i32, i32)> = BTreeSet::new();
         let mut generated: HashSet<(i32, i32)> = HashSet::new();
         let mut neighbours: BTreeMap<(i32, i32), Vec<[i32; 3]>> = BTreeMap::new();
@@ -2987,7 +3074,7 @@ impl Stage {
         let table = cubit_registry::biomes(self.world_version);
         let refuse = |b: &str| stage_error(format!("{b} is not a biome of this world's game version"));
         let known = if table.numeric() {
-            table.id_of(biome).is_some()
+            table.id_of(biome).is_some_and(|b| self.era.is_none_or(|era| era.has_biome(b)))
         } else {
             table.knows(biome) || !biome.starts_with("minecraft:")
         };
@@ -3030,12 +3117,14 @@ impl Stage {
                 None => return Ok(None),
             },
         };
-        decode(&nbt, cx, cz).map(Some)
+        let chunk = decode(&nbt, cx, cz)?;
+        Ok(Some(if self.era.is_some() { chunk.for_staging() } else { chunk }))
     }
 
     /// A chunk beside a changed one, to be asked to fit its border blocks.
-    /// `None` for one the game has not finished making, and for one from before 1.13,
-    /// which the game fits to its neighbours as it upgrades it.
+    /// `None` for one the game has not finished making, for one from before 1.13,
+    /// which the game fits to its neighbours as it upgrades it, and in a world
+    /// from before 1.13, where no block stores what is beside it.
     fn neighbour(
         &self,
         dimension: Dimension,
@@ -3043,6 +3132,9 @@ impl Stage {
         cz: i32,
         regions: &RegionCache,
     ) -> Result<Option<Chunk>> {
+        if self.era.is_some() {
+            return Ok(None);
+        }
         Ok(self.current_chunk(dimension, cx, cz, regions)?.filter(|c| !c.is_read_only() && c.is_finished()))
     }
 
@@ -5737,6 +5829,13 @@ fn record_to_nbt(r: &Record) -> Compound {
     if r.summary.awaiting > 0 {
         c.insert("Awaiting", long(r.summary.awaiting));
     }
+    if !r.summary.absent.is_empty() {
+        let mut absent = Compound::new();
+        for (name, n) in &r.summary.absent {
+            absent.insert(name.as_str(), long(*n));
+        }
+        c.insert("Absent", Tag::Compound(absent));
+    }
     c.insert("Entities", long(r.summary.entities));
     if !r.summary.removed.is_empty() {
         let mut removed = Compound::new();
@@ -5775,6 +5874,16 @@ fn record_to_nbt(r: &Record) -> Compound {
 
 fn record_from_nbt(c: &Compound) -> Option<Record> {
     let long = |k: &str| c.get_i64(k).and_then(|v| u64::try_from(v).ok());
+    let counts = |k: &str| -> BTreeMap<String, u64> {
+        c.get(k)
+            .and_then(Tag::as_compound)
+            .map(|r| {
+                r.iter()
+                    .filter_map(|(k, v)| Some((k.to_string(), u64::try_from(v.as_i64()?).ok()?)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let summary = Summary {
         name: c.get_str("Name")?.to_owned(),
         blocks: long("Blocks")?,
@@ -5782,18 +5891,11 @@ fn record_from_nbt(c: &Compound) -> Option<Record> {
         ungenerated: long("Ungenerated")?,
         // Absent when none was, and from stages written before they were counted.
         awaiting: long("Awaiting").unwrap_or(0),
+        absent: counts("Absent"),
         // Absent from stages written before entities were edited.
         entities: long("Entities").unwrap_or(0),
         // Absent from stages written before removed data was counted, and when none was.
-        removed: c
-            .get("Removed")
-            .and_then(Tag::as_compound)
-            .map(|r| {
-                r.iter()
-                    .filter_map(|(k, v)| Some((k.to_string(), u64::try_from(v.as_i64()?).ok()?)))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        removed: counts("Removed"),
         // Absent from stages written before biomes were edited, and when none changed.
         biomes: long("Biomes").unwrap_or(0),
         // Absent when no chunk was deleted.

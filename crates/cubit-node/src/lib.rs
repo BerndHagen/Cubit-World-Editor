@@ -29,6 +29,8 @@ pub struct WorldInfo {
     pub name: String,
     pub version: Option<String>,
     pub data_version: Option<i32>,
+    /// For a world of before 1.13 that Cubit edits, which Minecraft it writes it for, such as `1.8`.
+    pub era: Option<String>,
     /// `Survival`, `Creative`, `Adventure` or `Spectator`.
     pub game_mode: Option<String>,
     pub hardcore: bool,
@@ -64,6 +66,7 @@ impl From<cubit_world::WorldSummary> for WorldInfo {
             name: s.name,
             version: s.version,
             data_version: s.data_version,
+            era: s.era,
             game_mode: s.game_mode.map(|m| m.label().to_owned()),
             hardcore: s.hardcore,
             last_played: s.last_played.map(|v| v as f64),
@@ -97,6 +100,7 @@ fn bedrock_info(folder: &std::path::Path) -> std::result::Result<WorldInfo, Stri
         // Such as 1.26.70: the release, without the build numbers after it.
         version: s.version.map(|v| v.split('.').take(3).collect::<Vec<_>>().join(".")),
         data_version: None,
+        era: None,
         game_mode: s.game_mode.and_then(cubit_bedrock::game_mode_label).map(str::to_owned),
         hardcore: s.hardcore,
         last_played: s.last_played.map(|t| t as f64 * 1000.0),

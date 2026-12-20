@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use cubit_assets::{Archive, Assets};
 use cubit_chunk::BlockState;
+use cubit_datafix::numeric::Era;
 use cubit_mesh::{IconLayer, Mesher, PaletteIcon, PickOptions, ViewChunk, WorldSource};
 use cubit_world::Dimension;
 use cubit_world::clipboard::{Clipboard, is_air};
@@ -28,6 +29,8 @@ pub struct Viewer {
     source: Arc<WorldSource>,
     /// The world's data version, which picks its creative inventory tabs.
     data_version: i32,
+    /// For a world of before 1.13 that Cubit edits: which Minecraft it is of.
+    era: Option<Era>,
 }
 
 /// The texture array: layer size, layer count, and each mipmap level with
@@ -102,7 +105,7 @@ fn layers(l: &[IconLayer]) -> Vec<PaletteLayer> {
 }
 
 #[derive(Debug)]
-pub struct PaletteTask(Arc<Mesher>, i32);
+pub struct PaletteTask(Arc<Mesher>, i32, Option<Era>);
 
 impl Task for PaletteTask {
     type Output = Palette;
@@ -114,6 +117,7 @@ impl Task for PaletteTask {
             .0
             .palette()
             .into_iter()
+            .filter(|b| self.2.is_none_or(|era| era.number(&b.state).is_some()))
             .map(|b| {
                 let mut entry = PaletteEntry {
                     tags: tags.remove(&b.id).unwrap_or_default(),
@@ -768,6 +772,7 @@ impl Task for OpenTask {
                 mesher,
                 source: Arc::new(source),
                 data_version: cubit_registry::bedrock::JAVA_DATA_VERSION,
+                era: None,
             });
         }
         // The world's own data version decides where its dimensions are.
@@ -787,7 +792,14 @@ impl Task for OpenTask {
             })
         });
         let source = WorldSource::with_overlay(&region_folder, overlay);
-        Ok(Viewer { mesher, source: Arc::new(source), data_version })
+        // One of before 1.13 is read in 1.13.2's form.
+        let era = cubit_world::old_world::era(&self.world).map_err(error)?;
+        let data_version = if data_version < cubit_chunk::FLATTENING {
+            cubit_datafix::legacy::FLATTENED
+        } else {
+            data_version
+        };
+        Ok(Viewer { mesher, source: Arc::new(source), data_version, era })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -1156,6 +1168,10 @@ impl Viewer {
             .names()
             .iter()
             .filter(|n| !self.source.is_bedrock() || cubit_registry::bedrock::bedrock_biome(n).is_some())
+            .filter(|n| {
+                let number = || cubit_registry::biomes(self.data_version).id_of(n);
+                self.era.is_none_or(|era| number().is_some_and(|b| era.has_biome(b)))
+            })
             .map(|n| (*n).to_owned())
             .collect()
     }
@@ -1279,7 +1295,7 @@ impl Viewer {
     /// creative inventory's tabs; see `Mesher::palette`.
     #[napi]
     pub fn palette(&self) -> AsyncTask<PaletteTask> {
-        AsyncTask::new(PaletteTask(self.mesher.clone(), self.data_version))
+        AsyncTask::new(PaletteTask(self.mesher.clone(), self.data_version, self.era))
     }
 
     /// Forgets chunks, given as x, z pairs, so they are read again: after an

@@ -6,7 +6,8 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 
 ### Added
 
-- Every older Java world opens, from Alpha to 1.11, read only as those of 1.12 do: shown in 3D, searched, counted, copied from, exported and converted to Bedrock, with their players and what they carry, those kept by name up to 1.7.5 included. Land from before 1.12 in a newer world is no longer left blank, and Check world reads the blocks of old chunks too.
+- Java worlds from 1.2 to 1.12 are edited: blocks, block data, entities, biomes, copies, schematics, restored backups, settings and game rules, undo and redo as in newer worlds. Cubit shows them by the block names of 1.13 and saves them the way their own Minecraft keeps them, its light with them, and leaves all that was not edited as it was, the blocks of mods too. What a world's Minecraft does not have yet is left out of an edit and named, before it is applied. Their chunks' tags and their players are shown, not changed, and regenerating from the seed needs a world of 1.13 or later.
+- Every older Java world opens, from Alpha on. Those from before 1.2, which no later game writes, are read only: shown in 3D, searched, counted, copied from, exported and converted to Bedrock. Players and what they carry are shown for every old world, those kept by name up to 1.7.5 included. Land from before 1.12 in a newer world is no longer left blank, and Check world reads the blocks of old chunks too.
 - Cubit tells when a newer version is out. It asks GitHub for the latest version number once a day as it starts; About asks at once and turns the daily question off.
 - Converting a world from before 1.13 to Bedrock brings its player along.
 - `cubit version`.

@@ -1354,7 +1354,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const info = library.entry(editorFolder)?.world;
     if (!info?.version) throw new Error('This world\'s version is not known, so Cubit cannot tell which server of the game to run');
     if (info.edition === 'bedrock') throw new Error('The game\'s server works on Java worlds here');
-    if (drawnAs(info) !== info.version) throw new Error('Cubit reads worlds of this version and does not change them');
+    if (drawnAs(info) !== info.version) throw new Error('Generating from the seed works on worlds of 1.13 and later');
     if (place && (info.dataVersion ?? 0) < PLACE_DATA_VERSION) throw new Error(`The server of ${info.version} has no place command: placing the game's features and structures needs 1.19 or later`);
     // A placement goes into the land as staged now, so the history is part of what it is placed into.
     const key = JSON.stringify([editorFolder, op.dimension, op.region, place, place ? e.history() : null]);

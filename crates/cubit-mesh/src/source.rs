@@ -112,7 +112,11 @@ pub struct WorldSource {
     bedrock: Option<(Mutex<Arc<cubit_bedrock::World>>, cubit_bedrock::Dimension)>,
     overlay: Option<Overlay>,
     regions: RegionCache,
+    /// Chunks as stored; `chunks` holds them with their joins worked out.
+    stored: ChunkCache,
     chunks: ChunkCache,
+    /// A world of before 1.13, whose chunks the stage keeps in 1.13.2's form.
+    flattened: bool,
 }
 
 impl std::fmt::Debug for WorldSource {
@@ -129,7 +133,9 @@ impl WorldSource {
             bedrock: None,
             overlay: None,
             regions: Mutex::new(Bounded::new(REGION_CACHE)),
+            stored: Mutex::new(Bounded::new(CHUNK_CACHE)),
             chunks: Mutex::new(Bounded::new(CHUNK_CACHE)),
+            flattened: false,
         }
     }
 
@@ -158,6 +164,14 @@ impl WorldSource {
         Self { overlay: Some(overlay), ..Self::bedrock(world, dimension) }
     }
 
+    /// Says the world is of before 1.13: its chunks, staged ones too, say
+    /// nothing of how their blocks join ([`ViewChunk::settled`]).
+    #[must_use]
+    pub fn flattened(mut self, flattened: bool) -> Self {
+        self.flattened = flattened;
+        self
+    }
+
     /// The Bedrock world read, as now opened.
     fn bedrock_world(&self) -> Option<(Arc<cubit_bedrock::World>, cubit_bedrock::Dimension)> {
         self.bedrock
@@ -172,9 +186,14 @@ impl WorldSource {
 
     /// Drops cached chunks so they are read again, after they changed.
     pub fn forget(&self, chunks: &[(i32, i32)]) {
+        let mut stored = self.stored.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut cache = self.chunks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for key in chunks {
-            cache.remove(key);
+        for &(cx, cz) in chunks {
+            stored.remove(&(cx, cz));
+            // Those beside take their joins from it.
+            for (dx, dz) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+                cache.remove(&(cx + dx, cz + dz));
+            }
         }
     }
 
@@ -192,6 +211,7 @@ impl WorldSource {
             }
         }
         self.chunks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+        self.stored.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         self.regions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
 
@@ -211,13 +231,38 @@ impl WorldSource {
 
     /// The chunk's blocks and biomes, or `None` when it does not exist or
     /// cannot be read.
+    /// The shapes of blocks that join others are those the game gives them,
+    /// also where the world does not store them ([`ViewChunk::settled`]).
     pub fn chunk(&self, cx: i32, cz: i32) -> Option<Arc<ViewChunk>> {
         if let Some(c) = self.chunks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&(cx, cz))
         {
             return c;
         }
-        let decoded = self.read(cx, cz);
+        let stored = self.stored_chunk(cx, cz);
+        let settled = match &stored {
+            Some(c) if c.leaves_joins_unsaid() => {
+                let near: [Option<Arc<ViewChunk>>; 9] = std::array::from_fn(|i| {
+                    self.stored_chunk(cx + (i as i32 % 3) - 1, cz + (i as i32 / 3) - 1)
+                });
+                Some(Arc::new(c.settled(cx, cz, &near)))
+            }
+            other => other.clone(),
+        };
         self.chunks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((cx, cz), settled.clone());
+        settled
+    }
+
+    /// The chunk as stored, or `None` when it does not exist or cannot be read.
+    fn stored_chunk(&self, cx: i32, cz: i32) -> Option<Arc<ViewChunk>> {
+        if let Some(c) = self.stored.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&(cx, cz))
+        {
+            return c;
+        }
+        let decoded = self.read(cx, cz);
+        self.stored
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert((cx, cz), decoded.clone());
@@ -304,7 +349,17 @@ impl WorldSource {
         match self.overlay.as_ref().and_then(|overlay| overlay(cx, cz)) {
             Some(Staged::Document(nbt)) => {
                 let doc = cubit_nbt::from_slice_prefix(&nbt, cubit_nbt::Flavor::Java).ok()?.0;
-                return Chunk::from_nbt(doc).ok().map(|chunk| Arc::new(ViewChunk::new(&chunk)));
+                let chunk = Chunk::from_nbt(doc).ok()?;
+                let view = ViewChunk::new(&chunk);
+                // A staged Bedrock chunk no longer says which blocks Bedrock kept the joins of: those that join nothing.
+                let view = if self.flattened {
+                    view.unsaid(crate::view::FLATTENED, |s| cubit_registry::joins::joins(&s.name))
+                } else if self.bedrock.is_some() {
+                    view.unsaid(crate::view::BEDROCK, joins_nothing)
+                } else {
+                    view
+                };
+                return Some(Arc::new(view));
             }
             Some(Staged::Gone) => return None,
             None => {}
@@ -320,8 +375,19 @@ impl WorldSource {
         let stored = region.chunk(ChunkIndex::new(local(cx), local(cz))?).ok()??;
         let raw = stored.decompress().ok()?;
         let doc = cubit_nbt::from_slice_prefix(&raw, cubit_nbt::Flavor::Java).ok()?.0;
+        let old = doc
+            .tag
+            .as_compound()
+            .and_then(|c| c.get_i64("DataVersion"))
+            .is_none_or(|v| v < i64::from(cubit_chunk::FLATTENING));
         let chunk = cubit_datafix::legacy::readable_chunk(doc).ok()?;
-        Some(Arc::new(ViewChunk::new(&chunk)))
+        let view = ViewChunk::new(&chunk);
+        if old || self.flattened {
+            return Some(Arc::new(
+                view.unsaid(crate::view::FLATTENED, |s| cubit_registry::joins::joins(&s.name)),
+            ));
+        }
+        Some(Arc::new(view))
     }
 
     /// How many chunks and region files the caches hold, for measurements.
@@ -349,6 +415,15 @@ impl WorldSource {
         }
         out
     }
+}
+
+/// A block that joins, joined to nothing: as Cubit reads a Bedrock block whose joins the world left unsaid.
+fn joins_nothing(s: &cubit_chunk::BlockState) -> bool {
+    cubit_registry::joins::joins(&s.name)
+        && s.properties.iter().all(|(k, v)| {
+            !matches!(k.as_str(), "north" | "east" | "south" | "west" | "shape")
+                || matches!(v.as_str(), "false" | "none" | "straight")
+        })
 }
 
 /// How many little-endian NBT compounds follow one another, as Bedrock keeps a chunk's block entities.

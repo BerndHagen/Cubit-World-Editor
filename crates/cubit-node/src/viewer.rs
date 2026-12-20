@@ -791,7 +791,8 @@ impl Task for OpenTask {
                 cubit_world::stage::Staged::Gone => cubit_mesh::Staged::Gone,
             })
         });
-        let source = WorldSource::with_overlay(&region_folder, overlay);
+        let source = WorldSource::with_overlay(&region_folder, overlay)
+            .flattened(data_version < cubit_chunk::FLATTENING);
         // One of before 1.13 is read in 1.13.2's form.
         let era = cubit_world::old_world::era(&self.world).map_err(error)?;
         let data_version = if data_version < cubit_chunk::FLATTENING {

@@ -97,9 +97,34 @@ pub struct ViewSection {
 #[derive(Clone, Debug)]
 pub struct ViewChunk {
     sections: Box<[ViewSection]>,
+    /// Where the world leaves unsaid how blocks join those beside them
+    /// ([`cubit_registry::joins`]): the rules to settle them by.
+    unsaid: Option<Unsaid>,
     /// Before 1.18: the numeric biomes, how they are laid out, and the
     /// version's biome table that names them.
     legacy: Option<(Box<[i32]>, BiomeStorage, &'static cubit_registry::Biomes)>,
+}
+
+/// Bedrock's rules, its blocks read as Java's.
+pub(crate) const BEDROCK: cubit_registry::joins::Rules = cubit_registry::joins::Rules {
+    version: cubit_bedrock::JAVA_DOCUMENT_VERSION,
+    flattened: false,
+    bedrock: true,
+};
+
+/// A Java world of before 1.13, read in 1.13.2's form.
+pub(crate) const FLATTENED: cubit_registry::joins::Rules = cubit_registry::joins::Rules {
+    version: cubit_datafix::legacy::FLATTENED,
+    flattened: true,
+    bedrock: false,
+};
+
+/// Which blocks of a chunk need their joins worked out, and by which rules.
+#[derive(Clone, Debug)]
+struct Unsaid {
+    rules: cubit_registry::joins::Rules,
+    /// By section, lowest first: for each palette entry, whether it needs them.
+    entries: Box<[Box<[bool]>]>,
 }
 
 fn container<T, U>(source: &PalettedContainer<T>, map: impl FnMut(&T) -> U) -> Container<U>
@@ -136,7 +161,87 @@ impl ViewChunk {
             }
             _ => None,
         };
-        Self { sections: sections.into_boxed_slice(), legacy }
+        Self { sections: sections.into_boxed_slice(), legacy, unsaid: None }
+    }
+
+    /// The same, its blocks that join others needing their shapes worked
+    /// out by these rules ([`cubit_registry::joins::settled`]): those `which` takes.
+    #[must_use]
+    pub fn unsaid(
+        mut self,
+        rules: cubit_registry::joins::Rules,
+        which: impl Fn(&BlockState) -> bool,
+    ) -> Self {
+        let entries: Box<[Box<[bool]>]> = self
+            .sections
+            .iter()
+            .map(|s| {
+                s.blocks.as_ref().map_or_else(Box::default, |b| b.palette().iter().map(&which).collect())
+            })
+            .collect();
+        let any = entries.iter().any(|e| e.iter().any(|u| *u));
+        self.unsaid = any.then_some(Unsaid { rules, entries });
+        self
+    }
+
+    /// Whether some of its blocks need their joins worked out ([`ViewChunk::settled`]).
+    pub fn leaves_joins_unsaid(&self) -> bool {
+        self.unsaid.is_some()
+    }
+
+    /// The chunk with the shapes the game gives its blocks that join, from
+    /// the blocks around: `near` gives this chunk's eight neighbours and
+    /// itself as they are stored, by their offset from it.
+    #[must_use]
+    pub fn settled(&self, cx: i32, cz: i32, near: &[Option<std::sync::Arc<ViewChunk>>; 9]) -> Self {
+        let Some(unsaid) = &self.unsaid else { return self.clone() };
+        let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
+        let block = |[x, y, z]: [i32; 3]| {
+            let (dx, dz) = (x.div_euclid(16) - cx, z.div_euclid(16) - cz);
+            if dx.abs() > 1 || dz.abs() > 1 {
+                return None;
+            }
+            let chunk = if (dx, dz) == (0, 0) {
+                self
+            } else {
+                near[usize::try_from((dz + 1) * 3 + dx + 1).ok()?].as_deref()?
+            };
+            chunk.block(local(x), y, local(z))
+        };
+        let mut sections = self.sections.clone();
+        for (section, entries) in sections.iter_mut().zip(unsaid.entries.iter()) {
+            let Some(blocks) = &section.blocks else { continue };
+            if !entries.iter().any(|u| *u) {
+                continue;
+            }
+            let mut palette = blocks.palette().to_vec();
+            let mut indices: Vec<u16> =
+                (0..4096).map(|i| u16::try_from(blocks.index(i)).unwrap_or(0)).collect();
+            let mut changed = false;
+            for (i, index) in indices.iter_mut().enumerate() {
+                if !entries[usize::from(*index)] {
+                    continue;
+                }
+                let n = i32::try_from(i).unwrap_or(0);
+                let at = [cx * 16 + (n & 15), section.y * 16 + (n >> 8), cz * 16 + (n >> 4 & 15)];
+                let Some(now) = cubit_registry::joins::settled(&block, at, unsaid.rules) else {
+                    continue;
+                };
+                let p = palette.iter().position(|s| *s == now).unwrap_or_else(|| {
+                    palette.push(now);
+                    palette.len() - 1
+                });
+                *index = u16::try_from(p).unwrap_or(0);
+                changed = true;
+            }
+            if changed {
+                section.blocks = Some(ViewBlocks(Container {
+                    indices: Packed::new(&indices, palette.len()),
+                    palette: palette.into_boxed_slice(),
+                }));
+            }
+        }
+        Self { sections, legacy: self.legacy.clone(), unsaid: None }
     }
 
     /// A chunk made in memory, not read from a world: sections as their
@@ -156,12 +261,17 @@ impl ViewChunk {
             })
             .collect();
         sections.sort_by_key(|s| s.y);
-        Self { sections: sections.into_boxed_slice(), legacy: None }
+        Self { sections: sections.into_boxed_slice(), legacy: None, unsaid: None }
     }
 
     /// A Bedrock chunk read as Java sections ([`cubit_bedrock::java`]),
     /// with its biomes.
-    pub fn from_bedrock(sections: Vec<cubit_bedrock::JavaSection>) -> Self {
+    pub fn from_bedrock(mut sections: Vec<cubit_bedrock::JavaSection>) -> Self {
+        sections.sort_by_key(|s| s.y);
+        let entries: Box<[Box<[bool]>]> =
+            sections.iter().map(|s| s.unsaid.clone().into_boxed_slice()).collect();
+        let any = entries.iter().any(|e| e.iter().any(|u| *u));
+        let unsaid = any.then_some(Unsaid { rules: BEDROCK, entries });
         let mut sections: Vec<ViewSection> = sections
             .into_iter()
             .map(|s| ViewSection {
@@ -177,7 +287,7 @@ impl ViewChunk {
             })
             .collect();
         sections.sort_by_key(|s| s.y);
-        Self { sections: sections.into_boxed_slice(), legacy: None }
+        Self { sections: sections.into_boxed_slice(), legacy: None, unsaid }
     }
 
     /// The sections, lowest first.
@@ -382,6 +492,42 @@ mod tests {
         assert_eq!(chunk.top(2, 3), Some(5));
         assert_eq!(chunk.top(0, 0), Some(-16));
         assert_eq!(chunk.top(16, 0), None);
+    }
+
+    #[test]
+    fn settling_joins_blocks_across_chunks() {
+        let state = |s: &str| s.parse::<BlockState>().unwrap();
+        let fence =
+            state("minecraft:oak_fence[east=false,north=false,south=false,waterlogged=false,west=false]");
+        let pane =
+            state("minecraft:glass_pane[east=false,north=false,south=false,waterlogged=false,west=false]");
+        // One section of air with the given blocks, by x, y, z.
+        let chunk = |blocks: &[([usize; 3], &BlockState)]| {
+            let mut palette = vec![BlockState::new("minecraft:air")];
+            let mut indices = vec![0u16; 4096];
+            for ([x, y, z], b) in blocks {
+                palette.push((*b).clone());
+                indices[(y * 16 + z) * 16 + x] = u16::try_from(palette.len() - 1).unwrap();
+            }
+            ViewChunk::from_blocks(vec![(0, palette, indices)])
+                .unsaid(FLATTENED, |s| cubit_registry::joins::joins(&s.name))
+        };
+        let stone = BlockState::new("minecraft:stone");
+        let here = chunk(&[([15, 1, 0], &fence), ([5, 1, 5], &pane), ([6, 1, 5], &stone)]);
+        let east = std::sync::Arc::new(chunk(&[([0, 1, 0], &fence)]));
+        assert!(here.leaves_joins_unsaid());
+        let mut near: [Option<std::sync::Arc<ViewChunk>>; 9] = Default::default();
+        near[5] = Some(east);
+        let settled = here.settled(0, 0, &near);
+        assert!(!settled.leaves_joins_unsaid());
+        let at = |x, z| settled.block(x, 1, z).unwrap().clone();
+        assert_eq!(at(15, 0).property("east"), Some("true"), "the fence joins the one in the next chunk");
+        assert_eq!(at(15, 0).property("west"), Some("false"));
+        assert_eq!(at(5, 5).property("east"), Some("true"), "the pane joins the stone");
+        assert_eq!(at(5, 5).property("north"), Some("false"));
+        // Without the neighbour the fence stands alone.
+        let alone = here.settled(0, 0, &Default::default());
+        assert_eq!(alone.block(15, 1, 0).unwrap().property("east"), Some("false"));
     }
 
     #[test]

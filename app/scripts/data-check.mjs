@@ -173,7 +173,9 @@ try {
   await page.getByRole('button', { name: 'World data', exact: true }).click();
   await pageEl.locator('.world-data-card').first().waitFor({ timeout: 20000 });
   const playerLink = pageEl.locator('.world-data-link', { hasText: 'Host player' });
-  check('The players are listed, the host first', (await pageEl.locator('.world-data-link').nth(2).innerText()).includes('Host player'));
+  // The players are read after the settings: wait for the list, not its first frame.
+  const hostFirst = await pageEl.locator('.world-data-link').nth(2).filter({ hasText: 'Host player' }).waitFor({ timeout: 10000 }).then(() => true, () => false);
+  check('The players are listed, the host first', hostFirst, await pageEl.locator('.world-data-link').nth(2).innerText().catch(() => ''));
   await pageEl.getByRole('radiogroup', { name: 'Difficulty' }).getByRole('radio', { name: 'Hard' }).click();
   await playerLink.click();
   await pageEl.locator('.world-data-slot').first().waitFor({ timeout: 20000 });
@@ -309,6 +311,7 @@ try {
   const rawInput = rawRow('WasModded').getByRole('textbox');
   await rawInput.fill('0b');
   await rawInput.press('Enter');
+  await rawRow('WasModded').filter({ hasText: /was 1b/ }).waitFor({ timeout: 5000 }).catch(() => {});
   check('A value changed shows what it was', /0b[\s\S]*was 1b/.test(await rawRow('WasModded').innerText()), (await rawRow('WasModded').innerText()).replace(/\s+/g, ' '));
   await pageEl.getByRole('button', { name: 'Add a tag' }).click();
   await pageEl.getByRole('textbox', { name: "New tag's name" }).fill('CubitNote');

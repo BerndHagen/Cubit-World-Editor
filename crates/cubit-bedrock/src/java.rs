@@ -28,6 +28,39 @@ pub struct JavaSection {
     pub indices: Vec<u16>,
     /// Biome names and the 64 cells' indices, `(y * 4 + z) * 4 + x`.
     pub biomes: Option<(Vec<String>, Vec<u16>)>,
+    /// For each palette entry: whether the world leaves unsaid how it joins
+    /// the blocks beside it ([`unsaid`]).
+    pub unsaid: Vec<bool>,
+}
+
+/// Whether a Bedrock block, as stored, leaves unsaid how its Java form joins
+/// the blocks beside it: fences, panes and stairs before they kept it (late
+/// in 1.26), walls before 1.16, and redstone, tripwire, chorus and grass
+/// under snow always.
+pub fn unsaid(stored: &NamedTag, java: &BlockState) -> bool {
+    let name = java.name.as_str();
+    if !cubit_registry::joins::joins(name) {
+        return false;
+    }
+    let kept =
+        || stored_parts(stored).1.iter().any(|(k, _)| k.contains("connection") || k.contains("corner"));
+    let said_by_state = name.ends_with("_fence")
+        || name.ends_with("pane")
+        || name.ends_with("_bars")
+        || name.ends_with("_wall")
+        || name.ends_with("_stairs");
+    if said_by_state {
+        return !kept();
+    }
+    matches!(
+        name,
+        "minecraft:redstone_wire"
+            | "minecraft:tripwire"
+            | "minecraft:chorus_plant"
+            | "minecraft:grass_block"
+            | "minecraft:podzol"
+            | "minecraft:mycelium"
+    )
 }
 
 /// A Bedrock state's name and properties as text, bytes as 0 and 1, as the
@@ -131,6 +164,7 @@ impl World {
             // Java palette entries by (first layer index, waterlogged).
             let mut palette: Vec<BlockState> = Vec::new();
             let mut seen: std::collections::HashMap<(u16, bool), u16> = std::collections::HashMap::new();
+            let mut unsaid_of: Vec<bool> = Vec::new();
             let translated: Vec<BlockState> = first.palette.iter().map(java_state).collect();
             let wet: Vec<bool> = water.map(|w| w.palette.iter().map(is_water).collect()).unwrap_or_default();
             let mut indices = vec![0u16; storage::VOLUME];
@@ -144,6 +178,7 @@ impl World {
                             && translated[usize::from(i)].property("waterlogged").is_some();
                         let p = *seen.entry((i, logged)).or_insert_with(|| {
                             let state = translated[usize::from(i)].clone();
+                            unsaid_of.push(unsaid(&first.palette[usize::from(i)], &state));
                             palette.push(if logged { waterlogged(state) } else { state });
                             u16::try_from(palette.len() - 1).unwrap_or(u16::MAX)
                         });
@@ -167,13 +202,14 @@ impl World {
                 if refined != read {
                     let p = palette.iter().position(|s| *s == refined).unwrap_or_else(|| {
                         palette.push(refined);
+                        unsaid_of.push(false);
                         palette.len() - 1
                     });
                     indices[i] = u16::try_from(p).unwrap_or(u16::MAX);
                 }
             }
             let biomes = java_biomes(data.as_ref(), i32::from(sy) - lowest);
-            out.push(JavaSection { y: i32::from(sy), palette, indices, biomes });
+            out.push(JavaSection { y: i32::from(sy), palette, indices, biomes, unsaid: unsaid_of });
         }
         Ok(Some(out))
     }
@@ -254,6 +290,7 @@ impl World {
                     palette: vec![BlockState::new("minecraft:air")],
                     indices: vec![0; storage::VOLUME],
                     biomes: java_biomes(data.as_ref(), sy - low),
+                    unsaid: vec![false],
                 },
             };
             sections.push(Tag::Compound(section_nbt(&section)?));

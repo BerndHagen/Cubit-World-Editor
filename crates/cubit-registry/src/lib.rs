@@ -21,6 +21,7 @@ mod enchantments;
 mod entities;
 mod game_rules;
 mod items;
+pub mod joins;
 mod tags;
 pub use collision::{Collision, collision, collision_table_versions};
 pub use enchantments::{

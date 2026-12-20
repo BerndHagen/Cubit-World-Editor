@@ -2,6 +2,12 @@
 
 All notable changes to Cubit are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org/); until 1.0, a minor version may change how things work.
 
+## Unreleased
+
+### Fixed
+
+- Fences, glass panes, iron bars, walls, stairs, redstone and tripwire in Java worlds from before 1.13 and in Bedrock worlds are drawn joined as Minecraft joins them. Those worlds don't store how they join, so Cubit works it out from the blocks around them by the game's own rules. Checked against what the game makes of the same places in five worlds people built in: three Java worlds of 1.8 and before, and Bedrock worlds of 1.10 and 1.21.
+
 ## 0.2.0 - 2026-12-20
 
 Many more worlds open and can be edited, scripts, and the repair of data that 0.1.0 lost between Minecraft versions. If you copied builds between worlds of different versions with 0.1.0, or converted a world with it, look through the list under Fixed.

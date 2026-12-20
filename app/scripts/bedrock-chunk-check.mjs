@@ -71,7 +71,9 @@ try {
   await chunkPage.getByRole('textbox', { name: /name/i }).last().fill('CustomName');
   await chunkPage.getByRole('textbox', { name: /value/i }).last().fill('"Old chest"');
   await chunkPage.getByRole('textbox', { name: /value/i }).last().press('Enter');
-  check('A new tag waits', /1 change waiting/.test(await textOf(chunkPage.locator('.world-data-toolbar'))), await textOf(chunkPage.locator('.world-data-toolbar')));
+  // The toolbar counts the change a frame after Enter.
+  const waits = await chunkPage.locator('.world-data-toolbar', { hasText: /1 change waiting/ }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+  check('A new tag waits', waits, await textOf(chunkPage.locator('.world-data-toolbar')));
 
   await treeItem("The game's own records").click();
   await tagRow('Version').first().waitFor({ timeout: 10000 });

@@ -197,6 +197,46 @@ fn bedrock_entities_are_copied_moved_and_cleared_and_saved() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// As a world of 1.20.41 had it: a chunk's list names an entity no record
+/// holds; the game drops the name as it loads the chunk.
+#[test]
+fn a_listed_entity_without_a_record_is_noted_and_its_chunk_edited() {
+    let Some(source) = corpus_world() else {
+        eprintln!("no Bedrock world in the corpus; skipped");
+        return;
+    };
+    let root = scratch("dangling");
+    let world_dir = root.join("world");
+    copy_dir(&source, &world_dir);
+    let mut world = cubit_bedrock::World::open(&world_dir).unwrap();
+    let overworld = BedrockDimension::OVERWORLD;
+    let home = world.actors().unwrap().actors.iter().find(|a| a.dimension == overworld).unwrap().chunk;
+    let mut list = world.actor_list(overworld, home.0, home.1).unwrap().unwrap_or_default();
+    let missing = [0x00, 0x00, 0x00, 0x68, 0x00, 0x00, 0x15, 0x09];
+    list.push(missing);
+    let digp = cubit_bedrock::actors::digp_key(overworld, home.0, home.1);
+    world.db.write(&[cubit_leveldb::Change::Put(digp, list.concat())]).unwrap();
+    let report = cubit_bedrock::verify(&world);
+    assert!(report.ok(), "{:?}", report.failures);
+    assert_eq!(report.unread.get(cubit_bedrock::verify::LISTED_WITHOUT_RECORD), Some(&1));
+    let there = world.actors().unwrap().actors.len();
+    drop(world);
+
+    let mut stage = Stage::open(&root.join("stage"), &world_dir).unwrap();
+    let source = format!("world.summon({}, 100, {}, 'armor_stand');", home.0 * 16 + 8, home.1 * 16 + 8);
+    let input = cubit_world::script::ScriptInput { source: &source, settings: &[], seed: 1, name: "Stand" };
+    let region = Region::Box(Selection::between([0, 100, 0], [0, 100, 0]));
+    let run = stage.run_script(&input, Dimension::Overworld, &region, &Progress::new()).unwrap();
+    stage.apply(&run.operation.unwrap()).unwrap();
+    save(&stage, &world_dir);
+    let world = cubit_bedrock::World::open(&world_dir).unwrap();
+    assert_eq!(world.actors().unwrap().actors.len(), there + 1);
+    assert!(cubit_bedrock::verify(&world).ok());
+    drop(world);
+    stage.close().unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// As a real world of 1.21.130 has it: the game left an arrow's key in the
 /// lists of chunks it flew through.
 #[test]

@@ -90,7 +90,7 @@ fn short(n: i64) -> Tag {
 
 /// The words of a text component, as a name was kept before 1.13 and a
 /// sign's line before 1.8.
-fn words(json: &str) -> String {
+pub(crate) fn words(json: &str) -> String {
     fn all(json: &cubit_json::Json, out: &mut String) {
         match json {
             cubit_json::Json::String(s) => out.push_str(s),
@@ -492,7 +492,11 @@ pub(crate) fn block_entity(c: &mut Compound, era: Era, report: &mut Report) -> b
         }
         "minecraft:sign" if !era.since(8) => {
             for key in ["Text1", "Text2", "Text3", "Text4"] {
-                plain_name(c, key);
+                if let Some(line) =
+                    c.get_str(key).map(|t| crate::old::bracketed(t).unwrap_or_else(|| words(t)))
+                {
+                    c.insert(key, string(line));
+                }
             }
         }
         "minecraft:mob_spawner" => spawner(c, era, report),

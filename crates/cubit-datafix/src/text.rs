@@ -5,12 +5,16 @@ use cubit_nbt::{Compound, List, Tag, TagKind};
 
 /// 1.21.5: a text component stored as JSON in a string becomes the NBT the
 /// game stores since: a plain text as a string, anything more as a
-/// compound. Text that is not JSON is literal text, as the game reads it.
+/// compound. Text its lenient parser refuses, or reads as null, is literal
+/// text (`UnflattenTextComponentFix`), and so is one with a null in a list.
+/// A bare number in a list, which the game's upgrade drops or leaves in a
+/// form the game no longer reads, is a word, as it was shown before.
 pub(crate) fn to_nbt(tag: &Tag) -> Tag {
     let Some(s) = tag.as_str() else { return tag.clone() };
-    match cubit_json::parse(s.as_bytes()) {
+    match cubit_json::parse_lenient_text(s) {
+        Ok(Json::Null) | Err(_) => Tag::String(s.into()),
+        Ok(json) if crate::old::holds_null(&json) => Tag::String(s.into()),
         Ok(json) => simplify(json_to_nbt(&json)),
-        Err(_) => Tag::String(s.into()),
     }
 }
 
@@ -37,12 +41,6 @@ pub(crate) fn is_empty(tag: &Tag) -> bool {
     }
 }
 
-/// A value inside a component stays as it is: only whole components are
-/// simplified, and those are in `extra` and `with` lists (done there).
-fn simplify_inner(tag: Tag) -> Tag {
-    tag
-}
-
 /// `{"text": x}` with nothing else is the plain text `x`, as the game writes it.
 fn simplify(tag: Tag) -> Tag {
     if let Tag::Compound(c) = &tag
@@ -58,32 +56,45 @@ fn json_to_nbt(json: &Json) -> Tag {
     match json {
         Json::Null => Tag::String("".into()),
         Json::Bool(b) => Tag::Byte(i8::from(*b)),
-        Json::Number(n) if n.fract() == 0.0 && *n >= f64::from(i32::MIN) && *n <= f64::from(i32::MAX) => {
-            // Whole within range: checked above.
-            #[allow(clippy::cast_possible_truncation)]
-            let i = *n as i32;
-            Tag::Int(i)
-        }
-        Json::Number(n) => Tag::Double(*n),
+        Json::Number(n) => number(*n),
         Json::String(s) => Tag::String(s.as_str().into()),
-        Json::Array(items) => {
-            let tags: Vec<Tag> = items.iter().map(|j| simplify(json_to_nbt(j))).collect();
-            mixed_list(tags)
-        }
+        Json::Array(items) => mixed_list(items.iter().map(|j| simplify(json_to_nbt(j))).collect()),
         Json::Object(entries) => {
             let mut c = Compound::new();
             for (k, v) in entries {
                 let v = json_to_nbt(v);
                 let (k, v) = match (k.as_str(), &v) {
-                    ("clickEvent", Tag::Compound(e)) => ("click_event", Tag::Compound(click_up(e))),
+                    ("clickEvent", Tag::Compound(e)) => match click_up(e) {
+                        Some(e) => ("click_event", Tag::Compound(e)),
+                        None => continue,
+                    },
                     ("hoverEvent", Tag::Compound(e)) => ("hover_event", Tag::Compound(hover_up(e))),
                     (k, _) => (k, v),
                 };
-                c.insert(k, if k == "extra" || k == "with" { v } else { simplify_inner(v) });
+                c.insert(k, v);
             }
             Tag::Compound(c)
         }
     }
+}
+
+/// A number in the smallest tag that holds it, as the game's
+/// `JsonOps.convertTo` makes it.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn number(n: f64) -> Tag {
+    // Every whole number below 2^63 is an i64.
+    if n.fract() == 0.0 && n.abs() < i64::MAX as f64 {
+        let n = n as i64;
+        if let Ok(n) = i8::try_from(n) {
+            return Tag::Byte(n);
+        }
+        if let Ok(n) = i16::try_from(n) {
+            return Tag::Short(n);
+        }
+        return i32::try_from(n).map_or(Tag::Long(n), Tag::Int);
+    }
+    #[allow(clippy::float_cmp)]
+    if f64::from(n as f32) == n { Tag::Float(n as f32) } else { Tag::Double(n) }
 }
 
 /// What a click does since 1.21.5: its value under a name of the action's own.
@@ -97,14 +108,47 @@ fn click_key(action: &str) -> &'static str {
     }
 }
 
-fn click_up(e: &Compound) -> Compound {
+/// `None` for what 1.21.5 no longer takes: a link that is no web address, a
+/// command with characters chat has not, a page that is no number. The game
+/// drops the click then, as it would refuse the whole text over it.
+fn click_up(e: &Compound) -> Option<Compound> {
     let mut out = e.clone();
     let action = e.get_str("action").unwrap_or_default();
-    if let Some(v) = out.remove("value") {
-        let page = v.as_str().and_then(|s| s.parse::<i32>().ok()).filter(|_| action == "change_page");
-        out.insert(click_key(action), page.map_or(v, Tag::Int));
+    let value = out.remove("value");
+    let said = value.as_ref().and_then(Tag::as_str).unwrap_or_default();
+    match action {
+        "open_url" if !is_web_address(said) => return None,
+        "run_command" | "suggest_command" if said.chars().any(|c| c < ' ' || c == '\u{7f}' || c == '§') => {
+            return None;
+        }
+        "change_page" => {
+            let page = match value? {
+                Tag::String(s) => s.as_str()?.parse::<i32>().ok()?,
+                n => i32::try_from(n.as_i64()?).ok()?,
+            };
+            out.insert("page", Tag::Int(page.max(1)));
+            return Some(out);
+        }
+        _ => {}
     }
-    out
+    if let Some(v) = value {
+        out.insert(click_key(action), v);
+    }
+    Some(out)
+}
+
+/// Whether `url` is an address of `http` or `https` Java's `URI` takes.
+fn is_web_address(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once(':') else { return false };
+    let escaped = |rest: &str| {
+        rest.split('%').skip(1).all(|p| p.len() >= 2 && p.bytes().take(2).all(|b| b.is_ascii_hexdigit()))
+    };
+    let taken = |c: char| !c.is_control() && !c.is_whitespace() && !r#""<>\^`{|}"#.contains(c);
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && !rest.is_empty()
+        && rest != "//"
+        && rest.chars().all(taken)
+        && escaped(rest)
 }
 
 fn click_down(e: &Compound) -> Compound {
@@ -192,7 +236,9 @@ fn mixed_list(tags: Vec<Tag>) -> Tag {
 
 fn nbt_to_json(tag: &Tag) -> Json {
     match tag {
-        Tag::Byte(b) => Json::Bool(*b != 0),
+        // A truth value, which only 0 and 1 can be.
+        Tag::Byte(b @ (0 | 1)) => Json::Bool(*b == 1),
+        Tag::Byte(n) => Json::Number(f64::from(*n)),
         Tag::Short(n) => Json::Number(f64::from(*n)),
         Tag::Int(n) => Json::Number(f64::from(*n)),
         // Text components hold no numbers this large.
@@ -217,6 +263,21 @@ fn nbt_to_json(tag: &Tag) -> Json {
                         }
                         ("hover_event", Tag::Compound(e)) => {
                             ("hoverEvent".to_owned(), nbt_to_json(&Tag::Compound(hover_down(e))))
+                        }
+                        // What fills in a translation: the game shows a byte as the number it is.
+                        ("with", Tag::List(l)) => {
+                            let part = |t: &Tag| {
+                                let t = t
+                                    .as_compound()
+                                    .filter(|c| c.len() == 1)
+                                    .and_then(|c| c.get(""))
+                                    .unwrap_or(t);
+                                match t {
+                                    Tag::Byte(n) => Json::Number(f64::from(*n)),
+                                    t => nbt_to_json(t),
+                                }
+                            };
+                            ("with".to_owned(), Json::Array(l.iter().map(part).collect()))
                         }
                         (k, v) => (k.to_owned(), nbt_to_json(v)),
                     })

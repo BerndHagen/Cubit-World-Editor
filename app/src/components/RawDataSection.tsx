@@ -80,7 +80,7 @@ const sizeText = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1
 export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd, onUndo, fileLabel, known, describe, locks, initialFile, labelHeading = 'Name in Cubit', intro, treeLabel = 'Data files', readOnly = false }: Props) {
   const [files, setFiles] = useState<RawFileEntry[] | null>(null);
   const [filesError, setFilesError] = useState<string | null>(null);
-  const [trees, setTrees] = useState<Record<string, { root: RawNode | null; error: string | null }>>({});
+  const [trees, setTrees] = useState<Record<string, { root: RawNode | null; error: string | null; reading: object }>>({});
   const [file, setFile] = useState<string | null>(initialFile ?? null);
   const [path, setPath] = useState<string[]>([]);
   const [open, setOpen] = useState<Set<string>>(() => new Set(initialFile ? [initialFile] : []));
@@ -91,10 +91,11 @@ export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd,
   const [adding, setAdding] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  // The files, and each file's tags once chosen; read again after a save.
+  // The files, and each file's tags once chosen; read again after a save. The tags shown stay until
+  // the new ones are there: emptying the table would take a value being typed with it.
+  const reading = useMemo(() => ({ source, epoch }), [source, epoch]);
   useEffect(() => {
     let stale = false;
-    setTrees({});
     source.list().then(
       (f) => !stale && (setFiles(f), setFilesError(null)),
       (e: Error) => !stale && setFilesError(e.message),
@@ -104,16 +105,24 @@ export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd,
     };
   }, [source, epoch]);
   useEffect(() => {
-    if (!file || trees[file]) return;
+    if (!file || trees[file]?.reading === reading) return;
     let stale = false;
+    const done = (root: RawNode | null, error: string | null) => {
+      if (stale) return;
+      // Other files' tags of an earlier reading go; they are read again once chosen.
+      setTrees((t) => ({ ...Object.fromEntries(Object.entries(t).filter(([, x]) => x.reading === reading)), [file]: { root, error, reading } }));
+      if (root) return;
+      setEditing(null);
+      setAdding(false);
+    };
     source.read(file).then(
-      (root) => !stale && setTrees((t) => ({ ...t, [file]: { root, error: null } })),
-      (e: Error) => !stale && setTrees((t) => ({ ...t, [file]: { root: null, error: e.message } })),
+      (root) => done(root, null),
+      (e: Error) => done(null, e.message),
     );
     return () => {
       stale = true;
     };
-  }, [source, file, trees]);
+  }, [source, file, trees, reading]);
 
   const choose = useCallback((f: string, p: string[]) => {
     setFile(f);

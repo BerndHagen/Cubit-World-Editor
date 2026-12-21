@@ -181,6 +181,21 @@ try {
   await page.keyboard.press('ArrowLeft');
   check('An arrow key goes back', await titled(CX, CZ));
   await valueOf('InhabitedTime');
+  // There and back before the chunk beside is read: the chunk shown is read again
+  // while a value is typed, which must stay as typed.
+  let kept = 0;
+  for (let i = 0; i < 6; i++) {
+    await map.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    await tagRow('InhabitedTime').first().dblclick();
+    const typing = chunkPage.getByRole('textbox', { name: "InhabitedTime: value in the game's notation" });
+    await typing.fill('123L', { timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(700);
+    if ((await typing.count()) === 1 && (await typing.inputValue()) === '123L') kept++;
+    if (await typing.count()) await typing.press('Escape');
+  }
+  check('A value being typed stays when the chunk is read again', kept === 6, `${kept} of 6`);
   await setTag('InhabitedTime', '5L');
   await map.focus();
   await page.keyboard.press('ArrowRight');

@@ -697,16 +697,43 @@ fn attribute_names_up(data: &mut Compound, _: &mut Report) {
     map_attribute_names(data, "Attributes", "Name", attribute_name_up);
 }
 
-/// `generic.maxHealth` as `minecraft:generic.max_health`.
+/// The names 1.16's `AttributesRenameLegacy` renames (`DataFixers`, schema
+/// 2523), the old display names among them. Any other name, a mod's
+/// `forge.swimSpeed` or `generic.armor` with no capital, stays as it is.
+const ATTRIBUTE_RENAMES_1_16: [(&str, &str); 18] = [
+    ("generic.maxHealth", "minecraft:generic.max_health"),
+    ("Max Health", "minecraft:generic.max_health"),
+    ("zombie.spawnReinforcements", "minecraft:zombie.spawn_reinforcements"),
+    ("Spawn Reinforcements Chance", "minecraft:zombie.spawn_reinforcements"),
+    ("horse.jumpStrength", "minecraft:horse.jump_strength"),
+    ("Jump Strength", "minecraft:horse.jump_strength"),
+    ("generic.followRange", "minecraft:generic.follow_range"),
+    ("Follow Range", "minecraft:generic.follow_range"),
+    ("generic.knockbackResistance", "minecraft:generic.knockback_resistance"),
+    ("Knockback Resistance", "minecraft:generic.knockback_resistance"),
+    ("generic.movementSpeed", "minecraft:generic.movement_speed"),
+    ("Movement Speed", "minecraft:generic.movement_speed"),
+    ("generic.flyingSpeed", "minecraft:generic.flying_speed"),
+    ("Flying Speed", "minecraft:generic.flying_speed"),
+    ("generic.attackDamage", "minecraft:generic.attack_damage"),
+    ("generic.attackKnockback", "minecraft:generic.attack_knockback"),
+    ("generic.attackSpeed", "minecraft:generic.attack_speed"),
+    ("generic.armorToughness", "minecraft:generic.armor_toughness"),
+];
+
+/// Whether the game's `Identifier.tryParse` takes `id`: a namespace of
+/// `a-z0-9_.-` before an optional colon, a path of those and `/`.
+fn is_identifier(id: &str) -> bool {
+    let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
+    let fits = |s: &str, slash: bool| {
+        s.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '.' | '-') || (slash && c == '/'))
+    };
+    fits(namespace, false) && fits(path, true)
+}
+
+/// A name as 1.16's game renames it ([`ATTRIBUTE_RENAMES_1_16`]).
 pub(crate) fn attribute_name_up(name: &str) -> String {
-    if name.contains(':') {
-        return name.to_owned();
-    }
-    let snake: String = name
-        .chars()
-        .flat_map(|c| if c.is_ascii_uppercase() { vec!['_', c.to_ascii_lowercase()] } else { vec![c] })
-        .collect();
-    format!("minecraft:{snake}")
+    ATTRIBUTE_RENAMES_1_16.iter().find(|(old, _)| *old == name).map_or(name, |(_, new)| new).to_owned()
 }
 
 fn attribute_names_down(data: &mut Compound, _: &mut Report) {
@@ -1026,8 +1053,13 @@ fn attribute_prefix_up(data: &mut Compound, _: &mut Report) {
     map_attribute_names(data, "attributes", "id", attribute_ungrouped);
 }
 
-/// `minecraft:generic.max_health` as `minecraft:max_health`.
+/// `minecraft:generic.max_health` as `minecraft:max_health`, as the game's
+/// `AttributeIdPrefixFix`: a name that is no valid identifier (a mod's
+/// `forge.swimSpeed`) stays as it is.
 pub(crate) fn attribute_ungrouped(id: &str) -> String {
+    if !is_identifier(id) {
+        return id.to_owned();
+    }
     // Plugins write names without minecraft:, which the game reads as with it.
     let plain = id.strip_prefix("minecraft:").unwrap_or(id);
     for group in ["generic.", "player.", "zombie.", "horse."] {
@@ -1229,15 +1261,15 @@ fn villager_1_14_up(data: &mut Compound, _: &mut Report) {
     let name = PROFESSIONS.iter().find(|(p, _)| *p == profession).map_or("none", |(_, careers)| {
         usize::try_from(career).ok().and_then(|c| careers.get(c)).copied().unwrap_or(careers[0])
     });
-    // One that never traded keeps the level it has, 0 for most.
+    // As the game's VillagerRebuildLevelAndXpFix: a level of 0 or 1 rises to
+    // one for every two trades it offers, at most 5, where that is above 1;
+    // otherwise it stays, 0 included.
     let trades = data
         .get_compound("Offers")
         .and_then(|o| o.get_list("Recipes"))
-        .map(|r| i64::try_from(r.len()).unwrap_or(i64::MAX));
-    let level = match trades {
-        Some(trades) if career_level < 2 => (trades / 2).clamp(1, 5),
-        _ => career_level,
-    };
+        .map_or(0, |r| i64::try_from(r.len()).unwrap_or(i64::MAX));
+    let rebuilt = (trades / 2).clamp(1, 5);
+    let level = if matches!(career_level, 0 | 1) && rebuilt > 1 { rebuilt } else { career_level };
     let mut villager_data = Compound::new();
     villager_data.insert("profession", string(format!("minecraft:{name}")));
     villager_data.insert("level", Tag::Int(i32::try_from(level).unwrap_or(i32::MAX)));
@@ -1876,10 +1908,29 @@ fn enchantments_down(c: &Compound) -> (Tag, bool) {
     (list(items), c.get_i64("show_in_tooltip") == Some(0))
 }
 
-fn raw(t: &Tag) -> Tag {
+/// A text of a book since 1.20.5, with what a server's filter left of it.
+fn filtered(text: &Tag, filtered: Option<Tag>) -> Tag {
     let mut c = Compound::new();
-    c.insert("raw", t.clone());
+    c.insert("raw", text.clone());
+    if let Some(f) = filtered.filter(|t| t.as_str().is_some()) {
+        c.insert("filtered", f);
+    }
     Tag::Compound(c)
+}
+
+/// The pages of a book of before 1.20.5, taken out of its `tag` in the form
+/// since; `None` where it has none. Its `filtered_pages` hold the filtered
+/// text of some of them by number.
+fn book_pages(tag: &mut Compound) -> Option<Tag> {
+    let pages = tag.remove("pages");
+    let by_number = tag.remove("filtered_pages");
+    let by_number = by_number.as_ref().and_then(Tag::as_compound);
+    let Some(Tag::List(pages)) = pages.filter(|p| matches!(p, Tag::List(l) if !l.is_empty())) else {
+        return None;
+    };
+    let page =
+        |(n, p): (usize, &Tag)| filtered(p, by_number.and_then(|f| f.get(n.to_string().as_str())).cloned());
+    Some(list(pages.iter().enumerate().map(page).collect()))
 }
 
 /// The block entity type an item's block makes, for `block_entity_data`.
@@ -2056,7 +2107,12 @@ fn componentize(item: &mut Compound, _: &mut Report) {
     let id = item.get_str("id").unwrap_or_default().to_owned();
     let count = item.remove("Count").and_then(|t| t.as_i64()).unwrap_or(1);
     item.insert("count", Tag::Int(i32::try_from(count).unwrap_or(1)));
-    let Some(Tag::Compound(mut tag)) = item.remove("tag") else { return };
+    let mut tag = match item.remove("tag") {
+        Some(Tag::Compound(tag)) => tag,
+        // A written book has its content, a title of nothing, even without a tag.
+        _ if id == "minecraft:written_book" => Compound::new(),
+        _ => return,
+    };
     let mut c = Compound::new();
     let hide = tag.remove("HideFlags").and_then(|t| t.as_i64()).unwrap_or(0);
     let hidden = |bit: i64| hide & bit != 0;
@@ -2124,12 +2180,11 @@ fn componentize(item: &mut Compound, _: &mut Report) {
     }
     if id == "minecraft:written_book" {
         let mut b = Compound::new();
-        if let Some(Tag::List(pages)) = tag.remove("pages") {
-            b.insert("pages", list(pages.iter().map(raw).collect()));
+        if let Some(pages) = book_pages(&mut tag) {
+            b.insert("pages", pages);
         }
-        if let Some(title) = tag.remove("title") {
-            b.insert("title", raw(&title));
-        }
+        let title = tag.remove("title").filter(|t| t.as_str().is_some()).unwrap_or_else(|| string(""));
+        b.insert("title", filtered(&title, tag.remove("filtered_title")));
         if let Some(author) = tag.remove("author") {
             b.insert("author", author);
         }
@@ -2139,16 +2194,12 @@ fn componentize(item: &mut Compound, _: &mut Report) {
         if tag.remove("resolved").and_then(|t| t.as_i64()).unwrap_or(0) != 0 {
             b.insert("resolved", Tag::Byte(1));
         }
-        for k in ["filtered_title", "filtered_pages"] {
-            tag.remove(k);
-        }
         put(&mut c, "written_book_content", Tag::Compound(b));
     } else if id == "minecraft:writable_book"
-        && let Some(Tag::List(pages)) = tag.remove("pages")
+        && let Some(pages) = book_pages(&mut tag)
     {
         let mut b = Compound::new();
-        b.insert("pages", list(pages.iter().map(raw).collect()));
-        tag.remove("filtered_pages");
+        b.insert("pages", pages);
         put(&mut c, "writable_book_content", Tag::Compound(b));
     }
     if let Some(Tag::Compound(f)) = tag.remove("Fireworks") {

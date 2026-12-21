@@ -379,9 +379,12 @@ fn villagers_take_1_14_s_profession_level_and_experience() {
         assert_eq!(data(&v).0, format!("minecraft:{name}"), "profession {p}, career {c}");
         assert!(["Profession", "Career", "CareerLevel", "Riches"].iter().all(|k| !v.contains_key(k)));
     }
-    // A level given from 2 on is kept, past 5 too; under it, half the trades, 1 to 5.
+    // A level given from 2 on is kept, past 5 too; at 0 or 1, half the trades
+    // where that is 2 to 5, else as it was (VillagerRebuildLevelAndXpFix; a
+    // 1.3 map's villagers, CareerLevel 0 and two trades, stay at 0 in 26.3).
     for (level, trades, want, xp) in [
-        (0, 3, 1, 0),
+        (0, 3, 0, 0),
+        (1, 3, 1, 0),
         (1, 4, 2, 10),
         (0, 7, 3, 50),
         (1, 9, 4, 100),
@@ -616,6 +619,95 @@ fn a_spawner_keeps_what_it_spawns() {
     );
 }
 
+/// A server's protection signs of 1.4 (the game's lenient parser reads a line
+/// in brackets as a list of words, its rewrite of 1.8 on): seen in 1.13.2's
+/// form and copied back, each line is as it stood.
+#[test]
+fn a_line_in_brackets_is_a_list_and_comes_back_in_brackets() {
+    for (line, json) in [
+        ("[Private]", r#"["Private"]"#),
+        ("[26]", r#"["26"]"#),
+        ("[5.00,TRUE]", r#"["5.00","TRUE"]"#),
+        ("[a,]", r#"{"text":"[a,]"}"#),
+        ("[a,b]", r#"["a","b"]"#),
+        ("[]", "[]"),
+        ("[Buy it]", r#"{"text":"[Buy it]"}"#),
+        ("lock your chest", r#"{"text":"lock your chest"}"#),
+        ("[", r#"{"text":"["}"#),
+        ("null", r#"{"text":""}"#),
+    ] {
+        assert_eq!(old::strict_text(line), json, "{line}");
+        if line != "null" {
+            let back = old::bracketed(json).unwrap_or_else(|| before::words(json));
+            assert_eq!(back, line);
+        }
+    }
+    // A list of formatted text gives its words.
+    let formatted = r#"["",{"text":"Hello","color":"red"}]"#;
+    assert_eq!(old::bracketed(formatted), None);
+    assert_eq!(before::words(formatted), "Hello");
+    // In 26.3's form beside plain lines, and back.
+    let mixed =
+        text::list_of(vec![text::to_nbt(&s(r#"["Private"]"#)), text::to_nbt(&s(r#"{"text":"Steve"}"#))]);
+    let Tag::List(lines) = mixed else { panic!() };
+    let json: Vec<_> = lines.iter().map(|l| text::to_json(l).as_str().unwrap().to_owned()).collect();
+    assert_eq!(json, [r#"["Private"]"#, r#""Steve""#]);
+}
+
+/// As the DataFixer in the 26.3 server's jar makes it (tools/gate/text-fix.mjs):
+/// a written book has a title, though it be empty, even without a tag; no
+/// pages where it has none; and the text a server's filter left.
+#[test]
+fn a_written_book_has_the_content_the_game_gives_it() {
+    let up = |tag: &str| {
+        let mut c = parsed(&format!(r#"{{id:"minecraft:written_book",Count:1b{tag}}}"#));
+        item(&mut c, 3700, 5023, &mut Report::default());
+        cubit_nbt::snbt::to_snbt(
+            c.get_compound("components").unwrap().get("minecraft:written_book_content").unwrap(),
+        )
+    };
+    assert_eq!(up(""), r#"{title: {raw: ""}}"#);
+    assert_eq!(up(r#",tag:{pages:[],title:"T"}"#), r#"{title: {raw: "T"}}"#);
+    assert_eq!(
+        up(r#",tag:{pages:['"a"','"b"'],filtered_pages:{"1":'"c"'},title:"T",filtered_title:"U"}"#),
+        r#"{pages: [{raw: "a"}, {raw: "b", filtered: "c"}], title: {raw: "T", filtered: "U"}}"#
+    );
+}
+
+/// 1.21.5 refuses a whole text over a click it does not take; the game's
+/// upgrade drops such a click, and so does Cubit.
+#[test]
+fn a_click_the_game_no_longer_takes_is_dropped() {
+    let click = |action: &str, value: &str| {
+        let json = format!(r#"{{"text":"a","clickEvent":{{"action":"{action}","value":"{value}"}}}}"#);
+        cubit_nbt::snbt::to_snbt(&text::to_nbt(&s(&json)))
+    };
+    let with = |event: &str| format!(r#"{{text: "a", click_event: {event}}}"#);
+    assert_eq!(click("open_url", "https://a.b/%20"), with(r#"{action: "open_url", url: "https://a.b/%20"}"#));
+    assert_eq!(click("change_page", "0"), with(r#"{action: "change_page", page: 1}"#));
+    for (action, value) in
+        [("open_url", "a.b"), ("open_url", "http://a b"), ("run_command", "§a"), ("change_page", "x")]
+    {
+        assert_eq!(click(action, value), r#""a""#, "{action} {value}");
+    }
+}
+
+/// A number in a translation's `with` is shown as one, up and back down.
+#[test]
+fn numbers_in_text_come_back_as_numbers() {
+    let json = r#"{"translate":"a","bold":true,"with":[{"text":"b"},"12"],"hoverEvent":{"action":"show_item","contents":{"id":"stone","count":5}}}"#;
+    let back = text::to_json(&text::to_nbt(&s(&json.replace(r#""12""#, "12"))));
+    let back = back.as_str().unwrap();
+    assert!(
+        back.contains(r#""bold":true"#) && back.contains(r#""count":5"#) && back.contains(r#""12""#),
+        "{back}"
+    );
+    assert_eq!(
+        text::to_json(&Tag::Compound(parsed("{translate:'a',with:[1b,12b]}"))),
+        s(r#"{"translate":"a","with":[1,12]}"#)
+    );
+}
+
 #[test]
 fn a_head_keeps_its_face() {
     both_ways(
@@ -628,6 +720,38 @@ fn a_head_keeps_its_face() {
             5023,
             r#"{id:"minecraft:skull",profile:{name:"Steve",id:[I;0,1,0,255],properties:[{name:"textures",value:"eA=="}]}}"#,
         ),
+    );
+}
+
+/// As the game's fixes: 1.16 renames its own twelve names (and their old
+/// display names), 1.21.2 drops the group of valid identifiers; a mod's
+/// `forge.swimSpeed` (Amulet's Forge 1.12.2 test world) stays as it is.
+#[test]
+fn attribute_names_change_only_as_the_game_s_fixes_change_them() {
+    let ids = |names: &[&str], to: i32| {
+        let list = names.iter().map(|n| format!(r#"{{Name:"{n}",Base:1.0d}}"#)).collect::<Vec<_>>().join(",");
+        let mut c = parsed(&format!(r#"{{id:"minecraft:zombie",Attributes:[{list}]}}"#));
+        entity(&mut c, 1343, to, &mut Report::default());
+        let (key, name) = if to >= 3839 { ("attributes", "id") } else { ("Attributes", "Name") };
+        c.get_list(key)
+            .unwrap()
+            .iter()
+            .filter_map(|a| a.as_compound()?.get_str(name).map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let names = ["forge.swimSpeed", "generic.armor", "Max Health", "generic.attackDamage"];
+    assert_eq!(
+        ids(&names, 2586),
+        [
+            "forge.swimSpeed",
+            "generic.armor",
+            "minecraft:generic.max_health",
+            "minecraft:generic.attack_damage"
+        ]
+    );
+    assert_eq!(
+        ids(&names, 5023),
+        ["forge.swimSpeed", "minecraft:armor", "minecraft:max_health", "minecraft:attack_damage"]
     );
 }
 

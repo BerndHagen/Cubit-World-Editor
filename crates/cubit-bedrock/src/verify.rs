@@ -35,6 +35,9 @@ pub const ENTITY_LISTS: &str = "Lists of entities";
 pub const UNLISTED_ENTITIES: &str = "Entities in no chunk's list";
 /// Entities the game left in more than one chunk's list.
 const OFTEN_LISTED: &str = "Entities in several chunks' lists";
+/// A chunk's list naming an entity without a record; the game drops the
+/// name as it loads the chunk (a world of 1.20.41, checked by the server).
+pub const LISTED_WITHOUT_RECORD: &str = "Entities listed without a record";
 /// Every other value that is NBT: entities, players, the scoreboard, villages, maps.
 pub const OTHER_VALUES: &str = "Other values";
 
@@ -198,14 +201,10 @@ pub fn verify(world: &World) -> Report {
             },
         }
     }
-    let mut keys: Vec<_> = listed.into_iter().collect();
-    keys.sort_unstable();
-    for (storage, (lists, has_record)) in keys {
+    for (lists, has_record) in listed.into_values() {
         match (lists, has_record) {
             (0, _) => *r.unread.entry(UNLISTED_ENTITIES.to_owned()).or_default() += 1,
-            (_, false) => {
-                r.failures.push(format!("entity {} is in a chunk's list but has no record", hex(&storage)))
-            }
+            (_, false) => *r.unread.entry(LISTED_WITHOUT_RECORD.to_owned()).or_default() += 1,
             (1, true) => {}
             // The game leaves one behind where an arrow flies on through land it has not loaded.
             (_, true) => *r.unread.entry(OFTEN_LISTED.to_owned()).or_default() += 1,

@@ -27,6 +27,10 @@ pub enum Biomes {
         indices: Vec<u16>,
         /// The biomes' numbers.
         palette: Vec<u32>,
+        /// What the words hold in bits no index uses ([`storage::unused`]):
+        /// 1.18's game left them set in some storages, today's writes 0.
+        /// Kept, so a storage read is written back as it was.
+        unused: Vec<(u16, u32)>,
     },
 }
 
@@ -50,7 +54,7 @@ impl Biomes {
             .collect::<Vec<_>>();
         let bits = storage::bits_for(palette.len());
         let indices = if bits == 0 { vec![0; storage::VOLUME] } else { indices };
-        Self::Palette { bits, indices, palette }
+        Self::Palette { bits, indices, palette, unused: Vec::new() }
     }
 }
 
@@ -97,6 +101,7 @@ impl Data3d {
                     bits,
                     indices: vec![0; storage::VOLUME],
                     palette: vec![biome],
+                    unused: Vec::new(),
                 });
                 continue;
             }
@@ -118,7 +123,7 @@ impl Data3d {
             if indices.iter().any(|&i| usize::from(i) >= n) {
                 return Err(format!("a biome index beyond its palette of {n}"));
             }
-            biomes.push(Biomes::Palette { bits, indices, palette });
+            biomes.push(Biomes::Palette { bits, indices, palette, unused: storage::unused(bits, words) });
         }
         Ok(Self { heights, biomes })
     }
@@ -131,13 +136,20 @@ impl Data3d {
         for b in &self.biomes {
             match b {
                 Biomes::SameAsBelow => out.push(0xFF),
-                Biomes::Palette { bits, indices, palette } => {
+                Biomes::Palette { bits, indices, palette, unused } => {
                     out.push(bits << 1 | 1);
                     if *bits == 0 {
                         out.extend_from_slice(&palette.first().copied().unwrap_or(0).to_le_bytes());
                         continue;
                     }
+                    let start = out.len();
                     out.extend_from_slice(&storage::pack(*bits, indices));
+                    for (word, set) in unused {
+                        let at = start + usize::from(*word) * 4;
+                        for (b, add) in out[at..at + 4].iter_mut().zip(set.to_le_bytes()) {
+                            *b |= add;
+                        }
+                    }
                     out.extend_from_slice(&u32::try_from(palette.len()).unwrap_or(u32::MAX).to_le_bytes());
                     for p in palette {
                         out.extend_from_slice(&p.to_le_bytes());
@@ -232,6 +244,23 @@ mod tests {
 
     fn one(biome: u32) -> Biomes {
         Biomes::of_values(&[biome; storage::VOLUME])
+    }
+
+    /// A 1.18 world (Amulet's test world, chunk 293 6) has storages of 3 bits
+    /// whose words' two spare bits are set; they are written back as read.
+    #[test]
+    fn spare_bits_of_a_storage_read_are_written_back() {
+        let values: Vec<u32> = (0..storage::VOLUME).map(|i| [7, 188, 4, 11, 12][i % 5]).collect();
+        let mut stored = Data3d { heights: [0; 256], biomes: vec![Biomes::of_values(&values)] }.write();
+        let words = 512 + 1;
+        stored[words + 3] |= 0xC0; // the first word's bits 30 and 31
+        let read = Data3d::read(&stored).unwrap();
+        assert_eq!(read.write(), stored);
+        let mut changed = read.clone();
+        let mut other = values.clone();
+        other[0] = 188;
+        assert!(changed.set_biome_values(0, &other).unwrap());
+        assert_eq!(changed.write()[words + 3] & 0xC0, 0, "a storage written anew has none");
     }
 
     #[test]

@@ -9,6 +9,16 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 - Fences, glass panes, iron bars, walls, stairs, redstone and tripwire in Java worlds from before 1.13 and in Bedrock worlds are drawn joined as Minecraft joins them. Those worlds don't store how they join, so Cubit works it out from the blocks around them by the game's own rules. Checked against what the game makes of the same places in five worlds people built in: three Java worlds of 1.8 and before, and Bedrock worlds of 1.10 and 1.21.
 - Beds brought into a world of 26.2 or later (pasted, imported from a structure file, or copied from land an older version saved) no longer carry the data beds had before; Minecraft logged an error for each such bed as it loaded the chunk.
 - Chunks a Paper server saved with a biome list beside a section of one biome could not be opened, shown or edited; a world played on such a server could have thousands. Cubit reads them as Minecraft does and writes them back unchanged.
+- Villagers from before 1.14 that never rose a level keep level 0 in newer versions, as Minecraft's upgrade leaves them; Cubit made them level 1.
+- What a spawner of before 1.13 spawns is upgraded as an entity, as Minecraft does: a spawner of falling sand gets the sand's block state.
+- Attributes of mods (Forge's `forge.swimSpeed`, say) keep their names when a world of before 1.16 is upgraded, as Minecraft keeps them; Cubit renamed them as if they were Minecraft's own.
+- Worlds of 1.13's snapshots: wood bark, nether portals, spawners and coral wall fans by their snapshot names take the names Minecraft's upgrade gives them in copies and conversions; the view draws the bark, portals and spawners (a wall fan still shows as a fan on the floor there).
+- Check world called a Bedrock world broken where a chunk's list named an entity that has no record; Minecraft drops such a name as it loads the chunk, so it is now counted, not a failure.
+- Bedrock 1.18 left stray bits beside some chunks' biomes; such a chunk did not pass Check world, and is now written back exactly as it was.
+- Signs and books from before 1.9 with a line in brackets, such as a protection sign's `[Private]`, take the form Minecraft's upgrade gives them, and get their brackets back in an old world. A bare number in brackets (`[26]`, `[5.00]`), which Minecraft's own upgrade loses, stays.
+- Written books from before 1.20.5 without a title or pages come into newer versions with the content Minecraft gives them, and keep the text a server's chat filter left.
+- Links and commands on signs and in books that 1.21.5 and later refuse, such as a link without `http`, are left out as Minecraft's upgrade leaves them out; before, the newer game could refuse the whole text over one.
+- Chunk data and Raw data: a value being typed was lost without a word when the tags were read again at that moment, for example right after Apply or after going to the next chunk and back. It stays now.
 - Player heads from before 1.20.5 come into newer versions with the owner's name as Minecraft's own upgrade gives it: an empty name where none was stored, none where the stored one is no valid player name.
 
 ## 0.2.0 - 2026-12-20

@@ -31,7 +31,11 @@ pub fn upgrade(
     has_state_file: impl Fn(&str) -> bool,
     walls_use_heights: impl Fn(&str) -> bool,
 ) -> Option<BlockState> {
-    if let Some((_, new)) = RENAMES.iter().find(|(old, _)| *old == state.name)
+    // 1.13's snapshots' names no release has (bark, portal, mob spawner); not
+    // their coral fans, whose names 1.13 gave to other fans.
+    let snapshot =
+        cubit_registry::SNAPSHOT_RENAMES.iter().filter(|(_, _, at)| *at == 1510).map(|(o, n, _)| (*o, *n));
+    if let Some((_, new)) = RENAMES.iter().copied().chain(snapshot).find(|(old, _)| *old == state.name)
         && !has_state_file(&state.name)
         && has_state_file(new)
     {

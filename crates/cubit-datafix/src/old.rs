@@ -127,39 +127,44 @@ pub(crate) fn layered(level: &Compound) -> Option<Compound> {
 
 // ----- Text
 
-/// A line of a sign or a page of a book as strict JSON text, as the game
-/// makes it of what 1.8 took: JSON, however lenient, read as text; anything
-/// else the words themselves.
-fn strict_text(s: &str) -> String {
+/// A line of a sign or a page of a book as strict JSON text, as the game's
+/// `LegacyComponentDataFixUtils.rewriteFromLenient` makes it: what stands in
+/// quotes, braces or brackets is read as JSON, however lenient (a line
+/// `[Private]` is a list of one word); anything else is the words themselves.
+/// Two lines it loses later, Cubit keeps: a bare number in a list (`[5.00]`),
+/// which 1.21.5 drops, is a word here, and a list with an empty place
+/// (`[a,]`) no version could show is the line as it stood.
+pub(crate) fn strict_text(s: &str) -> String {
     let plain = |t: &str| Json::Object(vec![("text".to_owned(), Json::String(t.to_owned()))]).to_string();
-    if s == "null" || s.is_empty() {
+    if s == "null" {
         return plain("");
     }
     let wrapped =
-        (s.starts_with('"') && s.ends_with('"') && s.len() > 1) || (s.starts_with('{') && s.ends_with('}'));
-    if wrapped {
-        if let Ok(json) = cubit_json::parse(s.as_bytes()) {
-            return match json {
-                Json::String(t) => plain(&t),
-                object => object.to_string(),
-            };
-        }
-        // Keys without quotes, which 1.8 took too: the commands' notation reads the same.
-        if let Ok(Tag::Compound(c)) = cubit_nbt::snbt::parse(s) {
-            return json_of(&Tag::Compound(c)).to_string();
-        }
+        [('"', '"'), ('{', '}'), ('[', ']')].iter().any(|(a, b)| s.starts_with(*a) && s.ends_with(*b));
+    match cubit_json::parse_lenient_text(s) {
+        Ok(json) if holds_null(&json) => plain(s),
+        Ok(Json::String(t)) if wrapped => plain(&t),
+        Ok(json) if wrapped => json.to_string(),
+        _ => plain(s),
     }
-    plain(s)
 }
 
-fn json_of(tag: &Tag) -> Json {
-    match tag {
-        Tag::Compound(c) => Json::Object(c.iter().map(|(k, v)| (k.to_string(), json_of(v))).collect()),
-        Tag::List(l) => Json::Array(l.iter().map(json_of).collect()),
-        Tag::String(s) => Json::String(s.to_string_lossy().into_owned()),
-        Tag::Byte(v @ (0 | 1)) => Json::Bool(*v == 1),
-        other => other.as_f64().map_or(Json::Null, Json::Number),
+/// Whether a null stands in a list within `json`.
+pub(crate) fn holds_null(json: &Json) -> bool {
+    match json {
+        Json::Array(items) => items.iter().any(|j| *j == Json::Null || holds_null(j)),
+        Json::Object(entries) => entries.iter().any(|(_, j)| holds_null(j)),
+        _ => false,
     }
+}
+
+/// A line that [`strict_text`] made a list, as it stood on the sign: a copy
+/// of `[Private]` keeps its brackets. `None` for any other text.
+pub(crate) fn bracketed(json: &str) -> Option<String> {
+    let Ok(Json::Array(items)) = cubit_json::parse(json.as_bytes()) else { return None };
+    let words = items.iter().map(Json::as_str).collect::<Option<Vec<_>>>()?;
+    let line = format!("[{}]", words.join(","));
+    (strict_text(&line) == json).then_some(line)
 }
 
 // ----- Items

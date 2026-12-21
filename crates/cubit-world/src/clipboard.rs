@@ -331,6 +331,15 @@ pub fn state_between(state: &BlockState, from: i32, target: i32) -> Option<Block
         let slab = BlockState { name: "minecraft:stone_slab".into(), ..state.clone() };
         return state_for_version(&slab, target);
     }
+    // 1.13's snapshots named some blocks otherwise; the game renames them as it upgrades.
+    let renamed;
+    let state = match cubit_registry::snapshot_renamed(&state.name, from, target) {
+        Some(name) => {
+            renamed = BlockState { name: name.to_owned(), ..state.clone() };
+            &renamed
+        }
+        None => state,
+    };
     let mut s = state_for_version(state, target)?;
     if s.name == "minecraft:redstone_wire" && from < CROSS && target >= CROSS {
         let joined = |side: &str| s.property(side).is_some_and(|v| v != "none");
@@ -903,6 +912,23 @@ mod tests {
         let (back, _) = new.for_version(4189);
         assert_eq!(back.entities()[0].get_list("HandItems").map(cubit_nbt::List::len), Some(2));
         assert_eq!(old.for_version(4189).1.data_changed, 0, "the same version changes nothing");
+    }
+
+    /// 18w22a (Amulet's 1.13 test world) named wood bark and a wall fan a
+    /// fan; the game's upgrade renames them, and only in chunks that old.
+    #[test]
+    fn a_1_13_snapshot_s_blocks_take_the_names_the_game_gives_them() {
+        let up = |s: &str, from: i32| state_between(&state(s), from, 5023).map(|b| b.name);
+        assert_eq!(up("minecraft:spruce_bark[axis=y]", 1497).as_deref(), Some("minecraft:spruce_wood"));
+        assert_eq!(
+            up("minecraft:tube_coral_fan[facing=east,waterlogged=true]", 1497).as_deref(),
+            Some("minecraft:tube_coral_wall_fan")
+        );
+        assert_eq!(
+            up("minecraft:tube_coral_fan[waterlogged=true]", 1631).as_deref(),
+            Some("minecraft:tube_coral_fan"),
+            "1.13's own fan on the floor"
+        );
     }
 
     /// WorldPainter gives grass a property it never had: it is renamed all the

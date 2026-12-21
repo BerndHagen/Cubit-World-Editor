@@ -827,7 +827,7 @@ pub fn block_entity(c: &mut Compound, block: Option<&str>, report: &mut Report) 
                 c.insert("RecordItem", tag);
             }
         }
-        "minecraft:mob_spawner" => spawner_ids(c),
+        "minecraft:mob_spawner" => spawner_entities(c, report),
         _ => {}
     }
     // 1458: names as text.
@@ -866,10 +866,12 @@ fn entity_id(e: &mut Compound) {
     }
 }
 
-/// The entities a spawner makes by their names since 1.11 and 1.13.
-fn spawner_ids(c: &mut Compound) {
+/// The entities a spawner makes, upgraded as entities: the game's DataFixer
+/// takes `SpawnData` and each of `SpawnPotentials` for one (a falling
+/// block's `Tile` becomes its `BlockState` there too).
+fn spawner_entities(c: &mut Compound, report: &mut Report) {
     if let Some(Tag::Compound(mut e)) = c.get("SpawnData").cloned() {
-        entity_id(&mut e);
+        entity(&mut e, report);
         c.insert("SpawnData", Tag::Compound(e));
     }
     if let Some(Tag::List(list)) = c.get("SpawnPotentials").cloned() {
@@ -879,7 +881,7 @@ fn spawner_ids(c: &mut Compound) {
                 Tag::Compound(p) => {
                     let mut p = p.clone();
                     if let Some(Tag::Compound(mut e)) = p.get("Entity").cloned() {
-                        entity_id(&mut e);
+                        entity(&mut e, report);
                         p.insert("Entity", Tag::Compound(e));
                     }
                     Tag::Compound(p)
@@ -979,7 +981,7 @@ pub fn entity(e: &mut Compound, report: &mut Report) {
                 e.remove("DisplayTile");
                 e.remove("DisplayData");
                 if id == "minecraft:spawner_minecart" {
-                    spawner_ids(e);
+                    spawner_entities(e, report);
                 }
             }
         }
@@ -1490,6 +1492,22 @@ mod tests {
         assert_eq!(
             show(&sand),
             r#"{id: "minecraft:falling_block", BlockState: {Name: "minecraft:red_sand"}}"#
+        );
+        // A spawner's entity is upgraded as an entity (a Sonic map of 1.8 spawns falling sand).
+        let mut spawner = snbt(
+            r#"{id: "minecraft:mob_spawner", SpawnData: {id: "FallingSand", Tile: 12b, Data: 0b}, SpawnPotentials: [{Weight: 1, Entity: {id: "FallingSand", Tile: 12b, Data: 1b}}]}"#,
+        );
+        block_entity(&mut spawner, None, &mut r);
+        let s = show(&spawner);
+        assert!(
+            s.contains(r#"SpawnData: {id: "minecraft:falling_block", BlockState: {Name: "minecraft:sand"}}"#),
+            "{s}"
+        );
+        assert!(
+            s.contains(
+                r#"Entity: {id: "minecraft:falling_block", BlockState: {Name: "minecraft:red_sand"}}"#
+            ),
+            "{s}"
         );
     }
 }

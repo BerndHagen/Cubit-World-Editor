@@ -44,6 +44,43 @@ pub const RENAMES: [(&str, &str); 5] = [
     ("minecraft:chain", "minecraft:iron_chain"),
 ];
 
+/// Blocks 1.13's snapshots named otherwise, renamed by the game's own
+/// upgrade of a chunk saved before the data version given
+/// (`EntityTheRenameningFix.RENAMED_BLOCKS` at 1510,
+/// `RenamedCoralFansFix` at 1515, both read from the 26.3 jar): the name
+/// changes, the properties stay. In 1.13 itself `tube_coral_fan` is the fan
+/// on the floor, so these hold only for chunks of before those versions.
+pub const SNAPSHOT_RENAMES: [(&str, &str, i32); 19] = [
+    ("minecraft:portal", "minecraft:nether_portal", 1510),
+    ("minecraft:oak_bark", "minecraft:oak_wood", 1510),
+    ("minecraft:spruce_bark", "minecraft:spruce_wood", 1510),
+    ("minecraft:birch_bark", "minecraft:birch_wood", 1510),
+    ("minecraft:jungle_bark", "minecraft:jungle_wood", 1510),
+    ("minecraft:acacia_bark", "minecraft:acacia_wood", 1510),
+    ("minecraft:dark_oak_bark", "minecraft:dark_oak_wood", 1510),
+    ("minecraft:stripped_oak_bark", "minecraft:stripped_oak_wood", 1510),
+    ("minecraft:stripped_spruce_bark", "minecraft:stripped_spruce_wood", 1510),
+    ("minecraft:stripped_birch_bark", "minecraft:stripped_birch_wood", 1510),
+    ("minecraft:stripped_jungle_bark", "minecraft:stripped_jungle_wood", 1510),
+    ("minecraft:stripped_acacia_bark", "minecraft:stripped_acacia_wood", 1510),
+    ("minecraft:stripped_dark_oak_bark", "minecraft:stripped_dark_oak_wood", 1510),
+    ("minecraft:mob_spawner", "minecraft:spawner", 1510),
+    ("minecraft:tube_coral_fan", "minecraft:tube_coral_wall_fan", 1515),
+    ("minecraft:brain_coral_fan", "minecraft:brain_coral_wall_fan", 1515),
+    ("minecraft:bubble_coral_fan", "minecraft:bubble_coral_wall_fan", 1515),
+    ("minecraft:fire_coral_fan", "minecraft:fire_coral_wall_fan", 1515),
+    ("minecraft:horn_coral_fan", "minecraft:horn_coral_wall_fan", 1515),
+];
+
+/// A block's name as the game's upgrade to `target` leaves it in a chunk
+/// saved at `saved_by` ([`SNAPSHOT_RENAMES`]); `None` where it keeps its name.
+pub fn snapshot_renamed(name: &str, saved_by: i32, target: i32) -> Option<&'static str> {
+    SNAPSHOT_RENAMES
+        .iter()
+        .find(|(old, _, at)| *old == name && saved_by < *at && *at <= target)
+        .map(|(_, new, _)| *new)
+}
+
 /// The block tables, by the data version they were taken from, oldest
 /// first: every block of the version with each property's values, the
 /// default first. Written by `tools/registry/blocks.mjs`, one for each change

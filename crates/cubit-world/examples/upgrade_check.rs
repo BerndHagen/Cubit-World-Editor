@@ -240,6 +240,19 @@ fn unlike(path: &str, to: i32, ours: Option<&Tag>, game: Option<&Tag>, out: &mut
     if passed_by && matches!(tag, "Count" | "count" | "tag" | "components") {
         return;
     }
+    // A bare number in a list of text (a sign's `[26]`): the game's upgrade loses it, Cubit keeps the
+    // word of it (crates/cubit-datafix/src/old.rs).
+    let in_text = ["messages[]", "pages[]", "Text"].iter().any(|t| path.contains(t));
+    if let (true, Some(Tag::List(a)), Some(Tag::List(b))) = (in_text, ours, game)
+        && a.len() > b.len()
+        && a.iter()
+            .filter(|t| {
+                !t.as_str().is_some_and(|s| s.parse::<f64>().is_ok() || matches!(s, "true" | "false"))
+            })
+            .eq(b.iter())
+    {
+        return;
+    }
     match (ours, game) {
         (Some(Tag::Compound(a)), Some(Tag::Compound(b))) => {
             let mut keys: Vec<String> = a.iter().chain(b.iter()).map(|(k, _)| k.to_string()).collect();

@@ -148,7 +148,9 @@ export async function upgradeOnly(dir, version, port) {
     };
     server.stdout.on('data', onData);
     server.stderr.on('data', onData);
-    const timer = setTimeout(() => server.kill(), 1800000);
+    // Half an hour; a world of a few hundred thousand chunks needs longer (CUBIT_GATE_UPGRADE_MINUTES).
+    const minutes = Number(process.env.CUBIT_GATE_UPGRADE_MINUTES ?? 30);
+    const timer = setTimeout(() => server.kill(), minutes * 60000);
     server.on('exit', () => {
       clearTimeout(timer);
       writeFileSync(path.join(dir, 'run.log'), text);

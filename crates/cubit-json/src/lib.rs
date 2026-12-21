@@ -1,5 +1,10 @@
 //! A strict JSON reader (RFC 8259) for the game's model and block state
 //! files and its text components, and a writer. Objects keep their key order.
+//! [`parse_lenient`] reads what the game's lenient parser takes beside.
+
+mod lenient;
+
+pub use lenient::{parse_lenient, parse_lenient_text};
 
 /// A JSON value.
 #[derive(Clone, Debug, PartialEq)]

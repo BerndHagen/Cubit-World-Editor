@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use cubit_chunk::BlockState;
 use cubit_nbt::{Compound, Tag};
+use cubit_registry::PlacedBlockEntity;
 
 use crate::transform::Transform;
 
@@ -563,7 +564,9 @@ impl Clipboard {
     /// into a world of that version, and what changed. Positions holding a
     /// block the target lacks become positions the paste leaves alone; their
     /// block entities go with them. Block entity and entity data, and the
-    /// items in them, are converted to the target's form.
+    /// items in them, are converted to the target's form; data of a block
+    /// that has none at the target is dropped, as the game's upgrade drops
+    /// it (beds since 26.2).
     pub fn for_version(&self, target: i32) -> (Clipboard, Translation) {
         let mut translation = Translation::default();
         let mut palette: Vec<BlockState> = Vec::with_capacity(self.palette.len());
@@ -620,7 +623,12 @@ impl Clipboard {
         let block_entities: Vec<([i32; 3], Compound)> = self
             .block_entities
             .iter()
-            .filter(|(p, _)| index_of(*p).and_then(|i| indices.get(i)).is_some_and(|&v| v != NOTHING))
+            .filter(|(p, _)| {
+                let Some(&v) = index_of(*p).and_then(|i| indices.get(i)) else { return false };
+                v != NOTHING
+                    && cubit_registry::placed_block_entity(target, &palette[usize::from(v)].name)
+                        != PlacedBlockEntity::None
+            })
             .map(|(p, data)| {
                 let mut data = data.clone();
                 cubit_datafix::block_entity(&mut data, self.data_version, target, &mut report);
@@ -895,6 +903,68 @@ mod tests {
         let (back, _) = new.for_version(4189);
         assert_eq!(back.entities()[0].get_list("HandItems").map(cubit_nbt::List::len), Some(2));
         assert_eq!(old.for_version(4189).1.data_changed, 0, "the same version changes nothing");
+    }
+
+    /// WorldPainter gives grass a property it never had: it is renamed all the
+    /// same, the property left out, as the game reads it.
+    #[test]
+    fn a_state_with_a_property_its_block_lacks_is_still_renamed() {
+        let grass = state("minecraft:grass[waterlogged=false]");
+        let seen = state_between(&cubit_registry::complete(&grass, 1976), 1976, 5023);
+        assert_eq!(seen.map(|s| s.name), Some("minecraft:short_grass".to_owned()));
+    }
+
+    /// Since 26.2 a bed has no block entity: the game's upgrade drops it,
+    /// and 26.3 logs an error for each it finds.
+    #[test]
+    fn a_bed_leaves_its_block_entity_behind_from_26_2() {
+        let mut bed = Compound::new();
+        bed.insert("id", Tag::String("minecraft:bed".into()));
+        let mut chest = Compound::new();
+        chest.insert("id", Tag::String("minecraft:chest".into()));
+        let clip = Clipboard::new(
+            [2, 1, 1],
+            vec![state("minecraft:red_bed[facing=north,occupied=false,part=head]"), state("minecraft:chest")],
+            vec![0, 1],
+            vec![([0, 0, 0], bed), ([1, 0, 0], chest)],
+            Vec::new(),
+            [0, 0, 0],
+            2230,
+        );
+        let ids = |c: &Clipboard| {
+            c.block_entity_list()
+                .iter()
+                .filter_map(|(_, d)| d.get_str("id").map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&clip.for_version(4790).0), ["minecraft:bed", "minecraft:chest"], "26.1 still has it");
+        assert_eq!(ids(&clip.for_version(5023).0), ["minecraft:chest"]);
+    }
+
+    /// The same read from an older chunk of a newer world: a chunk of 1.16.5
+    /// in a world of 26.3 that nobody has loaded since.
+    #[test]
+    fn a_bed_in_an_older_chunk_has_no_data_in_a_world_of_26_2() {
+        // Bits of 4, 16 to a long: the bed (palette 1) at x 0, y 64, z 0, the chest (2) at x 1.
+        let longs = format!("33L{}", ", 0L".repeat(255));
+        let snbt = format!(
+            "{{DataVersion: 2586, Level: {{xPos: 0, zPos: 0, Status: \"full\", Sections: [{{Y: 4b, Palette: [\
+             {{Name: \"minecraft:stone\"}}, {{Name: \"minecraft:red_bed\", Properties: {{facing: \"north\", \
+             occupied: \"false\", part: \"head\"}}}}, {{Name: \"minecraft:chest\"}}], BlockStates: [L; {longs}]}}], \
+             TileEntities: [{{id: \"minecraft:bed\", x: 0, y: 64, z: 0}}, {{id: \"minecraft:chest\", x: 1, y: 64, z: 0}}]}}}}"
+        );
+        let Tag::Compound(root) = cubit_nbt::snbt::parse(&snbt).unwrap() else { panic!() };
+        let chunk = cubit_chunk::Chunk::from_nbt(cubit_nbt::NamedTag::new(Tag::Compound(root))).unwrap();
+        assert_eq!(chunk.block(0, 64, 0).map(|s| s.name.as_str()), Some("minecraft:red_bed"));
+        let seen = |version| {
+            chunk
+                .block_entities()
+                .filter_map(|b| crate::stage::seen_data(&b, &chunk, version))
+                .filter_map(|(_, d)| d.get_str("id").map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(seen(4790), ["minecraft:bed", "minecraft:chest"]);
+        assert_eq!(seen(5023), ["minecraft:chest"]);
     }
 
     /// Before 1.4 nothing had a UUID: a Beta world's mobs all became one.

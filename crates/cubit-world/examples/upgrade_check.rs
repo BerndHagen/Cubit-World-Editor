@@ -384,7 +384,11 @@ fn main() {
                     let same = *known.entry((a.to_string(), b.to_string(), from)).or_insert_with(|| {
                         cubit_world::clipboard::state_between(&cubit_registry::complete(a, from), from, to)
                             .is_some_and(|a| {
-                                cubit_registry::complete(&a, to) == cubit_registry::complete(b, to)
+                                // A property its block lacks (WorldPainter's waterlogged grass) stays in
+                                // the game's upgraded data, read as nothing; Cubit leaves it out.
+                                let b = cubit_world::clipboard::state_for_version(b, to)
+                                    .unwrap_or_else(|| b.clone());
+                                cubit_registry::complete(&a, to) == cubit_registry::complete(&b, to)
                             })
                     });
                     // 1.13.2 makes air of a chest and a portal stored with no facing; later versions do not.

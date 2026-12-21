@@ -158,6 +158,33 @@ fn edits_are_written_and_read_back() {
     assert_eq!(keys, ["Properties", "Name"]);
 }
 
+/// Paper writes a section of one biome with a long of zeros beside it; the
+/// game ignores it. Read as one biome, written back as it was until changed.
+#[test]
+fn data_beside_a_single_entry_is_ignored_and_kept() {
+    let mut doc = flat_chunk();
+    let sections = doc.tag.as_compound_mut().unwrap().get_mut("sections").unwrap();
+    let Tag::List(list) = sections else { panic!() };
+    let mut items = list.items().to_vec();
+    let low = items[0].as_compound_mut().unwrap();
+    low.get_mut("biomes").and_then(Tag::as_compound_mut).unwrap().insert("data", Tag::LongArray(vec![0]));
+    *sections = Tag::List(List::from_items(items).unwrap());
+    let mut chunk = Chunk::from_nbt(doc.clone()).unwrap();
+    assert_eq!(chunk.biome(0, -64, 0), Some("minecraft:plains"));
+    for encode in [Encode::Changed, Encode::All] {
+        assert_eq!(bytes(&chunk.to_nbt(encode).unwrap()), bytes(&doc), "{encode:?}");
+    }
+    let biomes = chunk.section_mut(-4).unwrap().biomes.as_mut().unwrap();
+    biomes.set(0, "minecraft:plains".to_owned());
+    biomes.set(1, "minecraft:river".to_owned());
+    biomes.set(1, "minecraft:plains".to_owned());
+    biomes.compact();
+    let written = chunk.to_nbt(Encode::Changed).unwrap();
+    let section = &written.tag.as_compound().unwrap().get_list("sections").unwrap().items()[0];
+    let stored = section.as_compound().unwrap().get_compound("biomes").unwrap();
+    assert!(stored.get("data").is_none(), "changed, it is written as the game writes it");
+}
+
 #[test]
 fn a_section_back_to_one_block_drops_its_data() {
     let mut chunk = Chunk::from_nbt(flat_chunk()).unwrap();

@@ -631,6 +631,26 @@ fn a_head_keeps_its_face() {
     );
 }
 
+/// The game's 1.20.5 fix reads a missing name as "", a valid player name,
+/// and drops one that is not (more than 16 letters, or a space).
+#[test]
+fn a_head_s_profile_names_as_the_game_s_fix_does() {
+    let profile = |owner: &str| {
+        let mut data = parsed(&format!(r#"{{id:"minecraft:skull",Owner:{owner}}}"#));
+        block_entity(&mut data, 2230, 5023, &mut Report::default());
+        shown(data.get_compound("profile").unwrap())
+    };
+    let named = |name: &str| shown(&parsed(&format!(r#"{{name:"{name}",id:[I;0,1,0,255]}}"#)));
+    let id = r#"Id:"00000000-0000-0001-0000-0000000000ff""#;
+    assert_eq!(profile(&format!("{{{id}}}")), named(""));
+    assert_eq!(profile(&format!(r#"{{Name:"Notch",{id}}}"#)), named("Notch"));
+    assert_eq!(profile(&format!(r#"{{Name:"two words",{id}}}"#)), shown(&parsed("{id:[I;0,1,0,255]}")));
+    assert_eq!(
+        profile(&format!(r#"{{Name:"seventeen_letters",{id}}}"#)),
+        shown(&parsed("{id:[I;0,1,0,255]}"))
+    );
+}
+
 #[test]
 fn beacons_locks_hives_and_gateways_take_their_names() {
     both_ways(

@@ -186,8 +186,8 @@ fn decode_container<T: Clone + PartialEq>(
     packing: Packing,
 ) -> Result<PalettedContainer<T>, ChunkError> {
     let indices = match (bits, data) {
-        (0, None) => vec![0; len],
-        (0, Some(_)) => return Err(ChunkError::malformed("data is stored for a single-entry palette")),
+        // The game writes none here and ignores any stored (Paper writes biomes so).
+        (0, _) => vec![0; len],
         (_, None) => return Err(ChunkError::malformed("the packed data is missing")),
         (bits, Some(data)) => unpack(data, bits, len, packing)?,
     };
@@ -1161,7 +1161,7 @@ fn encode_section(
                 write_container(
                     &mut states,
                     block_palette(blocks, section, data_version)?,
-                    blocks.indices(),
+                    blocks,
                     bits,
                     packing,
                 )?;
@@ -1174,31 +1174,29 @@ fn encode_section(
             List::from_items(biomes.palette().iter().map(|b| Tag::String(b.as_str().into())).collect())
                 .map_err(|e| ChunkError::malformed(e.to_string()))?;
         let mut stored = compound.get_compound("biomes").cloned().unwrap_or_default();
-        write_container(
-            &mut stored,
-            Tag::List(palette),
-            biomes.indices(),
-            bits_for(biomes.palette().len()),
-            packing,
-        )?;
+        write_container(&mut stored, Tag::List(palette), biomes, bits_for(biomes.palette().len()), packing)?;
         compound.insert("biomes", Tag::Compound(stored));
     }
     Ok(())
 }
 
-/// Writes a 1.18 container compound: `palette`, and `data` unless one entry needs no bits.
-fn write_container(
+/// Writes a 1.18 container compound: `palette`, and `data` unless one entry
+/// needs no bits. Over its stored form: one unchanged keeps what was stored
+/// with a single entry, as nothing reads it.
+fn write_container<T: Clone + PartialEq>(
     compound: &mut Compound,
     palette: Tag,
-    indices: &[u16],
+    container: &PalettedContainer<T>,
     bits: u32,
     packing: Packing,
 ) -> Result<(), ChunkError> {
     compound.insert("palette", palette);
     if bits == 0 {
-        compound.remove("data");
+        if container.is_modified() {
+            compound.remove("data");
+        }
     } else {
-        compound.insert("data", Tag::LongArray(pack(indices, bits, packing)?));
+        compound.insert("data", Tag::LongArray(pack(container.indices(), bits, packing)?));
     }
     Ok(())
 }

@@ -529,7 +529,7 @@ impl<'a> Session<'a> {
                 let chunk = &loaded.chunk;
                 let all = chunk
                     .block_entities()
-                    .filter_map(|b| Some((b.position()?, crate::stage::seen_data(&b, chunk, version))))
+                    .filter_map(|b| crate::stage::seen_data(&b, chunk, version))
                     .collect();
                 loaded.data = Some(all);
             }

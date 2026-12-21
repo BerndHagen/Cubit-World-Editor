@@ -167,22 +167,36 @@ fn stored_as(block: &BlockState, version: i32, saved_by: i32) -> Cow<'_, BlockSt
     Cow::Borrowed(block)
 }
 
-/// The data of a chunk's block entity in the form of `version`. Before
-/// 1.13.2 a trapped chest's was a chest's, which later versions put to no
-/// trapped chest: it is named for its block.
-pub(crate) fn seen_data(b: &cubit_chunk::BlockEntity<'_>, chunk: &Chunk, version: i32) -> Compound {
+/// The data of a chunk's block entity in the form of `version`, with its
+/// place. Before 1.13.2 a trapped chest's was a chest's, which later
+/// versions put to no trapped chest: it is named for its block. A block
+/// that has no block entity at `version` (a bed since 26.2) has no data, as
+/// the game's upgrade leaves it none.
+pub(crate) fn seen_data(
+    b: &cubit_chunk::BlockEntity<'_>,
+    chunk: &Chunk,
+    version: i32,
+) -> Option<([i32; 3], Compound)> {
     const TRAPPED: i32 = 1624;
+    let at @ [x, y, z] = b.position()?;
     let mut data = data_as(b.nbt(), chunk.data_version(), version);
-    if chunk.data_version() < TRAPPED
-        && data.get_str("id") == Some("minecraft:chest")
-        && let Some([x, y, z]) = b.position()
-    {
+    if chunk.data_version() != version {
         let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
-        if chunk.block(local(x), y, local(z)).is_some_and(|s| s.name == "minecraft:trapped_chest") {
+        let block = chunk.block(local(x), y, local(z));
+        if chunk.data_version() < TRAPPED
+            && data.get_str("id") == Some("minecraft:chest")
+            && block.is_some_and(|s| s.name == "minecraft:trapped_chest")
+        {
             data.insert("id", Tag::String("minecraft:trapped_chest".into()));
         }
+        let seen = block.map(|s| seen_as(s, chunk.data_version(), version));
+        if seen.is_some_and(|s| {
+            cubit_registry::placed_block_entity(version, &s.name) == cubit_registry::PlacedBlockEntity::None
+        }) {
+            return None;
+        }
     }
-    data
+    Some((at, data))
 }
 
 /// A block entity's data from the form of version `from` into that of `to`.
@@ -1749,13 +1763,9 @@ impl Stage {
             let entities = chunk
                 .block_entities()
                 .filter_map(|b| {
-                    let p = b.position()?;
-                    let inside = test.contains(p);
-                    inside.then(|| {
-                        (
-                            [p[0] - selection.min[0], p[1] - selection.min[1], p[2] - selection.min[2]],
-                            seen_data(&b, &chunk, self.world_version),
-                        )
+                    let (p, data) = seen_data(&b, &chunk, self.world_version)?;
+                    test.contains(p).then(|| {
+                        ([p[0] - selection.min[0], p[1] - selection.min[1], p[2] - selection.min[2]], data)
                     })
                 })
                 .collect();
@@ -3389,7 +3399,7 @@ impl Stage {
             let data = if keep_data {
                 chunk
                     .block_entities()
-                    .filter_map(|b| Some((b.position()?, seen_data(&b, &chunk, self.world_version))))
+                    .filter_map(|b| seen_data(&b, &chunk, self.world_version))
                     .filter(|(p, _)| (0..3).all(|a| (min[a]..=max[a]).contains(&p[a])))
                     .collect()
             } else {
@@ -3458,7 +3468,7 @@ impl Stage {
                 Ok(chunk) => chunk.map(|chunk| {
                     let data = chunk
                         .block_entities()
-                        .filter_map(|b| Some((b.position()?, seen_data(&b, &chunk, self.world_version))))
+                        .filter_map(|b| seen_data(&b, &chunk, self.world_version))
                         .collect();
                     Arc::new(Source { heights: chunk_heights(&chunk), data, chunk })
                 }),

@@ -7,6 +7,9 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 ### Fixed
 
 - Fences, glass panes, iron bars, walls, stairs, redstone and tripwire in Java worlds from before 1.13 and in Bedrock worlds are drawn joined as Minecraft joins them. Those worlds don't store how they join, so Cubit works it out from the blocks around them by the game's own rules. Checked against what the game makes of the same places in five worlds people built in: three Java worlds of 1.8 and before, and Bedrock worlds of 1.10 and 1.21.
+- Beds brought into a world of 26.2 or later (pasted, imported from a structure file, or copied from land an older version saved) no longer carry the data beds had before; Minecraft logged an error for each such bed as it loaded the chunk.
+- Chunks a Paper server saved with a biome list beside a section of one biome could not be opened, shown or edited; a world played on such a server could have thousands. Cubit reads them as Minecraft does and writes them back unchanged.
+- Player heads from before 1.20.5 come into newer versions with the owner's name as Minecraft's own upgrade gives it: an empty name where none was stored, none where the stored one is no valid player name.
 
 ## 0.2.0 - 2026-12-20
 

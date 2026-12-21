@@ -2266,14 +2266,22 @@ fn componentize(item: &mut Compound, _: &mut Report) {
 }
 
 pub(crate) fn profile_up(owner: &Tag) -> Tag {
+    // As the game's ItemStackComponentizationFix.isValidPlayerName: at most 16
+    // UTF-16 units, none a space, control or past ASCII. An empty name passes.
+    let valid =
+        |name: &str| name.encode_utf16().count() <= 16 && name.chars().all(|c| ('!'..='~').contains(&c));
     let mut out = Compound::new();
     match owner {
         Tag::String(name) => {
-            out.insert("name", Tag::String(name.clone()));
+            if valid(&name.to_string_lossy()) {
+                out.insert("name", Tag::String(name.clone()));
+            }
         }
         Tag::Compound(o) => {
-            if let Some(name) = o.get("Name") {
-                out.insert("name", name.clone());
+            // A missing name is read as "", which the game keeps.
+            let name = o.get_str("Name").unwrap_or("");
+            if valid(name) {
+                out.insert("name", Tag::String(name.into()));
             }
             if let Some(id) = o.get("Id") {
                 out.insert("id", id.clone());

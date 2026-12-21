@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { addPoint, DEFAULT_BRUSH, StrokeCover, surfaceLines, linesRelative, nextRadius, paintOperation, selectionTerrainOperation, smoothStroke, strokeBounds, strokeLines, terrainStroke, tipAt, tipLines, treeAt, type BrushSettings } from './brush.ts';
+import { addPoint, DEFAULT_BRUSH, featureAt, floodAt, StrokeCover, surfaceLines, linesRelative, nextRadius, paintOperation, selectionTerrainOperation, smoothStroke, strokeBounds, strokeLines, terrainStroke, tipAt, tipLines, treeAt, type BrushSettings } from './brush.ts';
 
 const brush: BrushSettings = { ...DEFAULT_BRUSH, radius: 2 };
 
@@ -114,4 +114,19 @@ test('a forest names its kinds and keeps its seed; one tree stands where it was 
   const one = treeAt('overworld', [1, 64, 2], { ...s, trees: ['oak', 'birch', 'pine'] }, 7);
   assert.equal(one.name, 'Tree: 3 kinds at 1 64 2');
   assert.deepEqual(one.region, { kind: 'box', from: [1, 64, 2], to: [1, 64, 2] });
+});
+
+test('features name their kinds and keep their seed; one goes where it was clicked', () => {
+  const s: BrushSettings = { ...brush, action: 'features', features: ['boulder', 'coal_vein'], featureDensity: 2, featureSeed: 4 };
+  const op = selectionTerrainOperation('overworld', { kind: 'box', from: [0, 60, 0], to: [9, 70, 9] }, 'features', s);
+  assert.deepEqual([op.kind, op.features, op.density, op.seed], ['features', ['boulder', 'coal_vein'], 2, 4]);
+  assert.equal(op.name, 'Features, the selection: boulder and coal vein, 2%');
+  const one = featureAt('overworld', [1, 64, 2], s, 7);
+  assert.deepEqual([one.kind, one.name, one.region], ['feature', 'Feature: boulder or coal vein at 1 64 2', { kind: 'box', from: [1, 64, 2], to: [1, 64, 2] }]);
+});
+
+test('a flood fill starts at the block clicked and goes as far as the radius', () => {
+  const op = floodAt('nether', [1, 64, 2], { ...brush, action: 'flood', radius: 12 }, [{ block: 'gold_block', weight: '1' }]);
+  assert.deepEqual([op.kind, op.radius, op.region], ['flood', 12, { kind: 'box', from: [1, 64, 2], to: [1, 64, 2] }]);
+  assert.match(op.name, /^Flood fill at 1 64 2: .*gold/i);
 });

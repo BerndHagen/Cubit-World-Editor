@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { boxSize, columnsToRedraw, maskLabel, absentText, maskList, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
 import { pasteAtClick, pasteBox, pasteOperation, pasteProblem, turnedAt, type MirrorChoice, type Quarters } from '../lib/paste';
-import { addPoint, DEFAULT_BRUSH, extinguishStroke, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, StrokeCover, strokeLines, surfaceLines, strokeRegion, selectionTerrainOperation, terrainStroke, TERRAIN_ACTIONS, treeAt, tipAt, tipLines, tipName, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
+import { addPoint, DEFAULT_BRUSH, extinguishStroke, featureAt, floodAt, heightmapStamp, linesRelative, nextRadius, paintOperation, smoothStroke, stampCorner, StrokeCover, strokeLines, surfaceLines, strokeRegion, selectionTerrainOperation, terrainStroke, TERRAIN_ACTIONS, treeAt, tipAt, tipLines, tipName, type BrushAction, type BrushSettings, type HeightmapPicture } from '../lib/brush';
 import { boxHint, convexAdd, DEFAULT_HOLE, growingBox, HULL_POINTS, joinedBounds, joinedRegion, lassoAdd, lassoAs, lassoLines, lassoReach, lassoUndo, outlinePoints, PARTS_MAX, selectionBounds, selectionRegion, smoothOperation, stackBox, stackOperation, type BoxForm, type SelectionPart, type Shape, type StackDirection } from '../lib/selection';
 import { DIMENSIONS } from '../lib/dimensions';
 import {
@@ -40,7 +40,7 @@ import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as Hotba
 import { EYE_HEIGHT } from '../lib/players';
 import { cancellable, finishJob, progressText, saveBadge, startJob, withProgress, type Job, type JobKind } from '../lib/jobs';
 import { PLACE_DATA_VERSION, type GamePlaceKind, type WorldgenList } from '../shared/api';
-import type { BackupInfo, BlockStateView, EditOperation, EnchantmentTableEntry, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, ChunkOperation, CopyResult, Dimension, EditResult, EditSummary, FluidChoice, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo, TreeKind } from '../shared/api';
+import type { BackupInfo, BlockStateView, EditOperation, EnchantmentTableEntry, FeatureKind, ItemTableEntry, MobTableEntry, ObjectEdit, ObjectEntry, ObjectKey, ObjectOperation, ObjectView, RemoveEntitiesOperation, ClipboardFit, ClipboardInfo, ChunkOperation, CopyResult, Dimension, EditResult, EditSummary, FluidChoice, HistoryEntry, MoveKind, PaletteEntry, PaletteTab, PickHit, PlaceInfo, PlayerInfo, RegionSpec, StructurePreview, ViewerInfo, ViewerProgress, ViewStart, WorldInfo, TreeKind } from '../shared/api';
 import { drawIcons, type IconSheet } from '../view/icons';
 import { forward, rayThrough } from '../view/math';
 import { drawnBounds } from '../view/picture';
@@ -330,6 +330,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** The heightmap brush's picture, chosen in the panel. */
   /** The kinds of tree this world's version has, for the forest. */
   const [treeKinds, setTreeKinds] = useState<TreeKind[]>([]);
+  const [featureKinds, setFeatureKinds] = useState<FeatureKind[]>([]);
   const [heightmapPicture, setHeightmapPicture] = useState<HeightmapPicture | null>(null);
   const [ground, setGround] = useState('');
   const [smoothPasses, setSmoothPasses] = useState(2);
@@ -1584,6 +1585,22 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       clear();
       return;
     }
+    if (!pencil && brush.action === 'feature') {
+      const op = featureAt(dimension, points[0]!, brush, Math.floor(Math.random() * 2 ** 48));
+      await run('apply', op.name, () => api.editor.brush(op), undefined, 'The feature finds no place there.');
+      clear();
+      return;
+    }
+    if (!pencil && brush.action === 'flood') {
+      const why = patternProblem(rows);
+      if (why) setEditError(why);
+      else {
+        const op = floodAt(dimension, points[0]!, brush, rows);
+        await run('apply', op.name, () => api.editor.brush(op), undefined, 'Those blocks are that already; nothing changed.');
+      }
+      clear();
+      return;
+    }
     if (!pencil && brush.action === 'clipboard') {
       if (!clipboard) setEditError('Copy something first: the brush stamps the copy.');
       else {
@@ -1871,6 +1888,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     if (!plantsTrees || !ready || treeKinds.length > 0) return;
     api.editor.treeKinds().then(setTreeKinds, (e: Error) => setEditError(e.message));
   }, [plantsTrees, ready, treeKinds.length]);
+  const placesFeatures = tool === 'brush' ? brush.action === 'features' || brush.action === 'feature' : mode === 'terrain';
+  useEffect(() => {
+    if (!placesFeatures || !ready || featureKinds.length > 0) return;
+    api.editor.featureKinds().then(setFeatureKinds, (e: Error) => setEditError(e.message));
+  }, [placesFeatures, ready, featureKinds.length]);
   // The items of the world's version and their pictures, for a container's slots.
   useEffect(() => {
     // A Bedrock world's items and enchantments are Bedrock's, named as Java's where Java has them.
@@ -2962,7 +2984,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         )}
         {viewing && tool !== 'look' && (
           <div className={`world-view-hint${tool === 'select' && mode !== 'paste' && corners && !corners.b ? ' waiting' : ''}`} role="status">
-            {tool === 'select' && mode !== 'paste' && !shape ? boxHint(corners, form) : tool === 'brush' && brush.action === 'tree' ? 'Click the ground to grow a tree there.' : toolHint(tool, mode)}
+            {tool === 'select' && mode !== 'paste' && !shape ? boxHint(corners, form) : tool === 'brush' && brush.action === 'tree' ? 'Click the ground to grow a tree there.' : tool === 'brush' && brush.action === 'feature' ? 'Click a block to make a feature there.' : tool === 'brush' && brush.action === 'flood' ? 'Click a block to fill it and every one of its kind joined to it.' : toolHint(tool, mode)}
           </div>
         )}
         {mapOpen && viewing && (
@@ -3180,6 +3202,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onHole={setHole}
         brush={brush}
         treeKinds={treeKinds}
+        featureKinds={featureKinds}
         onBrush={setBrush}
         heightmap={heightmapPicture}
         onHeightmap={setHeightmapPicture}

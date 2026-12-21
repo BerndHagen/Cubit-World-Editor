@@ -99,6 +99,8 @@ pub enum Terrain {
     },
     /// Trees; made by [`crate::stage::Operation::forest`], as they reach beyond the region.
     Forest(crate::tree::Forest),
+    /// The game's features; made by [`crate::stage::Operation::features`], as they reach beyond the region.
+    Features(crate::feature::Features),
     /// `decay` from 0 to 10, as WorldEdit's; `points` the stroke's line, `radius` its tip.
     Splatter {
         pattern: Pattern,
@@ -298,6 +300,7 @@ pub(crate) fn plan(terrain: &Terrain, b: &mut Blocks) -> Planned {
         Terrain::Green { coarse } => green(b, *coarse),
         Terrain::Flora { density } => flora(b, *density),
         Terrain::Forest(f) => crate::tree::forest(f, b),
+        Terrain::Features(f) => crate::feature::scatter(f, b),
         Terrain::Splatter { pattern, decay, seed, points, radius } => {
             splatter(b, pattern, *decay, *seed, points, *radius)
         }

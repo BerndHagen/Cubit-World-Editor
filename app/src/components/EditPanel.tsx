@@ -39,7 +39,7 @@ import {
   type ShapeSettings,
 } from '../lib/regions';
 import { FORMULA_EXAMPLES, FORMULA_MAX, ORIGIN_WORDS, REVOLVE_MAX, type FormulaSettings } from '../lib/formula';
-import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, FluidChoice, GamePlaceKind, HoleChoice, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind, TreeKind, WorldgenList } from '../shared/api';
+import type { BackupInfo, BrushShape, ClipboardFit, ClipboardInfo, EditSummary, FeatureKind, FluidChoice, GamePlaceKind, HoleChoice, PaletteEntry, PaletteTab, PlayerInfo, ShapeKind, TreeKind, WorldgenList } from '../shared/api';
 import { petOwnerKey, playerLabel } from '../lib/worldData';
 import type { Tool } from './WorldView';
 import type { IconSheet } from '../view/icons';
@@ -255,6 +255,8 @@ interface Props {
   onPetOwner(player: string | null): void;
   /** The kinds of tree the world's version has. */
   treeKinds: TreeKind[];
+  /** The natural features of the world's version; empty until read. */
+  featureKinds: FeatureKind[];
   /** The open world's game version, such as `1.21.11`, when its files name it. */
   worldVersion: string | null;
   /** The pasted box's lowest corner. */
@@ -1565,6 +1567,55 @@ export function EditPanel(props: Props) {
         )}
       </>,
     );
+  const groups = [...new Set(props.featureKinds.map((k) => k.group))];
+  const featureSection = (scattered: boolean) =>
+    actionSection(
+      scattered ? 'Features' : 'Feature',
+      <>
+        <div className="edit-rows" role="group" aria-label="Kinds of feature">
+          {brush.features.map((id) => {
+            const kind = props.featureKinds.find((k) => k.id === id);
+            return (
+              <div key={id} className="edit-row edit-tree-row">
+                <BlockIcon id={kind?.block ?? ''} sheet={props.palette?.sheet ?? null} size={22} />
+                <span className={kind ? '' : 'edit-muted'}>{kind?.name ?? `${id.replace(/_/g, ' ')}: not in this version`}</span>
+                <button className="icon-button" aria-label={`Remove ${kind?.name ?? id}`} title="Remove" disabled={brush.features.length === 1} onClick={() => setBrush({ features: brush.features.filter((t) => t !== id) })}>
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <select className="select edit-wide" aria-label="Add a kind of feature" value="" onChange={(e) => e.target.value && setBrush({ features: [...brush.features, e.target.value] })}>
+          <option value="">Add a kind</option>
+          {groups.map((g) => (
+            <optgroup key={g} label={g}>
+              {props.featureKinds
+                .filter((k) => k.group === g && !brush.features.includes(k.id))
+                .map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.name}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </select>
+        {scattered ? (
+          <>
+            <div className="edit-field-row edit-tree-density" title="How many of 100 columns one is tried at. Fewer are made: each needs its place.">
+              <span>Density, %</span>
+              <NumberField label="Feature density in percent" value={brush.featureDensity} min={0} max={100} onCommit={(featureDensity) => setBrush({ featureDensity })} />
+            </div>
+            <button className="link-button edit-link" title="The same place always gets the same features; this draws others." onClick={() => setBrush({ featureSeed: brush.featureSeed + 1 })}>
+              Draw other features
+            </button>
+            <p className="edit-meta">Each goes where the game has it: boulders on the ground, veins and geodes inside rock, coral and kelp on the seabed, glowstone under a roof.</p>
+          </>
+        ) : (
+          <p className="edit-meta">Each click makes one: on the block, in it for a vein or a geode, below it for glowstone.</p>
+        )}
+      </>,
+    );
   /** The options of a terrain action, as the brush and the Terrain mode show them; null for one without. */
   const terrainOptions = (action: BrushAction): React.ReactNode =>
     action === 'morph'
@@ -1611,6 +1662,8 @@ export function EditPanel(props: Props) {
             )
           : action === 'forest' || action === 'tree'
           ? treeSection(action === 'forest')
+          : action === 'features' || action === 'feature'
+          ? featureSection(action === 'features')
           : null;
   /** The Terrain mode: one of the brush's terrain actions over the whole selection, with the brush's options. */
   const terrainModeSection = (
@@ -1649,8 +1702,10 @@ export function EditPanel(props: Props) {
   const terrainSection: React.ReactNode =
     pencil || brush.action === 'paint' || brush.action === 'smooth' || brush.action === 'biome'
       ? null
-      : brush.action === 'morph' || brush.action === 'snow' || brush.action === 'green' || brush.action === 'flora' || brush.action === 'forest' || brush.action === 'tree'
+      : brush.action === 'morph' || brush.action === 'snow' || brush.action === 'green' || brush.action === 'flora' || brush.action === 'forest' || brush.action === 'tree' || brush.action === 'features' || brush.action === 'feature'
         ? terrainOptions(brush.action)
+        : brush.action === 'flood'
+        ? patternSection('Fill with')
         : brush.action === 'splatter'
             ? (
                 <>
@@ -1737,7 +1792,7 @@ export function EditPanel(props: Props) {
           <p className="edit-meta">{BRUSH_ACTIONS.flatMap(([, a]) => a).find(([k]) => k === brush.action)?.[2]}</p>
         </section>
       )}
-      {(pencil || brush.action !== 'tree') && (
+      {(pencil || (brush.action !== 'tree' && brush.action !== 'feature')) && (
       <section className="edit-section" aria-labelledby="edit-tip">
         <div className="edit-section-head">
           <h3 id="edit-tip">Tip</h3>
@@ -1751,7 +1806,7 @@ export function EditPanel(props: Props) {
           <p className="edit-meta">One block.</p>
         ) : (
           <>
-            {brush.action !== 'heightmap' && brush.action !== 'clipboard' && <Choice label="Tip shape" className="edit-wide" value={brush.shape} onChange={(shape) => setBrush({ shape })} options={SHAPES} />}
+            {brush.action !== 'heightmap' && brush.action !== 'clipboard' && brush.action !== 'flood' && <Choice label="Tip shape" className="edit-wide" value={brush.shape} onChange={(shape) => setBrush({ shape })} options={SHAPES} />}
             {brush.action !== 'clipboard' && (
             <div className="edit-field-row edit-slider-row">
               <span>Radius</span>

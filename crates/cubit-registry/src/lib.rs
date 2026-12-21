@@ -147,12 +147,41 @@ fn parse_blocks(text: &'static str) -> Blocks {
         .collect()
 }
 
+/// The first release of a line of patches and the one its tables were taken
+/// from (each checked against the version file in Mojang's server jars): 1.14 to 1.14.4, 1.16 to 1.16.5 and so on. A patch adds no blocks,
+/// items, rules or biomes, so a world of any release of the line has those
+/// of its last (a world of 1.16.1 has blackstone, which 1.15.2 has not).
+/// Snapshots before the first release stay with the version before.
+const LINES: [(i32, i32); 15] = [
+    (1519, 1631), // 1.13
+    (1952, 1976), // 1.14
+    (2225, 2230), // 1.15
+    (2566, 2586), // 1.16
+    (2724, 2730), // 1.17
+    (2860, 2975), // 1.18
+    (3105, 3120), // 1.19
+    (3463, 3465), // 1.20
+    (3698, 3700), // 1.20.3
+    (3837, 3839), // 1.20.5
+    (3953, 3955), // 1.21
+    (4080, 4082), // 1.21.2
+    (4435, 4440), // 1.21.6
+    (4554, 4556), // 1.21.9
+    (4786, 4790), // 26.1
+];
+
+/// The version whose tables a world at `data_version` goes by: see [`LINES`].
+pub(crate) fn settled(data_version: i32) -> i32 {
+    let line = LINES.iter().find(|(first, last)| (*first..=*last).contains(&data_version));
+    line.map_or(data_version, |(_, last)| *last)
+}
+
 /// The blocks of a world at `data_version`: the table of the newest version
 /// not newer than it, or the oldest table for a world older than every table.
 pub fn blocks(data_version: i32) -> &'static HashMap<&'static str, BlockInfo> {
     static PARSED: OnceLock<Vec<Blocks>> = OnceLock::new();
     let parsed = PARSED.get_or_init(|| BLOCK_TABLES.iter().map(|(_, text)| parse_blocks(text)).collect());
-    let at = BLOCK_TABLES.iter().rposition(|(v, _)| *v <= data_version).unwrap_or(0);
+    let at = BLOCK_TABLES.iter().rposition(|(v, _)| *v <= crate::settled(data_version)).unwrap_or(0);
     &parsed[at]
 }
 
@@ -301,7 +330,8 @@ pub fn placed_block_entity(data_version: i32, id: &str) -> PlacedBlockEntity {
     static PARSED: OnceLock<Vec<BlockEntities>> = OnceLock::new();
     let tables = PARSED
         .get_or_init(|| BLOCK_ENTITY_TABLES.iter().map(|(_, text)| parse_block_entities(text)).collect());
-    let start = BLOCK_ENTITY_TABLES.iter().rposition(|(v, _)| *v <= data_version).unwrap_or(0);
+    let start =
+        BLOCK_ENTITY_TABLES.iter().rposition(|(v, _)| *v <= crate::settled(data_version)).unwrap_or(0);
     let order = (start..tables.len()).chain((0..start).rev());
     for i in order {
         if let Some(kind) = tables[i].get(id) {
@@ -458,7 +488,7 @@ fn parse_biomes(text: &'static str) -> Biomes {
 pub fn biomes(data_version: i32) -> &'static Biomes {
     static PARSED: OnceLock<Vec<Biomes>> = OnceLock::new();
     let parsed = PARSED.get_or_init(|| BIOME_TABLES.iter().map(|(_, text)| parse_biomes(text)).collect());
-    let at = BIOME_TABLES.iter().rposition(|(v, _)| *v <= data_version).unwrap_or(0);
+    let at = BIOME_TABLES.iter().rposition(|(v, _)| *v <= crate::settled(data_version)).unwrap_or(0);
     &parsed[at]
 }
 
@@ -472,6 +502,27 @@ mod tests {
     use super::*;
 
     const V26_3: i32 = 5023;
+
+    #[test]
+    fn a_world_of_any_patch_has_the_blocks_of_its_line() {
+        for (version, block, has) in [
+            (2566, "minecraft:blackstone", true),
+            (2567, "minecraft:netherite_block", true), // 1.16.1
+            (2230, "minecraft:blackstone", false),
+            (2724, "minecraft:deepslate", true), // 1.17
+            (2724, "minecraft:mud", false),
+            (3105, "minecraft:mud", true), // 1.19
+            (1952, "minecraft:bamboo", true),
+            (3463, "minecraft:cherry_log", true),
+        ] {
+            assert_eq!(knows(version, block), has, "{block} at {version}");
+        }
+        // A line starts after the table before it, and its last is one of the tables.
+        for (first, last) in LINES {
+            assert!(BLOCK_TABLES.iter().any(|(v, _)| *v == last), "{last}");
+            assert!(!BLOCK_TABLES.iter().any(|(v, _)| (first..last).contains(v)), "{first}");
+        }
+    }
 
     #[test]
     fn block_tables_know_each_versions_blocks() {
@@ -645,7 +696,7 @@ mod tests {
         let new = biomes(V26_3);
         assert!(!new.numeric() && new.knows("minecraft:cherry_grove") && !new.knows("minecraft:mountains"));
         assert_eq!(
-            biomes(2860).names(),
+            biomes(2850).names(),
             biomes(2730).names(),
             "a 1.18 snapshot older than the 1.18.2 table uses 1.17's"
         );

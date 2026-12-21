@@ -408,6 +408,7 @@ export interface NativeBrushOperation {
   coarse?: boolean;
   density?: number;
   trees?: string[];
+  features?: string[];
   pattern?: { block: string; weight: number }[];
   decay?: number;
   seed?: number;
@@ -508,6 +509,7 @@ export interface NativeEditor {
   heightRange(dimension: Dimension, x: number, z: number): number[] | null;
   /** The kinds of tree the world's version has the blocks of. */
   treeKinds(): { id: string; name: string; crown: string }[];
+  featureKinds(): { id: string; name: string; group: string; block: string }[];
   apply(op: NativeEditOperation): Promise<NativeEditResult>;
   undo(): Promise<NativeEditResult>;
   redo(): Promise<NativeEditResult>;

@@ -93,10 +93,10 @@ Sources, read in full on 2026-12-08:
 | Pencil and sphere or cylinder brush, with fill and smooth | WorldEdit `/brush sphere`, `/brush cylinder`, `/brush smooth` | **Have** |
 | Raise and lower, erode, dilate, morph | WorldEdit `/brush raise`, `/brush lower`, `/brush erode`, `/brush dilate`, `/brush morph` | **Have**: WorldEdit's rules on the region a stroke covers; checked by each game, 1.13 to 26.3 |
 | Gravity, splatter, snow, extinguish | WorldEdit `/brush gravity`, `/brush splatter`, `/brush snow`, `/brush extinguish` | **Have**: snow only where the game keeps it; splatter seeded so a preview is its result |
-| Paint features or forests; clipboard as a brush | WorldEdit `/brush feature`, `/brush forest`, `/brush clipboard` | **Partial**: the copy stamped at each click; forests painted (2026-12-16); other features missing (they need the game's generators for each version) |
+| Paint features or forests; clipboard as a brush | WorldEdit `/brush feature`, `/brush forest`, `/brush clipboard` | **Have**: the copy stamped at each click; forests painted (2026-12-16); 44 of the game's natural features (boulders, ice spikes, veins, geodes, coral, lakes, columns, patches, piles, fallen trees and more) painted, scattered over a selection or set one at a click (2026-12-21), made by Cubit itself for every version and edition; 23 kinds judged against the 26.3 server's, block by block (`tools/gate/features.mjs`), the rest the same shapes with other blocks and sizes but for sugar cane and the pond. Any other feature of the game: Place, by the game's own server (1.19 on) |
 | Terrain from a heightmap image | WorldEdit `/brush heightmap` | **Have**: PNG, JPEG, WebP, BMP or GIF in the app; PGM on the command line |
 | Biome brush | WorldEdit `/brush biome` | **Have** |
-| Flood fill, tree tool, long-range build | WorldEdit `/tool floodfill`, `/tool tree`, `/tool lrbuild` | **Partial**: the magic wand and Fill do what the flood fill tool does, in two steps and previewed; the pencil reaches as far as the view; the brush's One tree grows one at each click (2026-12-16) |
+| Flood fill, tree tool, long-range build | WorldEdit `/tool floodfill`, `/tool tree`, `/tool lrbuild` | **Have**: the brush's Flood fill sets what is joined to the block clicked at one click (2026-12-21), the magic wand and Fill in two steps and previewed; the pencil reaches as far as the view; the brush's One tree grows one at each click (2026-12-16) |
 | Block info and block state cycler | WorldEdit `/tool info`, `/tool cycler` | **Have** (2026-12-15): hover names the state; Inspect shows each property of the block clicked with the values it takes, and a choice sets it as one step, what the block holds kept |
 | Ruler | (neither) | **Have** |
 | Hotbar of blocks | (game) | **Have** |
@@ -132,7 +132,7 @@ Cubit's base is strong where the two references are weak: exact writing with a c
 5. Biomes: done.
 6. World data: editing entities and block entities in place (settings, game rules, players with items, the respawn point and Raw data done).
 7. Chunks: done (delete, prune, and every stored tag of a Java chunk on Chunk data).
-8. Brushes: features (raise, lower, erode, dilate, morph, gravity, snow, splatter, extinguish, heightmap, stamping the copy, forests and single trees, flora and the state cycler done).
+8. Brushes: done (raise, lower, erode, dilate, morph, gravity, snow, splatter, extinguish, heightmap, stamping the copy, forests and single trees, features, flood fill, flora and the state cycler).
 9. Backups: done (whole worlds and selections).
 10. Scripting: done.
 11. Java before 1.13: land of the Nether and the End from the seed (the rest done).

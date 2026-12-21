@@ -309,6 +309,7 @@ Usage:
       brush green <x> <y> <z> <radius> [coarse] [nether|end]
       brush flora <x> <y> <z> <radius> <percent> [nether|end]
       brush forest <x> <y> <z> <radius> <kind>,<kind>... <percent> [<seed>] [nether|end]
+      brush features <x> <y> <z> <radius> <kind>,<kind>... <percent> [<seed>] [nether|end]
       brush splatter <x> <y> <z> <radius> <decay> <seed> <pattern> [nether|end]
       brush heightmap <x> <y> <z> <size> <intensity> <picture.pgm>
             [erase] [flatten] [nether|end]
@@ -330,6 +331,16 @@ Usage:
                                 given), a plant on the ground: grass and
                                 flowers on grass blocks, dead bushes and
                                 cacti on sand, as WorldEdit's //flora
+      flood <x> <y> <z> <radius> <pattern>
+                                Sets the block there and every one of its kind
+                                joined to it, that far around, as WorldEdit's
+                                flood fill (overworld)
+      features <x1> <y1> <z1> <x2> <y2> <z2> <kind>,<kind>... [<percent>] [<seed>] [nether|end]
+      feature <x> <y> <z> <kind>,<kind>... [<seed>] [nether|end]
+                                The game's natural features scattered over the
+                                box, or one at a block: boulders, ice spikes,
+                                ore veins, geodes, coral, lakes and more.
+                                cubit feature-kinds lists them
       forest <x1> <y1> <z1> <x2> <y2> <z2> <kind>,<kind>... [<percent>] [<seed>] [nether|end]
                                 trees as the game grows them, tried at that
                                 share of the box's columns (5 unless given),
@@ -453,6 +464,15 @@ fn main() -> ExitCode {
             Ok(true)
         }
         ["tree-samples", kind, count] => tree_samples(kind, count).map(|()| true),
+        ["feature-kinds"] => {
+            for k in &cubit_world::feature::KINDS {
+                println!("{}\t{}\t{}", k.id, k.group, k.name);
+            }
+            Ok(true)
+        }
+        ["feature-samples", kind, count, ground, medium, rest @ ..] => {
+            feature_samples(kind, count, ground, medium, rest.first().copied()).map(|()| true)
+        }
         ["verify", world] => verify(Path::new(world), MAX_LISTED),
         ["verify", "--all", world] => verify(Path::new(world), usize::MAX),
         ["set-block", world, "-"] if cubit_bedrock::is_bedrock_world(Path::new(world)) => {
@@ -1849,8 +1869,8 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
         [
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
             | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "flora" | "forest"
-            | "tree" | "delete-chunks" | "prune" | "drain" | "settle" | "generate" | "generate-biome"
-            | "deform" | "revolve"),
+            | "features" | "feature" | "tree" | "delete-chunks" | "prune" | "drain" | "settle"
+            | "generate" | "generate-biome" | "deform" | "revolve"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -1861,6 +1881,18 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             let (edits, rest) = parse_chunk_edits(rest)?;
             let name = format!("Chunk {cx} {cz}");
             let op = Operation::chunk_data(name, parse_dimension(rest.first())?, (cx, cz), edits);
+            print_summary("Staged", &apply(&mut stage, op)?);
+        }
+        ["flood", x, y, z, radius, pattern] => {
+            let at: [i32; 3] = whole_numbers(&[x, y, z])?;
+            let radius: f64 = radius.parse().map_err(|_| "the radius is a number")?;
+            let progress = cubit_world::stage::Progress::new();
+            let (blocks, _) =
+                stage.flood_near(Dimension::Overworld, at, false, Some(radius), 5_000_000, &progress)?;
+            let region = Region::Blocks(std::sync::Arc::new(blocks));
+            let pattern = parse_pattern(pattern)?;
+            let op = Operation::fill_region("Flood fill", Dimension::Overworld, region, pattern, None)
+                .ok_or("there is no block there")?;
             print_summary("Staged", &apply(&mut stage, op)?);
         }
         ["brush", kind, rest @ ..] => {
@@ -1875,8 +1907,8 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
             "preview",
             kind @ ("walls" | "faces" | "sphere" | "cyl" | "cone" | "pyramid" | "line" | "curve" | "overlay"
             | "move" | "biome" | "hollow" | "naturalize" | "thaw" | "green" | "flora" | "forest"
-            | "tree" | "delete-chunks" | "prune" | "drain" | "settle" | "generate" | "generate-biome"
-            | "deform" | "revolve"),
+            | "features" | "feature" | "tree" | "delete-chunks" | "prune" | "drain" | "settle"
+            | "generate" | "generate-biome" | "deform" | "revolve"),
             rest @ ..,
         ] => {
             let op = parse_region_operation(&stage, kind, rest)?;
@@ -2040,6 +2072,29 @@ fn tree_samples(kind: &str, count: &str) -> Result<()> {
     Ok(())
 }
 
+/// Features in the surroundings `tools/gate/feature-samples.mjs` gives the
+/// game's, one a line as [`tree_samples`] prints trees; not in the usage text.
+fn feature_samples(kind: &str, count: &str, ground: &str, medium: &str, roof: Option<&str>) -> Result<()> {
+    let kind = &feature_kinds(kind)?[0];
+    let count: u64 = count.parse().map_err(|_| "how many features is a whole number")?;
+    let roof = roof.map(whole_number).transpose()?;
+    let mut out = std::io::stdout().lock();
+    for seed in 0..count {
+        let Some(blocks) = cubit_world::feature::sample(kind, seed, 5023, ground, medium, roof) else {
+            writeln!(out, "null")?;
+            continue;
+        };
+        let blocks: Vec<String> = blocks
+            .iter()
+            .map(|([x, y, z], s)| {
+                format!("[{x},{y},{z},\"{}\"]", s.to_string().trim_start_matches("minecraft:"))
+            })
+            .collect();
+        writeln!(out, "[{}]", blocks.join(","))?;
+    }
+    Ok(())
+}
+
 fn whole_number(word: &str) -> Result<i32> {
     word.parse().map_err(|_| format!("{word:?} is not a whole number").into())
 }
@@ -2144,6 +2199,16 @@ fn tree_kinds(words: &str) -> Result<Vec<cubit_world::tree::Kind>> {
         .collect()
 }
 
+fn feature_kinds(words: &str) -> Result<Vec<&'static cubit_world::feature::KindInfo>> {
+    words
+        .split(',')
+        .map(|id| {
+            cubit_world::feature::KindInfo::parse(id)
+                .ok_or_else(|| format!("{id} is no kind of feature; cubit feature-kinds lists them").into())
+        })
+        .collect()
+}
+
 fn seed_of(word: &str) -> Result<u64> {
     word.parse().map_err(|_| "the seed is a whole number".into())
 }
@@ -2216,6 +2281,22 @@ fn parse_brush(stage: &Stage, kind: &str, args: &[&str]) -> Result<Operation> {
             let name = format!("Forest, brush {radius}");
             return Operation::forest(name, dimension, sphere, kinds, density, seed, false)
                 .ok_or_else(|| "the brush holds no blocks".into());
+        }
+        "features" => {
+            let kinds =
+                feature_kinds(rest.first().ok_or("name the kinds of feature, such as boulder,ice_spike")?)?;
+            let density = percent(rest.get(1).copied())?;
+            let seed = rest.get(2).map_or(Ok(0), |s| seed_of(s))?;
+            return Operation::features(
+                format!("Features, brush {radius}"),
+                dimension,
+                sphere,
+                kinds,
+                density,
+                seed,
+                false,
+            )
+            .ok_or_else(|| "the brush holds no blocks".into());
         }
         "splatter" => {
             let decay = small(0, "decay")?;
@@ -2608,8 +2689,9 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
             Operation::terrain(name, dimension_in(&rest)?, region, terrain)
                 .ok_or_else(|| "the box holds no blocks".into())
         }
-        "forest" | "tree" => {
-            let single = kind == "tree";
+        "forest" | "tree" | "features" | "feature" => {
+            let single = matches!(kind, "tree" | "feature");
+            let of_game = matches!(kind, "features" | "feature");
             let region = if single {
                 let at: [i32; 3] = whole_numbers(args)?;
                 Region::Box(Selection::between(at, at))
@@ -2618,7 +2700,7 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                 Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]))
             };
             let words = &args[if single { 3 } else { 6 }..];
-            let kinds = tree_kinds(words.first().ok_or("name the kinds of tree, such as oak,birch")?)?;
+            let named = words.first().ok_or("name the kinds, such as oak,birch or boulder,ice_spike")?;
             let numbers: Vec<&str> = words[1..]
                 .iter()
                 .copied()
@@ -2632,9 +2714,14 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                 _ => return Err("too many numbers; see cubit help".into()),
             };
             let dimension = dimension_in(&words[1 + numbers.len()..])?;
-            let name = if single { "Tree" } else { "Forest" };
-            Operation::forest(name, dimension, region, kinds, density, seed, single)
-                .ok_or_else(|| "the box holds no blocks".into())
+            let op = if of_game {
+                let name = if single { "Feature" } else { "Features" };
+                Operation::features(name, dimension, region, feature_kinds(named)?, density, seed, single)
+            } else {
+                let name = if single { "Tree" } else { "Forest" };
+                Operation::forest(name, dimension, region, tree_kinds(named)?, density, seed, single)
+            };
+            op.ok_or_else(|| "the box holds no blocks".into())
         }
         "flora" => {
             let v: [i32; 6] = whole_numbers(args)?;

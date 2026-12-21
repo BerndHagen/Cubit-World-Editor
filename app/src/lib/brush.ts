@@ -13,7 +13,7 @@ import { passes, smoothOperation } from './selection.ts';
  * morph, raise, lower, gravity); cover it (snow, splatter, extinguish); or,
  * once per click, stamp a heightmap or the copy.
  */
-export type BrushAction = 'paint' | 'smooth' | 'biome' | 'erode' | 'dilate' | 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'flora' | 'forest' | 'tree' | 'splatter' | 'extinguish' | 'heightmap' | 'clipboard';
+export type BrushAction = 'paint' | 'smooth' | 'biome' | 'erode' | 'dilate' | 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'flora' | 'forest' | 'tree' | 'features' | 'feature' | 'flood' | 'splatter' | 'extinguish' | 'heightmap' | 'clipboard';
 
 /** The actions in the order the panel lists them, grouped, each with a line on what it does. */
 export const BRUSH_ACTIONS: [string, [BrushAction, string, string][]][] = [
@@ -21,6 +21,7 @@ export const BRUSH_ACTIONS: [string, [BrushAction, string, string][]][] = [
     'Blocks',
     [
       ['paint', 'Paint', 'Sets the blocks under the tip to the pattern'],
+      ['flood', 'Flood fill', 'Sets the block clicked and every one of its kind joined to it to the pattern, as far as the radius: WorldEdit\'s flood fill'],
       ['splatter', 'Splatter', 'Sets the pattern by chance, surely at the stroke, rarer away from it'],
       ['extinguish', 'Extinguish', 'Takes fire out under the tip'],
       ['clipboard', 'Stamp the copy', 'Pastes the copy, turned as in Paste, at each click'],
@@ -56,10 +57,17 @@ export const BRUSH_ACTIONS: [string, [BrushAction, string, string][]][] = [
       ['tree', 'One tree', 'A tree at each click, on any ground with room for it'],
     ],
   ],
+  [
+    'Features',
+    [
+      ['features', 'Features', 'The game\'s natural features scattered under the tip: boulders, ore veins, geodes, coral and more, each where it belongs'],
+      ['feature', 'One feature', 'A natural feature at each click'],
+    ],
+  ],
 ];
 
 /** The actions that work out a terrain brush in the core. */
-export const TERRAIN_ACTIONS: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora', 'forest', 'splatter', 'heightmap'];
+export const TERRAIN_ACTIONS: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora', 'forest', 'features', 'splatter', 'heightmap'];
 
 /** A grey picture for the heightmap brush. */
 export interface HeightmapPicture {
@@ -99,6 +107,12 @@ export interface BrushSettings {
   treeDensity: number;
   /** Forest: another number, other trees. */
   treeSeed: number;
+  /** Features and one feature: the kinds, each as likely as the next. */
+  features: string[];
+  /** Features: the share of columns one is tried at, in percent. */
+  featureDensity: number;
+  /** Features: another number, other features. */
+  featureSeed: number;
   /** Splatter: how fast the chance falls away from the stroke, 0 (not at all) to 10. */
   decay: number;
   /** Heightmap: blocks of height for white, cutting instead of raising, never above (or below) the block clicked. */
@@ -124,6 +138,9 @@ export const DEFAULT_BRUSH: BrushSettings = {
   trees: ['oak'],
   treeDensity: 5,
   treeSeed: 0,
+  features: ['boulder'],
+  featureDensity: 1,
+  featureSeed: 0,
   decay: 1,
   intensity: 5,
   erase: false,
@@ -218,6 +235,7 @@ const ACTION_NAMES: Partial<Record<BrushAction, string>> = {
   green: 'Green',
   flora: 'Flora',
   forest: 'Forest',
+  features: 'Features',
   splatter: 'Splatter',
 };
 
@@ -234,6 +252,7 @@ function terrainKind(action: BrushAction, s: BrushSettings): { kind: TerrainBrus
   if (action === 'green') return { kind: 'green', options: { coarse: s.coarse }, note: s.coarse ? ', coarse dirt too' : '' };
   if (action === 'flora') return { kind: 'flora', options: { density: s.density }, note: `, ${s.density}%` };
   if (action === 'forest') return { kind: 'forest', options: { trees: [...s.trees], density: s.treeDensity, seed: s.treeSeed }, note: ` of ${treesNamed(s.trees)}, ${s.treeDensity}%` };
+  if (action === 'features') return { kind: 'features', options: { features: [...s.features], density: s.featureDensity, seed: s.featureSeed }, note: `: ${treesNamed(s.features)}, ${s.featureDensity}%` };
   return { kind: action as TerrainBrush, options: {}, note: '' };
 }
 
@@ -251,7 +270,7 @@ export function terrainStroke(dimension: Dimension, points: readonly Vec3[], s: 
 }
 
 /** The terrain actions that work on a whole selection: those not tied to a stroke's line (splatter) or a stamped point (heightmap). */
-export const SELECTION_TERRAIN: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora', 'forest'];
+export const SELECTION_TERRAIN: readonly BrushAction[] = ['erode', 'dilate', 'morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora', 'forest', 'features'];
 
 /** What each terrain action does to a whole selection, as the Terrain mode says it. */
 export const SELECTION_TERRAIN_DETAIL: Readonly<Partial<Record<BrushAction, string>>> = {
@@ -266,6 +285,7 @@ export const SELECTION_TERRAIN_DETAIL: Readonly<Partial<Record<BrushAction, stri
   green: 'Turns the top dirt of each column to grass: WorldEdit\'s green',
   flora: 'Plants grass and flowers on grass blocks, dead bushes and cacti on sand: WorldEdit\'s flora',
   forest: 'Grows trees on the selection\'s ground as the game grows them, crowns reaching beyond it: WorldEdit\'s forest',
+  features: 'Scatters the game\'s natural features through the selection, each where it belongs: on the ground, in the rock, under water or a roof',
 };
 
 /** A terrain action over a whole selection, with the brush's settings for its options. */
@@ -305,6 +325,16 @@ export const treesNamed = (trees: readonly string[], between = 'and'): string =>
 /** One tree at a block: on it, or where a plant stands on the ground there. */
 export function treeAt(dimension: Dimension, at: Vec3, s: BrushSettings, seed: number): BrushOperation {
   return { name: `Tree: ${treesNamed(s.trees, 'or')} at ${at.join(' ')}`, dimension, region: { kind: 'box', from: [...at], to: [...at] }, kind: 'tree', trees: [...s.trees], seed };
+}
+
+/** One natural feature at a block: on it, in it for a vein or a geode, below it for glowstone. */
+export function featureAt(dimension: Dimension, at: Vec3, s: BrushSettings, seed: number): BrushOperation {
+  return { name: `Feature: ${treesNamed(s.features, 'or')} at ${at.join(' ')}`, dimension, region: { kind: 'box', from: [...at], to: [...at] }, kind: 'feature', features: [...s.features], seed };
+}
+
+/** The block clicked and those of its kind joined to it, as far as the tip's radius, set to the pattern. */
+export function floodAt(dimension: Dimension, at: Vec3, s: BrushSettings, rows: readonly PatternRow[]): BrushOperation {
+  return { name: `Flood fill at ${at.join(' ')}: ${operationName('fill', rows, '').replace(/^Fill with /, '')}`, dimension, region: { kind: 'box', from: [...at], to: [...at] }, kind: 'flood', pattern: patternEntries(rows), radius: s.radius };
 }
 
 /** Extinguishing: air where there is fire under the tip, as WorldEdit's extinguish brush. */

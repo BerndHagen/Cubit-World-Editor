@@ -176,10 +176,23 @@ pub struct TreeKind {
     pub crown: String,
 }
 
+/// A kind of the game's natural features: its id, its name, the group a list
+/// shows it in, and the block it is known by.
+#[napi(object)]
+#[derive(Debug)]
+pub struct FeatureKind {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    pub block: String,
+}
+
 /// A terrain brush over a region: `kind` `morph` (with the four numbers),
 /// `raise`, `lower`, `gravity`, `snow` (with `stack`), `thaw`, `green` (with
 /// `coarse`), `flora` (with `density`), `forest` (with
-/// `trees`, `density` and `seed`), `tree` (one, with `trees` and `seed`), `splatter` (with the
+/// `trees`, `density` and `seed`), `tree` (one, with `trees` and `seed`),
+/// `features` and `feature` (the same, with `features`), `flood` (the blocks
+/// joined to the region's first, `radius` far, set to the pattern), `splatter` (with the
 /// pattern, `decay`, `seed`, the stroke's `points` and `radius`) or
 /// `heightmap` (with the picture and its settings, `centre` and `size`).
 #[napi(object)]
@@ -200,6 +213,8 @@ pub struct BrushOperation {
     pub density: Option<u32>,
     /// Forest and tree: the kinds of tree, by the ids `tree_kinds` gives.
     pub trees: Option<Vec<String>>,
+    /// The kinds of natural feature, by the ids `feature_kinds` gives.
+    pub features: Option<Vec<String>>,
     pub pattern: Option<Vec<PatternEntry>>,
     /// Splatter's decay, 0 to 10.
     pub decay: Option<u32>,
@@ -1228,6 +1243,11 @@ enum Step {
         spec: RestoreSpec,
         apply: bool,
     },
+    /// The blocks joined to one set to a pattern, built once they are found.
+    Flood {
+        spec: FloodSpec,
+        apply: bool,
+    },
     /// What a script makes, built by running it.
     Script {
         spec: ScriptSpec,
@@ -1245,6 +1265,15 @@ struct ScriptSpec {
     source: String,
     settings: Vec<(String, String)>,
     seed: u64,
+}
+
+#[derive(Debug)]
+struct FloodSpec {
+    name: String,
+    dimension: Dimension,
+    at: [i32; 3],
+    radius: f64,
+    pattern: Pattern,
 }
 
 #[derive(Debug)]
@@ -1502,6 +1531,18 @@ impl Task for EditTask {
                     notes = n;
                     if apply { Step::Apply(op) } else { Step::Preview(op) }
                 }
+                Step::Flood { spec, apply } => {
+                    let reach = Some(spec.radius);
+                    let (blocks, whole) =
+                        stage.flood_near(spec.dimension, spec.at, false, reach, WAND_LIMIT, &progress)?;
+                    if !whole {
+                        notes.push(format!("Stopped at {WAND_LIMIT} blocks."));
+                    }
+                    let region = Region::Blocks(Arc::new(blocks));
+                    let op = Operation::fill_region(spec.name, spec.dimension, region, spec.pattern, None)
+                        .ok_or_else(|| cubit_world::Error::Edit { reason: "no block there".to_owned() })?;
+                    if apply { Step::Apply(op) } else { Step::Preview(op) }
+                }
                 Step::Script { spec, apply } => {
                     use cubit_world::script::{ScriptFailure, ScriptInput};
                     let input = ScriptInput {
@@ -1535,7 +1576,11 @@ impl Task for EditTask {
                 other => other,
             };
             Ok(match step {
-                Step::Stack { .. } | Step::Move { .. } | Step::Restore { .. } | Step::Script { .. } => none(),
+                Step::Stack { .. }
+                | Step::Move { .. }
+                | Step::Restore { .. }
+                | Step::Flood { .. }
+                | Step::Script { .. } => none(),
                 Step::Preview(op) => EditResult {
                     summary: Some((&stage.preview_with(&held(op), &progress)?).into()),
                     changed: Vec::new(),
@@ -1984,6 +2029,30 @@ impl Editor {
         .ok_or_else(|| error("the region holds no blocks"))
     }
 
+    /// A brush stroke's step: a flood is worked out as it runs, the rest at once.
+    fn brush_step(&self, op: &BrushOperation, apply: bool) -> Result<Step> {
+        if op.kind != "flood" {
+            let op = self.brush_operation(op)?;
+            return Ok(if apply { Step::Apply(op) } else { Step::Preview(op) });
+        }
+        let entries = op
+            .pattern
+            .iter()
+            .flatten()
+            .map(|e| Ok((parse_state(&e.block)?, e.weight)))
+            .collect::<Result<Vec<_>>>()?;
+        let at =
+            region(&op.region, &self.wand)?.bounds().ok_or_else(|| error("the region holds no blocks"))?.min;
+        let spec = FloodSpec {
+            name: op.name.clone(),
+            dimension: dimension(&op.dimension)?,
+            at,
+            radius: op.radius.unwrap_or(16.0).clamp(0.5, 64.0),
+            pattern: Pattern::weighted(entries).map_err(error)?,
+        };
+        Ok(Step::Flood { spec, apply })
+    }
+
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // The seed is a whole number below 2^53.
     fn brush_operation(&self, op: &BrushOperation) -> Result<Operation> {
         use cubit_world::terrain::{Heightmap, Terrain};
@@ -2011,6 +2080,30 @@ impl Editor {
                 f64::from(op.density.unwrap_or(5).min(100)) / 100.0,
                 op.seed.unwrap_or(0.0).abs() as u64,
                 op.kind == "tree",
+            )
+            .ok_or_else(|| error("the region holds no blocks"));
+        }
+        if matches!(op.kind.as_str(), "features" | "feature") {
+            let kinds = op
+                .features
+                .iter()
+                .flatten()
+                .map(|id| {
+                    cubit_world::feature::KindInfo::parse(id)
+                        .ok_or_else(|| error(format!("{id} is no kind of feature")))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if kinds.is_empty() {
+                return Err(error("name the features to place"));
+            }
+            return Operation::features(
+                op.name.clone(),
+                dimension(&op.dimension)?,
+                region(&op.region, &self.wand)?,
+                kinds,
+                f64::from(op.density.unwrap_or(1).min(100)) / 100.0,
+                op.seed.unwrap_or(0.0).abs() as u64,
+                op.kind == "feature",
             )
             .ok_or_else(|| error("the region holds no blocks"));
         }
@@ -2304,13 +2397,13 @@ impl Editor {
     /// Counts what a terrain brush stroke would change.
     #[napi]
     pub fn preview_brush(&self, op: BrushOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(self.brush_operation(&op)?)))
+        Ok(self.task(self.brush_step(&op, false)?))
     }
 
     /// Stages a terrain brush stroke: morph, raise, lower, gravity, snow, splatter or a heightmap.
     #[napi]
     pub fn brush(&self, op: BrushOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(self.brush_operation(&op)?)))
+        Ok(self.task(self.brush_step(&op, true)?))
     }
 
     /// Counts what smoothing would change.
@@ -2335,6 +2428,21 @@ impl Editor {
     #[napi]
     pub fn stack(&self, op: StackOperation) -> Result<AsyncTask<EditTask>> {
         Ok(self.task(Step::Stack { spec: self.stack_spec(&op)?, apply: true }))
+    }
+
+    /// The kinds of natural feature whose blocks the world's version has, in the order to list them.
+    #[napi]
+    pub fn feature_kinds(&self) -> Vec<FeatureKind> {
+        cubit_world::feature::KINDS
+            .iter()
+            .filter(|k| k.in_version(self.version))
+            .map(|k| FeatureKind {
+                id: k.id.to_owned(),
+                name: k.name.to_owned(),
+                group: k.group.to_owned(),
+                block: format!("minecraft:{}", k.block),
+            })
+            .collect()
     }
 
     /// The kinds of tree whose blocks the world's version has, in the order to list them.

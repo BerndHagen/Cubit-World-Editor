@@ -121,7 +121,7 @@ fn parse(text: &'static str) -> Table {
 fn table(data_version: i32) -> &'static Table {
     static PARSED: OnceLock<Vec<Table>> = OnceLock::new();
     let parsed = PARSED.get_or_init(|| COLLISION_TABLES.iter().map(|(_, text)| parse(text)).collect());
-    let at = COLLISION_TABLES.iter().rposition(|(v, _)| *v <= data_version).unwrap_or(0);
+    let at = COLLISION_TABLES.iter().rposition(|(v, _)| *v <= crate::settled(data_version)).unwrap_or(0);
     &parsed[at]
 }
 

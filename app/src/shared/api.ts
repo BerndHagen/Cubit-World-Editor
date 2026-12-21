@@ -930,7 +930,7 @@ export interface TerrainOperation {
 }
 
 /** The terrain brushes, as WorldEdit's of these names. */
-export type TerrainBrush = 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'flora' | 'forest' | 'tree' | 'splatter' | 'heightmap';
+export type TerrainBrush = 'morph' | 'raise' | 'lower' | 'gravity' | 'snow' | 'thaw' | 'green' | 'flora' | 'forest' | 'tree' | 'features' | 'feature' | 'flood' | 'splatter' | 'heightmap';
 
 /**
  * A terrain brush stroke: morph (erode and dilate are its presets), raise,
@@ -953,7 +953,9 @@ export interface BrushOperation {
   density?: number;
   /** Forest and tree: the kinds, by id. */
   trees?: string[];
-  /** Splatter: the blocks, how fast the chance falls off (0 to 10), the draws' seed, the stroke and the tip's radius. */
+  /** Features and one feature: the kinds, by id. */
+  features?: string[];
+  /** Flood fill: the blocks and how far from the region's block it goes (`radius`). Splatter: the blocks, how fast the chance falls off (0 to 10), the draws' seed, the stroke and the tip's radius. */
   pattern?: PatternEntry[];
   decay?: number;
   seed?: number;
@@ -1026,6 +1028,14 @@ export interface TreeKind {
   id: string;
   name: string;
   crown: string;
+}
+
+/** A kind of the game's natural features, such as a boulder: its id, name, the group it is listed in, and the block it is known by. */
+export interface FeatureKind {
+  id: string;
+  name: string;
+  group: string;
+  block: string;
 }
 
 export interface MoveOperation {
@@ -1590,6 +1600,8 @@ export interface CubitApi {
     heightRange(dimension: Dimension, x: number, z: number): Promise<[number, number] | null>;
     /** The kinds of tree the world's version has the blocks of, in the order to list them. */
     treeKinds(): Promise<TreeKind[]>;
+    /** The natural features whose blocks the world's version has. */
+    featureKinds(): Promise<FeatureKind[]>;
     /** The outline of a shape or line before it is applied; null past 8 million blocks. */
     regionOutline(region: RegionSpec): Promise<RegionOutline | null>;
     /** Counts what a paste would change. */

@@ -1028,7 +1028,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   /** A terrain brush stroke as the page sends it: each number in its range; the core checks the rest. */
   const brushOf = (value: unknown): NativeBrushOperation => {
     const v = value as Partial<BrushOperation> | null;
-    const kinds = ['morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora', 'forest', 'tree', 'splatter', 'heightmap'];
+    const kinds = ['morph', 'raise', 'lower', 'gravity', 'snow', 'thaw', 'green', 'flora', 'forest', 'tree', 'features', 'feature', 'flood', 'splatter', 'heightmap'];
     if (!v || typeof v.name !== 'string' || v.name.length > 200 || !kinds.includes(v.kind as string)) throw new Error('A brush stroke needs a name and a kind of brush');
     const whole = (n: unknown, lo: number, hi: number): number | undefined => {
       if (n === undefined) return undefined;
@@ -1052,6 +1052,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (v.trees !== undefined) {
       if (!Array.isArray(v.trees) || v.trees.length === 0 || v.trees.length > 64 || !v.trees.every((t) => typeof t === 'string' && /^[a-z_]{1,40}$/.test(t))) throw new Error('A forest names its trees');
       op.trees = [...v.trees];
+    }
+    if (v.features !== undefined) {
+      if (!Array.isArray(v.features) || v.features.length === 0 || v.features.length > 64 || !v.features.every((t) => typeof t === 'string' && /^[a-z_]{1,40}$/.test(t))) throw new Error('Name the features to place');
+      op.features = [...v.features];
     }
     if (typeof v.stack === 'boolean') op.stack = v.stack;
     if (typeof v.coarse === 'boolean') op.coarse = v.coarse;
@@ -1703,6 +1707,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     return tracked(event, e, e.editChunk({ name: v.name, dimension: dimensionOf(v.dimension), x: chunkAt(v.x), z: chunkAt(v.z), edits: v.edits.map(chunkEditOf) }));
   });
   handle('editor:tree-kinds', () => requireEditor().treeKinds());
+  handle('editor:feature-kinds', () => requireEditor().featureKinds());
   handle('editor:region-outline', (_e, region) => {
     const r = native.regionOutline(regionOf(region));
     return r ? { outline: r.outline, step: r.step, blocks: r.blocks, from: r.from as [number, number, number], to: r.to as [number, number, number] } : null;

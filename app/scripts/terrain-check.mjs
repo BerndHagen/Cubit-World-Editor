@@ -73,7 +73,7 @@ try {
   const action = page.getByRole('combobox', { name: 'Terrain action' });
   await action.waitFor({ timeout: 10000 });
   const offered = await action.locator('option').evaluateAll((os) => os.map((o) => o.value));
-  check('Shift+G opens Terrain with the actions a selection can take', offered.join(' ') === 'erode dilate morph raise lower gravity snow thaw green flora forest' && (await action.inputValue()) === 'erode', offered.join(' '));
+  check('Shift+G opens Terrain with the actions a selection can take', offered.join(' ') === 'erode dilate morph raise lower gravity snow thaw green flora forest features' && (await action.inputValue()) === 'erode', offered.join(' '));
 
   await action.selectOption('snow');
   check('Snow shows its option', (await page.getByRole('checkbox', { name: /^Stack/ }).count()) === 1);
@@ -123,6 +123,22 @@ try {
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(out, 'forest.png') });
 
+  // The game's features over the same ground: listed in groups, scattered, the same ones twice.
+  await action.selectOption('features');
+  const addFeature = page.getByRole('combobox', { name: 'Add a kind of feature' });
+  await page.waitForFunction(() => document.querySelectorAll('select[aria-label="Add a kind of feature"] option').length > 20, null, { timeout: 10000 }).catch(() => {});
+  const features = await addFeature.locator('option').allInnerTexts();
+  const featureGroups = await addFeature.locator('optgroup').evaluateAll((g) => g.map((x) => x.label));
+  check('The features are listed in groups', features.includes('Amethyst geode') && features.includes('Coal') && features.length > 40 && featureGroups.includes('In the rock') && featureGroups.includes('Veins'), `${features.length - 1} to add in ${featureGroups.join(', ')}`);
+  await addFeature.selectOption('hay_pile');
+  await page.screenshot({ path: path.join(out, 'features-panel.png') });
+  const scattered = await preview();
+  check('A preview counts the features\' blocks, the same twice', scattered > 0 && (await preview()) === scattered, `${scattered}`);
+  const afterFeatures = await applied(5);
+  check('The features applied as one step', /Features, the selection: boulder and hay pile, 1%/.test(afterFeatures), afterFeatures.slice(0, 120));
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(out, 'features.png') });
+
   await action.selectOption('morph');
   check('Morph shows the brush\'s own numbers', (await page.getByRole('textbox', { name: 'Erode faces' }).inputValue()) === '3');
   await action.selectOption('raise');
@@ -144,13 +160,26 @@ try {
   check('One tree asks for no tip', (await page.locator('#edit-tip').count()) === 0 && (await page.getByText('Click the ground to grow a tree there.').count()) === 1);
   await page.mouse.click(view.x + view.width * 0.2, view.y + view.height * 0.8);
   const planted = await page
-    .waitForFunction(() => /^5 staged/.test(document.querySelector('.history-count')?.textContent ?? ''), null, { timeout: 30000 })
+    .waitForFunction(() => /^6 staged/.test(document.querySelector('.history-count')?.textContent ?? ''), null, { timeout: 30000 })
     .then(() => true, () => false);
   check('A click grows one tree', planted && /Tree: oak or birch at/.test(await page.locator('.activity, .history').first().innerText().catch(() => '') || (await page.locator('body').innerText())), await status());
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(out, 'tree.png') });
+  // One feature, and a flood fill, each at a click.
+  const stagedNow = (n) => page.waitForFunction((n) => new RegExp(`^${n} staged`).test(document.querySelector('.history-count')?.textContent ?? ''), n, { timeout: 30000 }).then(() => true, () => false);
+  await page.getByRole('combobox', { name: 'A stroke' }).selectOption('feature');
+  check('One feature asks for no tip and says what to click', (await page.locator('#edit-tip').count()) === 0 && (await page.getByText('Click a block to make a feature there.').count()) === 1);
+  await page.mouse.click(view.x + view.width * 0.25, view.y + view.height * 0.85);
+  check('A click makes one feature', (await stagedNow(7)) && /Feature: boulder or hay pile at/.test(await page.locator('body').innerText()), await status());
+  await page.getByRole('combobox', { name: 'A stroke' }).selectOption('flood');
+  const fillWith = await panel();
+  check('Flood fill asks for a pattern and a radius', /Fill with/i.test(fillWith) && /Radius/.test(fillWith) && !/Ellipsoid|Cylinder/.test(fillWith.slice(fillWith.indexOf('A stroke'), fillWith.indexOf('Radius'))), fillWith.slice(0, 200));
+  await page.mouse.click(view.x + view.width * 0.3, view.y + view.height * 0.8);
+  check('A click fills what is joined', (await stagedNow(8)) && /Flood fill at -?\d+ -?\d+ -?\d+/.test(await page.locator('body').innerText()), await status());
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(out, 'flood.png') });
   await canvas.focus();
-  for (const left of [4, 3, 2, 1, 0]) {
+  for (const left of [7, 6, 5, 4, 3, 2, 1, 0]) {
     await page.keyboard.press('Control+z');
     await page.waitForFunction((n) => (n === 0 ? /Nothing staged/ : new RegExp(`^${n} staged`)).test(document.querySelector('.history-count')?.textContent ?? ''), left, { timeout: 60000 }).catch(() => {});
   }

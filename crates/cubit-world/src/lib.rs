@@ -15,6 +15,7 @@ pub mod edit;
 mod entity;
 mod error;
 pub mod expr;
+pub mod feature;
 mod files;
 pub mod formula;
 pub mod game_world;

@@ -123,7 +123,7 @@ pub fn game_rules(data_version: i32) -> &'static GameRules {
         }
         tables
     });
-    let at = RULE_TABLES.iter().rposition(|(v, _)| *v <= data_version).unwrap_or(0);
+    let at = RULE_TABLES.iter().rposition(|(v, _)| *v <= crate::settled(data_version)).unwrap_or(0);
     &parsed[at]
 }
 

@@ -84,7 +84,7 @@ pub fn items(data_version: i32) -> &'static Items {
 /// 1.20.6, may hold what the older table lacks, which is then found in the
 /// newer one. Shared by the tables taken at the same versions.
 pub(crate) fn table_at<T>(tables: &[(i32, T)], data_version: i32) -> (usize, Option<usize>) {
-    let at = tables.iter().rposition(|(v, _)| *v <= data_version).unwrap_or(0);
+    let at = tables.iter().rposition(|(v, _)| *v <= crate::settled(data_version)).unwrap_or(0);
     let between = tables.get(at + 1).is_some_and(|(v, _)| tables[at].0 < data_version && data_version < *v);
     (at, between.then_some(at + 1))
 }

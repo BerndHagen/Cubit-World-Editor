@@ -1197,6 +1197,26 @@ impl Operation {
         Self::terrain(name, dimension, around, crate::terrain::Terrain::Forest(forest))
     }
 
+    /// The game's features over a region, which may reach beyond it.
+    pub fn features(
+        name: impl Into<String>,
+        dimension: Dimension,
+        region: Region,
+        kinds: Vec<&'static crate::feature::KindInfo>,
+        density: f64,
+        seed: u64,
+        single: bool,
+    ) -> Option<Self> {
+        let Selection { min, max } = region.bounds()?;
+        let [side, above, below] = crate::feature::REACH;
+        let around = Region::Box(Selection {
+            min: [min[0] - side, min[1] - below, min[2] - side],
+            max: [max[0] + side, max[1] + above, max[2] + side],
+        });
+        let features = crate::feature::Features { kinds, density, seed, ground: region, single };
+        Self::terrain(name, dimension, around, crate::terrain::Terrain::Features(features))
+    }
+
     /// Smooths the ground of a region; `None` for a region without blocks.
     pub fn smooth(
         name: impl Into<String>,
@@ -1854,7 +1874,24 @@ impl Stage {
         limit: usize,
         progress: &Progress,
     ) -> Result<(HashSet<[i32; 3]>, bool)> {
+        self.flood_near(dimension, start, exact, None, limit, progress)
+    }
+
+    /// [`Stage::flood_with`], going no farther than `reach` blocks from the
+    /// start where one is given.
+    pub fn flood_near(
+        &self,
+        dimension: Dimension,
+        start: [i32; 3],
+        exact: bool,
+        reach: Option<f64>,
+        limit: usize,
+        progress: &Progress,
+    ) -> Result<(HashSet<[i32; 3]>, bool)> {
         progress.begin(0);
+        let near = |p: [i32; 3]| {
+            reach.is_none_or(|r| (0..3).map(|i| f64::from(p[i] - start[i]).powi(2)).sum::<f64>() <= r * r)
+        };
         let regions = self.cache()?;
         let chunk_of = |p: [i32; 3]| (p[0].div_euclid(16), p[2].div_euclid(16));
         let first = self.current_chunk(dimension, chunk_of(start).0, chunk_of(start).1, &regions)?;
@@ -1932,7 +1969,7 @@ impl Stage {
         while let Some(p) = queue.pop_front() {
             for d in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] {
                 let n = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
-                if found.contains(n) || !matches(n)? {
+                if !near(n) || found.contains(n) || !matches(n)? {
                     continue;
                 }
                 if count >= limit {
@@ -3373,6 +3410,7 @@ impl Stage {
             };
             let within = match terrain {
                 crate::terrain::Terrain::Forest(f) => &f.ground,
+                crate::terrain::Terrain::Features(f) => &f.ground,
                 _ => &op.region,
             };
             let test = within.chunk_test(cx, cz);

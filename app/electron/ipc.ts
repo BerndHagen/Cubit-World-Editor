@@ -360,8 +360,11 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       editable: p.editable,
     };
   });
+  /** A Minecraft of before 1.13 as WorldSummary.era names it. */
+  const isEra = (table: unknown): table is `1.${number}` => typeof table === 'string' && /^1\.\d{1,2}$/.test(table);
   handle('world:items', async (_e, table): Promise<ItemTableEntry[]> => {
     if (table === 'bedrock') return native.bedrockItemTable();
+    if (isEra(table)) return native.oldItemTable(table);
     if (!Number.isInteger(table)) throw new Error('items take a data version or bedrock');
     return native.itemTable(table as number);
   });
@@ -382,6 +385,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   });
   handle('world:enchantments', async (_e, table): Promise<EnchantmentTableEntry[]> => {
     if (table === 'bedrock') return native.bedrockEnchantmentTable();
+    if (isEra(table)) return native.oldEnchantmentTable(table);
     if (!Number.isInteger(table)) throw new Error('enchantments take a data version or bedrock');
     return native.enchantmentTable(table as number);
   });

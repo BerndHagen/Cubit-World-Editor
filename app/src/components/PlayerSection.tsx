@@ -174,6 +174,8 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
 
   /** A player Cubit reads only: every value shown, none offered to change. */
   const readOnly = !data.editable;
+  // Since 1.9 (data version 100 and later).
+  const offHand = bedrock || dataVersion >= 100;
   /** A value shown but not offered to change: all of a read-only player's, and those the game sets itself (a Bedrock player's abilities). */
   const locked = (key: string) => readOnly || !data.values.find((v) => v.key === key)?.editable;
   /** The game modes a player can be given, by number: Java's 0 to 3; Bedrock's 0 to 2, 5 (the world's) and 6 (spectator). */
@@ -578,10 +580,12 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
               </div>
             </div>
             <div className="world-data-inv-bottom">
-              <div className="world-data-slot-group">
-                <span className="world-data-muted">Off hand</span>
-                {slot('inventory', 'offhand')}
-              </div>
+              {offHand && (
+                <div className="world-data-slot-group">
+                  <span className="world-data-muted">Off hand</span>
+                  {slot('inventory', 'offhand')}
+                </div>
+              )}
               <div className="world-data-slot-group">
                 <span className="world-data-muted">Hotbar{has('selected_slot') ? `, slot ${chosenSlot + 1} selected` : ''}</span>
                 <div className="world-data-grid" role="group" aria-label="Hotbar">

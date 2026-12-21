@@ -96,16 +96,18 @@ pub fn read_summary(folder: &Path) -> Result<WorldSummary> {
 
     let folder_name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let icon = folder.join("icon.png");
-    let data_version = crate::layout::data_version_of(data);
+    let data_version = crate::layout::data_version_of(folder, data);
     Ok(WorldSummary {
         folder: folder.to_owned(),
         name: data.get_str("LevelName").filter(|n| !n.trim().is_empty()).map_or(folder_name, str::to_owned),
         // Minecraft 1.8 and older did not write which version saved a world.
-        version: data
-            .get_compound("Version")
-            .and_then(|v| v.get_str("Name"))
-            .map(str::to_owned)
-            .or_else(|| (data_version == 0).then(|| "1.8 or older".to_owned())),
+        version: data.get_compound("Version").and_then(|v| v.get_str("Name")).map(str::to_owned).or_else(
+            || match data_version {
+                0 => Some("1.8 or older".to_owned()),
+                // World Downloader names none; the chunks' version tells it.
+                v => cubit_registry::version_name(v).map(str::to_owned),
+            },
+        ),
         data_version: Some(data_version),
         era: crate::old_world::era(folder)?.map(cubit_datafix::numeric::Era::name),
         game_mode: data.get_i64("GameType").and_then(GameMode::from_id),

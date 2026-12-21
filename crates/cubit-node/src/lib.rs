@@ -1454,6 +1454,32 @@ pub fn item_table(data_version: i32) -> Vec<ItemTableEntry> {
         .collect()
 }
 
+/// The items a Minecraft of before 1.13 has, such as `1.7`, by their names since.
+#[napi]
+pub fn old_item_table(era: String) -> napi::Result<Vec<ItemTableEntry>> {
+    let era = era_named(&era)?;
+    Ok(item_table(cubit_datafix::legacy::FLATTENED).into_iter().filter(|i| era.has_item(&i.id)).collect())
+}
+
+/// The enchantments a Minecraft of before 1.13 has, on the items it has.
+#[napi]
+pub fn old_enchantment_table(era: String) -> napi::Result<Vec<EnchantmentTableEntry>> {
+    let era = era_named(&era)?;
+    let mut table = enchantment_table(cubit_datafix::legacy::FLATTENED);
+    table.retain(|e| era.has_enchantment(&e.id));
+    let has: Vec<String> = table.iter().map(|e| e.id.clone()).collect();
+    for e in &mut table {
+        e.items.retain(|i| era.has_item(i));
+        e.exclusive.retain(|x| has.contains(x));
+    }
+    Ok(table)
+}
+
+fn era_named(era: &str) -> napi::Result<cubit_datafix::numeric::Era> {
+    cubit_datafix::numeric::Era::named(era)
+        .ok_or_else(|| napi::Error::from_reason(format!("{era} is no Minecraft from 1.2 to 1.12")))
+}
+
 /// The items Cubit can put in a Bedrock player's slots, as the page names
 /// them: by the Java item each is (its name Java's), one Java has not by
 /// its Bedrock id and English name; stack sizes and wear the game's.

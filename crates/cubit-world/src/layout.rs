@@ -270,12 +270,31 @@ pub fn level_data(world: &Path) -> Result<Compound> {
 /// The data version that last saved the world, from its `level.dat`: 0, as
 /// the game takes it, for a world of 1.8 and older, which wrote none.
 pub fn data_version(world: &Path) -> Result<i32> {
-    Ok(data_version_of(&level_data(world)?))
+    Ok(data_version_of(world, &level_data(world)?))
 }
 
-/// [`data_version`] of a `level.dat`'s data.
-pub(crate) fn data_version_of(level: &cubit_nbt::Compound) -> i32 {
-    level.get_i64("DataVersion").and_then(|v| i32::try_from(v).ok()).unwrap_or(0)
+/// [`data_version`] of a `level.dat`'s data. World Downloader's `level.dat`
+/// names no version, whatever its chunks are of: the chunks are asked then.
+pub(crate) fn data_version_of(world: &Path, level: &cubit_nbt::Compound) -> i32 {
+    let own = level.get_i64("DataVersion").and_then(|v| i32::try_from(v).ok());
+    own.or_else(|| chunks_version(world)).unwrap_or(0)
+}
+
+/// The version of a chunk of the overworld, where it names one.
+fn chunks_version(world: &Path) -> Option<i32> {
+    let folder = ["region", "dimensions/minecraft/overworld/region"].map(|f| world.join(f));
+    let folder = folder.iter().find(|f| f.is_dir())?;
+    let first = std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "mca"))
+        .find_map(|p| {
+            let region = cubit_anvil::Region::open(&p).ok()?;
+            let index = region.chunks().next()?;
+            region.chunk(index).ok()??.decompress().ok()
+        })?;
+    let (doc, _) = cubit_nbt::from_slice_prefix(&first, Flavor::Java).ok()?;
+    i32::try_from(doc.tag.as_compound()?.get_i64("DataVersion")?).ok()
 }
 
 #[cfg(test)]

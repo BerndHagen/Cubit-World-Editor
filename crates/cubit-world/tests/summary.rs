@@ -310,3 +310,35 @@ fn worlds_since_26_1_keep_dimensions_seed_and_players_in_their_new_places() {
         ]
     );
 }
+
+/// World Downloader writes a `level.dat` that names no version, whatever its
+/// chunks are of (a server saved in 2026 with chunks of 1.21.10).
+#[test]
+fn a_world_whose_level_names_no_version_has_its_chunks_version() {
+    use cubit_nbt::{Compound, Flavor, NamedTag, Tag};
+    let dir = std::env::temp_dir().join(format!("cubit-no-version-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("region")).unwrap();
+    let write = |c: Compound| cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(c)), Flavor::Java).unwrap();
+    let mut root = Compound::new();
+    root.insert("Data", Tag::Compound(Compound::new()));
+    std::fs::write(dir.join("level.dat"), write(root)).unwrap();
+    assert_eq!(cubit_world::data_version(&dir).unwrap(), 0, "no chunk to ask either");
+    // One chunk, uncompressed (3), in the third sector of its region file.
+    let mut chunk = Compound::new();
+    chunk.insert("DataVersion", Tag::Int(4556));
+    let nbt = write(chunk);
+    let mut region = vec![0u8; 3 * 4096];
+    region[2..4].copy_from_slice(&[2, 1]);
+    region[8192..8196].copy_from_slice(&u32::try_from(nbt.len() + 1).unwrap().to_be_bytes());
+    region[8196] = 3;
+    region[8197..8197 + nbt.len()].copy_from_slice(&nbt);
+    std::fs::write(dir.join("region/r.0.0.mca"), region).unwrap();
+    assert_eq!(cubit_world::data_version(&dir).unwrap(), 4556);
+    let summary = cubit_world::read_summary(&dir).unwrap();
+    assert_eq!(
+        (summary.data_version, summary.version.as_deref(), summary.era),
+        (Some(4556), Some("1.21.10"), None)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -640,6 +640,22 @@ impl Chunk {
         self.sections.iter_mut().find(|s| s.y == y)
     }
 
+    /// The lowest and highest section a chunk of the `Flat` layout (1.18 on)
+    /// can hold blocks in; `None` where it has none. The game stores every
+    /// section of its height, and `yPos`, the lowest. A chunk without `yPos`
+    /// is another program's (World Downloader's), which may leave out empty
+    /// ones: it goes to the edge of the game's own dimensions, those of the
+    /// overworld where it has a section only that has.
+    pub fn section_range(&self) -> Option<(i32, i32)> {
+        let with_blocks = || self.sections.iter().filter(|s| s.blocks.is_some()).map(|s| s.y);
+        let (low, high) = (with_blocks().min()?, with_blocks().max()?);
+        if self.layout != Layout::Flat || self.level().contains_key("yPos") {
+            return Some((low, high));
+        }
+        let (bottom, top) = if low < 0 || high > 15 { (-4, 19) } else { (0, 15) };
+        Some((low.min(bottom), high.max(top)))
+    }
+
     /// The blocks of the section that holds block height `y`, for editing.
     ///
     /// Before 1.18 the game leaves out sections that are all air, or keeps
@@ -649,14 +665,17 @@ impl Chunk {
     /// sections 0 to 15, and between the lowest and highest sections the
     /// chunk already holds blocks in, which covers the taller worlds data
     /// packs could make in 1.17. Since 1.18 every section within the build
-    /// height is stored with blocks, so a height without them is outside it.
+    /// height is stored with blocks, so a height without them is outside it
+    /// (but for another program's chunks, [`Self::section_range`]).
     pub fn blocks_mut(&mut self, y: i32) -> Result<&mut PalettedContainer<BlockState>, ChunkError> {
         let sy = y.div_euclid(16);
         let outside = ChunkError::OutsideBuildHeight { y };
         let found = self.sections.iter().position(|s| s.y == sy);
         let has_blocks = found.is_some_and(|i| self.sections[i].blocks.is_some());
         if !has_blocks {
-            if self.layout != Layout::Level {
+            let left_out = !self.level().contains_key("yPos")
+                && self.section_range().is_some_and(|(low, high)| (low..=high).contains(&sy));
+            if self.layout != Layout::Level && !left_out {
                 return Err(outside);
             }
             let block_sections = || self.sections.iter().filter(|s| s.blocks.is_some()).map(|s| s.y);
@@ -664,7 +683,7 @@ impl Chunk {
                 (block_sections().min(), block_sections().max()),
                 (Some(low), Some(high)) if (low..=high).contains(&sy)
             );
-            if !(0..=15).contains(&sy) && !within_chunk {
+            if !(0..=15).contains(&sy) && !within_chunk && self.layout == Layout::Level {
                 return Err(outside);
             }
         }

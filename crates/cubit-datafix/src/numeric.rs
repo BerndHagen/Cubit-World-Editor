@@ -114,6 +114,64 @@ impl Era {
         }
     }
 
+    /// The Minecraft whose form a file of `data_version` has: a player's,
+    /// saved apart from the world. Before 1.9 a file names no version, and
+    /// in a world of later the game reads it as one of 1.8.
+    #[must_use]
+    pub fn of_file(data_version: i32, world: Self) -> Self {
+        match data_version {
+            1139.. => Self(12),
+            819.. => Self(11),
+            510.. => Self(10),
+            100.. => Self(9),
+            _ => Self(world.0.min(8)),
+        }
+    }
+
+    /// The era of a name [`Self::name`] gives, such as `1.7`.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        let minor = name.strip_prefix("1.")?.parse().ok()?;
+        (FIRST..=12).contains(&minor).then_some(Self(minor))
+    }
+
+    /// Whether this Minecraft has an enchantment of 1.13.2, by its name there.
+    #[must_use]
+    pub fn has_enchantment(self, id: &str) -> bool {
+        let mut one = Compound::new();
+        one.insert("id", Tag::String(id.into()));
+        one.insert("lvl", Tag::Short(1));
+        let mut tag = Compound::new();
+        tag.insert("Enchantments", crate::list(vec![Tag::Compound(one)]));
+        let mut stack = Compound::new();
+        stack.insert("id", Tag::String("minecraft:diamond_sword".into()));
+        stack.insert("Count", Tag::Byte(1));
+        stack.insert("tag", Tag::Compound(tag));
+        self.item(&mut stack).is_ok()
+    }
+
+    /// Whether this Minecraft has an item of 1.13.2, by its name there.
+    #[must_use]
+    pub fn has_item(self, id: &str) -> bool {
+        let mut stack = Compound::new();
+        stack.insert("id", Tag::String(id.into()));
+        stack.insert("Count", Tag::Byte(1));
+        self.item(&mut stack).is_ok()
+    }
+
+    /// Puts an item stack of 1.13.2's form into this Minecraft's. Refused,
+    /// naming what, where it does not have the item or a part of it.
+    pub fn item(self, stack: &mut Compound) -> Result<(), String> {
+        let mut report = Report::default();
+        let had = before::item(stack, self, &mut report);
+        match report.lost.keys().next() {
+            Some(what) if had => Err(format!("Minecraft {} cannot keep {what}", self.name())),
+            Some(what) => Err(what.clone()),
+            None if had => Ok(()),
+            None => Err(format!("Minecraft {} does not have it", self.name())),
+        }
+    }
+
     /// Names in `report` what of a block entity or an entity of 1.13.2's
     /// form saving will leave out: items, enchantments and kinds this
     /// Minecraft does not have.
@@ -642,6 +700,40 @@ mod tests {
 
     /// Every number 1.12 gives a block comes back from its 1.13 state as a
     /// number that flattens to the same state.
+    #[test]
+    fn an_era_knows_its_items_and_enchantments() {
+        let era = |n: &str| Era::named(n).unwrap();
+        for (id, since) in [
+            ("minecraft:diamond_sword", 2),
+            ("minecraft:quartz", 5),
+            ("minecraft:lead", 6),
+            ("minecraft:cooked_mutton", 8),
+            ("minecraft:shield", 9),
+            ("minecraft:totem_of_undying", 11),
+            ("minecraft:red_bed", 2),
+            ("minecraft:trident", 13),
+        ] {
+            for minor in 2..=12u8 {
+                assert_eq!(era(&format!("1.{minor}")).has_item(id), minor >= since, "{id} in 1.{minor}");
+            }
+        }
+        for (id, since) in [
+            ("minecraft:sharpness", 2),
+            ("minecraft:lure", 7),
+            ("minecraft:mending", 9),
+            ("minecraft:riptide", 13),
+        ] {
+            for minor in 2..=12u8 {
+                assert_eq!(
+                    era(&format!("1.{minor}")).has_enchantment(id),
+                    minor >= since,
+                    "{id} in 1.{minor}"
+                );
+            }
+        }
+        assert!(Era::named("1.13").is_none() && Era::named("1.1").is_none());
+    }
+
     #[test]
     fn every_block_number_comes_back() {
         let flat = |number: u16| {

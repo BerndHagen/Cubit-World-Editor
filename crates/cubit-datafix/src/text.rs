@@ -62,6 +62,12 @@ fn json_to_nbt(json: &Json) -> Tag {
         Json::Object(entries) => {
             let mut c = Compound::new();
             for (k, v) in entries {
+                if k == "hoverEvent"
+                    && let Some(e) = old_hover(v)
+                {
+                    c.insert("hover_event", Tag::Compound(e));
+                    continue;
+                }
                 let v = json_to_nbt(v);
                 let (k, v) = match (k.as_str(), &v) {
                     ("clickEvent", Tag::Compound(e)) => match click_up(e) {
@@ -159,6 +165,33 @@ fn click_down(e: &Compound) -> Compound {
         out.insert("value", v);
     }
     out
+}
+
+/// A hover of before 1.16 over an item or an entity, which it held as the
+/// commands' notation in `value`: the game shows that as words since 1.21.5
+/// (`LegacyHoverEventFix`), the event as JSON. `None` for any other.
+fn old_hover(event: &Json) -> Option<Compound> {
+    event.get("value")?;
+    if event.get("action").and_then(Json::as_str) == Some("show_text") {
+        return None;
+    }
+    let mut out = Compound::new();
+    out.insert("action", Tag::String("show_text".into()));
+    out.insert("value", Tag::String(format!("Legacy hoverEvent: {}", stable(event)).as_str().into()));
+    Some(out)
+}
+
+/// `json` with the keys of its objects in order.
+fn stable(json: &Json) -> Json {
+    match json {
+        Json::Array(items) => Json::Array(items.iter().map(stable).collect()),
+        Json::Object(entries) => {
+            let mut entries: Vec<_> = entries.iter().map(|(k, v)| (k.clone(), stable(v))).collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Json::Object(entries)
+        }
+        other => other.clone(),
+    }
 }
 
 /// What shows under the pointer: `contents` (`value` before 1.16), whose

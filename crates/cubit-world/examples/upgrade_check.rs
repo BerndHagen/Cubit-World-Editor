@@ -95,7 +95,7 @@ fn plain(tag: &Tag) -> Tag {
             if let [(k, Tag::String(_))] = keys.as_slice()
                 && matches!(k.as_str(), Some("text" | ""))
             {
-                return keys[0].1.clone();
+                return plain(keys[0].1);
             }
             keys.sort_by_key(|(k, _)| k.to_string());
             let mut out = Compound::new();
@@ -182,6 +182,11 @@ fn unlike(path: &str, to: i32, ours: Option<&Tag>, game: Option<&Tag>, out: &mut
     if path == "minecraft:zombie_villager.VillagerData.profession" || tag == "VillagerProfession" {
         return;
     }
+    // Within `with` the game leaves a hover and a click in the form nothing reads since 1.21.5.
+    if path.contains(".with[]") && matches!(tag, "hoverEvent" | "hover_event" | "clickEvent" | "click_event")
+    {
+        return;
+    }
     // 1.13 wrote a sign's line nobody wrote as null, which the upgrade makes the word of: Cubit leaves it empty.
     if path.starts_with("minecraft:sign.") && game.and_then(Tag::as_str) == Some("null") {
         return;
@@ -190,6 +195,17 @@ fn unlike(path: &str, to: i32, ours: Option<&Tag>, game: Option<&Tag>, out: &mut
     let name =
         |t: Option<&Tag>| t.and_then(Tag::as_str).map(|s| s.trim_start_matches("minecraft:").to_owned());
     if (path.ends_with("Attributes[].Name") || tag == "AttributeName") && name(ours) == name(game) {
+        return;
+    }
+    // A mob no later version has (1.2's `Monster`): the game leaves such a spawner in the form of
+    // before 1.18, Cubit in today's; neither spawns anything.
+    let unknown = |t: Option<&Tag>| {
+        let id = t.and_then(Tag::as_compound).and_then(|c| c.get_str("id")).or(t.and_then(Tag::as_str));
+        id.is_some_and(|id| !id.contains(':') && id.contains(|c: char| c.is_ascii_uppercase()))
+    };
+    if (path.ends_with("SpawnData.entity") && game.is_none() && unknown(ours))
+        || (path.ends_with("SpawnData.id") && ours.is_none() && unknown(game))
+    {
         return;
     }
     // The kind of block entity an item makes, which the item says too.

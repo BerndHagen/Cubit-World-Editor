@@ -211,7 +211,8 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
   const [allIcons, setAllIcons] = useState(false);
   const dataVersion = data?.dataVersion;
   // A Bedrock world's items and enchantments are Bedrock's, named as Java's where Java has them.
-  const tableOf = world.edition === 'bedrock' ? 'bedrock' : dataVersion;
+  // Those of a world from before 1.13 are what its own Minecraft has.
+  const tableOf = world.edition === 'bedrock' ? 'bedrock' : world.era ? (world.era as `1.${number}`) : dataVersion;
   useEffect(() => {
     if (tableOf === undefined) return;
     let stale = false;

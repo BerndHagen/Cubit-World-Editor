@@ -5780,14 +5780,9 @@ pub(crate) fn chunk_heights(chunk: &Chunk) -> Option<(i32, i32)> {
     match chunk.layout() {
         cubit_chunk::Layout::Level => Some((0, 255)),
         cubit_chunk::Layout::Flat => {
-            let with_blocks = || chunk.sections().iter().filter(|s| s.blocks.is_some()).map(|s| s.y);
-            match (with_blocks().min(), with_blocks().max()) {
-                (Some(lo), Some(hi)) => {
-                    let lo = if chunk.awaits_depths() { lo.max(0) } else { lo };
-                    Some((lo * 16, hi * 16 + 15))
-                }
-                _ => None,
-            }
+            let (lo, hi) = chunk.section_range()?;
+            let lo = if chunk.awaits_depths() { lo.max(0) } else { lo };
+            Some((lo * 16, hi * 16 + 15))
         }
     }
 }

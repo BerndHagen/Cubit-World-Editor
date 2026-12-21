@@ -470,6 +470,23 @@ fn sections_since_1_18_are_never_added() {
     assert_eq!(chunk.blocks_mut(-65).err(), Some(ChunkError::OutsideBuildHeight { y: -65 }));
 }
 
+/// World Downloader leaves out empty sections and `yPos`; the game fills
+/// them in as it loads the chunk.
+#[test]
+fn sections_another_program_left_out_are_added() {
+    let mut doc = flat_chunk();
+    let Tag::Compound(root) = &mut doc.tag else { panic!() };
+    root.remove("yPos");
+    let mut chunk = Chunk::from_nbt(doc).unwrap();
+    assert_eq!(chunk.section_range(), Some((-4, 19)));
+    let glass = BlockState::new("minecraft:glass");
+    chunk.blocks_mut(100).unwrap().set(0, glass.clone());
+    assert_eq!(chunk.blocks_mut(320).err(), Some(ChunkError::OutsideBuildHeight { y: 320 }));
+    let reread = Chunk::from_nbt(chunk.to_nbt(Encode::Changed).unwrap()).unwrap();
+    assert_eq!(reread.block(0, 96, 0), Some(&glass));
+    assert_eq!(reread.block(1, 96, 0).unwrap().name, "minecraft:air");
+}
+
 #[test]
 fn dropped_height_maps_are_left_out_for_the_game_to_compute() {
     let mut chunk = Chunk::from_nbt(flat_chunk()).unwrap();

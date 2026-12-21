@@ -548,6 +548,9 @@ export interface Native {
   ): Promise<{ edits: number; files: number }>;
   /** The items of a world at this data version, with stack sizes, durability and names. */
   itemTable(dataVersion: number): { id: string; maxStack: number; maxDamage: number; name: string }[];
+  /** The items and the enchantments of a Minecraft before 1.13, such as 1.7, by their names since. */
+  oldItemTable(era: string): { id: string; maxStack: number; maxDamage: number; name: string }[];
+  oldEnchantmentTable(era: string): { id: string; maxLevel: number; name: string; items: string[]; exclusive: string[] }[];
   /** The items Cubit puts in a Bedrock player's slots, by the Java item each is where Java has it. */
   bedrockItemTable(): { id: string; maxStack: number; maxDamage: number; name: string }[];
   /** The entity types a spawner makes in a world at this data version. */

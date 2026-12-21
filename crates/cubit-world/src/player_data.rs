@@ -26,6 +26,7 @@
 //! them). What is allowed is the world's version's: its items, stack
 //! sizes and enchantments.
 
+use cubit_datafix::numeric::Era;
 use cubit_nbt::Tag;
 
 use crate::Result;
@@ -219,9 +220,10 @@ pub fn read_player(world: &std::path::Path, file: &str) -> Result<PlayerData> {
     let mut files = Files::new(world);
     let mut file_version = file_version(&mut files, file)?;
     let tag = player_tag(&mut files, file)?;
-    // Of before 1.13: shown as 1.13.2 has them, and not changed (such a world is read only).
-    let editable = file_version >= cubit_chunk::FLATTENING;
-    if !editable && let Tag::Compound(c) = &mut *tag {
+    // Of before 1.13: shown as 1.13.2 has them, and saved in the file's own form where the world is.
+    let old = file_version < cubit_chunk::FLATTENING;
+    let editable = !old || crate::old_world::era(world)?.is_some();
+    if old && let Tag::Compound(c) = &mut *tag {
         cubit_datafix::legacy::player(c, file_version, &mut cubit_datafix::Report::default());
         file_version = cubit_datafix::legacy::FLATTENED;
     }
@@ -304,8 +306,46 @@ fn file_version(files: &mut Files<'_>, file: &str) -> Result<i32> {
     Ok(walk(&doc.tag, path).and_then(Tag::as_i64).and_then(|v| i32::try_from(v).ok()).unwrap_or(world))
 }
 
+/// The Minecraft of before 1.13 whose form the player's file has, in a world
+/// of one (`era`); `None` for a file of 1.13 or later.
+fn old_form(files: &mut Files<'_>, file: &str, era: Option<Era>) -> Result<Option<Era>> {
+    let version = file_version(files, file)?;
+    match era {
+        _ if version >= cubit_chunk::FLATTENING => Ok(None),
+        Some(era) => Ok(Some(Era::of_file(version, era))),
+        None => Err(data_error(format!(
+            "{file} is of a Minecraft before 1.13, older than its world: it can be changed once the player has joined"
+        ))),
+    }
+}
+
+/// Makes `change` to a stack as 1.13.2 has it, and puts it back into the
+/// form of the Minecraft its file is of.
+fn as_flattened(
+    stack: &mut cubit_nbt::Compound,
+    version: i32,
+    era: Era,
+    change: impl FnOnce(&mut cubit_nbt::Compound) -> Result<()>,
+) -> Result<()> {
+    let mut report = cubit_datafix::Report::default();
+    let mut new = stack.clone();
+    cubit_datafix::old::item(&mut new, version);
+    cubit_datafix::legacy::item(&mut new, &mut report);
+    change(&mut new)?;
+    era.item(&mut new).map_err(data_error)?;
+    *stack = new;
+    Ok(())
+}
+
 /// Sets one of the player's values in `files`, keeping its type.
-pub(crate) fn set_value(files: &mut Files<'_>, file: &str, key: &str, value: &Value) -> Result<()> {
+pub(crate) fn set_value(
+    files: &mut Files<'_>,
+    file: &str,
+    key: &str,
+    value: &Value,
+    era: Option<Era>,
+) -> Result<()> {
+    let old = old_form(files, file, era)?;
     let f = FIELDS
         .iter()
         .find(|f| f.key == key)
@@ -323,9 +363,37 @@ pub(crate) fn set_value(files: &mut Files<'_>, file: &str, key: &str, value: &Va
             return Err(data_error(format!("{key} must be from {lo} to {hi}")));
         }
     }
+    if key == "game_mode" && *value == Value::Int(3) && old.is_some_and(|era| !era.since(8)) {
+        return Err(data_error("this world's Minecraft has no spectator mode"));
+    }
     let tag = player_tag(files, file)?;
+    if key == "health" && old.is_some() {
+        return set_old_health(tag, value);
+    }
     let at = walk_mut(tag, f.path).ok_or_else(|| data_error(format!("this player has no {key}")))?;
     encode(at, f.encoding, value, key)
+}
+
+/// Before 1.9 health was a whole number, from 1.6 with the exact one in `HealF` beside it.
+#[allow(clippy::cast_possible_truncation)] // In the range set_value checked.
+fn set_old_health(player: &mut Tag, value: &Value) -> Result<()> {
+    let bad = || data_error("this player has no health");
+    let health = match value {
+        Value::Int(n) => whole(*n),
+        Value::Float(x) => *x,
+        _ => return Err(bad()),
+    };
+    let player = player.as_compound_mut().ok_or_else(bad)?;
+    if player.contains_key("HealF") {
+        player.insert("HealF", Tag::Float(health as f32));
+    }
+    let kept = match player.get("Health") {
+        Some(Tag::Float(_)) => Tag::Float(health as f32),
+        Some(Tag::Short(_)) => Tag::Short(health.ceil() as i16),
+        _ => return Err(bad()),
+    };
+    player.insert("Health", kept);
+    Ok(())
 }
 
 #[allow(clippy::cast_precision_loss)] // Ranges checked here are far below 2^53.
@@ -415,10 +483,15 @@ pub(crate) fn set_item(
     slot: &str,
     id: &str,
     count: u8,
+    era: Option<Era>,
 ) -> Result<()> {
-    let world_version = crate::data_version(files.world())?;
+    let old = old_form(files, file, era)?;
+    let world_version = item_version(files, old)?;
     check_count(id, count, stack_size(world_version, id)?)?;
     let file_version = file_version(files, file)?;
+    if let Some(era) = old {
+        check_old_slot(era, container, slot)?;
+    }
     let tag = player_tag(files, file)?;
     let player = tag.as_compound_mut().ok_or_else(|| data_error(format!("{file} holds no player")))?;
     let new_form = count_form(player, file_version);
@@ -437,6 +510,9 @@ pub(crate) fn set_item(
             "Count",
             Tag::Byte(i8::try_from(count).map_err(|_| data_error("a count beyond a byte"))?),
         );
+    }
+    if let Some(era) = old {
+        era.item(&mut stack).map_err(data_error)?;
     }
     match place {
         Place::Equipment(name) => {
@@ -468,12 +544,33 @@ pub(crate) fn set_item(
     Ok(())
 }
 
+/// The version whose items a player's stacks are named by: 1.13.2 for a file of before it.
+fn item_version(files: &Files<'_>, old: Option<Era>) -> Result<i32> {
+    match old {
+        Some(_) => Ok(cubit_datafix::legacy::FLATTENED),
+        None => crate::data_version(files.world()),
+    }
+}
+
+/// Refuses a slot this Minecraft did not have yet.
+fn check_old_slot(era: Era, container: Container, slot: &str) -> Result<()> {
+    if slot == "offhand" && !era.since(9) {
+        return Err(data_error(format!("Minecraft {} has no off hand", era.name())));
+    }
+    if container == Container::EnderChest && !era.since(3) {
+        return Err(data_error(format!("Minecraft {} has no ender chests", era.name())));
+    }
+    Ok(())
+}
+
 /// Sets or clears a player's respawn point ([`crate::respawn`]).
 pub(crate) fn set_respawn(
     files: &mut Files<'_>,
     file: &str,
     respawn: Option<&crate::respawn::Respawn>,
+    era: Option<Era>,
 ) -> Result<()> {
+    old_form(files, file, era)?;
     let file_version = file_version(files, file)?;
     let tag = player_tag(files, file)?;
     let player = tag.as_compound_mut().ok_or_else(|| data_error(format!("{file} holds no player")))?;
@@ -521,10 +618,17 @@ pub(crate) fn set_count(
     container: Container,
     slot: &str,
     count: u8,
+    era: Option<Era>,
 ) -> Result<()> {
-    let world_version = crate::data_version(files.world())?;
-    with_stack(files, file, container, slot, |stack, _| {
-        let id = stack.get_str("id").ok_or_else(|| data_error("the stack has no item id"))?.to_owned();
+    let old = old_form(files, file, era)?;
+    let world_version = item_version(files, old)?;
+    with_stack(files, file, container, slot, |stack, file_version| {
+        let mut named = stack.clone();
+        if old.is_some() {
+            cubit_datafix::old::item(&mut named, file_version);
+            cubit_datafix::legacy::item(&mut named, &mut cubit_datafix::Report::default());
+        }
+        let id = named.get_str("id").ok_or_else(|| data_error("the stack has no item id"))?.to_owned();
         check_count(&id, count, stack_size(world_version, &id)?)?;
         if stack.contains_key("Count") {
             stack.insert(
@@ -547,19 +651,31 @@ pub(crate) fn set_details(
     container: Container,
     slot: &str,
     edit: &DetailsEdit,
+    era: Option<Era>,
 ) -> Result<()> {
     if edit.is_empty() {
         return Err(data_error("the item change changes nothing"));
     }
-    let world_version = crate::data_version(files.world())?;
-    with_stack(files, file, container, slot, |stack, file_version| {
-        crate::item_data::apply_details(stack, edit, file_version, world_version)
+    let old = old_form(files, file, era)?;
+    let world_version = item_version(files, old)?;
+    with_stack(files, file, container, slot, |stack, file_version| match old {
+        Some(era) => as_flattened(stack, file_version, era, |stack| {
+            crate::item_data::apply_details(stack, edit, world_version, world_version)
+        }),
+        None => crate::item_data::apply_details(stack, edit, file_version, world_version),
     })
 }
 
 /// Takes the item out of a slot. An empty slot is an error, so a stale
 /// page cannot remove what the game has put there since.
-pub(crate) fn remove_item(files: &mut Files<'_>, file: &str, container: Container, slot: &str) -> Result<()> {
+pub(crate) fn remove_item(
+    files: &mut Files<'_>,
+    file: &str,
+    container: Container,
+    slot: &str,
+    era: Option<Era>,
+) -> Result<()> {
+    old_form(files, file, era)?;
     let tag = player_tag(files, file)?;
     let player = tag.as_compound_mut().ok_or_else(|| data_error(format!("{file} holds no player")))?;
     let gone = || data_error(format!("the {} slot {slot} is empty", container.name()));
@@ -734,6 +850,143 @@ mod tests {
                 p.items
             );
             assert!(p.items.iter().any(|i| i.slot == "0"));
+            std::fs::remove_dir_all(world).unwrap();
+        }
+    }
+
+    /// Players of 1.3 (items by number, health whole), of 1.7 (`HealF`) and
+    /// of 1.10 (items by name): changed as 1.13.2 names things, saved in
+    /// their own form, and nothing else touched.
+    #[test]
+    fn a_player_of_before_1_13_is_changed_and_saved_in_its_own_form() {
+        use crate::item_data::DetailsEdit;
+        for (minor, version) in [(3, 0), (7, 0), (10, 512)] {
+            let numbers = minor < 8;
+            let stack = |slot: i8, number: i16, name: &str, count: i8, damage: i16| {
+                let mut c = Compound::new();
+                c.insert("Slot", Tag::Byte(slot));
+                c.insert("id", if numbers { Tag::Short(number) } else { Tag::String(name.into()) });
+                c.insert("Count", Tag::Byte(count));
+                c.insert("Damage", Tag::Short(damage));
+                Tag::Compound(c)
+            };
+            let mut p = player(false);
+            p.insert("Health", if minor < 9 { Tag::Short(20) } else { Tag::Float(20.0) });
+            if minor == 7 {
+                p.insert("HealF", Tag::Float(19.5));
+            }
+            let wool = stack(0, 35, "minecraft:wool", 5, 14);
+            let sword = stack(1, 276, "minecraft:diamond_sword", 1, 9);
+            p.insert("Inventory", list(vec![wool.clone(), sword]));
+            p.insert("EnderItems", list(vec![stack(4, 264, "minecraft:diamond", 2, 0)]));
+            let world = world_at(&format!("old{minor}"), "level.dat", p, version);
+            let path = world.join("level.dat");
+            let level = || {
+                let bytes = crate::files::read_nbt_bytes(&path).unwrap();
+                cubit_nbt::from_slice_prefix(&bytes, Flavor::Java).unwrap().0
+            };
+            let mut doc = level();
+            let Some(Tag::Compound(data)) = doc.tag.as_compound_mut().and_then(|r| r.get_mut("Data")) else {
+                panic!()
+            };
+            if version == 0 {
+                data.remove("DataVersion");
+            }
+            data.insert("version", Tag::Int(19133));
+            data.insert(if minor == 3 { "initialized" } else { "BorderSize" }, Tag::Byte(1));
+            if minor == 7 {
+                data.remove("BorderSize");
+                data.insert("GameRules", Tag::Compound(Compound::new()));
+            }
+            std::fs::write(&path, cubit_nbt::to_vec(&doc, Flavor::Java).unwrap()).unwrap();
+            std::fs::create_dir_all(world.join("region")).unwrap();
+
+            let file = || "level.dat".to_owned();
+            let seen = read_player(&world, "level.dat").unwrap();
+            assert!(seen.editable);
+            assert!(
+                seen.items.iter().any(|i| i.id == "minecraft:red_wool" && i.count == 5),
+                "{:?}",
+                seen.items
+            );
+            let inventory = Container::Inventory;
+            let edits = [
+                DataEdit::PlayerValue { file: file(), key: "health".into(), value: Value::Float(7.5) },
+                DataEdit::PlayerValue { file: file(), key: "pos_y".into(), value: Value::Int(80) },
+                DataEdit::PlayerSetItem {
+                    file: file(),
+                    container: inventory,
+                    slot: "head".into(),
+                    id: "minecraft:golden_helmet".into(),
+                    count: 1,
+                },
+                DataEdit::PlayerSetItem {
+                    file: file(),
+                    container: inventory,
+                    slot: "2".into(),
+                    id: "minecraft:lapis_lazuli".into(),
+                    count: 3,
+                },
+                DataEdit::PlayerItemDetails {
+                    file: file(),
+                    container: inventory,
+                    slot: "1".into(),
+                    details: DetailsEdit {
+                        enchantments: Some(vec![("minecraft:sharpness".into(), 4)]),
+                        ..DetailsEdit::default()
+                    },
+                },
+                DataEdit::PlayerItemCount {
+                    file: file(),
+                    container: Container::EnderChest,
+                    slot: "4".into(),
+                    count: 7,
+                },
+            ];
+            let changes = world_data_changes(&world, &edits).unwrap();
+            let Some(cubit_session::Contents::Bytes(bytes)) = &changes[0].contents else { panic!("a write") };
+            std::fs::write(&path, bytes).unwrap();
+
+            let doc = level();
+            let kept = walk(&doc.tag, &["Data", "Player"]).and_then(Tag::as_compound).unwrap();
+            let health = kept.get("Health").unwrap();
+            match minor {
+                10 => assert!(matches!(health, Tag::Float(h) if *h == 7.5)),
+                _ => assert!(matches!(health, Tag::Short(8)), "{health:?}"),
+            }
+            assert_eq!(kept.contains_key("HealF"), minor == 7);
+            let items = kept.get_list("Inventory").unwrap().items();
+            assert_eq!(items[0], wool, "an untouched stack stays as stored");
+            assert_eq!(items[2], {
+                let mut lapis = stack(2, 351, "minecraft:dye", 3, 4);
+                if let Tag::Compound(c) = &mut lapis {
+                    c.insert("Damage", Tag::Short(4));
+                }
+                lapis
+            });
+            let sword = items[1].as_compound().unwrap();
+            assert_eq!(sword.get_i64("Damage"), Some(9));
+            let ench = sword.get_compound("tag").and_then(|t| t.get_list("ench")).unwrap();
+            let sharp = ench.items()[0].as_compound().unwrap();
+            assert_eq!((sharp.get_i64("id"), sharp.get_i64("lvl")), (Some(16), Some(4)));
+            let seen = read_player(&world, "level.dat").unwrap();
+            assert!(seen.items.iter().any(|i| i.slot == "head" && i.id == "minecraft:golden_helmet"));
+            assert!(seen.items.iter().any(|i| i.container == Container::EnderChest && i.count == 7));
+
+            // What this Minecraft does not have is refused by name.
+            let put = |id: &str, slot: &str| {
+                let e = DataEdit::PlayerSetItem {
+                    file: file(),
+                    container: inventory,
+                    slot: slot.into(),
+                    id: id.into(),
+                    count: 1,
+                };
+                world_data_changes(&world, &[e]).map(|_| ()).map_err(|e| e.to_string())
+            };
+            assert!(put("minecraft:trident", "5").unwrap_err().contains("trident"));
+            assert_eq!(put("minecraft:shield", "5").is_ok(), minor >= 9);
+            assert_eq!(put("minecraft:stone", "offhand").is_ok(), minor >= 9);
             std::fs::remove_dir_all(world).unwrap();
         }
     }

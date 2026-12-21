@@ -68,6 +68,7 @@ function component(depth, events = true) {
   if (below(8) === 0) fields.push(`"clickEvent":{"action":"${pick(['run_command', 'suggest_command', 'open_url', 'change_page', 'copy_to_clipboard'])}","value":"${pick(['/say hi', 'https://example.org', 'HTTP://a.b/%20?q=é#x', 'http://a b', 'https://x/%2', 'ftp://a', '§a', '2', '0'])}"}`);
   if (below(12) === 0) fields.push(`"hoverEvent":{"action":"show_item","contents":{"id":"minecraft:stone","count":${pick([1, 5, 64])}}}`);
   else if (below(12) === 0) fields.push(`"hoverEvent":{"action":"show_entity","contents":{"type":"minecraft:pig","id":"f81d4fae-7dec-11d0-a765-00a0c91e6bf6","name":${component(depth + 1, false)}}}`);
+  else if (below(12) === 0) fields.push(`"hoverEvent":{"action":"${pick(['show_item', 'show_entity', 'show_achievement'])}","value":${pick([JSON.stringify('{id:"minecraft:stone",Count:1b,tag:{display:{Name:"é\\n"}}}'), '{"text":"{id:\\"minecraft:pig\\"}","color":"red"}', '"achievement.openInventory"'])}}`);
   else if (below(8) === 0) fields.push(`"hoverEvent":{"action":"show_text","${pick(['contents', 'value'])}":${component(depth + 1, false)}}`);
   return `{${fields.join(',')}}`;
 }

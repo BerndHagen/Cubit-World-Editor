@@ -518,7 +518,7 @@ fn maps_keep_their_decorations_and_explorer_maps_became_their_own_items() {
     let kind = |id: &str| decorations.get_compound(id).and_then(|d| d.get_str("type")).unwrap().to_owned();
     assert_eq!(
         [kind("o"), kind("+"), kind("x")],
-        ["minecraft:player_off_limits", "minecraft:mansion", "minecraft:player"],
+        ["player_off_limits", "mansion", "player"],
         "a number past the list is the player's"
     );
     assert_eq!(decorations.get_compound("+").and_then(|d| d.get("rotation")), Some(&Tag::Float(180.0)));
@@ -690,6 +690,20 @@ fn a_click_the_game_no_longer_takes_is_dropped() {
     {
         assert_eq!(click(action, value), r#""a""#, "{action} {value}");
     }
+}
+
+/// `LegacyHoverEventFix`: an item under the pointer as 1.10 wrote it (the
+/// answers kept by a map's command blocks) is words since 1.21.5.
+#[test]
+fn an_item_hover_of_before_1_16_becomes_words() {
+    let old = r#"{"text":"a","hoverEvent":{"value":{"text":"{id:1}"},"action":"show_item"}}"#;
+    let Tag::Compound(new) = text::to_nbt(&s(old)) else { panic!() };
+    let hover = new.get_compound("hover_event").unwrap();
+    assert_eq!(hover.get_str("action"), Some("show_text"));
+    assert_eq!(
+        hover.get_str("value"),
+        Some(r#"Legacy hoverEvent: {"action":"show_item","value":{"text":"{id:1}"}}"#)
+    );
 }
 
 /// A number in a translation's `with` is shown as one, up and back down.

@@ -2024,7 +2024,7 @@ fn decorations_up(list: &cubit_nbt::List) -> Tag {
             .and_then(|t| MAP_DECORATIONS.get(t))
             .unwrap_or(&"player");
         let mut e = Compound::new();
-        e.insert("type", string(format!("minecraft:{kind}")));
+        e.insert("type", string(kind));
         e.insert("x", Tag::Double(d.get("x").and_then(Tag::as_f64).unwrap_or(0.0)));
         e.insert("z", Tag::Double(d.get("z").and_then(Tag::as_f64).unwrap_or(0.0)));
         // Rotations are whole degrees and halves.

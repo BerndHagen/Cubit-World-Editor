@@ -6,16 +6,19 @@
 // Alpha that they are read only.
 // Opened, the view draws its land and starts in the open, though a block of
 // leaves stands where the camera would be. World data lists the player by
-// name, with what they carry by its names of today, and offers nothing to
-// change. Nothing in the world's folder changes. A world of Beta, its chunks
-// in .mcr files, and one of Alpha, a file for each chunk, open as well.
+// name, with what they carry by its names of today; the item picker offers
+// what 1.7 has. Their health and an item are changed and saved, and the file
+// read without Cubit has them as 1.7 keeps them, all else as it was. A world
+// of Beta, its chunks in .mcr files, and one of Alpha, a file for each chunk,
+// open as well and stay as they are.
 //
 //   node scripts/old-world-check.mjs [output folder]
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
+import { readNbt } from '../../tools/gate/mca.mjs';
 import { byte, double, float, int, ints, list, long, nbt, region, short } from '../../tools/gate/nbt-write.mjs';
 import { launchApp, resize, stepDone } from './harness.mjs';
 
@@ -127,9 +130,33 @@ try {
   const slots = await page.locator('.world-data:not(.chunk-data)').evaluate((e) => [...e.querySelectorAll('[title], [aria-label]')].map((x) => `${x.getAttribute('title') ?? ''} ${x.getAttribute('aria-label') ?? ''}`).join(' | '));
   const named = ['Diamond Sword', 'Red Wool', 'Splash Potion', 'Leather Boots'].filter((n) => !new RegExp(n, 'i').test(slots));
   check('The player is listed by name, with their items by the names of today', named.length === 0, named.length ? `missing ${named.join(', ')} in ${slots.slice(0, 300)}` : '');
-  const editing = await page.locator('.world-data:not(.chunk-data)').getByRole('button', { name: /To the world spawn|Where the camera is|Clear/ }).count();
-  check('Nothing of them is offered to change', editing === 0, `${editing} buttons`);
   await shot('player');
+  const data = page.locator('.world-data:not(.chunk-data)');
+  const health = data.getByRole('textbox', { name: 'Health', exact: true });
+  await health.fill('7.5');
+  await health.press('Enter');
+  await data.locator('[aria-label*="Red Wool"], [title*="Red Wool"]').first().dblclick();
+  const picker = page.getByRole('dialog');
+  await picker.waitFor({ timeout: 10000 });
+  const search = picker.getByRole('textbox').first();
+  const found = async (words) => {
+    await search.fill(words);
+    await page.waitForTimeout(400);
+    return (await picker.innerText()).replace(/\s+/g, ' ');
+  };
+  const [trident, shield, clock] = [await found('trident'), await found('shield'), await found('clock')];
+  check('The picker offers what 1.7 has, and nothing later', !/Trident/.test(trident) && !/Shield/.test(shield) && /Clock/.test(clock), `${trident.slice(0, 80)} / ${shield.slice(0, 80)} / ${clock.slice(0, 80)}`);
+  await shot('picker');
+  await picker.getByText('Clock', { exact: true }).first().dblclick();
+  if (await picker.isVisible().catch(() => false)) await picker.getByRole('button', { name: /^(Put|Choose|Set)/ }).first().click().catch(() => {});
+  await shot('player-changed');
+  await data.getByRole('button', { name: /^Save/ }).first().click();
+  const saved = await page.waitForFunction(() => /Saved|Written/.test(document.querySelector('.world-data:not(.chunk-data) .world-data-saved')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true, () => false);
+  await shot('player-saved');
+  const kept = readNbt(gunzipSync(readFileSync(path.join(world, 'players', 'Steve.dat'))));
+  const slot = (n) => kept.Inventory.find((i) => i.Slot === n);
+  check('Saved as 1.7 keeps it: the health twice, the clock by its number', saved && kept.HealF === 7.5 && kept.Health === 8 && slot(1)?.id === 347, JSON.stringify({ saved, HealF: kept.HealF, Health: kept.Health, slot: slot(1) }));
+  check('The rest of the player is as it was', kept.foodLevel === 20 && slot(0)?.id === 276 && slot(0)?.Damage === 5 && slot(2)?.id === 373 && slot(2)?.Damage === 16389 && slot(100)?.id === 301 && kept.Inventory.length === 4, JSON.stringify(kept.Inventory));
   await page.locator('.world-data:not(.chunk-data) .world-data-toolbar').getByRole('button', { name: 'World' }).click();
   await page.getByRole('button', { name: 'Library' }).first().click();
 
@@ -154,7 +181,7 @@ try {
 await harness.close();
 const after = files();
 const changed = [...after].filter(([f, b]) => !before.get(f)?.equals(b)).map(([f]) => f);
-check("Nothing in the worlds' folders changed", changed.length === 0 && after.size === before.size, changed.slice(0, 5).join(', '));
+check("Nothing else in the worlds' folders changed", changed.length === 1 && /Steve\.dat$/.test(changed[0]) && after.size === before.size, changed.slice(0, 5).join(', '));
 rmSync(saves, { recursive: true, force: true });
 console.log(`${results.filter(Boolean).length} of ${results.length} passed`);
 process.exit(results.every(Boolean) ? 0 : 1);

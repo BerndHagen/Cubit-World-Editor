@@ -1419,8 +1419,8 @@ export interface CubitApi {
     saveData(folder: string, edits: DataEdit[]): Promise<{ edits: number; files: number }>;
     /** One player's values and items; `file` as PlayerInfo.file names them. */
     playerData(folder: string, file: string): Promise<PlayerData>;
-    /** The items of a Java world at this data version, or of a Bedrock world ('bedrock', as Java items where Java has them), by id: what a slot can hold and how many. */
-    items(table: number | 'bedrock'): Promise<ItemTableEntry[]>;
+    /** The items of a Java world at this data version, of one of a Minecraft before 1.13 (its era, such as '1.7'), or of a Bedrock world ('bedrock', as Java items where Java has them), by id: what a slot can hold and how many. */
+    items(table: number | 'bedrock' | `1.${number}`): Promise<ItemTableEntry[]>;
     /** The entity types a spawner makes in a world of this data version, or Bedrock's. */
     mobs(table: number | 'bedrock'): Promise<MobTableEntry[]>;
     /** The world's data files, for Raw data. */
@@ -1430,7 +1430,7 @@ export interface CubitApi {
     /** Reads a value in the game's notation, such as 5b or {a: 1}. */
     parseSnbt(text: string): Promise<SnbtValue>;
     /** The enchantments of a Java world at this data version, or of a Bedrock world ('bedrock', by Java's names): levels, names, the items each goes on. */
-    enchantments(table: number | 'bedrock'): Promise<EnchantmentTableEntry[]>;
+    enchantments(table: number | 'bedrock' | `1.${number}`): Promise<EnchantmentTableEntry[]>;
     /** Icons of items, from the game files of the world's version already on this computer; null where there are none. Never downloads. */
     itemIcons(folder: string, ids: string[]): Promise<ItemIcons | null>;
     onVerifyProgress(listener: (progress: VerifyProgress) => void): () => void;

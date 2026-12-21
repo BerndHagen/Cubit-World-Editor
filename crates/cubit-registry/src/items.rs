@@ -49,6 +49,7 @@ const ITEM_TABLES: &[(i32, &str)] = &[
     (4790, include_str!("../data/4790.items.txt")),
     (4903, include_str!("../data/4903.items.txt")),
     (5023, include_str!("../data/5023.items.txt")),
+    (5141, include_str!("../data/5141.items.txt")),
 ];
 
 fn parse(text: &'static str) -> Items {
@@ -148,6 +149,10 @@ mod tests {
         assert_eq!((sword.max_stack, sword.max_damage), (1, 1561));
         assert_eq!(item(5023, "minecraft:elytra").unwrap().max_damage, 432);
         assert_eq!(pearl.max_damage, 0);
+        for v in [5136, 5141] {
+            assert!(item(v, "minecraft:ice_ball").is_some(), "26.4's at {v}");
+        }
+        assert!(item(5023, "minecraft:ice_ball").is_none());
         assert!(item(1631, "minecraft:stone").is_some(), "1.13 uses the 1.14.4 table");
         // The calibrated sculk sensor came with 1.20: a 1.20.4 world (3700) finds it in the 1.20.6 table.
         assert!(items(3700).get("minecraft:calibrated_sculk_sensor").is_none());

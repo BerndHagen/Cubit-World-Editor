@@ -80,6 +80,7 @@ const COLLISION_TABLES: &[(i32, &str)] = &[
     (4790, include_str!("../data/4790.collision.txt")),
     (4903, include_str!("../data/4903.collision.txt")),
     (5023, include_str!("../data/5023.collision.txt")),
+    (5141, include_str!("../data/5141.collision.txt")),
 ];
 
 fn parse(text: &'static str) -> Table {
@@ -184,6 +185,7 @@ mod tests {
         assert_eq!(of("minecraft:snow[layers=1]", v), Collision::None);
         assert_eq!(of("minecraft:snow[layers=5]", v), Collision::Partial { top: 8 });
         assert_eq!(of("mymod:crate", v), Collision::Full, "unknown blocks are solid");
+        assert_eq!(of("minecraft:calcite_slab[type=bottom]", 5136), Collision::Partial { top: 8 });
         // 1.13 uses the 1.14.4 table, under its old names too.
         assert_eq!(of("minecraft:sign[rotation=0]", 1631), Collision::None);
         assert_eq!(of("minecraft:grass", 1631), Collision::None);

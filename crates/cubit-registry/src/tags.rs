@@ -23,6 +23,7 @@ const TAG_TABLES: &[(i32, &str)] = &[
     (4790, include_str!("../data/4790.block-tags.txt")),
     (4903, include_str!("../data/4903.block-tags.txt")),
     (5023, include_str!("../data/5023.block-tags.txt")),
+    (5141, include_str!("../data/5141.block-tags.txt")),
 ];
 
 type Table = BTreeMap<&'static str, HashSet<&'static str>>;
@@ -69,6 +70,10 @@ mod tests {
         // Copper came in 1.17: its tag is not in 1.16's table, and 1.16.5 worlds use that table.
         assert!(block_tag("minecraft:copper_ores", 2586).is_none());
         assert!(block_tag("minecraft:copper_ores", 2730).is_some());
+        // 26.4's calcite walls are walls from its first release on.
+        for (v, has) in [(5023, false), (5136, true), (5141, true)] {
+            assert_eq!(block_tag("walls", v).unwrap().contains("minecraft:calcite_wall"), has, "{v}");
+        }
         assert!(block_tag("no_such_tag", 5023).is_none());
         assert!(block_tag_names(5023).len() >= 300);
     }

@@ -67,6 +67,7 @@ const ENCHANTMENT_TABLES: &[(i32, &str)] = &[
     (4790, include_str!("../data/4790.enchantments.txt")),
     (4903, include_str!("../data/4903.enchantments.txt")),
     (5023, include_str!("../data/5023.enchantments.txt")),
+    (5141, include_str!("../data/5141.enchantments.txt")),
 ];
 
 fn list(text: &'static str) -> Vec<&'static str> {

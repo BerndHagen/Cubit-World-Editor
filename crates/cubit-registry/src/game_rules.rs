@@ -69,6 +69,7 @@ const RULE_TABLES: &[(i32, &str)] = &[
     (4790, include_str!("../data/4790.game-rules.txt")),
     (4903, include_str!("../data/4903.game-rules.txt")),
     (5023, include_str!("../data/5023.game-rules.txt")),
+    (5141, include_str!("../data/5141.game-rules.txt")),
 ];
 
 fn parse(text: &'static str) -> GameRules {

@@ -6,9 +6,9 @@
 // Minecraft. The palette has no block of 1.13 or later. A fill over a box is
 // staged and saved, and the world's own file then holds the block by its
 // number. Chunk data shows the spawn chunk's sections as 1.13 names them
-// (stone, granite, bedrock), its tags with no way to change them, no
-// Replace and no Apply. World data changes a game rule, shows players read
-// only, and nothing in the world's folder changes but what was saved.
+// (stone, granite, bedrock) and its tags as 1.12 keeps them, in Level: one is
+// changed, its bedrock replaced, and both saved. World data changes a game
+// rule, and nothing in the world's folder changes but what was saved.
 //
 //   node scripts/legacy-world-check.mjs [output folder]
 //
@@ -26,6 +26,9 @@ mkdirSync(out, { recursive: true });
 const corpus = process.env.CUBIT_CORPUS ?? path.join(process.env.LOCALAPPDATA ?? os.homedir(), 'Cubit', 'corpus');
 
 const results = [];
+/** The chunk whose tags are changed, from its page's title. */
+let tagsOf = null;
+const chunkName = (title) => /^Chunk (-?\d+), (-?\d+)/.exec(title)?.slice(1).map(Number) ?? null;
 const check = (name, ok, detail = '') => {
   results.push({ name, ok });
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
@@ -116,25 +119,42 @@ try {
   await chunkPage.locator('.raw-tree-item.file').first().waitFor({ timeout: 30000 });
   await page.waitForFunction(() => /xPos/.test(document.querySelector('.chunk-data .raw-table')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
   const head = await text('.chunk-data .world-data-toolbar');
-  const removable = await chunkPage.locator('.raw-table .item-row-remove').count();
-  const addable = await chunkPage.getByRole('button', { name: /^Add a/ }).count();
-  check('Chunk data is read only: no Apply, no tag to take out or add', /Read only/.test(head) && !/Apply/.test(head) && removable === 0 && addable === 0, `${head}; ${removable} remove, ${addable} add`);
+  check('Chunk data offers to change the chunk', !/Read only/.test(head) && /Apply/.test(head), head);
   const level = chunkPage.locator('.raw-table .raw-row').filter({ has: page.locator('td.raw-name', { hasText: /^Level$/ }) }).first();
   await level.dblclick();
   const inhabited = chunkPage.locator('.raw-table .raw-row').filter({ has: page.locator('td.raw-name', { hasText: /^InhabitedTime$/ }) }).first();
   await inhabited.waitFor({ timeout: 10000 });
   await inhabited.dblclick();
-  const typing = await chunkPage.getByRole('textbox', { name: "InhabitedTime: value in the game's notation" }).count();
-  check("Its tags show as 1.12 keeps them (in Level), none opens for typing", typing === 0 && (await inhabited.locator('td.raw-known').innerText()) === 'Time players spent here');
+  const typing = chunkPage.getByRole('textbox', { name: "InhabitedTime: value in the game's notation" });
+  await typing.fill('72000L');
+  await typing.press('Enter');
+  await typing.waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
+  check('A tag is changed as 1.12 keeps it, in Level', /72000L/.test(await inhabited.innerText()) && (await inhabited.locator('td.raw-known').innerText()) === 'Time players spent here', await inhabited.innerText());
   await chunkPage.getByRole('tab', { name: 'Blocks by section' }).click();
   await chunkPage.locator('.chunk-section-list [role="option"]', { hasText: 'y 0 to 15' }).click();
   const kinds = await text('.chunk-data .chunk-kinds tbody');
-  const replace = await chunkPage.locator('.chunk-kinds').getByRole('button', { name: 'Replace' }).count();
-  check('Its lowest section has 1.13 names (stone, bedrock), and no Replace', /Stone/.test(kinds) && /Bedrock/.test(kinds) && replace === 0, kinds.slice(0, 120));
+  const bedrock = chunkPage.locator('.chunk-kinds tbody tr', { hasText: 'Bedrock' }).first();
+  await bedrock.getByRole('button', { name: 'Replace' }).click();
+  await shot('chunk-replacing');
+  const typed = chunkPage.getByRole('textbox', { name: 'The block state to put there' });
+  await typed.fill('minecraft:obsidian');
+  await typed.press('Enter');
+  await page.waitForTimeout(300);
+  check('Its lowest section has 1.13 names (stone, bedrock), and its bedrock becomes obsidian', /Stone/.test(kinds) && /Bedrock/.test(kinds) && /Obsidian/.test(await text('.chunk-data .chunk-kinds tbody')), kinds.slice(0, 120));
   const savedBy = await text('.chunk-data .chunk-facts');
   check('Its facts say it was saved by data version 1343', /Saved by\s*data version 1343/.test(savedBy), savedBy.slice(0, 160));
   await shot('chunk-data');
+  await chunkPage.locator('.world-data-toolbar').getByRole('button', { name: /^Apply/ }).click();
+  const applied = await page.waitForFunction(() => /Applied as one step/.test(document.querySelector('.chunk-data .world-data-saved')?.textContent ?? ''), null, { timeout: 30000 }).then(() => true, () => false);
+  await shot('chunk-applied');
+  const inhabitedAt = chunkName(await text('.chunk-data .chunk-data-title'));
   await chunkPage.locator('.world-data-toolbar').getByRole('button', { name: 'World' }).click();
+  await page.locator('.world-view-canvas').focus();
+  await changes(1);
+  await page.keyboard.press('Control+s');
+  await changes(0);
+  check('The change is applied and saved', applied && (await text('.world-view-edit-state .badge')) === 'No unsaved changes', `${await text('.world-view-edit-state .badge')}`);
+  tagsOf = inhabitedAt;
 
   await page.getByRole('button', { name: /^World data/ }).click();
   const dataPage = page.locator('.world-data:not(.chunk-data)');
@@ -156,14 +176,19 @@ await harness.close();
 
 const after = files();
 const changed = [...after].filter(([f, b]) => !before.get(f)?.equals(b)).map(([f]) => f);
-const expected = ['level.dat', path.join('region', 'r.-1.0.mca')];
+const expected = [...new Set(['level.dat', path.join('region', 'r.-1.0.mca'), ...(tagsOf ? [path.join('region', `r.${tagsOf[0] >> 5}.${tagsOf[1] >> 5}.mca`)] : [])])];
 check("Nothing else in the world's folder changed", changed.sort().join() === expected.sort().join() && after.size === before.size, changed.slice(0, 5).join(', '));
-// The region file holds gold by its number (41) where the box was.
-const region = after.get(path.join('region', 'r.-1.0.mca'));
-const slot = 4 * ((-252 >> 4 & 31) + ((184 >> 4) & 31) * 32);
-const start = region.readUIntBE(slot, 3) * 4096;
-const doc = readNbt(inflateSync(region.subarray(start + 5, start + 4 + region.readUInt32BE(start))));
-const level = doc.Level ?? doc[''].Level;
+/** A chunk's Level as the world's own file has it now. */
+const levelOf = (cx, cz) => {
+  const region = after.get(path.join('region', `r.${cx >> 5}.${cz >> 5}.mca`));
+  const start = region.readUIntBE(4 * ((cx & 31) + (cz & 31) * 32), 3) * 4096;
+  return readNbt(inflateSync(region.subarray(start + 5, start + 4 + region.readUInt32BE(start)))).Level;
+};
+const changedChunk = tagsOf && levelOf(...tagsOf);
+const lowest = changedChunk?.Sections.find((x) => Number(x.Y) === 0).Blocks.map((b) => b & 255) ?? [];
+check("The world's own file has the tag, and obsidian (49) for its bedrock (7)", changedChunk?.InhabitedTime === 72000n && lowest.includes(49) && !lowest.includes(7), `${changedChunk?.InhabitedTime}`);
+// It holds gold by its number (41) where the box was.
+const level = levelOf(-252 >> 4, 184 >> 4);
 const section = level.Sections.find((x) => Number(x.Y) === 7);
 const id = section.Blocks[((120 & 15) << 8) | ((184 & 15) << 4) | (-252 & 15)] & 255;
 check("The world's own file holds the block by its number", id === 41, `id ${id}`);

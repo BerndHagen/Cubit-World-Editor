@@ -21,6 +21,7 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 - Chunk data and Raw data: a value being typed was lost without a word when the tags were read again at that moment, for example right after Apply or after going to the next chunk and back. It stays now.
 - Text from before 1.16 that showed an item or a mob under the pointer comes into 1.21.5 and later as Minecraft's upgrade writes it; Cubit wrote a form the game does not take. Found in a 1.10.2 map.
 - Players of worlds from 1.2 to 1.12 can be changed in World data: place, health, game mode, respawn point, and what they carry, with the items and enchantments their Minecraft has. They are saved in its own form (items by number before 1.8), and what was not changed stays as it was. Before, they were shown only.
+- Chunk data changes the chunks of worlds from 1.2 to 1.12: every tag as that Minecraft keeps it, and the blocks of a section by kind. A block set in the same chunk later keeps the changed tags. Checked with the servers of 1.6.4 and 1.12.2.
 - Worlds saved with the World Downloader mod: they name no version in `level.dat`, so Cubit took them for 1.8 or older. It goes by their chunks now, and edits the empty heights that mod leaves out.
 - Player heads from before 1.20.5 come into newer versions with the owner's name as Minecraft's own upgrade gives it: an empty name where none was stored, none where the stored one is no valid player name.
 

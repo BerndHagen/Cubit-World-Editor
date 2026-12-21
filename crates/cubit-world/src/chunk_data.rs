@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 
 use cubit_chunk::{BlockState, Chunk};
+use cubit_datafix::numeric::Era;
 use cubit_nbt::{NamedTag, Tag};
 
 use crate::raw_data::{Known, RawEdit, RawNode, apply_raw_to, raw_tree};
@@ -110,6 +111,8 @@ fn role(part: Part, path: &[String]) -> Option<Known> {
                 ["sections" | "Sections", _] | ["sections" | "Sections", _, "Y"] => Some(Known::Fixed),
                 ["sections", _, "block_states"] => Some(Known::Blocks),
                 ["Sections", _, "Palette" | "BlockStates"] => Some(Known::Blocks),
+                // Before 1.13, by number.
+                ["Sections", _, "Blocks" | "Data" | "Add"] => Some(Known::Blocks),
                 ["sections", _, "biomes"] => Some(Known::Biomes),
                 _ => None,
             }
@@ -297,6 +300,54 @@ pub(crate) fn apply(
         return Err(data_error("points of interest keep their Sections, a compound"));
     }
     changed.docs = docs.into_iter().filter(|(part, doc)| before.get(part) != Some(doc)).collect();
+    Ok(changed)
+}
+
+/// [`apply`] for a chunk of before 1.13 as its world stores it (`old`): its
+/// tags are changed in that form, its blocks by their names since. The
+/// document made is the stage's ([`crate::old_world::with_stored`]).
+pub(crate) fn apply_old(old: &NamedTag, edits: &[ChunkEdit], at: (i32, i32), era: Era) -> Result<Changed> {
+    let mut new = old.clone();
+    let mut raw: Vec<RawEdit> = Vec::new();
+    for e in edits {
+        match e {
+            ChunkEdit::Raw(part @ Part::Blocks, e) => {
+                allowed(*part, e)?;
+                raw.push(e.clone());
+            }
+            ChunkEdit::Raw(part, _) => {
+                return Err(data_error(format!("the game keeps no {} of this chunk", part.name())));
+            }
+            ChunkEdit::ReplaceBlock { to, .. } => {
+                let whole = cubit_registry::complete(to, cubit_datafix::legacy::FLATTENED);
+                if era.number(&whole).is_none() {
+                    return Err(data_error(format!("Minecraft {} has no {}", era.name(), to.name)));
+                }
+            }
+            ChunkEdit::ReplaceBiome { .. } => {
+                return Err(data_error("a chunk of before 1.13 keeps its biomes by column, not by section"));
+            }
+        }
+    }
+    apply_raw_to(&mut new.tag, &raw)?;
+    lists_hold_compounds(&new)?;
+    let wrong = |e: cubit_chunk::ChunkError| Error::Edit {
+        reason: format!("the chunk would not read any more: {e}"),
+    };
+    let mut chunk = cubit_datafix::legacy::readable_chunk(new.clone()).map_err(wrong)?.for_staging();
+    if chunk.position() != at {
+        return Err(data_error("a chunk stays where it is"));
+    }
+    let mut changed = Changed::default();
+    for e in edits {
+        if let ChunkEdit::ReplaceBlock { section, from, to } = e {
+            replace_block(&mut chunk, at, *section, from, to, &mut changed)?;
+        }
+    }
+    if new != *old || changed.blocks > 0 {
+        let flat = chunk.to_nbt(cubit_chunk::Encode::Changed).map_err(wrong)?;
+        changed.docs.insert(Part::Blocks, crate::old_world::with_stored(flat, &new));
+    }
     Ok(changed)
 }
 

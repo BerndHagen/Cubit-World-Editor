@@ -4018,8 +4018,15 @@ impl Stage {
             return bedrock_chunk_data(&store.world, bedrock_dimension(dimension), (cx, cz), &docs).map(Some);
         }
         let chunk = cubit_datafix::legacy::readable_chunk(blocks.clone());
+        // One of before 1.13 is shown in its own form, whatever form the stage has it in.
+        let own = match self.era {
+            Some(era) => Some(self.stored_form(era, dimension, (cx, cz), blocks.clone(), &regions)?),
+            None => None,
+        };
+        let blocks = own.as_ref().unwrap_or(blocks);
         let mut parts = Vec::new();
         for (&part, doc) in &docs {
+            let doc = if part == Part::Blocks { blocks } else { doc };
             let nbt = cubit_nbt::to_vec(doc, Flavor::Java).map_err(|e| stage_error(e.to_string()))?;
             parts.push(PartData {
                 part,
@@ -4042,6 +4049,26 @@ impl Stage {
             records: None,
             form: None,
         }))
+    }
+
+    /// A chunk of a world from before 1.13 as saving would write it, light aside.
+    fn stored_form(
+        &self,
+        era: Era,
+        dimension: Dimension,
+        (cx, cz): (i32, i32),
+        doc: NamedTag,
+        regions: &RegionCache,
+    ) -> Result<NamedTag> {
+        let stored = || {
+            let folder = self.layout.region_folder(dimension);
+            let nbt = regions
+                .world_chunk(self.layout.root(), &folder, cx, cz)?
+                .ok_or_else(|| stage_error(format!("chunk {cx}, {cz} is gone from the world")))?;
+            let doc = cubit_nbt::from_slice_prefix(&nbt, Flavor::Java);
+            doc.map(|d| d.0).map_err(|e| stage_error(format!("chunk {cx}, {cz}: {e}")))
+        };
+        crate::old_world::as_stored(doc, stored, era, &mut cubit_datafix::Report::default())
     }
 
     /// The land from above: for each column of a square of chunks, `radius`
@@ -4132,6 +4159,9 @@ impl Stage {
         }
         let changed = if self.is_bedrock() {
             crate::bedrock_chunk::apply(docs, edits, at)?
+        } else if let Some((era, blocks)) = self.era.zip(docs.get(&Part::Blocks)) {
+            let old = self.stored_form(era, op.dimension, at, blocks.clone(), regions)?;
+            crate::chunk_data::apply_old(&old, edits, at, era)?
         } else {
             crate::chunk_data::apply(docs, edits, at)?
         };

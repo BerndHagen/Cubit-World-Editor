@@ -158,6 +158,13 @@ await runGates(versions, async (version) => {
   check('Cubit makes the edits', steps.every((s) => s.ok) && imported.ok, [...steps, imported].filter((s) => !s.ok).map((s) => s.out.slice(-200)).slice(0, 2).join(' | '));
   const left = /Left out[^:]*: (.*)\./.exec(imported.out)?.[1] ?? '';
   check('It names what this Minecraft does not have', /trident/.test(left) && /name of a minecraft:pig/.test(left) === minor(version) < 6, left.slice(0, 200));
+  // Tags of the chunk as this Minecraft keeps them, found by hand, and a block after them.
+  const [cx, cz] = [Math.floor((X + 16) / 16), Math.floor(Z / 16)];
+  // Only the sign has a Text2 to set.
+  let tagged;
+  for (let i = 0; i < 100 && !tagged?.ok; i++) tagged = stage('chunk', cx, cz, 'set', 'blocks', `Level/TileEntities/${i}/Text2`, minor(version) < 8 ? '"by tag"' : `'"by tag"'`);
+  const after = stage('fill', X + 30, Y + 14, Z, X + 30, Y + 14, Z, 'stone');
+  check("It changes a sign by its tag, in this Minecraft's form", tagged.ok && after.ok, `${tagged.out.slice(-160)} / ${after.out.slice(-120)}`);
   const kelp = stage('preview', 'fill', X, Y + 20, Z, X, Y + 20, Z, 'kelp_plant');
   check('A block of 1.13 is left out and named', /0 blocks/.test(kelp.out) && /kelp_plant/.test(kelp.out), kelp.out.split(/\r?\n/).pop().slice(0, 120));
   if (negative) stage('discard');
@@ -194,7 +201,7 @@ await runGates(versions, async (version) => {
   stage('export', ...box, held);
   const inside = gunzipSync(readFileSync(held)).toString('latin1');
   const objects = cubit(['stage', G.world, 'objects', ...box.map(String)], G.env).out + inside;
-  for (const [what, pattern] of [['the chest by its name', minor(version) < 5 ? /chest/ : /Loot/], ['the red wool in it', /red_wool/], ['the sword by its name', /Blade/], ['the sign', /Hello/], ['the spawner', /creeper/], ['the pig by its name', minor(version) < 6 ? /minecraft:pig/ : /Bob/]]) check(`There is ${what}`, pattern.test(objects), '');
+  for (const [what, pattern] of [['the chest by its name', minor(version) < 5 ? /chest/ : /Loot/], ['the red wool in it', /red_wool/], ['the sword by its name', /Blade/], ['the sign', /Hello/], ['the line set by its tag', /by tag/], ['the spawner', /creeper/], ['the pig by its name', minor(version) < 6 ? /minecraft:pig/ : /Bob/]]) check(`There is ${what}`, pattern.test(objects), '');
   if (minor(version) >= 7) {
     const U = path.join(G.dir, 'upgrade');
     mkdirSync(U);

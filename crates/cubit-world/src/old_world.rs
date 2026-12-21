@@ -67,6 +67,42 @@ fn parse(nbt: &[u8], (cx, cz): ChunkPos) -> Result<NamedTag> {
     doc.map(|d| d.0).map_err(|e| error(format!("chunk {cx}, {cz}: {e}")))
 }
 
+/// Where a staged chunk, which is in 1.13.2's form, keeps the chunk it was
+/// made of once tags of that one were changed ([`with_stored`]): the world's
+/// own is no longer what it goes back into. Never written to a world.
+const STORED: &str = "cubit:stored";
+
+/// A staged document put back into its world's own form, light aside: what
+/// saving would write. `stored` is the chunk as the world has it.
+pub(crate) fn as_stored(
+    doc: NamedTag,
+    stored: impl FnOnce() -> Result<NamedTag>,
+    era: Era,
+    report: &mut Report,
+) -> Result<NamedTag> {
+    let root = doc.tag.as_compound();
+    if root.and_then(|c| c.get_i64("DataVersion")).unwrap_or(0) < i64::from(cubit_chunk::FLATTENING) {
+        return Ok(doc);
+    }
+    let original = match root.and_then(|c| c.get_compound(STORED)) {
+        Some(own) => NamedTag::new(Tag::Compound(own.clone())),
+        None => stored()?,
+    };
+    let wrong = |e: cubit_chunk::ChunkError| error(e.to_string());
+    let then = legacy::flatten_chunk(&original, &mut Report::default()).map_err(wrong)?;
+    let after = cubit_chunk::Chunk::from_nbt(doc).map_err(wrong)?;
+    unflatten_chunk(&original, &then, &after, era, report).map_err(wrong)
+}
+
+/// A chunk of before 1.13 in 1.13.2's form for the stage, keeping `stored`,
+/// the chunk it is of, to go back into.
+pub(crate) fn with_stored(mut flat: NamedTag, stored: &NamedTag) -> NamedTag {
+    if let (Tag::Compound(root), Tag::Compound(own)) = (&mut flat.tag, &stored.tag) {
+        root.insert(STORED, Tag::Compound(own.clone()));
+    }
+    flat
+}
+
 /// What saving writes for the staged chunks of one dimension: each of them,
 /// and those beside them whose light the change reaches, as the world's own
 /// Minecraft stores them, uncompressed. `stored` gives a chunk as the world
@@ -82,7 +118,6 @@ pub(crate) fn written(
     let mut edited: HashMap<ChunkPos, NamedTag> = HashMap::new();
     for (at, nbt) in staged {
         let doc = parse(nbt, *at)?;
-        let chunk_error = |e: cubit_chunk::ChunkError| error(format!("chunk {}, {}: {e}", at.0, at.1));
         // Undone to what the world has: kept as it is.
         let version = doc.tag.as_compound().and_then(|c| c.get_i64("DataVersion")).unwrap_or(0);
         if version < i64::from(cubit_chunk::FLATTENING) {
@@ -91,10 +126,9 @@ pub(crate) fn written(
         let Some(original) = stored(*at)? else {
             return Err(error(format!("chunk {}, {} is gone from the world", at.0, at.1)));
         };
-        let original = parse(&original, *at)?;
-        let then = legacy::flatten_chunk(&original, &mut Report::default()).map_err(chunk_error)?;
-        let after = cubit_chunk::Chunk::from_nbt(doc).map_err(chunk_error)?;
-        edited.insert(*at, unflatten_chunk(&original, &then, &after, era, report).map_err(chunk_error)?);
+        let made = as_stored(doc, || parse(&original, *at), era, report)
+            .map_err(|e| error(format!("chunk {}, {}: {e}", at.0, at.1)))?;
+        edited.insert(*at, made);
     }
     // Light goes one chunk beyond a change, and comes from one further.
     let reached = |r: i32| -> BTreeSet<ChunkPos> {

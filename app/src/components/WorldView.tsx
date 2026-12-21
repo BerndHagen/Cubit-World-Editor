@@ -3388,7 +3388,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             biomes={biomes}
             recent={recent}
             ready={ready}
-            readOnly={ofOldForm(world)}
+            readOnly={ofOldForm(world) && !world.era}
             epoch={`${historyKey}:${history.length}`}
             hidden={!chunkOpen}
             onClose={() => {

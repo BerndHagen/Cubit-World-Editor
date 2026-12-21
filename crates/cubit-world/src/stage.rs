@@ -3654,7 +3654,9 @@ impl Stage {
 
     /// The region as `world` holds it, another world of this world's
     /// version, such as one the game's server generated land in
-    /// ([`crate::game_world`]); with `biomes`, its chunks' biomes too.
+    /// ([`crate::game_world`]); with `biomes`, its chunks' biomes too. For a
+    /// world of before 1.13 it may be of an older version, whose land the
+    /// world may be of: both are read in 1.13.2's form.
     pub fn copy_from_world(
         &self,
         world: &Path,
@@ -3667,7 +3669,8 @@ impl Stage {
         remove_dir(&work)?;
         let copied = (|| {
             let other = Stage::open(&work.join("stage"), world)?;
-            if other.world_version != self.world_version {
+            let older = self.flattened && other.flattened && other.world_version < self.world_version;
+            if other.world_version != self.world_version && !older {
                 return Err(stage_error(format!(
                     "{} is of data version {}, this world of {}",
                     world.display(),

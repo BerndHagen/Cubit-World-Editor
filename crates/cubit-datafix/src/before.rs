@@ -602,6 +602,12 @@ pub(crate) fn entity(e: &mut Compound, era: Era, report: &mut Report) -> bool {
                 e.insert("CollarColor", byte(15 - n));
             }
         }
+        // Before 1.9 whether a player shot it says whether one may take it.
+        "arrow" if !era.since(9) => {
+            if let Some(p) = e.remove("pickup") {
+                e.insert("player", Tag::Byte(i8::from(p.as_i64() == Some(1))));
+            }
+        }
         "item_frame" => {
             if let Some(n) = e.get_i64("Facing") {
                 e.insert(

@@ -31,6 +31,10 @@
 //   cargo build --release -p cubit-cli
 //   cargo build --release -p cubit-world --example structure_check
 //   node tools/gate/regenerate.mjs <version>... [--negative] [--out <folder>]
+//
+// Versions from 1.2.5 on. Before 1.13 the box lies at the world's spawn, and
+// what a Minecraft before 1.8 cannot be told (a command for a chunk) its
+// spawn area does as in 1.13.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -40,8 +44,9 @@ import { cubit, forceload, parseArgs, prepare, problemsIn, repo, runGates, runSe
 const { versions, negative, out } = parseArgs();
 const check = path.join(repo, 'target', 'release', 'examples', process.platform === 'win32' ? 'structure_check.exe' : 'structure_check');
 
-/** The box: chunks -16 to -15, -1 to 0, near the corpus worlds' spawns. */
-const [X1, Z1, X2, Z2] = [-256, -16, -225, 15];
+/** The box: chunks -16 to -15, -1 to 0, near the corpus worlds' spawns; before 1.13 at the spawn itself. */
+let [X1, Z1, X2, Z2] = [-256, -16, -225, 15];
+const flattened = (version) => /^1\.([2-9]|1[0-2])(\.|$)/.test(version);
 
 /** Runs the server on `dir`'s world until every chunk of the box is saved whole, then stops it. */
 function generate(dir, java, version, env) {
@@ -53,10 +58,10 @@ function generate(dir, java, version, env) {
     const onData = (d) => {
       log += d;
       if (!polling && /Done \(/.test(log)) {
-        for (const c of forceload(version, [X1, Z1, X2, Z2])) say(c);
-        polling = setInterval(() => say('save-all flush'), 2500);
+        if (!flattened(version)) for (const c of forceload(version, [X1, Z1, X2, Z2])) say(c);
+        polling = setInterval(() => say(flattened(version) ? 'save-all' : 'save-all flush'), 2500);
       }
-      if (polling && /Saved the game|Saved the world/.test(String(d))) {
+      if (polling && polling !== 'done' && /Saved the game|Saved the world|Save complete/.test(String(d))) {
         const r = cubit(['game-world-waiting', path.join(dir, 'world'), `${X1}`, `${Z1}`, `${X2}`, `${Z2}`], env);
         if (/^0 of/.test(r.out)) {
           clearInterval(polling);
@@ -78,9 +83,16 @@ function generate(dir, java, version, env) {
 }
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'regenerate', version, 25621);
-  const old = !version.match(/^(1\.1[4-9]|1\.2|2\d)/);
-  const bottom = /^1\.1[3-7]/.test(version) ? 0 : -64;
+  const { dir, world, java, env } = prepare(out, 'regenerate', version, Number(process.env.CUBIT_GATE_PORT ?? 25621));
+  const old = flattened(version) || !version.match(/^(1\.1[4-9]|1\.2|2\d)/);
+  const bottom = flattened(version) || /^1\.1[3-7]/.test(version) ? 0 : -64;
+  if (flattened(version)) {
+    // 1.2.5 looks for a spawn of its own as it opens the corpus world, and makes the land there.
+    if (version === '1.2.5') await runServer(dir, java, ['say LOADED']);
+    const [sx, , sz] = /Spawn\s+(-?\d+) (-?\d+) (-?\d+)/.exec(cubit(['info', world], env).out).slice(1).map(Number);
+    [X1, Z1] = [(sx >> 4) * 16, (sz >> 4) * 16];
+    [X2, Z2] = [X1 + 31, Z1 + 31];
+  } else [X1, Z1, X2, Z2] = [-256, -16, -225, 15];
   const box = [`${X1}`, `${bottom}`, `${Z1}`, `${X2}`, '255', `${Z2}`];
   const step = (args) => {
     const r = cubit(['stage', world, ...args], env);
@@ -92,9 +104,9 @@ await runGates(versions, async (version) => {
     return cubit(['stage', world, 'export', ...box, file], env).ok ? file : null;
   };
   const biomes = () =>
-    [-16, -15].flatMap((cx) => [-1, 0].flatMap((cz) => cubit(['chunk', world, `${cx}`, `${cz}`], env).out.split(/\r?\n/).filter((l) => /^section -?\d+ biome\t/.test(l) || /^blocks\/Level\/Biomes\t/.test(l)).map((l) => `${cx},${cz} ${l}`)));
+    [X1 >> 4, X2 >> 4].flatMap((cx) => [Z1 >> 4, Z2 >> 4].flatMap((cz) => cubit(['chunk', world, `${cx}`, `${cz}`], env).out.split(/\r?\n/).filter((l) => /^section -?\d+ biome\t/.test(l) || /^blocks\/Level\/Biomes\t/.test(l)).map((l) => `${cx},${cz} ${l}`)));
   // 1.13 has no forceload: the world made for the server has its spawn in the box, whose chunks the spawn area makes.
-  if (old) console.log('  1.13 has no forceload: the box is generated as the spawn area');
+  if (old) console.log('  Before 1.14 there is no forceload: the box is generated as the spawn area');
 
   const before = exported('before');
   const biomesBefore = biomes();
@@ -142,19 +154,26 @@ await runGates(versions, async (version) => {
     if (new Set([a, b]).has('grass_block') && new Set([a, b]).has('dirt')) return !underTrunk(l);
     return !decoration.test(a) || !decoration.test(b);
   });
+  // Trees and vines stand in the thousands in a jungle (1.2.5's box is one), their order deciding each: counted apart.
+  const plant = /^(air|.*_leaves|.*_log|vine|grass|fern|cocoa)$/;
+  const plants = blockLines.filter((l) => {
+    const m = /: Some\("([^"]+)"\), expected (\S+)/.exec(l);
+    return m && plant.test(name(m[1])) && plant.test(name(m[2]));
+  }).length;
   const volume = (X2 - X1 + 1) * (Z2 - Z1 + 1) * (256 - bottom);
-  const share = blockLines.length / volume;
+  const share = (blockLines.length - plants) / volume;
   // Block entities may differ only with their blocks: a dungeon's spawner and chest where the blocks differ too.
   const entityLines = lines.filter((l) => !blockLines.includes(l));
   const entityPositions = entityLines.flatMap((l) => [...l.matchAll(/\(\[(-?\d+), (-?\d+), (-?\d+)\]/g)].map((m) => `${m[1]} ${m[2]} ${m[3]}`));
-  const entitiesOk = entityLines.every((l) => /^\s*(block entities differ:|expected \[|found +\[)/.test(l)) && entityPositions.every((p) => differing.has(p));
+  const entitiesOk = entityLines.every((l) => /^\s*(block entities differ:|expected \[|found +\[|\d+ entities, expected \d+)/.test(l)) && entityPositions.every((p) => differing.has(p));
   const firstOk = share < 0.005 && other.length === 0 && entitiesOk;
-  console.log(`  against the land first generated: ${blockLines.length} blocks differ (${(share * 100).toFixed(3)} %), ${other.length} not decoration${other.length ? `: ${other.slice(0, 3).join(' | ')}` : ''}; block entities ${entityPositions.length ? `differ at ${entityPositions.length} of those blocks` : 'the same'}${entitiesOk ? '' : ', some elsewhere'}`);
+  console.log(`  against the land first generated: ${blockLines.length} blocks differ (${plants} of plants, ${(share * 100).toFixed(3)} % else), ${other.length} not decoration${other.length ? `: ${other.slice(0, 3).join(' | ')}` : ''}; block entities ${entityPositions.length ? `differ at ${entityPositions.length} of those blocks` : 'the same'}${entitiesOk ? '' : ', some elsewhere'}`);
   const biomesAfter = biomes();
   const biomesSame = biomesBefore.length > 0 && biomesBefore.join('\n') === biomesAfter.join('\n');
   console.log(`  biomes: ${biomesSame ? 'as they were' : `differ (${biomesBefore.length} sections before, ${biomesAfter.length} after)`}`);
-  const log = await runServer(dir, java, [...forceload(version, [X1, Z1, X2, Z2]), 'say LOADED']);
-  const problems = problemsIn(log);
+  const log = await runServer(dir, java, [...(flattened(version) ? [] : forceload(version, [X1, Z1, X2, Z2])), 'say LOADED']);
+  // Before 1.13 a server says of each list of players it lacks that it does not load.
+  const problems = problemsIn(log).filter((l) => !(flattened(version) && /Failed to (load|save) (user banlist|ip banlist|operators list|white-?list|banned|ops)|banned-(ips|players)|ops\.txt|white-list\.txt|FileNotFoundException/i.test(l)));
   console.log(`  server: ${problems.length} warnings or errors`);
   for (const l of problems.slice(0, 3)) console.log(`    ${l.trim().slice(0, 200)}`);
   const ok = negative ? !blocksSame && !biomesSame : blocksSame && biomesSame && firstOk && problems.length === 0;

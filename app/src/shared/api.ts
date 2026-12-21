@@ -730,6 +730,8 @@ export interface RestoreOperation {
   backup?: string;
   /** Generate the region anew with the game's own server of the world's version, then put it back as generated. */
   fromSeed?: boolean;
+  /** With `fromSeed` in a world from before 1.13: the version whose server makes the land, one of `seedVersions`; the world's own when left out. */
+  seedVersion?: string;
   /**
    * Have the game's own server place one of its features, structures or
    * structure templates at `at` into the region as it is staged, then put

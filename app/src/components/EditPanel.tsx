@@ -147,6 +147,10 @@ interface Props {
   onRestoreFrom(from: 'backup' | 'seed'): void;
   /** The world's game version, whose server generates land from the seed; null when unknown. */
   gameVersion: string | null;
+  /** The versions whose server can make this world's land, its own first; more than one for a world from before 1.13. */
+  seedVersions: readonly string[];
+  seedVersion: string | null;
+  onSeedVersion(version: string): void;
   /** When the user agreed to the Minecraft EULA; null before, undefined while it is read. */
   eulaAccepted: string | null | undefined;
   onAcceptEula(): void;
@@ -1201,11 +1205,26 @@ export function EditPanel(props: Props) {
   const seedSection = (
     <>
       <p className="edit-meta">
-        The selection as Minecraft {props.gameVersion ?? ''} generates it from this world's seed: its land, caves, ores, plants, structures and biomes, as one step you can undo. The rest of the world stays as it is.
+        The selection as Minecraft {props.seedVersion ?? ''} generates it from this world's seed: its land, caves, ores, plants, structures and biomes, as one step you can undo. The rest of the world stays as it is.
       </p>
       <p className="edit-meta">
         Cubit runs the game's own server of that version for it, on this computer only, in a world of its own: it never opens this one. The first time, Cubit downloads that server and the Java runtime it runs on from Mojang, once.
       </p>
+      {props.seedVersions.length > 1 && (
+        <>
+          <label className="edit-field-row">
+            <span>Made by Minecraft</span>
+            <select className="select" aria-label="The Minecraft whose server makes the land" value={props.seedVersion ?? ''} onChange={(e) => props.onSeedVersion(e.target.value)}>
+              {props.seedVersions.map((v, i) => (
+                <option key={v} value={v}>
+                  {i === 0 ? `${v}, this world's` : v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="edit-meta">Land keeps the form of the Minecraft that first made it. If this world is older than its version, choose the one it was started in: 1.7, for one, made other biomes than 1.6.</p>
+        </>
+      )}
       {eulaBlock}
       {props.restoreNotes.map((n) => (
         <p key={n} className="edit-meta">

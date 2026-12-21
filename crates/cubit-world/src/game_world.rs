@@ -89,10 +89,14 @@ impl Stage {
         if self.is_bedrock() {
             return Err(Error::Edit { reason: "the game's server works on Java worlds here".to_owned() });
         }
-        if self.is_flattened() {
+        if self.is_flattened() && self.era().is_none() {
             return Err(Error::Edit {
-                reason: "only worlds of 1.13 and later can be generated anew from their seed".to_owned(),
+                reason: "only worlds of 1.2 and later can be generated anew from their seed".to_owned(),
             });
+        }
+        // The server is given no chunks of before 1.13: the stage has them in 1.13.2's form.
+        if self.is_flattened() && !chunks.is_empty() {
+            return Err(Error::Edit { reason: "a Minecraft before 1.13 has no place command".to_owned() });
         }
         if dest.exists() && std::fs::read_dir(dest).map_err(|e| Error::io(dest, e))?.next().is_some() {
             return Err(Error::Edit { reason: format!("{} is not empty", dest.display()) });
@@ -199,8 +203,12 @@ pub fn chunks_waiting(
                 .and_then(|nbt| cubit_nbt::from_slice_prefix(&nbt, Flavor::Java).ok())
                 .and_then(|(doc, _)| {
                     let root = doc.tag.as_compound()?;
-                    let status =
-                        root.get_str("Status").or_else(|| root.get_compound("Level")?.get_str("Status"))?;
+                    let level = root.get_compound("Level");
+                    // Before 1.13 a chunk says whether its ores, plants and structures are in it.
+                    if let Some(populated) = level.and_then(|l| l.get_i64("TerrainPopulated")) {
+                        return Some(populated != 0);
+                    }
+                    let status = root.get_str("Status").or_else(|| level?.get_str("Status"))?;
                     Some(matches!(
                         status.trim_start_matches("minecraft:"),
                         "full" | "fullchunk" | "postprocessed"

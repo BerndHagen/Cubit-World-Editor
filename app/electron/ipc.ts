@@ -15,6 +15,7 @@ import { jarsFor, localJarsFor } from './gameAssets';
 import { EULA_URL, GAME_SUCCESS, type GameProgress, type GameServers } from './gameServer';
 import { logError, logPath } from './log';
 import { EYE_HEIGHT } from '../src/lib/players';
+import { onlyAroundSpawn, seedVersions } from '../src/lib/worldData';
 import { Skins } from './skins';
 import { pathKey, type WorldLibrary } from './library';
 import { SCRIPT_BYTES, type ScriptLibrary } from './scripts';
@@ -1338,7 +1339,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
    * backup's id, for the core to find the backup; or, from the seed, no
    * backup, as the land is generated first ([`generated`]).
    */
-  const restoreOf = (value: unknown): NativeRestoreOperation & { fromSeed: boolean; place: GamePlacement | null } => {
+  const restoreOf = (value: unknown): NativeRestoreOperation & { fromSeed: boolean; seedVersion: string | null; place: GamePlacement | null } => {
     const v = value as Partial<RestoreOperation> | null;
     if (!v || typeof v.name !== 'string' || v.name.length > 200) throw new Error('Restoring needs a name');
     const place = v.place === undefined ? null : placementOf(v.place);
@@ -1347,7 +1348,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (!fromSeed && !place && (typeof v.backup !== 'string' || !/^[0-9A-Za-z_-]{1,64}$/.test(v.backup))) {
       throw new Error('Restoring needs one of the world\'s backups, or the seed');
     }
-    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), backup: fromSeed || place ? '' : (v.backup ?? ''), fromSeed, place };
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), backup: fromSeed || place ? '' : (v.backup ?? ''), fromSeed, seedVersion: typeof v.seedVersion === 'string' ? v.seedVersion : null, place };
   };
   /** A placement as the page sends it: the kind, a namespaced id the command line can take, and a block position. */
   const placementOf = (value: unknown): GamePlacement => {
@@ -1365,22 +1366,24 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   // Preview and Apply generate once.
   let generated: { key: string; world: string } | null = null;
   let gameAbort: AbortController | null = null;
-  /** Spawn chunks of 1.13, which has no forceload: how far from the middle of the selection its server makes land whole. */
+  /** Spawn chunks of 1.13 and before, which have no forceload: how far from the middle of the selection its server makes land whole. */
   const OLD_SPAWN_REACH = 8;
-  const generatedWorld = async (event: IpcMainInvokeEvent, e: NativeEditor, op: NativeRestoreOperation, place: GamePlacement | null): Promise<string> => {
+  const generatedWorld = async (event: IpcMainInvokeEvent, e: NativeEditor, op: NativeRestoreOperation, place: GamePlacement | null, seedVersion: string | null): Promise<string> => {
     const info = library.entry(editorFolder)?.world;
     if (!info?.version) throw new Error('This world\'s version is not known, so Cubit cannot tell which server of the game to run');
     if (info.edition === 'bedrock') throw new Error('The game\'s server works on Java worlds here');
-    if (drawnAs(info) !== info.version) throw new Error('Generating from the seed works on worlds of 1.13 and later');
+    const versions = seedVersions(info);
+    const version = seedVersion ?? versions[0];
+    if (!version || !versions.includes(version)) throw new Error(versions.length ? `The land of this world is made by the server of ${versions.join(', ')}` : 'Generating from the seed works on worlds of 1.2 and later');
     if (place && (info.dataVersion ?? 0) < PLACE_DATA_VERSION) throw new Error(`The server of ${info.version} has no place command: placing the game's features and structures needs 1.19 or later`);
     // A placement goes into the land as staged now, so the history is part of what it is placed into.
-    const key = JSON.stringify([editorFolder, op.dimension, op.region, place, place ? e.history() : null]);
+    const key = JSON.stringify([editorFolder, version, op.dimension, op.region, place, place ? e.history() : null]);
     if (generated?.key === key && existsSync(generated.world)) return generated.world;
     generated = null;
     const abort = new AbortController();
     gameAbort = abort;
     try {
-      generated = { key, world: await generateInto(event, e, op, info.version, place, abort.signal) };
+      generated = { key, world: await generateInto(event, e, op, version, place, abort.signal) };
     } catch (error) {
       // Whatever an abort interrupts (a download, the server) is a cancel, not a failure.
       if (abort.signal.aborted) throw new GenerationCancelled();
@@ -1398,7 +1401,8 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     const flat = await e.prepareGameWorld(op.dimension, world, op.region, place !== null);
     const chunks: [number, number][] = [];
     for (let i = 0; i + 1 < flat.length; i += 2) chunks.push([flat[i]!, flat[i + 1]!]);
-    if (/^1\.13(\.|$)/.test(version) && chunks.length > 0) {
+    if (onlyAroundSpawn(version) && op.dimension !== 'overworld') throw new Error(`The server of ${version} makes land in the overworld only: it goes to the Nether and the End with a player`);
+    if (onlyAroundSpawn(version) && chunks.length > 0) {
       const xs = chunks.map((c) => c[0]);
       const zs = chunks.map((c) => c[1]);
       if (Math.max(...xs) - Math.min(...xs) > OLD_SPAWN_REACH * 2 || Math.max(...zs) - Math.min(...zs) > OLD_SPAWN_REACH * 2) {
@@ -1418,10 +1422,10 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
   /** A restore's step, the land generated first when it comes from the seed; a cancelled generation changes nothing. */
   const restoreStep = async (event: IpcMainInvokeEvent, apply: boolean, value: unknown): Promise<EditResult> => {
     const e = requireEditor();
-    const { fromSeed, place, ...op } = restoreOf(value);
+    const { fromSeed, seedVersion, place, ...op } = restoreOf(value);
     if (fromSeed || place) {
       try {
-        op.generated = await generatedWorld(event, e, op, place);
+        op.generated = await generatedWorld(event, e, op, place, seedVersion);
       } catch (error) {
         if (error instanceof GenerationCancelled) return { summary: null, cancelled: true, changed: [], history: e.history(), notes: [], failed: null };
         throw error;

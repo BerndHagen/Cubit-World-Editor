@@ -14,12 +14,19 @@
 // game itself is not the same twice (fewer than 0.5 % of the box, see
 // tools/gate/regenerate.mjs, which judges each such block).
 //
+// Of a world from before 1.13 (CUBIT_SEED_WORLD, such as 1.6.4) the boxes lie
+// at its spawn, and the panel offers its own Minecraft and those before it.
+//
+// With CUBIT_SEED_BY as well, an earlier version, that one is chosen, and the
+// land must be what that version's server makes there in the corpus's world
+// of its own, which has the same seed.
+//
 //   node scripts/regenerate-check.mjs [output folder]
 //
 // Needs the corpus's 26.3 world, `cargo build --release -p cubit-cli` and
 // `cargo build --release -p cubit-world --example structure_check`; reaches
 // Mojang's servers the first time.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,11 +46,38 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
 };
 
+/** The box as `version`'s server makes it from the corpus's world of that version, in the folder `into`. */
+async function landOf(version, into) {
+  const { prepare } = await import('../../tools/gate/lib.mjs');
+  const g = prepare(path.join(out, 'reference'), 'reference', version, 25640);
+  rmSync(g.world, { recursive: true, force: true });
+  const env = { ...process.env, ...g.env };
+  const box = [BOX[0], BOX[2], BOX[3], BOX[5]];
+  spawnSync(cubit, ['game-world', path.join(corpus, 'worlds', version), g.world, ...box], { env });
+  await new Promise((done) => {
+    const server = spawn(g.java, ['-jar', 'server.jar', 'nogui'], { cwd: g.dir, stdio: ['pipe', 'ignore', 'ignore'] });
+    const poll = setInterval(() => {
+      server.stdin.write('save-all\n');
+      if (/^0 of/.test(spawnSync(cubit, ['game-world-waiting', g.world, ...box], { encoding: 'utf8', env }).stdout)) {
+        clearInterval(poll);
+        server.stdin.write('stop\n');
+      }
+    }, 3000);
+    server.on('exit', done);
+  });
+  cpSync(g.world, into, { recursive: true });
+}
+
 const saves = mkdtempSync(path.join(os.tmpdir(), 'cubit-regenerate-saves-'));
-const world = path.join(saves, 'World 26.3');
-cpSync(path.join(corpus, 'worlds', '26.3'), world, { recursive: true });
+const VERSION = process.env.CUBIT_SEED_WORLD ?? '26.3';
+const OLD = /^1\.([2-9]|1[0-2])(\.|$)/.test(VERSION);
+const BY = process.env.CUBIT_SEED_BY ?? VERSION;
+const quoted = BY.replaceAll('.', '\\.');
+const world = path.join(saves, `World ${VERSION}`);
+cpSync(path.join(corpus, 'worlds', VERSION), world, { recursive: true });
 rmSync(path.join(world, 'session.lock'), { force: true });
-const BOX = ['-20', '60', '-20', '0', '90', '20'];
+const [sx, , sz] = OLD ? /Spawn\s+(-?\d+) (-?\d+) (-?\d+)/.exec(spawnSync(cubit, ['info', world], { encoding: 'utf8' }).stdout).slice(1).map(Number) : [0, 0, 0];
+const BOX = [sx - 20, 60, sz - 20, sx, 90, sz + 20].map(String);
 const VOLUME = 21 * 31 * 41;
 
 const harness = await launchApp({ saves });
@@ -51,8 +85,11 @@ const cli = (...args) => spawnSync(cubit, args, { encoding: 'utf8', env: { ...pr
 const gold = () => cli('stage', world, 'find', 'gold_block').stdout.trim().split(/\r?\n/).at(-1) ?? '';
 const firstLand = path.join(out, 'first.schem');
 rmSync(firstLand, { force: true });
-cli('stage', world, 'export', ...BOX, firstLand);
-cli('stage', world, 'fill', '-20', '60', '-20', '20', '90', '20', 'gold_block');
+const first = path.join(saves, 'first');
+if (BY !== VERSION) await landOf(BY, first);
+cli('stage', BY === VERSION ? world : first, 'export', ...BOX, firstLand);
+rmSync(first, { recursive: true, force: true });
+cli('stage', world, 'fill', String(sx - 20), '60', String(sz - 20), String(sx + 20), '90', String(sz + 20), 'gold_block');
 cli('stage', world, 'save');
 check('Before: the land is exported, then both halves are gold', existsSync(firstLand) && /^52111 found/.test(gold()), gold());
 
@@ -83,13 +120,17 @@ try {
   await page.keyboard.press('Shift+R');
   await page.getByRole('radio', { name: 'The seed' }).click();
   const panel = page.locator('.edit-panel');
+  await panel.screenshot({ path: path.join(out, 'panel.png') });
   const asks = (await panel.innerText()).replace(/\s+/g, ' ');
   const previewButton = page.getByRole('button', { name: 'Preview', exact: true });
   check(
     'The seed says what it does and asks for the EULA first, Preview waiting for it',
-    /as Minecraft 26\.3 generates it from this world's seed/.test(asks) && /never opens this one/.test(asks) && /End User License Agreement/.test(asks) && (await previewButton.isDisabled()),
+    new RegExp(`as Minecraft ${VERSION.replaceAll('.', '\\.')} generates it from this world's seed`).test(asks) && /never opens this one/.test(asks) && /End User License Agreement/.test(asks) && (await previewButton.isDisabled()),
     asks.slice(asks.indexOf('From the seed'), asks.indexOf('From the seed') + 160),
   );
+  const offered = await page.getByRole('combobox', { name: 'The Minecraft whose server makes the land' }).locator('option').allInnerTexts().catch(() => []);
+  check(OLD ? 'It offers this Minecraft and those before it' : 'It offers no other version', OLD ? offered[0] === `${VERSION}, this world's` && offered.at(-1) === '1.2.5' : offered.length === 0, offered.join(' | '));
+  if (BY !== VERSION) await page.getByRole('combobox', { name: 'The Minecraft whose server makes the land' }).selectOption(BY);
   await page.getByRole('button', { name: 'I agree to the EULA' }).click();
   await page.getByText(/You agreed to the Minecraft EULA on/).waitFor({ timeout: 5000 }).then(
     () => check('Agreeing is recorded and said', true),
@@ -119,7 +160,7 @@ try {
   }
   const preview = (await page.locator('.edit-status').innerText().catch(() => '')).replace(/\s+/g, ' ');
   const blocks = Number(/Would change ([\d.,]+) blocks/.exec(preview)?.[1]?.replace(/[.,]/g, '') ?? 0);
-  check('The job says what the game\'s server does', [...said].some((s) => /^Starting the 26\.3 server/.test(s)) && [...said].some((s) => /^Generating n of \d+ chunks with the 26\.3 server/.test(s)), [...said].join(' | '));
+  check('The job says what the game\'s server does', [...said].some((s) => new RegExp(`^Starting the ${quoted} server`).test(s)) && [...said].some((s) => new RegExp(`^Generating n of \\d+ chunks with the ${quoted} server`).test(s)), [...said].join(' | '));
   check(`The preview counts every block of the gold box: ${VOLUME}`, blocks === VOLUME, preview.slice(0, 160));
   await page.screenshot({ path: path.join(out, 'regenerate.png') });
 

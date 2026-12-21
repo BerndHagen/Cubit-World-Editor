@@ -363,9 +363,12 @@ pub(crate) fn entity_1_20_5_up(data: &mut Compound, _: &mut Report) {
         }
         _ => {}
     }
-    // A player may take one that does not say otherwise.
+    // A player may take one that does not say otherwise; before 1.9 it said so in `player`
+    // (`AbstractArrowPickupFix`), 0 for a skeleton's.
     if matches!(kind(data), "arrow" | "spectral_arrow") && !data.contains_key("pickup") {
-        data.insert("pickup", Tag::Byte(1));
+        let players = data.get_i64("player").is_none_or(|p| p != 0);
+        data.insert("pickup", Tag::Byte(i8::from(players)));
+        data.remove("player");
     }
     // An offer's second price says nothing where there is none.
     offers(data, |offer| {

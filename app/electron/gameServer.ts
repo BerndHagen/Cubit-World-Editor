@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { app } from 'electron';
 
+import { onlyAroundSpawn } from '../src/lib/worldData';
 import type { GameStep } from '../src/shared/api';
 import { versionJson } from './gameAssets';
 import type { Native } from './native';
@@ -245,7 +246,9 @@ export class GameServers {
     run.onProgress({ step: 'start', done: 0, total: 0 });
     const chunkList = run.chunks.flat();
     const world = path.join(dir, 'world');
-    const old = /^1\.13(\.|$)/.test(run.version);
+    const old = onlyAroundSpawn(run.version);
+    // 1.2.5 takes the bare word alone.
+    const saveAll = /^1\.([2-9]|1[0-2])(\.|$)/.test(run.version) ? 'save-all' : 'save-all flush';
     const replies: string[] = [];
     await new Promise<void>((resolve, reject) => {
       const server: ChildProcess = spawn(
@@ -260,7 +263,7 @@ export class GameServers {
         phase = 'stopping';
         lastMove = Date.now();
         run.onProgress({ step: 'stop', done: 0, total: 0 });
-        say('save-all flush');
+        say(saveAll);
         say('stop');
       };
       /** Sends the next command, or saves and stops after the last. */
@@ -306,10 +309,10 @@ export class GameServers {
           phase = 'generating';
           // Before 1.14 there is no forceload: the spawn's chunks, around the middle of the land, are generated.
           if (!old) for (const box of boxes(run.chunks)) say(inDimension(`forceload add ${box.join(' ')}`));
-          poll = setInterval(() => say('save-all flush'), 2000);
+          poll = setInterval(() => say(saveAll), 2000);
           run.onProgress({ step: 'generate', done: 0, total: run.chunks.length });
         }
-        if (phase === 'generating' && /Saved the (game|world)|All chunks are saved/.test(text)) {
+        if (phase === 'generating' && /Saved the (game|world)|All chunks are saved|Save complete/.test(text)) {
           void this.native.gameChunksWaiting(world, run.dimension, chunkList).then((waiting) => {
             if (phase !== 'generating') return;
             const done = run.chunks.length - waiting;

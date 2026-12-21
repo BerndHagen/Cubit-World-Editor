@@ -722,6 +722,18 @@ fn numbers_in_text_come_back_as_numbers() {
     );
 }
 
+/// `AbstractArrowPickupFix`, as 26.3 upgraded a real world of 1.2.5: an arrow
+/// a skeleton shot (`player` 0) is none to pick up.
+#[test]
+fn a_skeleton_s_arrow_of_before_1_9_stays_one_nobody_takes() {
+    for (player, pickup) in [("player:0b", 0), ("player:1b", 1), ("shake:0b", 1), ("pickup:2b", 2)] {
+        let mut arrow = parsed(&format!(r#"{{id:"minecraft:arrow",{player}}}"#));
+        entity(&mut arrow, 1631, 5023, &mut Report::default());
+        assert_eq!(arrow.get_i64("pickup"), Some(pickup), "{player}");
+        assert!(!arrow.contains_key("player"), "{player}");
+    }
+}
+
 #[test]
 fn a_head_keeps_its_face() {
     both_ways(

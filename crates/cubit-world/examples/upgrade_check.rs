@@ -278,6 +278,11 @@ fn unlike(path: &str, to: i32, ours: Option<&Tag>, game: Option<&Tag>, out: &mut
                 unlike(&format!("{path}.{k}"), to, a.get(k.as_str()), b.get(k.as_str()), out);
             }
         }
+        // A set: the game writes it in no order of its own.
+        (Some(Tag::List(a)), Some(Tag::List(b)))
+            if tag == "hidden_components"
+                && a.len() == b.len()
+                && a.iter().all(|x| b.iter().any(|y| x == y)) => {}
         (Some(Tag::List(a)), Some(Tag::List(b))) if a.len() == b.len() => {
             for (x, y) in a.items().iter().zip(b.items()) {
                 unlike(&format!("{path}[]"), to, Some(x), Some(y), out);

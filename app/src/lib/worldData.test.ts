@@ -36,8 +36,7 @@ import {
   respawnOf,
   respawnWords,
   type Pending,
-  type PendingEdit,
-} from './worldData.ts';
+  type PendingEdit, onlyAroundSpawn, seedVersions } from './worldData.ts';
 
 const rule = (id: string, group: string, value: string, dflt: string | null, name = id): DataRule => ({
   id,
@@ -282,4 +281,14 @@ test("game modes are named, Bedrock's world default and spectator among them", (
   assert.equal(gameModeName(5), "The world's default");
   assert.equal(gameModeName(6), 'Spectator');
   assert.equal(gameModeName(9), '9');
+});
+
+test('land from the seed is made by the world\'s own version, or for old worlds one before it', () => {
+  const java = { edition: 'java' as const };
+  assert.deepEqual(seedVersions({ ...java, dataVersion: 5023, version: '26.3' }), ['26.3']);
+  assert.deepEqual(seedVersions({ ...java, dataVersion: 512, version: '1.10.2', era: '1.10' }).slice(0, 3), ['1.10.2', '1.9.4', '1.8.9']);
+  assert.deepEqual(seedVersions({ ...java, dataVersion: 169, version: '1.9', era: '1.9' })[0], '1.9');
+  assert.deepEqual(seedVersions({ ...java, dataVersion: 0, version: '1.8 or older', era: '1.4' }), ['1.4.7', '1.3.2', '1.2.5']);
+  assert.deepEqual(seedVersions({ ...java, dataVersion: 0, version: '1.8 or older' }), [], 'before 1.2');
+  assert.deepEqual(['1.2.5', '1.13.2', '1.14', '1.21.4', '26.3'].map(onlyAroundSpawn), [true, true, false, false, false]);
 });

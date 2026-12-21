@@ -403,5 +403,27 @@ export const FLATTENING = 1451;
 /** A Java world of before the flattening (1.12 and older), shown and edited as 1.13.2 upgrades it and saved in its own form. */
 export const ofOldForm = (w: Pick<WorldInfo, 'edition' | 'dataVersion'>) => w.edition === 'java' && w.dataVersion !== undefined && w.dataVersion < FLATTENING;
 
+/** The last release of each Minecraft before 1.13 whose server makes land, oldest first. */
+const OLD_SERVERS = ['1.2.5', '1.3.2', '1.4.7', '1.5.2', '1.6.4', '1.7.10', '1.8.9', '1.9.4', '1.10.2', '1.11.2', '1.12.2'];
+const minor = (version: string) => Number(/^1\.(\d+)/.exec(version)?.[1] ?? NaN);
+
+/**
+ * The versions whose server can make a world's land from its seed, the
+ * world's own first. A world from before 1.13 may hold land of any
+ * Minecraft before its own (1.7 made other biomes than 1.6), so those come
+ * after it, newest first; one of before 1.9 does not say which release of
+ * its Minecraft saved it, and gets the last.
+ */
+export const seedVersions = (w: Pick<WorldInfo, 'edition' | 'dataVersion' | 'era' | 'version'>): string[] => {
+  if (w.edition !== 'java') return [];
+  if (!ofOldForm(w)) return w.version ? [w.version] : [];
+  if (!w.era) return [];
+  const named = w.version && /^1\.\d+(\.\d+)?$/.test(w.version) ? w.version : OLD_SERVERS.find((v) => minor(v) === minor(w.era!));
+  return named ? [named, ...OLD_SERVERS.filter((v) => minor(v) < minor(named)).reverse()] : [];
+};
+
+/** Whether a version's server makes land only around its spawn, in the overworld: before 1.14 it has no `forceload`. */
+export const onlyAroundSpawn = (version: string) => minor(version) < 14;
+
 /** Whether Cubit only reads a world: one from before 1.2, whose files no later game writes. */
 export const readsOnly = (w: Pick<WorldInfo, 'edition' | 'dataVersion' | 'era'>) => ofOldForm(w) && !w.era;

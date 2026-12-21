@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '../api';
 import { boxSize, columnsToRedraw, maskLabel, absentText, maskList, operation, patternProblem, removedText, type Box, type Corners, type Mode, type PatternRow, type Vec3 } from '../lib/edit';
@@ -67,7 +67,7 @@ import { ShortcutsDialog } from './ShortcutsDialog';
 import { VIEW_SHORTCUTS } from '../lib/shortcuts';
 import { WorldDataPage, type Marks } from './WorldDataPage';
 import { ChunkDataPage } from './ChunkDataPage';
-import { lookoutFor, markerLines, ofOldForm, petOwnerKey, readsOnly, spawnOf } from '../lib/worldData';
+import { lookoutFor, markerLines, ofOldForm, onlyAroundSpawn, petOwnerKey, readsOnly, seedVersions, spawnOf } from '../lib/worldData';
 import { Icon, type IconName } from './Icon';
 import { useMaskCheck } from './useMaskCheck';
 import { DEFAULT_FORMULA, deformOperation, formulaRegion, generateOperation, revolveLines, revolveOperation, type FormulaSettings } from '../lib/formula';
@@ -341,6 +341,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [restoreNotes, setRestoreNotes] = useState<string[]>([]);
   const scripts = useScripts(mode === 'script');
   const [restoreFrom, setRestoreFrom] = useState<'backup' | 'seed'>('backup');
+  /** Whose server makes the land from the seed: the world's own version, or for one from before 1.13 an earlier one. */
+  const seedChoices = useMemo(() => seedVersions(world), [world]);
+  const [seedChosen, setSeedVersion] = useState<string | null>(null);
+  const seedVersion = seedChosen && seedChoices.includes(seedChosen) ? seedChosen : (seedChoices[0] ?? null);
   /** When the user agreed to the Minecraft EULA, which running the game's server asks; undefined until read. */
   const [eulaAccepted, setEulaAccepted] = useState<string | null | undefined>(undefined);
   const [placeKind, setPlaceKind] = useState<GamePlaceKind>('feature');
@@ -472,8 +476,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const seedProblem =
     bedrock
       ? 'Generating from the seed works on Java worlds.'
-      : ofOldForm(world)
-        ? 'Generating from the seed works on worlds of 1.13 and later.'
+      : readsOnly(world)
+        ? 'Generating from the seed works on worlds of 1.2 and later.'
+        : seedVersion && onlyAroundSpawn(seedVersion) && dimension !== 'overworld'
+        ? `The server of ${seedVersion} makes land in the overworld only.`
         : !world.version
           ? "This world's version is not known, so Cubit cannot tell which server of the game generates its land."
           : eulaAccepted === undefined
@@ -991,7 +997,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setPreview(null);
     setEditNote(null);
     setRestoreNotes([]);
-  }, [scripts.chosen, scripts.values, scripts.seed, terrainAction, brush, restoreBackup, restoreFrom, placeKind, placeId, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, formula, biomeFormula, revolveCount, revolveAxis, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
+  }, [scripts.chosen, scripts.values, scripts.seed, terrainAction, brush, restoreBackup, restoreFrom, seedVersion, placeKind, placeId, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, formula, biomeFormula, revolveCount, revolveAxis, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -1273,7 +1279,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       const chosen = backups?.find((b) => b.id === restoreBackup);
       const seed = restoreFrom === 'seed' && !bedrock;
       if (!seed && !chosen) return null;
-      const op = seed ? { name: 'Regenerate from the seed', dimension, region, fromSeed: true } : { name: `Restore from ${formatDate(chosen!.created)}`, dimension, region, backup: chosen!.id };
+      const op = seed ? { name: 'Regenerate from the seed', dimension, region, fromSeed: true, ...(seedVersion ? { seedVersion } : {}) } : { name: `Restore from ${formatDate(chosen!.created)}`, dimension, region, backup: chosen!.id };
       const noted = (step: () => Promise<EditResult>) => async () => {
         const r = await step();
         setRestoreNotes(r.notes);
@@ -3196,6 +3202,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         restoreFrom={restoreFrom}
         onRestoreFrom={setRestoreFrom}
         gameVersion={world.version ?? null}
+        seedVersions={seedChoices}
+        seedVersion={seedVersion}
+        onSeedVersion={setSeedVersion}
         eulaAccepted={eulaAccepted}
         onAcceptEula={() => void api.game.acceptEula().then(() => api.game.eula()).then((e) => setEulaAccepted(e.accepted), (e) => setNotice({ text: (e as Error).message, error: true }))}
         onOpenEula={() => void api.game.openEula()}

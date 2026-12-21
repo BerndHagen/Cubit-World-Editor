@@ -46,12 +46,15 @@ const A_EDGE = [-256, 60, -12]; // A's corner cell: read back by Cubit only
 const A_KEPT = [-247, 70, -6]; // in A and in the wider box: not swamp, so stays mushroom fields
 const OUTSIDE = [-263, 70, -6]; // two cells west of A
 const B_IN = [-231, 70, -6];
+// From 26.4 each block has a biome of its own: a box of 3 x 2 x 1 within A, off every 4 x 4 x 4 cell's edge.
+const SMALL = [[-253, 66, -10], [-251, 67, -10]];
 const BETWEEN = [-239, 70, -6]; // in the wider box, in neither A nor B
 
 await runGates(versions, async (version) => {
   const { dir, world, java, env, old113 } = prepare(out, 'biomes', version, 25615);
   const old114 = !atLeast(version, '1.15');
   const byCommand = atLeast(version, '1.19.3');
+  const byBlock = atLeast(version, '26.4');
   const biomeAt = (p) => cubit(['biome-at', world, ...p.map(String)], env).out.trim();
   const before = { outside: biomeAt(OUTSIDE), between: biomeAt(BETWEEN) };
   console.log(`  before: west of A ${before.outside}, between ${before.between}`);
@@ -59,6 +62,7 @@ await runGates(versions, async (version) => {
     ['biome', '-256', '60', '-12', '-241', '99', '-1', 'mushroom_fields'],
     ['biome', '-236', '60', '-12', '-225', '99', '-1', 'swamp'],
     ['biome', '-248', '60', '-12', '-221', '99', '-1', 'desert', 'only', 'swamp'],
+    ...(byBlock ? [['biome', ...SMALL.flat().map(String), 'taiga']] : []),
     [negative ? 'discard' : 'save'],
   ];
   for (const s of steps) {
@@ -98,6 +102,12 @@ await runGates(versions, async (version) => {
     ask('B-NOT-SWAMP', B_IN, 'swamp', true),
     ask('OUTSIDE-NOT-MUSHROOM', OUTSIDE, 'mushroom_fields', true),
   ];
+  if (byBlock) {
+    const [low, high] = SMALL;
+    const beside = [0, 1, 2].flatMap((axis) => [low.with(axis, low[axis] - 1), high.with(axis, high[axis] + 1)]);
+    expected.push(ask('SMALL-LOW', low, 'taiga'), ask('SMALL-HIGH', high, 'taiga'));
+    beside.forEach((p, i) => expected.push(ask(`SMALL-BESIDE-${i}`, p, 'mushroom_fields')));
+  }
   if (!byCommand) {
     const [major, minor] = version.split('.');
     const pack = path.join(world, 'datapacks', 'cubit');

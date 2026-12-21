@@ -220,7 +220,7 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
   });
 
   const blocksRoot = parts.find((p) => p.part === 'blocks')?.root ?? null;
-  const status = unquoted(fact(blocksRoot, 'Status'));
+  const status = unquoted(fact(blocksRoot, 'status') ?? fact(blocksRoot, 'Status'));
   const inhabited = Number.parseInt(fact(blocksRoot, 'InhabitedTime') ?? '', 10);
   const editable = !!data && !loadError;
 

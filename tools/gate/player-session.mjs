@@ -8,10 +8,13 @@ import { corpus, prepare, repo } from './lib.mjs';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** [prepare], open to whoever joins, and with no monsters to hurt them; the difficulty stays easy, as peaceful would heal and feed them. */
+/**
+ * [prepare], open to whoever joins, and with no monsters to hurt them; the difficulty stays easy, as peaceful would heal
+ * and feed them. Packets go uncompressed: 26.4 frames compressed ones another way, which bot.mjs does not speak.
+ */
 export function prepareOpen(out, name, version, port) {
   const prepared = prepare(out, name, version, port);
-  appendFileSync(path.join(prepared.dir, 'server.properties'), 'spawn-monsters=false\nwhite-list=false\nenforce-whitelist=false\n');
+  appendFileSync(path.join(prepared.dir, 'server.properties'), 'spawn-monsters=false\nnetwork-compression-threshold=-1\nwhite-list=false\nenforce-whitelist=false\n');
   return prepared;
 }
 

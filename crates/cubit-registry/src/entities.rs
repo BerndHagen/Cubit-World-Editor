@@ -38,6 +38,7 @@ const ENTITY_TABLES: &[(i32, &str)] = &[
     (4790, include_str!("../data/4790.entities.txt")),
     (4903, include_str!("../data/4903.entities.txt")),
     (5023, include_str!("../data/5023.entities.txt")),
+    (5141, include_str!("../data/5141.entities.txt")),
 ];
 
 fn parse(text: &'static str) -> Vec<EntityInfo> {

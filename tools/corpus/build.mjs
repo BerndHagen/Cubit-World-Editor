@@ -56,6 +56,7 @@ const WORLDS = [
   { id: '26.1.2', version: '26.1.2' },
   { id: '26.2', version: '26.2' },
   { id: '26.3', version: '26.3' },
+  { id: '26.4.1', version: '26.4.1' },
 ];
 
 const SEED = 'cubit-corpus';

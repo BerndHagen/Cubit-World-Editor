@@ -91,7 +91,7 @@ await runGates(versions, async (version) => {
   // Every plant: the meadow's and the desert's layer, in one box; its copies go to y 140.
   const layer = '-290 101 20 -261 101 39';
   const counts = FLORA.map((b) => `clone ${layer} -290 140 20 filtered minecraft:${b} force`);
-  const update = ['stone', 'air'].flatMap((b) => [`fill -290 102 20 -261 102 39 minecraft:${b}`, 1500]);
+  const update = ['stone', 'air'].flatMap((b) => [`fill -290 102 20 -261 102 39 minecraft:${b}`, 5000]);
   const log = await runServer(dir, java, [
     ...forceload(version, [-250, -12, -227, 11]),
     ...forceload(version, [-290, 20, -261, 39]),

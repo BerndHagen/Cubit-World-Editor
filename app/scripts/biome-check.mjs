@@ -81,9 +81,9 @@ try {
   await page.getByLabel('Search biomes').fill('desert');
   await page.getByLabel('Search biomes').press('Enter');
   check('Searching and Enter choose the biome', (await page.locator('#edit-biome + .edit-head-note, [aria-labelledby="edit-biome"] .edit-head-note').first().innerText()) === 'Desert');
-  check('The inspector says what one biome cell covers', /4 x 4 x 4 cells/.test(await page.locator('[aria-labelledby="edit-biome"] .edit-meta').innerText()));
+  check('The inspector says what one biome cell covers', /4 x 4 x 4 cells|Every block has a biome of its own/.test(await page.locator('[aria-labelledby="edit-biome"] .edit-meta').innerText()));
   const preview = await previewText(page);
-  const cells = number(/Would change ([\d.,]+) biome cells?/.exec(preview)?.[1] ?? 'NaN');
+  const cells = number(/Would change ([\d.,]+) biome (?:cell|block)s?/.exec(preview)?.[1] ?? 'NaN');
   check('Preview counts biome cells, not blocks', cells > 0, preview);
   await page.keyboard.press('Control+Enter');
   await waitChanges(page, 1).catch(() => {});
@@ -99,10 +99,10 @@ try {
   await page.getByLabel('Search biomes').press('Enter');
   await page.getByRole('textbox', { name: 'Only where it is' }).fill('jungle');
   const onlyJungle = await previewText(page);
-  check('"Only where it is" leaves other biomes alone', /Would change 0 biome cells/.test(onlyJungle), onlyJungle);
+  check('"Only where it is" leaves other biomes alone', /Would change 0 biome (?:cell|block)s/.test(onlyJungle), onlyJungle);
   await page.getByRole('textbox', { name: 'Only where it is' }).fill('desert');
   const onlyDesert = await previewText(page);
-  check('...and changes the cells of the biome named', number(/Would change ([\d.,]+) biome cells?/.exec(onlyDesert)?.[1] ?? 'NaN') === cells, onlyDesert);
+  check('...and changes the cells of the biome named', number(/Would change ([\d.,]+) biome (?:cell|block)s?/.exec(onlyDesert)?.[1] ?? 'NaN') === cells, onlyDesert);
   await page.getByRole('textbox', { name: 'Only where it is' }).fill('');
   await page.getByLabel('Search biomes').fill('mountains');
   await page.getByLabel('Search biomes').press('Enter');

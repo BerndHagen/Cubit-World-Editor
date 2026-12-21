@@ -22,6 +22,7 @@ test('what a biome covers in each version', () => {
   assert.equal(biomeCell(2586, 'overworld'), 'column4');
   assert.equal(biomeCell(2586, 'nether'), 'cell');
   assert.equal(biomeCell(4671, 'overworld'), 'cell');
+  assert.equal(biomeCell(5141, 'nether'), 'block');
 });
 
 test('which biomes can be set', () => {

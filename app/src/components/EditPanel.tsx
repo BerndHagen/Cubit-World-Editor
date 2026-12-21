@@ -232,7 +232,7 @@ interface Props {
   biomes: readonly string[];
   /** What one biome cell covers in this world, in a sentence, and its unit in counts. */
   biomeCellWords: string;
-  biomeUnit: 'cell' | 'column';
+  biomeUnit: 'block' | 'cell' | 'column';
   /** For a world from before 1.13: its Minecraft, such as 1.8, which has fewer blocks and things. */
   era: string | undefined;
   /** Why the biome cannot be set, or null; for a biome stroke, which has no Preview. */

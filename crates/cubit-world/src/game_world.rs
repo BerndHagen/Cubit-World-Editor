@@ -208,7 +208,10 @@ pub fn chunks_waiting(
                     if let Some(populated) = level.and_then(|l| l.get_i64("TerrainPopulated")) {
                         return Some(populated != 0);
                     }
-                    let status = root.get_str("Status").or_else(|| level?.get_str("Status"))?;
+                    let status = root
+                        .get_str("status")
+                        .or_else(|| root.get_str("Status"))
+                        .or_else(|| level?.get_str("Status"))?;
                     Some(matches!(
                         status.trim_start_matches("minecraft:"),
                         "full" | "fullchunk" | "postprocessed"

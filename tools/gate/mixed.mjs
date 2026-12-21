@@ -27,9 +27,11 @@ const before = (v, w) => v.split('.').map(Number).reduce((r, n, i) => r || n - (
 /** What each place holds, in the older version's words. Counts stay under 64: every version stacks them. */
 function build(p, version) {
   const name = `{"text":"Excalibur"}`;
+  // 1.21.5 took the `levels` around them away; it drops a stack that still has it.
+  const sharp = before(version, '1.21.5') ? '{levels:{"minecraft:sharpness":5}}' : '{"minecraft:sharpness":5}';
   const items = before(version, '1.20.5')
     ? `[{id:"minecraft:diamond_sword",Count:1b,Slot:0b,tag:{display:{Name:'${name}'},Enchantments:[{id:"minecraft:sharpness",lvl:5s}]}},{id:"minecraft:diamond",Count:23b,Slot:1b}]`
-    : `[{id:"minecraft:diamond_sword",count:1,Slot:0b,components:{"minecraft:custom_name":'${name}',"minecraft:enchantments":{levels:{"minecraft:sharpness":5}}}},{id:"minecraft:diamond",count:23,Slot:1b}]`;
+    : `[{id:"minecraft:diamond_sword",count:1,Slot:0b,components:{"minecraft:custom_name":'${name}',"minecraft:enchantments":${sharp}}},{id:"minecraft:diamond",count:23,Slot:1b}]`;
   const line = `'{"text":"Cubit"}'`;
   return [
     `fill ${at(plus(p, [0, -1, 0]))} ${at(plus(p, [8, -1, 4]))} minecraft:dirt`,

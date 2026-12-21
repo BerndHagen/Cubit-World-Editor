@@ -30,9 +30,9 @@ await runGates(versions, async (version) => {
   const z = 22;
   const steps = [
     // Erode: a spike on the ground.
-    ground(-297, z),
-    ['fill', '-297', '101', String(z), '-297', '101', String(z), 'stone'],
-    ['brush', 'erode', '-297', '101', String(z), '3'],
+    ground(-189, z),
+    ['fill', '-189', '101', String(z), '-189', '101', String(z), 'stone'],
+    ['brush', 'erode', '-189', '101', String(z), '3'],
     // Dilate: a pit in the ground.
     ground(-277, z),
     ['fill', '-277', '100', String(z), '-277', '100', String(z), 'air'],
@@ -65,9 +65,9 @@ await runGates(versions, async (version) => {
   }
   console.log(`  verify: ${verify(world)}`);
   const expected = [
-    blockIs('ERODE-SPIKE-GONE', [-297, 101, z], 'stone', true),
-    blockIs('ERODE-GROUND-STAYS', [-297, 100, z], 'stone'),
-    blockIs('ERODE-GROUND-EDGE-STAYS', [-300, 100, z], 'stone'),
+    blockIs('ERODE-SPIKE-GONE', [-189, 101, z], 'stone', true),
+    blockIs('ERODE-GROUND-STAYS', [-189, 100, z], 'stone'),
+    blockIs('ERODE-GROUND-EDGE-STAYS', [-192, 100, z], 'stone'),
     blockIs('DILATE-PIT-FILLED', [-277, 100, z], 'stone'),
     blockIs('DILATE-NOTHING-ABOVE', [-277, 101, z], 'stone', true),
     blockIs('RAISE-ONE-UP', [-260, 101, z], 'stone'),
@@ -85,7 +85,7 @@ await runGates(versions, async (version) => {
     blockIs('HEIGHTMAP-CORNER', [-199, 102, z + 1], 'stone'),
     blockIs('HEIGHTMAP-NOT-HIGHER', [-200, 103, z], 'stone', true),
   ];
-  const log = await runServer(dir, java, [...forceload(version, [-310, 10, -190, 34]), 'say LOADED', '', '', ...expected.map((e) => e[1])]);
+  const log = await runServer(dir, java, [...forceload(version, [-290, 10, -180, 34]), 'say LOADED', '', '', ...expected.map((e) => e[1])]);
   const ok = report({ expected, log, negative });
   console.log(`  verify after the game saved: ${verify(world)}`);
   return ok;

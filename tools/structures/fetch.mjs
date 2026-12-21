@@ -56,6 +56,8 @@ for (const [name, source] of Object.entries(SOURCES)) {
 const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\Windows', 'System32', 'tar.exe') : 'bsdtar';
 const servers = path.join(corpus, 'servers');
 for (const version of existsSync(servers) ? readdirSync(servers) : []) {
+  // Before 1.13 the jar keeps its structures elsewhere, with numbered blocks.
+  if (/^1\.([1-9]|1[0-2])(\.|$)/.test(version)) continue;
   const dir = path.join(corpus, 'structures', 'vanilla', version);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });

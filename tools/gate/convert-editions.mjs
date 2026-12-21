@@ -94,10 +94,10 @@ check('Cubit reads the world the game saved', /back byte for byte/.test(verify(B
 const bedrock = path.join(out, 'convert-source', 'Bedrock');
 cpSync(path.join(corpus, 'bedrock', 'worlds', 'game-1.26.70'), bedrock, { recursive: true });
 const of = info(bedrock);
-// Two chunks with converted land on every side: since 1.18 the ore veins of land the game makes anew reach into a saved
-// chunk beside it, the game's own doing at the edge of any land.
-const FROM = [-448, 40, -128];
-const TO = [-433, 71, -98];
+// Off the edges of two converted chunks: since 1.18 the ore veins of land the game makes anew reach a few blocks into a
+// saved chunk beside it, corner to corner too, the game's own doing at the edge of any land.
+const FROM = [-444, 40, -124];
+const TO = [-437, 71, -102];
 for (const version of versions) {
   console.log(`== Bedrock to ${version}`);
   const J = prepare(out, 'convert-java', version, 25637);

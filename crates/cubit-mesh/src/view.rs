@@ -88,8 +88,11 @@ impl ViewBlocks {
 pub struct ViewSection {
     pub y: i32,
     pub blocks: Option<ViewBlocks>,
-    /// 4 x 4 x 4 cells, indexed `(y * 4 + z) * 4 + x`, since 1.18.
+    /// Since 1.18: 4 x 4 x 4 cells, indexed `(y * 4 + z) * 4 + x`, or since
+    /// 26.4 one for each block.
     biomes: Option<Container<Box<str>>>,
+    /// How many biomes the section keeps, 64 or 4,096.
+    biomes_len: usize,
 }
 
 /// The blocks and biomes of a chunk, read-only. Block states stored by their
@@ -152,6 +155,7 @@ impl ViewChunk {
                     }))
                 }),
                 biomes: s.biomes.as_ref().map(|b| container(b, |name| name.as_str().into())),
+                biomes_len: s.biomes.as_ref().map_or(0, PalettedContainer::len),
             })
             .collect();
         sections.sort_by_key(|s| s.y);
@@ -258,6 +262,7 @@ impl ViewChunk {
                     palette: palette.into_boxed_slice(),
                 })),
                 biomes: None,
+                biomes_len: 0,
             })
             .collect();
         sections.sort_by_key(|s| s.y);
@@ -280,6 +285,7 @@ impl ViewChunk {
                     indices: Packed::new(&s.indices, s.palette.len()),
                     palette: s.palette.into_boxed_slice(),
                 })),
+                biomes_len: s.biomes.as_ref().map_or(0, |(_, cells)| cells.len()),
                 biomes: s.biomes.map(|(names, cells)| Container {
                     indices: Packed::new(&cells, names.len()),
                     palette: names.into_iter().map(String::into_boxed_str).collect(),
@@ -343,9 +349,10 @@ impl ViewChunk {
             };
             return table.name_of(*ids.get(i)?);
         }
-        let biomes = self.section(y)?.biomes.as_ref()?;
+        let section = self.section(y)?;
+        let biomes = section.biomes.as_ref()?;
         let local_y = y.rem_euclid(16).unsigned_abs() as usize;
-        Some(biomes.get((local_y / 4 * 4 + z / 4) * 4 + x / 4))
+        Some(biomes.get(cubit_chunk::section_biome_index(section.biomes_len, x, local_y, z)))
     }
 }
 

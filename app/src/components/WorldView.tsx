@@ -3307,7 +3307,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onBiomeOnly={setBiomeOnly}
         biomes={biomes}
         biomeCellWords={CELL_WORDS[cellKind]}
-        biomeUnit={cellKind === 'cell' ? 'cell' : 'column'}
+        biomeUnit={cellKind === 'cell' || cellKind === 'block' ? cellKind : 'column'}
         era={world.era}
         biomeProblem={biomeTrouble}
         rows={rows}

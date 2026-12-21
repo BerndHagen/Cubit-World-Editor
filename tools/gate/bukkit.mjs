@@ -12,36 +12,15 @@
 // (paper/<version>/server.jar, checked by SHA-256); Paper fetches the
 // game's own server from Mojang on its first start. Uses the corpus's Java
 // for the same version, so that version's corpus world must be built.
-import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { blockIs, corpus, cubit, parseArgs, report, runGates, runServer, verify } from './lib.mjs';
+import { paperJar } from './paper.mjs';
 import { scratch } from './scratch.mjs';
 
 const { versions, negative, out } = parseArgs();
 const PORT = 25619;
-
-/** The latest stable Paper build of a version, downloaded once and checked. */
-async function paperJar(version) {
-  const dir = path.join(corpus, 'paper', version);
-  const jar = path.join(dir, 'server.jar');
-  const sumFile = path.join(dir, 'server.jar.sha256');
-  const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
-  if (existsSync(jar) && existsSync(sumFile) && sha256(jar) === readFileSync(sumFile, 'utf8').trim()) return jar;
-  const res = await fetch(`https://fill.papermc.io/v3/projects/paper/versions/${version}/builds/latest`, { headers: { 'User-Agent': 'cubit-gate' } });
-  if (!res.ok) throw new Error(`Paper has no build of ${version}: ${res.status}`);
-  const build = await res.json();
-  const download = build.downloads['server:default'];
-  const bytes = Buffer.from(await (await fetch(download.url, { headers: { 'User-Agent': 'cubit-gate' } })).arrayBuffer());
-  const got = createHash('sha256').update(bytes).digest('hex');
-  if (got !== download.checksums.sha256) throw new Error(`${download.name}: SHA-256 ${got}, expected ${download.checksums.sha256}`);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(jar, bytes);
-  writeFileSync(sumFile, `${got}\n`);
-  console.log(`  downloaded ${download.name} (build ${build.id})`);
-  return jar;
-}
 
 /** True when the folder holds a region file with chunks in it. */
 const hasRegions = (dir) => existsSync(dir) && readdirSync(dir).some((f) => f.endsWith('.mca') && statSync(path.join(dir, f)).size > 0);

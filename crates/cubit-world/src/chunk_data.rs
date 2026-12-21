@@ -63,7 +63,7 @@ pub struct SectionKinds {
     /// Its height in sections: blocks from `y * 16` up.
     pub y: i32,
     pub blocks: Vec<(BlockState, u32)>,
-    /// By name, in 4 x 4 x 4 cells; none before 1.18, where the chunk keeps numbers.
+    /// By name, in 4 x 4 x 4 cells (since 26.4 by block); none before 1.18, where the chunk keeps numbers.
     pub biomes: Vec<(String, u32)>,
 }
 

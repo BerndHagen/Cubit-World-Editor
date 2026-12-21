@@ -15,6 +15,8 @@ import { differingPixels, launchApp, resize } from './harness.mjs';
 const saves = process.env.CUBIT_SAVES;
 if (!saves) throw new Error('Set CUBIT_SAVES to a folder with copies of worlds');
 const worldFolder = process.argv[2] ?? 'BuildMuseum';
+/** What the palette's count ends in: the world's version, which a corpus world's folder is named after; BuildMuseum is of 1.21.11. */
+const inVersion = new RegExp(` in ${(/^[\d.]+$/.test(worldFolder) ? worldFolder : '1.21.11').replaceAll('.', '\\.')}$`);
 const out = path.resolve(process.argv[3] ?? path.join(os.tmpdir(), 'cubit-edit-check'));
 mkdirSync(out, { recursive: true });
 const copy = mkdtempSync(path.join(os.tmpdir(), 'cubit-edit-saves-'));
@@ -141,7 +143,7 @@ try {
   // The palette: the world's blocks with icons drawn from the game's textures.
   await page.waitForFunction(() => !!document.querySelector('.palette-grid .block-icon:not(.empty)'), null, { timeout: 30000 });
   const count = await page.locator('.palette-count').innerText();
-  check("The palette lists the blocks of the world's version", /^1[.,]\d{3} in 1\.21\.11$/.test(count), count);
+  check("The palette lists the blocks of the world's version", inVersion.test(count) && /^1[.,]\d{3} in /.test(count), count);
   const sheet = await page.evaluate(async () => {
     const icon = document.querySelector('.palette-grid .block-icon:not(.empty)');
     const url = /url\("?([^")]+)"?\)/.exec(icon?.style.backgroundImage ?? '')?.[1];
@@ -197,7 +199,7 @@ try {
   await category.selectOption({ label: 'Natural Blocks' });
   const natural = await options(2);
   const naturalCount = await page.locator('.palette-count').innerText();
-  check('A category shows its blocks, counted', natural.join(' ') === 'grass_block podzol' && /^[\d.,]+ of 1[.,]\d{3} in 1\.21\.11$/.test(naturalCount), `${natural.join(' ')}; ${naturalCount}`);
+  check('A category shows its blocks, counted', natural.join(' ') === 'grass_block podzol' && inVersion.test(naturalCount) && /^[\d.,]+ of 1[.,]\d{3} in /.test(naturalCount), `${natural.join(' ')}; ${naturalCount}`);
   await category.selectOption({ label: 'Not in the inventory' });
   const outside = await page.locator('.palette-grid [role="option"]').evaluateAll((o) => o.map((x) => x.getAttribute('title')));
   check('Water, fire and wall torches are among the blocks outside the tabs', ['water', 'fire', 'wall_torch'].every((b) => outside.includes(b)) && !outside.includes('stone'), `${outside.length} blocks`);

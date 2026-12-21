@@ -370,7 +370,7 @@ Usage:
       biome <x1> <y1> <z1> <x2> <y2> <z2> <biome> [only <biomes>] [nether|end]
                                 set the biome of every biome cell the box
                                 reaches (4 x 4 x 4 blocks, a column before
-                                1.15), only where it is one of the biomes
+                                1.15, one block since 26.4), only where it is one of the biomes
                                 given, such as only plains,forest
       preview <command> ...     count what fill, replace, paste, import or
                                 one of the commands above would change

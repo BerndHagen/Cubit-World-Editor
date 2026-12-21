@@ -107,6 +107,7 @@ const BLOCK_TABLES: &[(i32, &str)] = &[
     (4790, include_str!("../data/4790.blocks.txt")),
     (4903, include_str!("../data/4903.blocks.txt")),
     (5023, include_str!("../data/5023.blocks.txt")),
+    (5141, include_str!("../data/5141.blocks.txt")),
 ];
 
 /// A block of a version: its properties, each with its values, the default first.
@@ -152,7 +153,7 @@ fn parse_blocks(text: &'static str) -> Blocks {
 /// items, rules or biomes, so a world of any release of the line has those
 /// of its last (a world of 1.16.1 has blackstone, which 1.15.2 has not).
 /// Snapshots before the first release stay with the version before.
-const LINES: [(i32, i32); 15] = [
+const LINES: [(i32, i32); 16] = [
     (1519, 1631), // 1.13
     (1952, 1976), // 1.14
     (2225, 2230), // 1.15
@@ -168,6 +169,7 @@ const LINES: [(i32, i32); 15] = [
     (4435, 4440), // 1.21.6
     (4554, 4556), // 1.21.9
     (4786, 4790), // 26.1
+    (5136, 5141), // 26.4
 ];
 
 /// The version whose tables a world at `data_version` goes by: see [`LINES`].
@@ -306,6 +308,7 @@ const BLOCK_ENTITY_TABLES: &[(i32, &str)] = &[
     (4790, include_str!("../data/4790.block-entities.txt")),
     (4903, include_str!("../data/4903.block-entities.txt")),
     (5023, include_str!("../data/5023.block-entities.txt")),
+    (5141, include_str!("../data/5141.block-entities.txt")),
 ];
 
 type BlockEntities = HashMap<&'static str, Option<&'static str>>;
@@ -372,6 +375,7 @@ const CREATIVE_TAB_TABLES: &[(i32, &str)] = &[
     (4790, include_str!("../data/4790.creative-tabs.txt")),
     (4903, include_str!("../data/4903.creative-tabs.txt")),
     (5023, include_str!("../data/5023.creative-tabs.txt")),
+    (5141, include_str!("../data/5141.creative-tabs.txt")),
 ];
 
 fn parse_creative_tabs(text: &'static str) -> Vec<CreativeTab> {
@@ -426,6 +430,7 @@ const BIOME_TABLES: &[(i32, &str)] = &[
     (4790, include_str!("../data/4790.biomes.txt")),
     (4903, include_str!("../data/4903.biomes.txt")),
     (5023, include_str!("../data/5023.biomes.txt")),
+    (5141, include_str!("../data/5141.biomes.txt")),
 ];
 
 /// The biomes of a game version: their names, and before 1.18 the numeric
@@ -502,6 +507,7 @@ mod tests {
     use super::*;
 
     const V26_3: i32 = 5023;
+    const V26_4_1: i32 = 5141;
 
     #[test]
     fn a_world_of_any_patch_has_the_blocks_of_its_line() {
@@ -514,6 +520,8 @@ mod tests {
             (3105, "minecraft:mud", true), // 1.19
             (1952, "minecraft:bamboo", true),
             (3463, "minecraft:cherry_log", true),
+            (5023, "minecraft:icicle", false),
+            (5136, "minecraft:icicle", true), // 26.4
         ] {
             assert_eq!(knows(version, block), has, "{block} at {version}");
         }
@@ -600,7 +608,7 @@ mod tests {
         // A world between tables gets the next newer one; one older than all, the oldest.
         assert_eq!(creative_tabs(3465).as_ptr(), creative_tabs(3839).as_ptr());
         assert_eq!(creative_tabs(1631).as_ptr(), creative_tabs(1976).as_ptr());
-        assert_eq!(creative_tabs(9999).as_ptr(), creative_tabs(V26_3).as_ptr());
+        assert_eq!(creative_tabs(9999).as_ptr(), creative_tabs(V26_4_1).as_ptr());
         for v in creative_tab_table_versions() {
             for tab in creative_tabs(v) {
                 assert!(tab.blocks.iter().all(|b| b.starts_with("minecraft:")), "{v} {}", tab.id);
@@ -653,7 +661,7 @@ mod tests {
 
     #[test]
     fn each_world_uses_the_nearest_table() {
-        assert_eq!(table_versions().last(), Some(V26_3));
+        assert_eq!(table_versions().last(), Some(V26_4_1));
         // A 26.3 snapshot world uses the 26.2 table, a newer one the newest.
         assert!(default_properties(ID_PALETTE, "minecraft:oak_log").is_some());
         assert!(default_properties(i32::MAX, "minecraft:oak_log").is_some());

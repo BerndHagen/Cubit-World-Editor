@@ -587,9 +587,10 @@ impl<'a> Session<'a> {
         let by_column =
             bedrock && loaded.chunk.awaits_depths() || storage == Some(BiomeStorage::Cells) && overworld;
         Some(match storage? {
-            BiomeStorage::Columns => [p[0], 0, p[2]],
-            _ if by_column => [p[0].div_euclid(4), 0, p[2].div_euclid(4)],
-            _ => p.map(|v| v.div_euclid(4)),
+            BiomeStorage::Cells | BiomeStorage::Sections if by_column => {
+                [p[0].div_euclid(4), 0, p[2].div_euclid(4)]
+            }
+            storage => storage.place(p),
         })
     }
 

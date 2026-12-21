@@ -631,6 +631,39 @@ fn biomes_are_set_in_each_storage_and_written_back() {
     assert_eq!(back.biome(0, -48, 0), Some("minecraft:plains"));
     assert_eq!(back.stored_biome(5, -40, 9), Some(StoredBiome::Name("minecraft:desert")));
 
+    // Since 26.4: a name for each block, and `status` for `Status`.
+    let mut doc = flat_chunk();
+    let root = doc.tag.as_compound_mut().unwrap();
+    root.insert("DataVersion", Tag::Int(5141));
+    root.remove("Status");
+    root.insert("status", string("minecraft:full"));
+    let Some(Tag::List(sections)) = root.get_mut("sections") else { panic!() };
+    let mut section = sections.get_mut(1).unwrap();
+    let mut by_block = vec![0u16; 4096];
+    by_block[(3 * 16 + 9) * 16 + 5] = 1;
+    section
+        .as_compound_mut()
+        .unwrap()
+        .get_mut("biomes")
+        .and_then(Tag::as_compound_mut)
+        .unwrap()
+        .insert("data", Tag::LongArray(pack(&by_block, 1, Packing::Aligned).unwrap()));
+    let mut blocks = Chunk::from_nbt(doc.clone()).unwrap();
+    assert_eq!((blocks.biome_storage(), blocks.is_finished()), (Some(BiomeStorage::Blocks), true));
+    assert_eq!(bytes(&blocks.to_nbt(Encode::All).unwrap()), bytes(&doc));
+    assert_eq!(blocks.stored_biome(5, -45, 9), Some(StoredBiome::Name("minecraft:river")));
+    assert_eq!(blocks.biome(4, -45, 9), Some("minecraft:plains"));
+    // A section of one biome has no data to tell its form by; its version does.
+    assert!(blocks.set_biome(5, -62, 9, StoredBiome::Name("minecraft:desert")));
+    let back = Chunk::from_nbt(blocks.to_nbt(Encode::Changed).unwrap()).unwrap();
+    assert_eq!(back.biome(5, -62, 9), Some("minecraft:desert"));
+    for (x, y, z) in [(4, -62, 9), (6, -62, 9), (5, -63, 9), (5, -61, 9), (5, -62, 8), (5, -62, 10)] {
+        assert_eq!(back.biome(x, y, z), Some("minecraft:plains"), "{x} {y} {z}");
+    }
+    // A snapshot of 26.4, whose number says nothing of it, is told by its data.
+    doc.tag.as_compound_mut().unwrap().insert("DataVersion", Tag::Int(5100));
+    assert_eq!(Chunk::from_nbt(doc).unwrap().biome_storage(), Some(BiomeStorage::Blocks));
+
     // 1.15 to 1.17: numbers in cells from height 0.
     let mut cells = Chunk::from_nbt(level_chunk(2230)).unwrap();
     assert_eq!(cells.biome_storage(), Some(BiomeStorage::Cells));

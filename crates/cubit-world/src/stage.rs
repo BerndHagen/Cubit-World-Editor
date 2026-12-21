@@ -233,7 +233,7 @@ fn block_of(chunk: &Chunk, [x, y, z]: [i32; 3], version: i32) -> Option<BlockSta
 /// these heights; whether that changed anything. A chunk from before 1.18
 /// stores its version's number for it.
 fn set_biome(chunk: &mut Chunk, [x, z]: [usize; 2], y: i32, layers: Option<&[i32]>, name: &str) -> bool {
-    let biome = if chunk.biome_storage() == Some(cubit_chunk::BiomeStorage::Sections) {
+    let biome = if chunk.biome_storage().is_some_and(cubit_chunk::BiomeStorage::named) {
         cubit_chunk::StoredBiome::Name(name)
     } else {
         match cubit_registry::biomes(chunk.data_version()).id_of(name) {
@@ -246,6 +246,20 @@ fn set_biome(chunk: &mut Chunk, [x, z]: [usize; 2], y: i32, layers: Option<&[i32
         Some(layers) => layers.iter().filter(|layer| chunk.set_biome(x, **layer, z, biome)).count() > 0,
         None => chunk.set_biome(x, y, z, biome),
     }
+}
+
+/// What `name`, a biome of chunk `from`, is called in the version of `to`;
+/// `None` where that version does not have it. A data pack's biome keeps its
+/// name where biomes are stored by name.
+fn biome_for(name: &str, from: &Chunk, to: &Chunk, dimension: Dimension) -> Option<String> {
+    let version = to.data_version();
+    let named = to.biome_storage().is_some_and(cubit_chunk::BiomeStorage::named);
+    if from.data_version() == version || (named && !name.starts_with("minecraft:")) {
+        return Some(name.to_owned());
+    }
+    let table = cubit_registry::biomes(version);
+    let (found, same) = crate::substitutes::biome(name, dimension, &|n| table.knows(n));
+    same.then_some(found)
 }
 
 /// The biome at a position of a chunk, by name.
@@ -366,7 +380,8 @@ pub struct BackupCopy {
     pub absent: Vec<ChunkPos>,
     /// The backup's game version, as its data version.
     pub data_version: i32,
-    /// Where asked for: the region's chunks, to take their biomes from.
+    /// The region's chunks, to take their biomes from: a backup's always,
+    /// another world's where asked for.
     pub biomes: Option<Arc<SourceBiomes>>,
 }
 
@@ -2742,8 +2757,15 @@ impl Stage {
                     chunk.legacy_biomes().map_or(0, |ids| i32::try_from(ids.len() / 16).unwrap_or(0));
                 (0..layers).map(|n| n * 4).collect()
             };
+            // What one biome covers: the block, the cell or the column.
+            let biome_place = |at: [i32; 3]| {
+                let place = storage.unwrap_or(cubit_chunk::BiomeStorage::Sections).place(at);
+                if by_column { [place[0], 0, place[2]] } else { place }
+            };
             let mut biome_cells: HashSet<[i32; 3]> = HashSet::new();
             let mut biome_changes = 0u64;
+            // A restore's biomes by the name the source has them, and as this chunk's version calls them.
+            let mut restored_biomes: HashMap<String, Option<String>> = HashMap::new();
             if let Some(made) = made {
                 for (_, ([x, y, z], name)) in made.chunks.get(&(cx, cz)).into_iter().flat_map(|c| &c.biomes) {
                     let name = made.biome_names.get(*name as usize).map_or("", String::as_str);
@@ -2788,28 +2810,26 @@ impl Stage {
                                     continue;
                                 };
                                 blocks.push(([x, y, z], state));
-                                // A restore of generated land takes its biomes too, each cell once.
+                                // A restore takes the biomes too, each cell once.
                                 if let Edit::Restore { biomes: Some(source), .. } = &op.edit
                                     && let Some(from) = source.0.get(&(cx, cz))
                                 {
-                                    let key = match storage {
-                                        Some(cubit_chunk::BiomeStorage::Columns) => [x, 0, z],
-                                        _ if by_column => [x.div_euclid(4), 0, z.div_euclid(4)],
-                                        _ => [x.div_euclid(4), y.div_euclid(4), z.div_euclid(4)],
-                                    };
+                                    let key = biome_place([x, y, z]);
                                     if biome_cells.insert(key) {
                                         let (lx, lz) = (local(x), local(z));
                                         let read_at = if by_column { 0 } else { y };
-                                        if let Some(biome) = from.stored_biome(lx, read_at, lz) {
-                                            if by_column {
-                                                let mut any = false;
-                                                for &layer in &column_layers {
-                                                    any |= chunk.set_biome(lx, layer, lz, biome);
-                                                }
-                                                biome_changes += u64::from(any);
-                                            } else if chunk.set_biome(lx, y, lz, biome) {
-                                                biome_changes += 1;
-                                            }
+                                        let was = biome_of(from, [x, read_at, z]).and_then(|name| {
+                                            restored_biomes
+                                                .entry(name)
+                                                .or_insert_with_key(|name| {
+                                                    biome_for(name, from, &chunk, op.dimension)
+                                                })
+                                                .clone()
+                                        });
+                                        if let Some(name) = was {
+                                            let layers = by_column.then_some(column_layers.as_slice());
+                                            let set = set_biome(&mut chunk, [lx, lz], y, layers, &name);
+                                            biome_changes += u64::from(set);
                                         }
                                     }
                                 }
@@ -2858,11 +2878,7 @@ impl Stage {
                             (Edit::Biome { .. }, _) => {
                                 // Each cell (or column) once, from the first of its blocks the region holds.
                                 let Some(target) = &biome_edit else { continue };
-                                let key = match storage {
-                                    Some(cubit_chunk::BiomeStorage::Columns) => [x, 0, z],
-                                    _ if by_column => [x.div_euclid(4), 0, z.div_euclid(4)],
-                                    _ => [x.div_euclid(4), y.div_euclid(4), z.div_euclid(4)],
-                                };
+                                let key = biome_place([x, y, z]);
                                 if !biome_cells.insert(key) {
                                     continue;
                                 }
@@ -3684,7 +3700,7 @@ impl Stage {
                     old.world_version, self.world_version
                 )));
             }
-            self.copy_out(old, dimension, region, false, progress)
+            self.copy_out(old, dimension, region, true, progress)
         })();
         remove_dir(&work)?;
         copied

@@ -285,8 +285,8 @@
   position: absolute;
   top: 12px;
   right: 12px;
-  /* Its head, foot and legend (three rows at most) take up to 126 px below the square map; all of it stays in the view. */
-  width: clamp(200px, calc(100cqh - 150px), 300px);
+  /* Its head, foot and legend (four rows at most) take up to 146 px beside the square map; all of it stays in the view. */
+  width: clamp(200px, calc(100cqh - 170px), 300px);
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -442,6 +442,33 @@
 
 .world-map-legend-more {
   grid-column: 1 / -1;
+}
+
+/* A low view: the legend stands beside the map, not below it. */
+@container (max-height: 380px) {
+  .world-map {
+    display: grid;
+    grid-template-columns: clamp(140px, calc(100cqh - 80px), 230px) auto;
+    width: auto;
+  }
+
+  .world-map-head {
+    grid-column: 1 / -1;
+  }
+
+  .world-map-body,
+  .world-map-foot {
+    grid-column: 1;
+  }
+
+  .world-map-legend {
+    grid-area: 2 / 2 / span 2;
+    width: 160px;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
 }
 
 /* What the pointer is over on the map. */

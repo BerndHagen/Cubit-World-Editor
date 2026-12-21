@@ -26,8 +26,8 @@ pub mod packed;
 
 pub use block::{BlockState, ID_PALETTE};
 pub use chunk::{
-    BiomeStorage, Chunk, Encode, FLATTENING, Heightmap, Layout, SECTION_BIOMES, SECTION_BLOCKS, Section,
-    StoredBiome,
+    BLOCK_BIOMES, BiomeStorage, Chunk, Encode, FLATTENING, Heightmap, Layout, SECTION_BIOMES, SECTION_BLOCKS,
+    Section, StoredBiome, section_biome_index,
 };
 pub use container::PalettedContainer;
 pub use entities::{BlockEntity, Entity, EntityChunk};

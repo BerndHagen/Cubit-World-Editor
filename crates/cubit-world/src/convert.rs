@@ -30,7 +30,7 @@ use std::sync::Mutex;
 
 use cubit_anvil::{ChunkIndex, Compression, RegionBuilder, StoredChunk};
 use cubit_bedrock as bedrock;
-use cubit_chunk::{BlockState, Chunk, Encode, EntityChunk, PalettedContainer, StoredBiome};
+use cubit_chunk::{BiomeStorage, BlockState, Chunk, Encode, EntityChunk, PalettedContainer, StoredBiome};
 use cubit_nbt::{Compound, Flavor, List, NamedTag, Tag, TagKind};
 use cubit_registry::{Collision, PlacedBlockEntity};
 
@@ -141,6 +141,7 @@ const TEMPLATES: &[(i32, Files)] = &[
     (4790, template!("4790", split)),
     (4903, template!("4903", split)),
     (5023, template!("5023", split)),
+    (5141, template!("5141", split)),
 ];
 /// The seed the templates' worlds were made with; every place that keeps it gets the source's.
 const TEMPLATE_SEED: i64 = 1_747_564_154;
@@ -633,7 +634,13 @@ impl Conversion<'_> {
             let (x, z) = (i % 4 * 4, i / 4 % 4 * 4);
             let y = low + i32::try_from(i / 16).unwrap_or(0) * 4;
             if !table.numeric() {
-                chunk.set_biome(x, y, z, StoredBiome::Name(name));
+                // Since 26.4 every block has its own: the whole cell gets it.
+                let side = if chunk.biome_storage() == Some(BiomeStorage::Blocks) { 4 } else { 1 };
+                for dy in 0..i32::try_from(side).unwrap_or(1) {
+                    for (dx, dz) in (0..side * side).map(|n| (n % side, n / side)) {
+                        chunk.set_biome(x + dx, y + dy, z + dz, StoredBiome::Name(name));
+                    }
+                }
                 continue;
             }
             let Some(id) = table.id_of(name) else { continue };
@@ -1047,7 +1054,10 @@ fn empty_chunk(version: i32, (low, high): (i32, i32), cx: i32, cz: i32, inhabite
         shared.extend([
             ("DataVersion", Tag::Int(version)),
             ("yPos", Tag::Int(low / 16)),
-            ("Status", text(if version >= 3454 { "minecraft:full" } else { "full" })),
+            (
+                if version >= cubit_chunk::BLOCK_BIOMES { "status" } else { "Status" },
+                text(if version >= 3454 { "minecraft:full" } else { "full" }),
+            ),
             ("sections", list(sections)?),
             ("block_entities", compounds()),
             ("block_ticks", compounds()),

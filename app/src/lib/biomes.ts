@@ -6,9 +6,10 @@
 import type { BiomeOperation, Dimension, RegionSpec } from '../shared/api';
 import { maskItems } from './edit.ts';
 
-/** The first data versions of 1.15 (biomes in 4 x 4 x 4 cells) and 1.18 (biomes by name, read by height everywhere). */
+/** The first data versions of 1.15 (biomes in 4 x 4 x 4 cells), 1.18 (biomes by name, read by height everywhere) and 26.4 (a biome for each block). */
 export const BIOME_CELLS = 2225;
 export const BIOME_NAMES = 2860;
+export const BIOME_BLOCKS = 5136;
 
 /** A biome id as typed: `desert` is `minecraft:desert`. */
 export function biomeId(text: string): string {
@@ -78,16 +79,18 @@ export function togglePin(pins: Pins, id: string): Pins {
   return { slots, order: [...order, id] };
 }
 
-/** What one biome changes in a world: a column, a 4 x 4 column (the overworld of 1.15 to 1.17, which the game reads by column) or a 4 x 4 x 4 cell. */
-export function biomeCell(dataVersion: number | undefined, dimension: Dimension): 'column' | 'column4' | 'cell' {
+/** What one biome changes in a world: a column, a 4 x 4 column (the overworld of 1.15 to 1.17, which the game reads by column), a 4 x 4 x 4 cell, or since 26.4 a block. */
+export function biomeCell(dataVersion: number | undefined, dimension: Dimension): 'column' | 'column4' | 'cell' | 'block' {
+  if (dataVersion !== undefined && dataVersion >= BIOME_BLOCKS) return 'block';
   if (dataVersion === undefined || dataVersion >= BIOME_NAMES) return 'cell';
   if (dataVersion < BIOME_CELLS) return 'column';
   return dimension === 'overworld' ? 'column4' : 'cell';
 }
 
-export const CELL_WORDS: Record<'column' | 'column4' | 'cell', string> = {
+export const CELL_WORDS: Record<'column' | 'column4' | 'cell' | 'block', string> = {
   column: 'This version keeps a biome per block column: every column the selection reaches changes, top to bottom.',
   column4: 'This version keeps biomes in 4 x 4 x 4 cells but reads the overworld by column: every 4 x 4 column the selection reaches changes, top to bottom.',
+  block: 'Every block has a biome of its own: those in the selection change.',
   cell: 'Biomes are kept in 4 x 4 x 4 cells: every cell the selection reaches changes.',
 };
 

@@ -34,6 +34,7 @@ const NAMES: Record<string, string> = {
   zPos: 'Chunk Z',
   yPos: 'Lowest section',
   Status: 'How far the game made it',
+  status: 'How far the game made it',
   LastUpdate: 'Last saved, in game ticks',
   InhabitedTime: 'Time players spent here',
   isLightOn: 'Light worked out',

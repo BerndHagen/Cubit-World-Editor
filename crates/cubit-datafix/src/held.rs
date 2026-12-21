@@ -434,9 +434,9 @@ pub(crate) fn entities_inside(data: &mut Compound, span: Span, report: &mut Repo
     let one = |spawn: &mut Tag, report: &mut Report| {
         let Tag::Compound(c) = spawn else { return };
         if let Some(Tag::Compound(inner)) = c.get_mut("entity") {
-            steps::entity(inner, span, report);
+            with_riders(inner, span, report);
         } else if c.contains_key("id") {
-            steps::entity(c, span, report);
+            with_riders(c, span, report);
         }
     };
     if spawns(data) {
@@ -459,6 +459,13 @@ pub(crate) fn entities_inside(data: &mut Compound, span: Span, report: &mut Repo
             }
         });
     }
+}
+
+/// An entity held in other data, and those riding it; the items of all of
+/// them are converted with what holds them.
+fn with_riders(e: &mut Compound, span: Span, report: &mut Report) {
+    each(e, "Passengers", |rider| with_riders(rider, span, report));
+    steps::entity(e, span, report);
 }
 
 /// Changes each compound of a list in place.

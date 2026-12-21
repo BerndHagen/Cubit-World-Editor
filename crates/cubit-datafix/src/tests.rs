@@ -722,6 +722,23 @@ fn numbers_in_text_come_back_as_numbers() {
     );
 }
 
+/// A map of 1.9.4 has spawners of a mob riding another, both armoured: the
+/// rider is upgraded as the one it rides.
+#[test]
+fn the_rider_of_what_a_spawner_makes_is_upgraded_too() {
+    let mut spawner = parsed(
+        r#"{id:"minecraft:mob_spawner",SpawnData:{id:"minecraft:spider",Passengers:[{id:"minecraft:skeleton",Attributes:[{Name:"generic.maxHealth",Base:40.0d}],ArmorItems:[{},{},{},{id:"minecraft:iron_helmet",Count:1b,tag:{Damage:0}}],HandItems:[{},{}]}]}}"#,
+    );
+    block_entity(&mut spawner, 1631, 5023, &mut Report::default());
+    let spawned = spawner.get_compound("SpawnData").unwrap().get_compound("entity").unwrap();
+    let rider = spawned.get_list("Passengers").unwrap().items()[0].as_compound().unwrap();
+    let helmet = rider.get_compound("equipment").unwrap().get_compound("head").unwrap();
+    assert_eq!((helmet.get_str("id"), helmet.get_i64("count")), (Some("minecraft:iron_helmet"), Some(1)));
+    let health = rider.get_list("attributes").unwrap().items()[0].as_compound().unwrap();
+    assert_eq!(health.get_str("id"), Some("minecraft:max_health"));
+    assert!(!rider.contains_key("ArmorItems") && !rider.contains_key("Attributes"));
+}
+
 /// `AbstractArrowPickupFix`, as 26.3 upgraded a real world of 1.2.5: an arrow
 /// a skeleton shot (`player` 0) is none to pick up.
 #[test]

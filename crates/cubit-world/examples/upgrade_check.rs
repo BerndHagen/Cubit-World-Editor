@@ -179,7 +179,10 @@ fn unlike(path: &str, to: i32, ours: Option<&Tag>, game: Option<&Tag>, out: &mut
         return;
     }
     // A zombie villager of before 1.10 the game gives the job before its own: Cubit keeps the one it had.
-    if path == "minecraft:zombie_villager.VillagerData.profession" || tag == "VillagerProfession" {
+    // So it does with one a spawner makes, at random.
+    let spawned =
+        path.starts_with("minecraft:mob_spawner.Spawn") && path.ends_with("VillagerData.profession");
+    if path == "minecraft:zombie_villager.VillagerData.profession" || tag == "VillagerProfession" || spawned {
         return;
     }
     // Within `with` the game leaves a hover and a click in the form nothing reads since 1.21.5.
@@ -267,6 +270,12 @@ fn unlike(path: &str, to: i32, ours: Option<&Tag>, game: Option<&Tag>, out: &mut
             })
             .eq(b.iter())
     {
+        return;
+    }
+    // An item by its number in a world that names them (an editor's work): the game's upgrade
+    // passes it by and it is lost, Cubit names it.
+    let id = |t: Option<&Tag>| t.and_then(Tag::as_compound).and_then(|c| c.get("id").cloned());
+    if matches!((id(ours), id(game)), (Some(Tag::String(_)), Some(Tag::Short(_) | Tag::Int(_)))) {
         return;
     }
     match (ours, game) {
@@ -386,6 +395,13 @@ fn main() {
             left += 1;
             continue;
         };
+        // An upgrade that broke off leaves chunks half way, in the form of a snapshot of 1.13.
+        if ours.data_version() == cubit_datafix::legacy::FLATTENED
+            && theirs.data_version() < cubit_datafix::legacy::FLATTENED
+        {
+            left += 1;
+            continue;
+        }
         // A chunk 1.12 had not lit the game keeps as "empty", to make anew: Cubit shows what 1.12
         // kept. (Since 1.18 every older chunk is "empty" too, with the land under it still to make.)
         let deepened =

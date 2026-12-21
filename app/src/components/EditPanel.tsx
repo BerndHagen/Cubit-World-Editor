@@ -91,6 +91,8 @@ interface Props {
   onHeightmap(picture: HeightmapPicture | null): void;
   /** Something is copied: the clipboard brush can stamp it. */
   hasClipboard: boolean;
+  /** Whether the copy holds biomes. */
+  copyHasBiomes: boolean;
   /** The blocks smoothing takes as ground; empty for every block but air. */
   ground: string;
   onGround(ground: string): void;
@@ -268,6 +270,9 @@ interface Props {
   onMirror(mirror: MirrorChoice): void;
   includeAir: boolean;
   onIncludeAir(include: boolean): void;
+  /** Whether a paste, stack or move sets the copy's biomes too. */
+  withBiomes: boolean;
+  onWithBiomes(include: boolean): void;
   /** Whether the paste shows see-through before it is applied, and how that went. */
   showGhost: boolean;
   onShowGhost(show: boolean): void;
@@ -876,6 +881,12 @@ export function EditPanel(props: Props) {
           <input type="checkbox" checked={props.includeAir} onChange={(e) => props.onIncludeAir(e.target.checked)} />
           Paste air too, clearing what is there
         </label>
+        {clip.biomes && (
+          <label className="checkbox">
+            <input type="checkbox" checked={props.withBiomes} onChange={(e) => props.onWithBiomes(e.target.checked)} />
+            Paste the biomes too
+          </label>
+        )}
         <label className="checkbox">
           <input type="checkbox" checked={props.showGhost} onChange={(e) => props.onShowGhost(e.target.checked)} />
           Show the blocks see-through before applying
@@ -907,6 +918,10 @@ export function EditPanel(props: Props) {
       <label className="checkbox edit-option">
         <input type="checkbox" checked={props.stackAir} onChange={(e) => props.onStackAir(e.target.checked)} />
         Stack air too, clearing what is there
+      </label>
+      <label className="checkbox">
+        <input type="checkbox" checked={props.withBiomes} onChange={(e) => props.onWithBiomes(e.target.checked)} />
+        Stack the biomes too
       </label>
       {bounds && (
         <p className="edit-meta">
@@ -1352,6 +1367,10 @@ export function EditPanel(props: Props) {
           Move air too, clearing what is there
         </label>
         <label className="checkbox">
+          <input type="checkbox" checked={props.withBiomes} onChange={(e) => props.onWithBiomes(e.target.checked)} />
+          Move the biomes too
+        </label>
+        <label className="checkbox">
           <input type="checkbox" checked={props.moveFollow} onChange={(e) => props.onMoveFollow(e.target.checked)} />
           The selection follows the blocks
         </label>
@@ -1759,6 +1778,12 @@ export function EditPanel(props: Props) {
                         <input type="checkbox" checked={props.includeAir} onChange={(e) => props.onIncludeAir(e.target.checked)} />
                         The copy's air replaces what is there
                       </label>
+                      {props.copyHasBiomes && (
+                        <label className="checkbox">
+                          <input type="checkbox" checked={props.withBiomes} onChange={(e) => props.onWithBiomes(e.target.checked)} />
+                          Stamp the biomes too
+                        </label>
+                      )}
                     </>,
                   )
                 : brush.action === 'extinguish'
@@ -2014,6 +2039,12 @@ export function EditPanel(props: Props) {
               ) : (
                 <>
                   <strong>{formatCount(preview.blocks)}</strong> {preview.blocks === 1 ? 'block' : 'blocks'}
+                  {preview.biomes > 0 && (
+                    <>
+                      {preview.entities > 0 ? ', ' : ' and '}
+                      <strong>{formatCount(preview.biomes)}</strong> biome {props.biomeUnit}{preview.biomes === 1 ? '' : 's'}
+                    </>
+                  )}
                 </>
               )}
               {preview.entities > 0 && (

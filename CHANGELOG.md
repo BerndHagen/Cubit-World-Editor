@@ -7,6 +7,8 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 ### Added
 
 - Minecraft 26.4 and 26.4.1. 26.4 stores a biome for each block, where every version since 1.18 kept one for 4 x 4 x 4 blocks, and names how far a chunk is made differently: Cubit 0.2.0 took every chunk of such a world for one not generated yet, so it showed no land and changed nothing. Cubit reads and writes the new form, sets biomes block by block there, draws the 25 new blocks, and converts Bedrock worlds to 26.4.1. Checked with the 26.4.1 server, and against its own upgrade of a 26.3 world: 10,092 chunks without a difference. Still 26.3's: the item list, enchantments, game rules, block tags in masks and which blocks a player stands on, so 26.4's new items and blocks are missing there.
+- Copies hold their biomes. A paste, a stack, a move and the brush that stamps the copy set them where you ask for it, `.schem` files keep them, and those of WorldEdit's files are read. Checked with WorldEdit itself in both directions, on 26.3 and 26.4.1.
+- `.litematic` files are now checked with Litematica itself, on 26.3 and 26.4.1: it reads each of the game's 1,511 structures from Cubit's files as the game reads the originals, and Cubit reads what Litematica saves.
 - Restoring a selection from a backup brings its biomes back too, by today's name where an update renamed them.
 
 ### Fixed

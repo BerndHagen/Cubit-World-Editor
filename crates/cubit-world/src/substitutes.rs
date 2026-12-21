@@ -304,6 +304,21 @@ pub fn biome(biome: &str, dimension: Dimension, knows: &dyn Fn(&str) -> bool) ->
     (ground.into_iter().find(|n| knows(n)).unwrap_or(ground[0]).to_owned(), false)
 }
 
+/// What `name`, a biome of version `from`, is called at `to`; `None` where
+/// that version does not have it. A data pack's biome keeps its name where
+/// biomes are stored by name.
+pub fn same_biome(name: &str, from: i32, to: i32) -> Option<String> {
+    /// The first data version of 1.18's biomes by name.
+    const NAMES: i32 = 2860;
+    if from == to || (to >= NAMES && !name.starts_with("minecraft:")) {
+        return Some(name.to_owned());
+    }
+    let table = cubit_registry::biomes(to);
+    // The dimension only picks a stand-in, which is not the same biome.
+    let (found, same) = biome(name, Dimension::Overworld, &|n| table.knows(n));
+    same.then_some(found)
+}
+
 /// Game rules renamed by Java 1.21.11, old then new; `true` where the new
 /// one says the opposite.
 const RULES: &[(&str, &str, bool)] = &[

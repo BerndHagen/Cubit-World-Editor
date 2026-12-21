@@ -245,6 +245,8 @@ pub struct StackOperation {
     /// A unit step: one of x, y, z is 1 or -1.
     pub direction: Vec<i32>,
     pub include_air: bool,
+    /// Whether the copy's biomes are set too; not when absent.
+    pub biomes: Option<bool>,
 }
 
 /// The most blocks a magic wand selects.
@@ -535,6 +537,8 @@ pub struct MoveOperation {
     pub by: Vec<i32>,
     /// Whether the moved air replaces what is at the new place.
     pub include_air: bool,
+    /// Whether its biomes come along; not when absent.
+    pub biomes: Option<bool>,
     /// What the region is left as where the moved blocks do not land; air when empty.
     pub leave: Vec<PatternEntry>,
 }
@@ -864,6 +868,8 @@ pub struct PasteOperation {
     pub mirror: String,
     /// Whether the copy's air replaces what is there.
     pub include_air: bool,
+    /// Whether the copy's biomes are set too; not when absent.
+    pub biomes: Option<bool>,
 }
 
 /// What the clipboard holds.
@@ -880,6 +886,8 @@ pub struct ClipboardInfo {
     /// Entities copied with the blocks: mobs, item frames, paintings, armor stands.
     pub entities: u32,
     pub data_version: i32,
+    /// Whether it holds biomes, which a paste can set.
+    pub biomes: bool,
     /// The structure file it was opened from; absent for a copy from a world.
     pub source: Option<String>,
 }
@@ -1025,6 +1033,7 @@ fn info(c: &Clipboard) -> ClipboardInfo {
         block_entities: u32::try_from(c.block_entity_count()).unwrap_or(u32::MAX),
         entities: u32::try_from(c.entity_count()).unwrap_or(u32::MAX),
         data_version: c.data_version(),
+        biomes: c.has_biomes(),
         source: lock(&SOURCE).clone(),
     }
 }
@@ -1156,7 +1165,8 @@ fn paste_operation(
         clipboard,
         transform,
         op.include_air,
-    ))
+    )
+    .with_biomes(op.biomes.unwrap_or(false)))
 }
 
 /// The block chunks among those an operation changed: what a view draws again.
@@ -1284,6 +1294,7 @@ struct StackSpec {
     count: u32,
     direction: [i32; 3],
     include_air: bool,
+    biomes: bool,
 }
 
 #[derive(Debug)]
@@ -1425,13 +1436,29 @@ struct MoveSpec {
     region: Region,
     by: [i32; 3],
     include_air: bool,
+    biomes: bool,
     leave: Pattern,
+}
+
+/// A region copied, its biomes too where they are to go along.
+fn copied(
+    stage: &Stage,
+    dimension: Dimension,
+    region: &Region,
+    biomes: bool,
+    progress: &Progress,
+) -> cubit_world::Result<cubit_world::clipboard::Clipboard> {
+    if biomes {
+        stage.copy_with_biomes(dimension, region, progress)
+    } else {
+        stage.copy_region(dimension, region, progress)
+    }
 }
 
 impl MoveSpec {
     /// The move as an operation: the region copied as the stage has it now.
     fn operation(&self, stage: &Stage, progress: &Progress) -> cubit_world::Result<Operation> {
-        let clipboard = Arc::new(stage.copy_region(self.dimension, &self.region, progress)?);
+        let clipboard = Arc::new(copied(stage, self.dimension, &self.region, self.biomes, progress)?);
         Operation::move_region(
             self.name.clone(),
             self.dimension,
@@ -1441,6 +1468,7 @@ impl MoveSpec {
             self.include_air,
             self.leave.clone(),
         )
+        .map(|op| op.with_biomes(self.biomes))
         .ok_or_else(|| cubit_world::Error::Edit { reason: "the region holds no blocks".into() })
     }
 }
@@ -1453,7 +1481,7 @@ impl StackSpec {
             .region
             .bounds()
             .ok_or_else(|| cubit_world::Error::Edit { reason: "the region holds no blocks".into() })?;
-        let clipboard = Arc::new(stage.copy_region(self.dimension, &self.region, progress)?);
+        let clipboard = Arc::new(copied(stage, self.dimension, &self.region, self.biomes, progress)?);
         let size = [0, 1, 2].map(|i| bounds.max[i] - bounds.min[i] + 1);
         let step = [0, 1, 2].map(|i| self.direction[i] * size[i]);
         let first = [0, 1, 2].map(|i| bounds.min[i] + step[i]);
@@ -1466,7 +1494,8 @@ impl StackSpec {
             clipboard,
             Transform::IDENTITY,
             self.include_air,
-        ))
+        )
+        .with_biomes(self.biomes))
     }
 }
 
@@ -1669,7 +1698,7 @@ impl Task for CopyTask {
         let mut stage = self.stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (_guard, progress) = RunningGuard::start(&self.running);
         let cancelled = CopyResult { clipboard: None, edit: None, cancelled: true };
-        let copy = match stage.copy_region(self.dimension, &self.region, &progress) {
+        let copy = match stage.copy_with_biomes(self.dimension, &self.region, &progress) {
             Ok(c) => Arc::new(c),
             Err(cubit_world::Error::Cancelled) => return Ok(cancelled),
             Err(e) => return Err(error(e)),
@@ -2181,6 +2210,7 @@ impl Editor {
             count: op.count.clamp(1, 256),
             direction,
             include_air: op.include_air,
+            biomes: op.biomes.unwrap_or(false),
         })
     }
 
@@ -2312,6 +2342,7 @@ impl Editor {
             region: region(&op.region, &self.wand)?,
             by: corner(&op.by, "by")?,
             include_air: op.include_air,
+            biomes: op.biomes.unwrap_or(false),
             leave,
         })
     }

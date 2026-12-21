@@ -313,6 +313,7 @@ export interface NativeClipboardInfo {
   blockEntities: number;
   entities: number;
   dataVersion: number;
+  biomes: boolean;
   /** The structure file it was opened from; absent for a copy from a world. */
   source?: string | null;
 }
@@ -341,6 +342,7 @@ export interface NativePasteOperation {
   quarters: number;
   mirror: 'none' | 'north_south' | 'east_west';
   includeAir: boolean;
+  biomes?: boolean;
 }
 
 export interface NativeCopyResult {
@@ -430,6 +432,7 @@ export interface NativeMoveOperation {
   region: NativeRegion;
   by: number[];
   includeAir: boolean;
+  biomes?: boolean;
   leave: { block: string; weight: number }[];
 }
 
@@ -448,6 +451,7 @@ export interface NativeStackOperation {
   count: number;
   direction: number[];
   includeAir: boolean;
+  biomes?: boolean;
 }
 
 export interface NativeEditor {

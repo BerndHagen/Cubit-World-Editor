@@ -264,7 +264,7 @@ export function movedBox(box: Box, by: Vec3): Box {
 }
 
 /** A move of the region `by` blocks; `leave` names what it leaves behind, empty for air. */
-export function moveOperation(dimension: Dimension, region: RegionSpec, by: Vec3, includeAir: boolean, leave: string): MoveOperation {
+export function moveOperation(dimension: Dimension, region: RegionSpec, by: Vec3, includeAir: boolean, leave: string, biomes = false): MoveOperation {
   const behind = maskItems(leave);
   return {
     name: `Move by ${by.join(' ')}${behind.length > 0 ? `, leaving ${behind.map((b) => b.replace(/^minecraft:/, '')).join(', ')}` : ''}`,
@@ -272,6 +272,7 @@ export function moveOperation(dimension: Dimension, region: RegionSpec, by: Vec3
     region,
     by: [...by],
     includeAir,
+    biomes,
     leave: behind.map((block) => ({ block, weight: 1 })),
   };
 }

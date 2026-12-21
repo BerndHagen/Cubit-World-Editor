@@ -695,6 +695,8 @@ export interface StackOperation {
   count: number;
   direction: [number, number, number];
   includeAir: boolean;
+  /** Whether its biomes are repeated too. */
+  biomes?: boolean;
 }
 
 /** A biome for the cells a region reaches, only where they are one of `only` when given. */
@@ -1044,6 +1046,8 @@ export interface MoveOperation {
   region: RegionSpec;
   by: [number, number, number];
   includeAir: boolean;
+  /** Whether its biomes come along. */
+  biomes?: boolean;
   leave: PatternEntry[];
 }
 
@@ -1074,6 +1078,8 @@ export interface ClipboardInfo {
   entities: number;
   /** The game version it was made in; a paste into a world of another one is translated (see ClipboardFit). */
   dataVersion: number;
+  /** Whether it holds biomes: a copy from a world does, of the files a .schem that kept them. */
+  biomes: boolean;
   /** The name of the world copied from, or of the structure file opened. */
   source: string;
   /** Whether it was opened from a structure file rather than copied from a world. */
@@ -1124,6 +1130,8 @@ export interface PasteOperation {
   mirror: 'none' | 'north_south' | 'east_west';
   /** Whether the copy's air replaces what is there. */
   includeAir: boolean;
+  /** Whether the copy's biomes are set too. */
+  biomes?: boolean;
 }
 
 /** What a copy or cut did: the clipboard afterwards (null when cancelled), and for a cut the edit. */

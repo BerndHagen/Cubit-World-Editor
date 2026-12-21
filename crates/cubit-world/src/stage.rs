@@ -45,11 +45,12 @@ use cubit_session::Change;
 use cubit_session::hash::{Digest, digest};
 
 use crate::chunk_data::{ChunkData, ChunkEdit, Part, PartData};
-use crate::clipboard::{Clipboard, MAX_BLOCKS, NOTHING, is_air};
+use crate::clipboard::{Clipboard, CopiedBiomes, MAX_BLOCKS, NOTHING, is_air};
 use crate::edit::{Replacement, rewrite_region};
 use crate::entity::Placer;
 use crate::place::place_in_chunk;
 use crate::region::{Region, touches};
+use crate::substitutes::same_biome;
 use crate::transform::{Mirror, Transform};
 use crate::{Dimension, Error, Layout, Result, data_version};
 
@@ -246,20 +247,6 @@ fn set_biome(chunk: &mut Chunk, [x, z]: [usize; 2], y: i32, layers: Option<&[i32
         Some(layers) => layers.iter().filter(|layer| chunk.set_biome(x, **layer, z, biome)).count() > 0,
         None => chunk.set_biome(x, y, z, biome),
     }
-}
-
-/// What `name`, a biome of chunk `from`, is called in the version of `to`;
-/// `None` where that version does not have it. A data pack's biome keeps its
-/// name where biomes are stored by name.
-fn biome_for(name: &str, from: &Chunk, to: &Chunk, dimension: Dimension) -> Option<String> {
-    let version = to.data_version();
-    let named = to.biome_storage().is_some_and(cubit_chunk::BiomeStorage::named);
-    if from.data_version() == version || (named && !name.starts_with("minecraft:")) {
-        return Some(name.to_owned());
-    }
-    let table = cubit_registry::biomes(version);
-    let (found, same) = crate::substitutes::biome(name, dimension, &|n| table.knows(n));
-    same.then_some(found)
 }
 
 /// The biome at a position of a chunk, by name.
@@ -756,6 +743,9 @@ pub struct Paste {
     pub transform: Transform,
     /// Whether the copy's air replaces what is there; without, it leaves it.
     pub include_air: bool,
+    /// Whether the copy's biomes are set too, where it holds them: at every
+    /// position of the copy, its air as well.
+    pub biomes: bool,
     /// The lowest corner of each copy placed: one for a paste, several for a
     /// stack. Where copies overlap, the later one wins.
     pub at: Vec<[i32; 3]>,
@@ -767,6 +757,16 @@ impl Operation {
     #[must_use]
     pub fn with_global_mask(mut self, mask: Option<Mask>) -> Self {
         self.global_mask = mask;
+        self
+    }
+
+    /// A paste, stack or move that sets the copy's biomes too, where `on`
+    /// (WorldEdit's `-b`); other operations are as they were.
+    #[must_use]
+    pub fn with_biomes(mut self, on: bool) -> Self {
+        if let Edit::Paste(paste) | Edit::Move { paste, .. } = &mut self.edit {
+            paste.biomes = on;
+        }
         self
     }
 
@@ -874,6 +874,7 @@ impl Operation {
             clipboard: copy.clipboard.clone(),
             transform: Transform::IDENTITY,
             include_air: true,
+            biomes: false,
             at: vec![selection.min],
         };
         let absent = copy.absent.iter().copied().collect();
@@ -1067,7 +1068,8 @@ impl Operation {
             [b.min[0].min(at[0]), b.min[1].min(at[1]), b.min[2].min(at[2])],
             [b.max[0].max(far[0]), b.max[1].max(far[1]), b.max[2].max(far[2])],
         );
-        let paste = Paste { clipboard, transform: Transform::IDENTITY, include_air, at: vec![at] };
+        let paste =
+            Paste { clipboard, transform: Transform::IDENTITY, include_air, biomes: false, at: vec![at] };
         Some(Self {
             global_mask: None,
             name: name.into(),
@@ -1134,7 +1136,7 @@ impl Operation {
             dimension,
             selection: Selection::between(at, far),
             region: Region::Box(Selection::between(at, far)),
-            edit: Edit::Paste(Paste { clipboard, transform, include_air, at: vec![at] }),
+            edit: Edit::Paste(Paste { clipboard, transform, include_air, biomes: false, at: vec![at] }),
         }
     }
 
@@ -1167,7 +1169,7 @@ impl Operation {
             dimension,
             selection,
             region: Region::Box(selection),
-            edit: Edit::Paste(Paste { clipboard, transform, include_air, at }),
+            edit: Edit::Paste(Paste { clipboard, transform, include_air, biomes: false, at }),
         }
     }
 
@@ -1733,6 +1735,112 @@ impl Stage {
         progress: &Progress,
     ) -> Result<Clipboard> {
         self.copy_region_from(dimension, region, &self.cache()?, progress)
+    }
+
+    /// [`Stage::copy_region`] with the biome of every position copied
+    /// (WorldEdit's `//copy -b`), for a paste that sets them too and for
+    /// structure files that hold them.
+    pub fn copy_with_biomes(
+        &self,
+        dimension: Dimension,
+        region: &Region,
+        progress: &Progress,
+    ) -> Result<Clipboard> {
+        let clip = self.copy_region(dimension, region, progress)?;
+        let biomes = self.copied_biomes(dimension, region, progress)?;
+        Ok(clip.with_biomes(biomes))
+    }
+
+    /// The biomes of a region's positions, as the game reads them there.
+    fn copied_biomes(
+        &self,
+        dimension: Dimension,
+        region: &Region,
+        progress: &Progress,
+    ) -> Result<Option<CopiedBiomes>> {
+        let Some(sel) = region.bounds() else { return Ok(None) };
+        let regions = self.cache()?;
+        let chunks: Vec<(i32, i32)> = sel.chunks().collect();
+        progress.begin(chunks.len());
+        // Per chunk, the names found and each position's, with its place in the box.
+        type Part = (Vec<String>, Vec<(usize, u16)>);
+        let [sx, sz] = [0, 2].map(|k| i64::from(sel.max[k] - sel.min[k] + 1));
+        let parts: Vec<Part> = parallel(&chunks, progress, true, |&(cx, cz)| {
+            let (mut names, mut cells): Part = Part::default();
+            let test = region.chunk_test(cx, cz);
+            if test.is_empty() {
+                return Ok((names, cells));
+            }
+            let Some(chunk) = self.current_chunk(dimension, cx, cz, &regions)? else {
+                return Ok((names, cells));
+            };
+            // The overworld of 1.15 to 1.17 is read by column, from its lowest cell.
+            let by_column = self.bedrock.is_some() && chunk.awaits_depths()
+                || chunk.biome_storage() == Some(cubit_chunk::BiomeStorage::Cells)
+                    && dimension == Dimension::Overworld;
+            let numbers = cubit_registry::biomes(chunk.data_version());
+            let mut last: Option<(cubit_chunk::StoredBiome<'_>, u16)> = None;
+            for y in sel.min[1]..=sel.max[1] {
+                if !holds_blocks(&chunk, y) {
+                    continue;
+                }
+                let read_at = if by_column { 0 } else { y };
+                for z in sel.min[2].max(cz * 16)..=sel.max[2].min(cz * 16 + 15) {
+                    for x in sel.min[0].max(cx * 16)..=sel.max[0].min(cx * 16 + 15) {
+                        if !test.contains([x, y, z]) {
+                            continue;
+                        }
+                        let Some(stored) = chunk.stored_biome(local(x), read_at, local(z)) else { continue };
+                        let i = match last {
+                            Some((seen, i)) if seen == stored => i,
+                            _ => {
+                                let name = match stored {
+                                    cubit_chunk::StoredBiome::Name(n) => Some(n),
+                                    cubit_chunk::StoredBiome::Id(id) => numbers.name_of(id),
+                                };
+                                // By the name the world's version has it, where the chunk is of an older one.
+                                let name = name
+                                    .and_then(|n| same_biome(n, chunk.data_version(), self.world_version));
+                                let i = name.map_or(NOTHING, |name| {
+                                    let at = names.iter().position(|n| *n == name).unwrap_or_else(|| {
+                                        names.push(name);
+                                        names.len() - 1
+                                    });
+                                    u16::try_from(at).unwrap_or(NOTHING)
+                                });
+                                last = Some((stored, i));
+                                i
+                            }
+                        };
+                        if i != NOTHING {
+                            let place = (i64::from(y - sel.min[1]) * sz + i64::from(z - sel.min[2])) * sx
+                                + i64::from(x - sel.min[0]);
+                            cells.push((usize::try_from(place).unwrap_or(0), i));
+                        }
+                    }
+                }
+            }
+            Ok((names, cells))
+        })?;
+        let total = usize::try_from(sel.volume()).map_err(|_| stage_error("the box is too large"))?;
+        let mut names: Vec<String> = Vec::new();
+        let mut indices = vec![NOTHING; total];
+        for (part, cells) in parts {
+            let map: Vec<u16> = part
+                .into_iter()
+                .map(|name| {
+                    let at = names.iter().position(|n| *n == name).unwrap_or_else(|| {
+                        names.push(name);
+                        names.len() - 1
+                    });
+                    u16::try_from(at).unwrap_or(NOTHING)
+                })
+                .collect();
+            for (place, i) in cells {
+                indices[place] = map[usize::from(i)];
+            }
+        }
+        Ok(CopiedBiomes::new(names, indices))
     }
 
     /// [`Stage::copy_region`] through `regions`, for many copies in a row.
@@ -2764,7 +2872,7 @@ impl Stage {
             };
             let mut biome_cells: HashSet<[i32; 3]> = HashSet::new();
             let mut biome_changes = 0u64;
-            // A restore's biomes by the name the source has them, and as this chunk's version calls them.
+            // A restore's or paste's biomes by the name the source has them, and as this chunk's version calls them.
             let mut restored_biomes: HashMap<String, Option<String>> = HashMap::new();
             if let Some(made) = made {
                 for (_, ([x, y, z], name)) in made.chunks.get(&(cx, cz)).into_iter().flat_map(|c| &c.biomes) {
@@ -2800,6 +2908,26 @@ impl Stage {
                                 Edit::Paste(_) | Edit::Move { .. } | Edit::Restore { .. },
                                 Some((paste, states, copied)),
                             ) => {
+                                // The copy's biomes, each cell from the first of its positions that has one.
+                                if paste.biomes
+                                    && !biome_cells.contains(&biome_place([x, y, z]))
+                                    && let Some(source) = pasted_source(paste, [x, y, z])
+                                    && let Some(name) = paste.clipboard.biome(source)
+                                {
+                                    biome_cells.insert(biome_place([x, y, z]));
+                                    if !restored_biomes.contains_key(name) {
+                                        let here = self.check_biome(name).ok().and_then(|()| {
+                                            same_biome(name, self.world_version, chunk.data_version())
+                                        });
+                                        restored_biomes.insert(name.to_owned(), here);
+                                    }
+                                    if let Some(Some(name)) = restored_biomes.get(name) {
+                                        let layers = by_column.then_some(column_layers.as_slice());
+                                        let set =
+                                            set_biome(&mut chunk, [local(x), local(z)], y, layers, name);
+                                        biome_changes += u64::from(set);
+                                    }
+                                }
                                 let Some((state, source)) = pasted_block(paste, states, [x, y, z]) else {
                                     // What a move leaves behind.
                                     if let (Edit::Move { leave, .. }, Some(from)) = (&op.edit, &from_test)
@@ -2822,7 +2950,11 @@ impl Stage {
                                             restored_biomes
                                                 .entry(name)
                                                 .or_insert_with_key(|name| {
-                                                    biome_for(name, from, &chunk, op.dimension)
+                                                    same_biome(
+                                                        name,
+                                                        from.data_version(),
+                                                        chunk.data_version(),
+                                                    )
                                                 })
                                                 .clone()
                                         });
@@ -5817,6 +5949,15 @@ fn compound_position(c: &Compound) -> Option<[f64; 3]> {
 }
 
 /// Whether an entity stands in a block of the region.
+/// Where in its copy a paste takes what it puts at `p` from: the last copy
+/// placed that covers it; `None` outside every copy.
+fn pasted_source(paste: &Paste, p: [i32; 3]) -> Option<[i32; 3]> {
+    let size = paste.clipboard.pasted_size(paste.transform).map(|s| i32::try_from(s).unwrap_or(i32::MAX));
+    let at = paste.at.iter().rev().find(|a| (0..3).all(|k| (a[k]..a[k] + size[k]).contains(&p[k])))?;
+    let target = [p[0] - at[0], p[1] - at[1], p[2] - at[2]];
+    Some(paste.transform.inverse().in_box(target, paste.clipboard.size()))
+}
+
 /// The block a paste puts at `p`, from the last copy that covers it, and
 /// where in the copy it comes from; `None` where the paste leaves the block
 /// alone (outside every copy, a position copied as nothing, or air without
@@ -5826,10 +5967,7 @@ fn pasted_block<'a>(
     states: &'a [BlockState],
     p: [i32; 3],
 ) -> Option<(&'a BlockState, [i32; 3])> {
-    let size = paste.clipboard.pasted_size(paste.transform).map(|s| i32::try_from(s).unwrap_or(i32::MAX));
-    let at = paste.at.iter().rev().find(|a| (0..3).all(|k| (a[k]..a[k] + size[k]).contains(&p[k])))?;
-    let target = [p[0] - at[0], p[1] - at[1], p[2] - at[2]];
-    let source = paste.transform.inverse().in_box(target, paste.clipboard.size());
+    let source = pasted_source(paste, p)?;
     let state = &states[paste.clipboard.palette_index(source)?];
     if !paste.include_air && is_air(state) {
         return None;

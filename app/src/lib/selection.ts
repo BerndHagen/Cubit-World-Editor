@@ -204,8 +204,8 @@ export function stackBox(bounds: Box, direction: StackDirection, count: number):
   return { min, max };
 }
 
-export function stackOperation(dimension: Dimension, region: RegionSpec, direction: StackDirection, count: number, includeAir: boolean): StackOperation {
-  return { name: `Stack ${count} ${count === 1 ? 'copy' : 'copies'} ${direction === 'up' || direction === 'down' ? direction : `to the ${direction}`}`, dimension, region, count, direction: [...STEP[direction]], includeAir };
+export function stackOperation(dimension: Dimension, region: RegionSpec, direction: StackDirection, count: number, includeAir: boolean, biomes = false): StackOperation {
+  return { name: `Stack ${count} ${count === 1 ? 'copy' : 'copies'} ${direction === 'up' || direction === 'down' ? direction : `to the ${direction}`}`, dimension, region, count, direction: [...STEP[direction]], includeAir, biomes };
 }
 
 export const passes = (n: number) => `${n} ${n === 1 ? 'pass' : 'passes'}`;

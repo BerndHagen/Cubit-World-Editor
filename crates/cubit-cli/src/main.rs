@@ -168,12 +168,13 @@ Usage:
                                 Commands:
       fill <x1> <y1> <z1> <x2> <y2> <z2> <pattern> [nether|end]
       replace <x1> <y1> <z1> <x2> <y2> <z2> <mask> <pattern> [nether|end]
-      paste <x1> <y1> <z1> <x2> <y2> <z2> <x> <y> <z> [turn] [mirror] [noair] [nether|end]
+      paste <x1> <y1> <z1> <x2> <y2> <z2> <x> <y> <z> [turn] [mirror] [noair] [biomes] [nether|end]
                                 copy the box and paste it with its lowest
                                 corner at x y z: turned 0 to 3 quarters
                                 clockwise, mirrored none, north_south or
                                 east_west; noair leaves what is there where
-                                the copy has air
+                                the copy has air; biomes sets the copy's
+                                biomes too
       count <x1> <y1> <z1> <x2> <y2> <z2> [blocks] [nether|end]
                                 how many of each block the box holds as
                                 the world stands with the staged edits, the
@@ -220,8 +221,9 @@ Usage:
                                 save the box as a structure file: .schem
                                 (Sponge, for WorldEdit), .nbt (the game's
                                 structure blocks), .litematic (Litematica)
-                                or .mcstructure (Bedrock)
-      import <file> <x> <y> <z> [turn] [mirror] [noair] [nether|end]
+                                or .mcstructure (Bedrock); .schem keeps
+                                the biomes too
+      import <file> <x> <y> <z> [turn] [mirror] [noair] [biomes] [nether|end]
                                 paste a structure file with its lowest corner
                                 at x y z; blocks are translated to the world's
                                 game version and those it lacks are named
@@ -364,9 +366,10 @@ Usage:
       naturalize <x1> <y1> <z1> <x2> <y2> <z2> [nether|end]
                                 make the grass, dirt and stone of each column
                                 as the ground is: grass, three of dirt, stone
-      move <x1> <y1> <z1> <x2> <y2> <z2> <dx> <dy> <dz> [noair] [leave] [nether|end]
+      move <x1> <y1> <z1> <x2> <y2> <z2> <dx> <dy> <dz> [noair] [biomes] [leave] [nether|end]
                                 move the box, block data and entities, by dx
-                                dy dz, leaving air or the pattern given
+                                dy dz, leaving air or the pattern given; its
+                                biomes come along with biomes
       biome <x1> <y1> <z1> <x2> <y2> <z2> <biome> [only <biomes>] [nether|end]
                                 set the biome of every biome cell the box
                                 reaches (4 x 4 x 4 blocks, a column before
@@ -1993,7 +1996,7 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
     Ok(true)
 }
 
-/// `x1 y1 z1 x2 y2 z2 x y z [turn] [mirror] [noair] [nether|end]`: the box
+/// `x1 y1 z1 x2 y2 z2 x y z [turn] [mirror] [noair] [biomes] [nether|end]`: the box
 /// copied from the stage as it is, and the paste of it.
 fn parse_paste(stage: &Stage, args: &[&str]) -> Result<Operation> {
     if args.len() < 9 {
@@ -2002,22 +2005,28 @@ fn parse_paste(stage: &Stage, args: &[&str]) -> Result<Operation> {
     let v: [i32; 9] = whole_numbers(args)?;
     let options = PasteOptions::parse(&args[9..])?;
     let selection = Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
-    let clipboard = stage
-        .copy(options.dimension, selection, &cubit_world::stage::Progress::new())
-        .map_err(|e| e.to_string())?;
+    let (region, progress) = (Region::Box(selection), Progress::new());
+    let clipboard = if options.biomes {
+        stage.copy_with_biomes(options.dimension, &region, &progress)
+    } else {
+        stage.copy_region(options.dimension, &region, &progress)
+    }
+    .map_err(|e| e.to_string())?;
     Ok(options.paste("Paste", [v[6], v[7], v[8]], clipboard))
 }
 
-/// What may follow a paste's position: `[turn] [mirror] [noair] [nether|end]`.
+/// What may follow a paste's position: `[turn] [mirror] [noair] [biomes] [nether|end]`.
 struct PasteOptions {
     transform: Transform,
     include_air: bool,
+    biomes: bool,
     dimension: Dimension,
 }
 
 impl PasteOptions {
     fn parse(words: &[&str]) -> Result<Self> {
         let (mut quarters, mut mirror, mut include_air, mut dimension) = (0, Mirror::None, true, None);
+        let mut biomes = false;
         for &word in words {
             match word {
                 "0" | "1" | "2" | "3" => quarters = word.parse().unwrap_or(0),
@@ -2025,13 +2034,17 @@ impl PasteOptions {
                 "north_south" => mirror = Mirror::NorthSouth,
                 "east_west" => mirror = Mirror::EastWest,
                 "noair" => include_air = false,
+                "biomes" => biomes = true,
                 "nether" | "end" | "overworld" => dimension = Some(word),
-                other => return Err(format!("{other} is not a turn, mirror, noair or dimension").into()),
+                other => {
+                    return Err(format!("{other} is not a turn, mirror, noair, biomes or dimension").into());
+                }
             }
         }
         Ok(Self {
             transform: Transform::new(Rotation::from_quarters(quarters), mirror),
             include_air,
+            biomes,
             dimension: parse_dimension(dimension.as_ref())?,
         })
     }
@@ -2046,6 +2059,7 @@ impl PasteOptions {
             self.transform,
             self.include_air,
         )
+        .with_biomes(self.biomes)
     }
 }
 
@@ -2769,13 +2783,18 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
             let v: [i32; 9] = whole_numbers(args)?;
             let rest = &args[9..];
             let include_air = !rest.contains(&"noair");
-            let leave = match rest.iter().find(|w| !is_dimension(w) && **w != "noair") {
+            let biomes = rest.contains(&"biomes");
+            let leave = match rest.iter().find(|w| !is_dimension(w) && !matches!(**w, "noair" | "biomes")) {
                 Some(p) => parse_pattern(p)?,
                 None => Pattern::single(BlockState::new("minecraft:air")),
             };
             let dimension = dimension_in(rest)?;
             let from = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
-            let clipboard = stage.copy_region(dimension, &from, &Progress::new())?;
+            let clipboard = if biomes {
+                stage.copy_with_biomes(dimension, &from, &Progress::new())?
+            } else {
+                stage.copy_region(dimension, &from, &Progress::new())?
+            };
             let by = [v[6], v[7], v[8]];
             Operation::move_region(
                 format!("Move by {} {} {}", by[0], by[1], by[2]),
@@ -2786,6 +2805,7 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                 include_air,
                 leave,
             )
+            .map(|op| op.with_biomes(biomes))
             .ok_or_else(|| "the box holds no blocks".into())
         }
         "biome" => {
@@ -2892,6 +2912,7 @@ fn structure_info(file: &Path) -> Result<bool> {
     println!("Kinds         {}", clip.palette().len());
     println!("Block data    {}", clip.block_entity_count());
     println!("Entities      {}", clip.entity_count());
+    println!("Biomes        {}", if clip.has_biomes() { "yes" } else { "none" });
     Ok(true)
 }
 
@@ -2903,7 +2924,7 @@ fn export(stage: &Stage, corners: [&&str; 6], file: &Path, dimension: Option<&&s
     let v: [i32; 6] = whole_numbers(&corners.map(|c| *c))?;
     let selection = Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
     let clipboard =
-        stage.copy(parse_dimension(dimension)?, selection, &cubit_world::stage::Progress::new())?;
+        stage.copy_with_biomes(parse_dimension(dimension)?, &Region::Box(selection), &Progress::new())?;
     let name = file.file_stem().map_or_else(|| "Cubit".to_owned(), |s| s.to_string_lossy().into_owned());
     std::fs::write(file, structure::write(&clipboard, format, &name)?)?;
     let [x, y, z] = clipboard.size();
@@ -2916,7 +2937,7 @@ fn export(stage: &Stage, corners: [&&str; 6], file: &Path, dimension: Option<&&s
     Ok(())
 }
 
-/// `file x y z [turn] [mirror] [noair] [nether|end]`: the file translated to
+/// `file x y z [turn] [mirror] [noair] [biomes] [nether|end]`: the file translated to
 /// the world's version, and the paste of it.
 fn parse_import(stage: &Stage, file: &Path, args: &[&str]) -> Result<Operation> {
     let at: [i32; 3] =

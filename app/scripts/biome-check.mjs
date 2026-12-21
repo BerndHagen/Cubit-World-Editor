@@ -108,6 +108,21 @@ try {
   await page.getByLabel('Search biomes').press('Enter');
   check('A biome this version does not have is not offered', (await page.locator('.biome-row').count()) === 0 && /No biome of this version matches/.test(await page.locator('.biome-list').innerText()));
   await page.getByLabel('Search biomes').fill('');
+
+  // The copy's biomes come along in a paste, only where asked.
+  await press('Control+c');
+  await page.waitForFunction(() => /Copied/.test(document.body.innerText), null, { timeout: 10000 });
+  await press('Control+v');
+  await page.locator('#edit-paste-at').waitFor({ timeout: 10000 });
+  await page.mouse.click(...at(0.3, 0.5));
+  await page.getByLabel('Paste X').waitFor({ timeout: 10000 });
+  const without = await previewText(page);
+  await page.getByRole('checkbox', { name: 'Paste the biomes too' }).check();
+  await page.screenshot({ path: path.join(out, '4-paste-biomes.png') });
+  const along = await previewText(page);
+  check('A paste sets the copy\'s biomes only where asked', !/biome/.test(without) && / biome (?:cell|block)s?/.test(along), `${without} -> ${along}`);
+  await page.getByRole('checkbox', { name: 'Paste the biomes too' }).uncheck();
+  await press('b');
   await press('Control+z');
   await waitChanges(page, 0);
 

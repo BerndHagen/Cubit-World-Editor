@@ -451,6 +451,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [quarters, setQuarters] = useState<Quarters>(0);
   const [mirror, setMirror] = useState<MirrorChoice>('none');
   const [includeAir, setIncludeAir] = useState(true);
+  const [withBiomes, setWithBiomes] = useState(false);
   const [showGhost, setShowGhost] = useState(true);
   /** The see-through preview: loading, shown, or too large to show. */
   const [ghostState, setGhostState] = useState<'none' | 'loading' | 'shown' | 'too-large'>('none');
@@ -998,7 +999,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     setPreview(null);
     setEditNote(null);
     setRestoreNotes([]);
-  }, [scripts.chosen, scripts.values, scripts.seed, terrainAction, brush, restoreBackup, restoreFrom, seedVersion, placeKind, placeId, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, formula, biomeFormula, revolveCount, revolveAxis, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
+  }, [scripts.chosen, scripts.values, scripts.seed, terrainAction, brush, restoreBackup, restoreFrom, seedVersion, placeKind, placeId, mode, tool, corners, shape, form, parts, rows, mask, dimension, pasteAt, quarters, mirror, includeAir, withBiomes, clipboard, ground, smoothPasses, stackCount, stackDirection, stackAir, part, partThickness, overlayLayers, overlayOn, hollowThickness, hollowInside, deleteOutside, pruneMinutes, fluidAction, fluids, formula, biomeFormula, revolveCount, revolveAxis, moveBy, moveAir, moveLeave, shapeSettings, shapeAt, linePoints, lineThickness, lineCurved, lineHollow]);
   useEffect(() => api.editor.onProgress((progress) => setJobs((jobs) => withProgress(jobs, progress))), []);
 
   /**
@@ -1217,7 +1218,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     }
     if (mode === 'paste') {
       if (!clipboard || !pasteAt) return null;
-      const op = pasteOperation(clipboard, dimension, pasteAt, quarters, mirror, includeAir);
+      const op = pasteOperation(clipboard, dimension, pasteAt, quarters, mirror, includeAir, withBiomes);
       return { name: op.name, preview: () => api.editor.previewPaste(op), apply: () => api.editor.paste(op) };
     }
     if (!region || !bounds) return null;
@@ -1226,7 +1227,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return { name: op.name, preview: () => api.editor.previewSmooth(op), apply: () => api.editor.smooth(op) };
     }
     if (mode === 'stack') {
-      const op = stackOperation(dimension, region, stackDirection, stackCount, stackAir);
+      const op = stackOperation(dimension, region, stackDirection, stackCount, stackAir, withBiomes);
       return { name: op.name, preview: () => api.editor.previewStack(op), apply: () => api.editor.stack(op) };
     }
     if (mode === 'biome') {
@@ -1289,7 +1290,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return { name: op.name, preview: noted(() => api.editor.previewRestore(op)), apply: noted(() => api.editor.restore(op)) };
     }
     if (mode === 'move') {
-      const op = moveOperation(dimension, region, moveBy, moveAir, moveLeave);
+      const op = moveOperation(dimension, region, moveBy, moveAir, moveLeave, withBiomes);
       const by = moveBy;
       // The selection follows the blocks; the wand's cannot (the core keeps its blocks), so it is cleared.
       const after = () => {
@@ -1604,7 +1605,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     if (!pencil && brush.action === 'clipboard') {
       if (!clipboard) setEditError('Copy something first: the brush stamps the copy.');
       else {
-        const op = pasteOperation(clipboard, dimension, stampCorner(points[0]!, clipboard.size, quarters), quarters, mirror, includeAir);
+        const op = pasteOperation(clipboard, dimension, stampCorner(points[0]!, clipboard.size, quarters), quarters, mirror, includeAir, withBiomes);
         await run('apply', `Stamp: ${op.name}`, () => api.editor.paste({ ...op, name: `Stamp: ${op.name}` }));
       }
       clear();
@@ -3207,6 +3208,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         heightmap={heightmapPicture}
         onHeightmap={setHeightmapPicture}
         hasClipboard={clipboard !== null}
+        copyHasBiomes={clipboard?.biomes ?? false}
         ground={ground}
         onGround={setGround}
         smoothPasses={smoothPasses}
@@ -3330,6 +3332,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onMirror={setMirror}
         includeAir={includeAir}
         onIncludeAir={setIncludeAir}
+        withBiomes={withBiomes}
+        onWithBiomes={setWithBiomes}
         showGhost={showGhost}
         onShowGhost={setShowGhost}
         ghostState={ghostState}

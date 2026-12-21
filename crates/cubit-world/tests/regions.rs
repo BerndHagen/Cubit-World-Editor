@@ -17,6 +17,7 @@ use cubit_world::hull::Hull;
 use cubit_world::region::{Inscribed, Region};
 use cubit_world::shape::{LineStyle, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{Mask, Operation, Pattern, Progress, Selection, Stage};
+use cubit_world::transform::{Mirror, Rotation, Transform};
 
 fn setup(name: &str) -> (TempDir, std::path::PathBuf, Stage) {
     let dir = TempDir::new(name);
@@ -405,4 +406,41 @@ fn a_revolution_repeats_a_region_around_its_axis() {
     let op = Operation::revolve("Revolve", d, from.clone(), turn(5)).unwrap();
     assert!(stage.apply(&op).unwrap().blocks >= 4);
     assert!(Operation::revolve("Revolve", d, from, turn(1)).is_none());
+}
+
+#[test]
+fn a_paste_sets_the_copys_biomes_only_where_asked() {
+    let (_dir, world, mut stage) = setup("regions-biomes-paste");
+    let over = Dimension::Overworld;
+    let desert = Region::Box(Selection::between([4, 64, 0], [7, 67, 3]));
+    stage.apply(&Operation::set_biome("Desert", over, desert, "desert", None).unwrap()).unwrap();
+    // Two cells side by side, the desert to the west; turned a quarter it lies to the north.
+    let region = Region::Box(Selection::between([4, 64, 0], [11, 67, 3]));
+    let plain = Arc::new(stage.copy_region(over, &region, &Progress::new()).unwrap());
+    let clip = Arc::new(stage.copy_with_biomes(over, &region, &Progress::new()).unwrap());
+    assert!(!plain.has_biomes() && clip.has_biomes());
+    assert_eq!(clip.biome([3, 3, 3]), Some("minecraft:desert"));
+    assert_eq!(clip.biome([4, 0, 0]), Some("minecraft:plains"));
+    let turn = Transform::new(Rotation::from_quarters(1), Mirror::None);
+    let paste = |clip: &Arc<_>| Operation::paste("Paste", over, [-16, 68, 8], Arc::clone(clip), turn, false);
+    assert_eq!(stage.preview(&paste(&clip)).unwrap().biomes, 0, "not asked for");
+    assert_eq!(stage.preview(&paste(&plain).with_biomes(true)).unwrap().biomes, 0, "none copied");
+    // The copy's air is left out; its biome is not.
+    assert_eq!(stage.apply(&paste(&clip).with_biomes(true)).unwrap().biomes, 1);
+    let chunk = staged(&stage, &world, -1);
+    assert_eq!(chunk.biome(0, 68, 8), Some("minecraft:desert"));
+    assert_eq!(chunk.biome(0, 68, 12), Some("minecraft:plains"));
+    // A move takes them along.
+    let by = [-20, 8, 0];
+    let op = Operation::move_region(
+        "Move",
+        over,
+        region,
+        clip,
+        by,
+        true,
+        Pattern::single(BlockState::new("minecraft:air")),
+    );
+    assert_eq!(stage.apply(&op.unwrap().with_biomes(true)).unwrap().biomes, 1);
+    assert_eq!(staged(&stage, &world, -1).biome(0, 72, 0), Some("minecraft:desert"));
 }

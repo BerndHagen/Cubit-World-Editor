@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { ClipboardInfo } from '../shared/api';
 import { pasteAtClick, pasteBox, pasteName, pasteProblem, pastedSize, turnedAt } from './paste.ts';
 
-const clip: ClipboardInfo = { size: [5, 2, 3], blocks: 3, positions: 30, blockEntities: 3, entities: 1, dataVersion: 4671, source: 'BuildMuseum', fromFile: false };
+const clip: ClipboardInfo = { size: [5, 2, 3], blocks: 3, positions: 30, blockEntities: 3, entities: 1, dataVersion: 4671, biomes: true, source: 'BuildMuseum', fromFile: false };
 
 test('a quarter turn swaps the footprint', () => {
   assert.deepEqual(pastedSize([5, 2, 3], 1), [3, 2, 5]);

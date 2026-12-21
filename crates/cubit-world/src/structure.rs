@@ -41,7 +41,7 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 
-use crate::clipboard::{Clipboard, MAX_BLOCKS, NOTHING, state_for_version};
+use crate::clipboard::{Clipboard, CopiedBiomes, MAX_BLOCKS, NOTHING, state_for_version};
 use crate::{Error, Result};
 
 /// A structure file format Cubit writes.
@@ -418,7 +418,63 @@ fn read_sponge(s: &Compound) -> Result<Clipboard> {
         }
         entities.push(data);
     }
-    Ok(finish(size, palette, indices, block_entities, entities, data_version))
+    Ok(finish(size, palette, indices, block_entities, entities, data_version)
+        .with_biomes(read_sponge_biomes(s, version, size)?))
+}
+
+/// The biomes of a Sponge schematic: one per column in version 2, one per
+/// block in version 3; `None` where it holds none.
+fn read_sponge_biomes(s: &Compound, version: i64, size: [u32; 3]) -> Result<Option<CopiedBiomes>> {
+    let (palette, data) = match version {
+        2 => (s.get_compound("BiomePalette"), s.get("BiomeData")),
+        3.. => {
+            let biomes = s.get_compound("Biomes");
+            (biomes.and_then(|b| b.get_compound("Palette")), biomes.and_then(|b| b.get("Data")))
+        }
+        _ => (None, None),
+    };
+    let (Some(palette), Some(Tag::ByteArray(data))) = (palette, data) else { return Ok(None) };
+    if palette.is_empty() || data.is_empty() {
+        return Ok(None);
+    }
+    let mut names: Vec<String> = Vec::new();
+    let mut local: HashMap<u32, u16> = HashMap::new();
+    for (name, value) in palette.iter() {
+        let index = value
+            .as_i64()
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| bad("a biome palette index is not a number"))?;
+        names.push(crate::stage::biome_name(name.as_str().unwrap_or_default()));
+        local.insert(index, u16::try_from(names.len() - 1).unwrap_or(NOTHING));
+    }
+    let layer = size[0] as usize * size[2] as usize;
+    let count = if version == 2 { layer } else { volume(size) };
+    let mut indices: Vec<u16> =
+        varints(data, count)?.into_iter().map(|v| local.get(&v).copied().unwrap_or(NOTHING)).collect();
+    if version == 2 {
+        indices = indices.repeat(size[1] as usize);
+    }
+    Ok(CopiedBiomes::new(names, indices))
+}
+
+/// A copy's biomes as a Sponge schematic has them, the palette and its data:
+/// one per block, or one per column, each the lowest position's that has one.
+/// The format has no gaps, so a position without takes the first biome's.
+fn write_sponge_biomes(clip: &Clipboard, by_column: bool) -> (Compound, Tag) {
+    let mut palette = Compound::new();
+    for (i, name) in clip.biome_names().iter().enumerate() {
+        palette.insert(name.as_str(), Tag::Int(i32::try_from(i).unwrap_or(0)));
+    }
+    let total = volume(clip.size());
+    let indices: Vec<u16> = if by_column {
+        let layer = clip.size()[0] as usize * clip.size()[2] as usize;
+        (0..layer)
+            .map(|c| (c..total).step_by(layer.max(1)).find_map(|i| clip.raw_biome(i)).unwrap_or(0))
+            .collect()
+    } else {
+        (0..total).map(|i| clip.raw_biome(i).unwrap_or(0)).collect()
+    };
+    (palette, Tag::ByteArray(write_varints(&indices)))
 }
 
 fn write_sponge(clip: &Clipboard) -> Result<NamedTag> {
@@ -492,6 +548,13 @@ fn write_sponge(clip: &Clipboard) -> Result<NamedTag> {
         blocks.insert("Data", data);
         blocks.insert("BlockEntities", list(block_entities));
         s.insert("Blocks", Tag::Compound(blocks));
+        if clip.has_biomes() {
+            let (palette, data) = write_sponge_biomes(clip, false);
+            let mut biomes = Compound::new();
+            biomes.insert("Palette", Tag::Compound(palette));
+            biomes.insert("Data", data);
+            s.insert("Biomes", Tag::Compound(biomes));
+        }
         s.insert("Entities", list(entities));
         let mut root = Compound::new();
         root.insert("Schematic", Tag::Compound(s));
@@ -500,6 +563,12 @@ fn write_sponge(clip: &Clipboard) -> Result<NamedTag> {
         s.insert("PaletteMax", Tag::Int(i32::try_from(palette.len()).unwrap_or(0)));
         s.insert("Palette", Tag::Compound(pal));
         s.insert("BlockData", data);
+        if clip.has_biomes() {
+            let (palette, data) = write_sponge_biomes(clip, true);
+            s.insert("BiomePaletteMax", Tag::Int(i32::try_from(palette.len()).unwrap_or(0)));
+            s.insert("BiomePalette", Tag::Compound(palette));
+            s.insert("BiomeData", data);
+        }
         s.insert("BlockEntities", list(block_entities));
         s.insert("Entities", list(entities));
         Ok(NamedTag { name: NbtString::from("Schematic"), tag: Tag::Compound(s) })
@@ -1153,6 +1222,36 @@ mod tests {
         for (dv, want) in [(COMPONENTS, 7), (COMPONENTS - 1, 5)] {
             let l = root(&write(&sample(dv), Format::Litematica, "x").unwrap());
             assert_eq!(l.tag.as_compound().unwrap().get_i64("Version"), Some(want));
+        }
+    }
+
+    #[test]
+    fn a_sponge_schematic_keeps_the_biomes() {
+        // Version 3 holds one for each block, version 2 one for each column.
+        let names = || vec!["minecraft:plains".to_owned(), "minecraft:snowy_plains".to_owned()];
+        for dv in [COMPONENTS, COMPONENTS - 1] {
+            let clip = sample(dv);
+            assert!(!read(&write(&clip, Format::Sponge, "x").unwrap()).unwrap().has_biomes());
+            let [sx, _, sz] = clip.size().map(|v| v as usize);
+            let total = volume(clip.size());
+            // The columns of odd x are snowy; above the lowest layer, version 3 has the opposite.
+            let v3 = dv >= COMPONENTS;
+            let at = |i: usize| u16::try_from((i % sx + usize::from(v3 && i >= sx * sz)) % 2).unwrap();
+            let clip = clip.with_biomes(CopiedBiomes::new(names(), (0..total).map(at).collect()));
+            let back = read(&write(&clip, Format::Sponge, "x").unwrap()).unwrap();
+            for x in 0..i32::try_from(clip.size()[0]).unwrap() {
+                for y in 0..i32::try_from(clip.size()[1]).unwrap() {
+                    let p = [x, y, 0];
+                    assert!(back.biome(p).is_some());
+                    assert_eq!(back.biome(p), clip.biome(p), "{p:?} in {dv}");
+                }
+            }
+            // An older version's name for it; a biome it lacks is none.
+            let old = clip.for_version(2730).0;
+            assert_eq!(old.biome([1, 0, 0]), Some("minecraft:snowy_tundra"));
+            let cherry =
+                clip.with_biomes(CopiedBiomes::new(vec!["minecraft:cherry_grove".into()], vec![0; total]));
+            assert!(!cherry.for_version(2730).0.has_biomes());
         }
     }
 

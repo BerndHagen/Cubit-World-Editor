@@ -18,6 +18,31 @@ pub(crate) const NOTHING: u16 = u16::MAX;
 /// The most blocks one copy may hold: about 270 MB of block indices.
 pub const MAX_BLOCKS: u64 = 1 << 27;
 
+/// The biomes of a copy, by name as its version has them.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CopiedBiomes {
+    names: Vec<String>,
+    /// Per position, y then z then x, an index into the names, or NOTHING;
+    /// empty where every position has the one biome there is.
+    indices: Vec<u16>,
+}
+
+impl CopiedBiomes {
+    /// `None` where no position has a biome.
+    pub(crate) fn new(names: Vec<String>, indices: Vec<u16>) -> Option<Self> {
+        let first = *indices.iter().find(|&&i| i != NOTHING)?;
+        if indices.iter().all(|&i| i == first) {
+            return Some(Self { names: vec![names.get(usize::from(first))?.clone()], indices: Vec::new() });
+        }
+        Some(Self { names, indices })
+    }
+
+    fn at(&self, index: usize) -> Option<&str> {
+        let i = if self.indices.is_empty() { 0 } else { *self.indices.get(index)? };
+        self.names.get(usize::from(i)).map(String::as_str)
+    }
+}
+
 /// A copied box of blocks. Positions are local, from 0 to the size minus 1
 /// on each axis, from the box's lowest corner.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +63,8 @@ pub struct Clipboard {
     /// brought into 1.13.2's form: its data version says the form, not where
     /// it was made.
     legacy: bool,
+    /// The biomes, where they were copied too or the file holds them.
+    biomes: Option<CopiedBiomes>,
 }
 
 impl Clipboard {
@@ -50,7 +77,46 @@ impl Clipboard {
         origin: [i32; 3],
         data_version: i32,
     ) -> Self {
-        Self { size, palette, indices, block_entities, entities, origin, data_version, legacy: false }
+        Self {
+            size,
+            palette,
+            indices,
+            block_entities,
+            entities,
+            origin,
+            data_version,
+            legacy: false,
+            biomes: None,
+        }
+    }
+
+    /// The same with the biomes of its positions.
+    pub(crate) fn with_biomes(mut self, biomes: Option<CopiedBiomes>) -> Self {
+        self.biomes = biomes;
+        self
+    }
+
+    /// Whether it holds biomes, which a paste can set.
+    pub fn has_biomes(&self) -> bool {
+        self.biomes.is_some()
+    }
+
+    /// The biome at a local position, by name as the copy's version has it;
+    /// `None` outside the box and where the copy holds none.
+    pub fn biome(&self, local: [i32; 3]) -> Option<&str> {
+        self.biomes.as_ref()?.at(self.index(local)?)
+    }
+
+    /// The biomes' names, which [`Clipboard::raw_biome`] indexes.
+    pub(crate) fn biome_names(&self) -> &[String] {
+        self.biomes.as_ref().map_or(&[], |b| &b.names)
+    }
+
+    /// The index into the names of a position's biome, by its place in the box.
+    pub(crate) fn raw_biome(&self, index: usize) -> Option<u16> {
+        let b = self.biomes.as_ref()?;
+        let i = if b.indices.is_empty() { 0 } else { *b.indices.get(index)? };
+        (i != NOTHING).then_some(i)
     }
 
     /// The same, marked as made before the flattening ([`Clipboard::legacy`]).
@@ -253,6 +319,7 @@ impl Clipboard {
             origin: self.origin,
             data_version: self.data_version,
             legacy: self.legacy,
+            biomes: None,
         }
     }
 
@@ -569,6 +636,29 @@ impl Clipboard {
         }
     }
 
+    /// Its biomes by the names of version `target`; a position whose biome
+    /// that version does not have has none, so a paste leaves the world's.
+    fn biomes_for(&self, target: i32) -> Option<CopiedBiomes> {
+        let biomes = self.biomes.as_ref()?;
+        let found: Vec<Option<String>> = biomes
+            .names
+            .iter()
+            .map(|n| crate::substitutes::same_biome(n, self.data_version, target))
+            .collect();
+        if found.iter().all(Option::is_some) {
+            return Some(CopiedBiomes {
+                names: found.into_iter().flatten().collect(),
+                indices: biomes.indices.clone(),
+            });
+        }
+        if biomes.indices.is_empty() {
+            return None;
+        }
+        let kept = |i: u16| found.get(usize::from(i)).is_some_and(Option::is_some);
+        let indices = biomes.indices.iter().map(|&i| if kept(i) { i } else { NOTHING }).collect();
+        CopiedBiomes::new(found.into_iter().map(Option::unwrap_or_default).collect(), indices)
+    }
+
     /// The copy in the form the game at `target` has its blocks, for pasting
     /// into a world of that version, and what changed. Positions holding a
     /// block the target lacks become positions the paste leaves alone; their
@@ -664,6 +754,7 @@ impl Clipboard {
             origin: self.origin,
             data_version: target,
             legacy: self.legacy,
+            biomes: self.biomes_for(target),
         };
         (clip, translation)
     }

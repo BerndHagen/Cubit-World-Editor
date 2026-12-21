@@ -974,7 +974,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (!v || typeof v.name !== 'string' || v.name.length > 200 || !Number.isInteger(v.count) || (v.count as number) < 1 || (v.count as number) > 256 || !Array.isArray(d) || d.length !== 3 || d.map(Math.abs).reduce((a, b) => a + b, 0) !== 1 || typeof v.includeAir !== 'boolean') {
       throw new Error('A stack needs a name, 1 to 256 copies, a direction and whether air is included');
     }
-    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), count: v.count as number, direction: d, includeAir: v.includeAir };
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), count: v.count as number, direction: d, includeAir: v.includeAir, biomes: v.biomes === true };
   };
   const patternOf = (p: unknown, allowEmpty: boolean): { block: string; weight: number }[] => {
     if (!Array.isArray(p) || (!allowEmpty && p.length === 0) || p.length > 64 || !p.every((e) => e && typeof e.block === 'string' && BLOCK.test(e.block.replace(/\s+/g, '')) && Number.isInteger(e.weight) && e.weight >= 0)) {
@@ -1090,7 +1090,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (!v || typeof v.name !== 'string' || v.name.length > 200 || !Array.isArray(by) || by.length !== 3 || !by.every(coordinate) || typeof v.includeAir !== 'boolean') {
       throw new Error('A move needs a name, how far along x, y and z, and whether air moves too');
     }
-    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), by, includeAir: v.includeAir, leave: patternOf(v.leave, true) };
+    return { name: v.name, dimension: dimensionOf(v.dimension), region: regionOf(v.region), by, includeAir: v.includeAir, biomes: v.biomes === true, leave: patternOf(v.leave, true) };
   };
   const requireEditor = () => {
     if (!editor) throw new Error('No world is open for editing');
@@ -1160,6 +1160,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
           blockEntities: c.blockEntities,
           entities: c.entities,
           dataVersion: c.dataVersion,
+          biomes: c.biomes,
           source: c.source ?? clipboardSource,
           fromFile: Boolean(c.source),
         }
@@ -1243,7 +1244,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     ) {
       throw new Error('That paste is not complete: it needs a dimension, a position, a turn and a mirror');
     }
-    return { name: v.name, dimension: v.dimension, at, quarters: v.quarters as number, mirror: v.mirror as NativePasteOperation['mirror'], includeAir: v.includeAir };
+    return { name: v.name, dimension: v.dimension, at, quarters: v.quarters as number, mirror: v.mirror as NativePasteOperation['mirror'], includeAir: v.includeAir, biomes: v.biomes === true };
   };
   handle('editor:find', async (event, dimension, blocks, region, near) => {
     const e = requireEditor();

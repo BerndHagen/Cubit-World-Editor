@@ -51,8 +51,8 @@ export function pasteName(clipboard: ClipboardInfo, quarters: Quarters, mirror: 
   return parts.join(', ');
 }
 
-export function pasteOperation(clipboard: ClipboardInfo, dimension: Dimension, at: Vec3, quarters: Quarters, mirror: MirrorChoice, includeAir: boolean): PasteOperation {
-  return { name: pasteName(clipboard, quarters, mirror), dimension, at: [...at], quarters, mirror, includeAir };
+export function pasteOperation(clipboard: ClipboardInfo, dimension: Dimension, at: Vec3, quarters: Quarters, mirror: MirrorChoice, includeAir: boolean, biomes = false): PasteOperation {
+  return { name: pasteName(clipboard, quarters, mirror), dimension, at: [...at], quarters, mirror, includeAir, biomes: biomes && clipboard.biomes };
 }
 
 /** Why the clipboard cannot be pasted here yet, or null. A clipboard of another game version is translated, so the version is no reason. */

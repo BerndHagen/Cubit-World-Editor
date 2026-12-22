@@ -98,7 +98,18 @@ fn array(out: &mut String, kind: char, items: impl Iterator<Item = String>) {
 
 /// Reads the game's notation of one value. The error says where it stopped and why.
 pub fn parse(text: &str) -> Result<Tag, String> {
-    let mut p = Parser { s: text.as_bytes(), text, i: 0, depth: 0 };
+    whole(text, false)
+}
+
+/// The same, a list of several kinds allowed as in the games since 1.21.5,
+/// which keep each value that is no compound in one, under an empty name.
+/// A text component in a command is often such a list.
+pub fn parse_mixed(text: &str) -> Result<Tag, String> {
+    whole(text, true)
+}
+
+fn whole(text: &str, mixed: bool) -> Result<Tag, String> {
+    let mut p = Parser { s: text.as_bytes(), text, i: 0, depth: 0, mixed };
     let tag = p.value()?;
     p.ws();
     if p.i != p.s.len() {
@@ -112,6 +123,8 @@ struct Parser<'a> {
     text: &'a str,
     i: usize,
     depth: usize,
+    /// Whether a list may hold several kinds.
+    mixed: bool,
 }
 
 impl Parser<'_> {
@@ -232,7 +245,38 @@ impl Parser<'_> {
                 self.expect(b',')?;
             }
         }
+        if self.mixed && items.iter().any(|t| t.kind() != items[0].kind()) {
+            for item in items.iter_mut().filter(|t| t.as_compound().is_none()) {
+                let mut c = Compound::new();
+                c.insert("", item.clone());
+                *item = Tag::Compound(c);
+            }
+        }
         List::from_items(items).map(Tag::List).map_err(|_| self.err("a list holds one kind of value"))
+    }
+
+    /// The character an escape gives by its number: `digits` of base 16
+    /// behind it, or for `\u` two such where the first is half of a pair.
+    /// Leaves `i` so that the two characters of a plain escape end it.
+    fn code(&mut self, digits: usize) -> Result<char, String> {
+        let at = |p: &Self, from: usize| {
+            let hex = p.text.get(from..from + digits)?;
+            hex.bytes().all(|b| b.is_ascii_hexdigit()).then(|| u32::from_str_radix(hex, 16).ok())?
+        };
+        let bad = |p: &Self| p.err("an escape the game does not know");
+        let first = at(self, self.i + 2).ok_or_else(|| bad(self))?;
+        self.i += digits;
+        if digits == 4 && (0xd800..0xdc00).contains(&first) {
+            let low = (self.text.get(self.i + 2..self.i + 4) == Some("\\u"))
+                .then(|| at(self, self.i + 4))
+                .flatten()
+                .filter(|l| (0xdc00..0xe000).contains(l))
+                .ok_or_else(|| bad(self))?;
+            self.i += 2 + digits;
+            return char::from_u32(0x1_0000 + ((first - 0xd800) << 10) + (low - 0xdc00))
+                .ok_or_else(|| bad(self));
+        }
+        char::from_u32(first).ok_or_else(|| bad(self))
     }
 
     fn quoted(&mut self) -> Result<String, String> {
@@ -257,6 +301,12 @@ impl Parser<'_> {
                     b'\\' => '\\',
                     b'"' => '"',
                     b'\'' => '\'',
+                    b's' => ' ',
+                    b'b' => '\u{8}',
+                    b'f' => '\u{c}',
+                    b'x' => self.code(2)?,
+                    b'u' => self.code(4)?,
+                    b'U' => self.code(8)?,
                     _ => return Err(self.err("an escape the game does not know")),
                 });
                 self.i += 2;
@@ -397,6 +447,10 @@ mod tests {
 
     #[test]
     fn reads_the_forms_the_game_accepts() {
+        assert_eq!(parse(r#""\u00a7a\ud83d\ude00\x41""#).unwrap(), Tag::String("§a😀A".into()));
+        assert!(parse(r#""\ud83dx""#).is_err() && parse(r#""\u00g7""#).is_err());
+        assert!(parse(r#"["", {a: 1}]"#).is_err());
+        assert_eq!(parse_mixed(r#"["", {a: 1}]"#).unwrap(), parse(r#"[{"": ""}, {a: 1}]"#).unwrap());
         assert_eq!(parse("true").unwrap(), Tag::Byte(1));
         assert_eq!(parse("1.5").unwrap(), Tag::Double(1.5));
         assert_eq!(parse("2F").unwrap(), Tag::Float(2.0));

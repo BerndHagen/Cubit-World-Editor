@@ -2,14 +2,15 @@
 //! advancements and the recipes they know, in an older Java version's names.
 //! What that version does not have is left out.
 //!
-//! Bedrock keeps none of it in the world.
+//! Bedrock keeps the recipes a player knows, under its own names, and neither
+//! of the others in the world.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use cubit_chunk::BlockState;
 use cubit_json::Json;
-use cubit_nbt::{Compound, Tag};
+use cubit_nbt::{Compound, List, Tag};
 use cubit_registry::Progress;
 
 use super::Conversion;
@@ -34,14 +35,14 @@ fn bare(name: &str) -> Option<&str> {
 }
 
 /// Names of one version in an older one; `None` for what that does not have.
-struct Names {
+pub(super) struct Names {
     from: i32,
     to: i32,
     has: &'static Progress,
 }
 
 impl Names {
-    fn new(from: i32, to: i32) -> Self {
+    pub(super) fn new(from: i32, to: i32) -> Self {
         Self { from, to, has: cubit_registry::progress(to) }
     }
 
@@ -68,7 +69,7 @@ impl Names {
         c.get_str("id").filter(|id| cubit_registry::has_entity(self.to, id)).map(str::to_owned)
     }
 
-    fn statistic(&self, kind: &str, name: &str) -> Option<String> {
+    pub(super) fn statistic(&self, kind: &str, name: &str) -> Option<String> {
         match bare(kind)? {
             "mined" => self.block(name),
             "crafted" | "used" | "broken" | "picked_up" | "dropped" => self.item(name),
@@ -223,6 +224,42 @@ pub(super) fn recipe_book(
     for (what, n) in gone.0 {
         *lost.entry(what).or_default() += n;
     }
+    Ok(book)
+}
+
+/// The recipes a Java player's book of version `from` knows, as Bedrock
+/// names them; those it does not have are counted in `lost`.
+pub(super) fn bedrock_recipes(book: &Compound, from: i32, lost: &mut Vec<String>) -> Vec<&'static str> {
+    let names = Names::new(from, cubit_chunk::BLOCK_BIOMES);
+    let mut out = Vec::new();
+    for known in book.get_list("recipes").into_iter().flat_map(List::iter).filter_map(Tag::as_str) {
+        let name = names.recipe(known);
+        let same = name.as_deref().and_then(bare).and_then(|n| {
+            cubit_registry::bedrock::recipes().iter().find(|(java, _)| *java == n).map(|(_, b)| b)
+        });
+        match same {
+            Some(same) => out.extend(same.iter().copied().filter(|b| !out.contains(b)).collect::<Vec<_>>()),
+            None => lost.push("recipes a player knows that Bedrock does not have or name".to_owned()),
+        }
+    }
+    out
+}
+
+/// The book of a Java player of `version` who knows what a Bedrock player does.
+pub(super) fn java_book(known: &[&str], version: i32) -> Result<Compound> {
+    let names = Names::new(cubit_chunk::BLOCK_BIOMES, version);
+    let mut recipes: Vec<Tag> = Vec::new();
+    for (java, same) in cubit_registry::bedrock::recipes() {
+        if same.iter().any(|b| known.contains(b))
+            && let Some(name) = names.recipe(java).map(|n| Tag::String(n.into()))
+            && !recipes.contains(&name)
+        {
+            recipes.push(name);
+        }
+    }
+    let mut book = Compound::new();
+    book.insert("recipes", super::list(recipes)?);
+    book.insert("toBeDisplayed", super::list(Vec::new())?);
     Ok(book)
 }
 

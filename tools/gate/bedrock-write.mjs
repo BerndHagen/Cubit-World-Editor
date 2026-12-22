@@ -23,7 +23,8 @@
 // each written block as the Bedrock state the game has for its Java state,
 // with water in the second layer where it was waterlogged. The server is
 // started again: it must open the world without repairing its database, and
-// find each written block (`testforblock`, every state), but a state it does
+// find each written block (`testforblock`, every state; a script tells the few
+// commands keep back, such as the double slabs of wool), but a state it does
 // not keep when it places it itself (it fits it to what is around, or to its
 // block entity): the control is the server placing each missed state in the
 // same place itself, over what was there before, saving, and loading the
@@ -46,7 +47,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 
-import { at3, loaded, prepare, server, serverVersion, touch } from './bedrock.mjs';
+import { blockInfo, loaded, prepare, scriptProbe, server, serverVersion, touch } from './bedrock.mjs';
 import { repo } from './lib.mjs';
 
 const argv = process.argv.slice(2);
@@ -59,6 +60,7 @@ const cubitExe = path.join(repo, 'target', 'release', process.platform === 'win3
 const data = path.join(repo, 'crates', 'cubit-registry', 'data');
 const BEDROCK = '1.26.70';
 const { dir, world } = prepare(out, 'bedrock-write', version);
+scriptProbe(dir, world);
 const backups = mkdtempSync(path.join(os.tmpdir(), 'cubit-gate-backups-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -179,7 +181,9 @@ const random = (lo, hi) => {
   seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
   return lo + (seed % (hi - lo + 1));
 };
-const terrainCandidates = Array.from({ length: 1500 }, () => [random(1, dryExtent - 1) | 1, random(-60, 120), random(1, dryExtent - 1) | 1]);
+const drawn = Array.from({ length: 1500 }, () => [random(1, dryExtent - 1) | 1, random(-60, 120), random(1, dryExtent - 1) | 1]);
+// Each place once: a second block there would be read for the first.
+const terrainCandidates = [...new Map(drawn.map((at) => [at.join(' '), at])).values()];
 const terrainStates = dry.filter((j) => !/door|bed\[|tall|_head|banner|sign|chest|shulker|piston/.test(j));
 const terrain = read(terrainCandidates)
   .filter((r) => r.block && r.block !== 'none' && !r.block.startsWith('error') && r.block !== 'minecraft:air')
@@ -232,9 +236,25 @@ await s.until(/Server started/);
 await loaded(s, areas);
 const repaired = /repair|corrupt/i.test(s.log) || existsSync(path.join(world, 'db', 'lost'));
 const answers = [];
+/**
+ * Whether the block `state` stands at `at`: the game's answer to
+ * `testforblock`. A block commands do not know, a script looks at; one it
+ * does not find either stays a syntax error, which counts against Cubit.
+ */
+const hidden = new Set();
+const ask = async ([x, y, z], state) => {
+  const answer = await s.command(`testforblock ${x} ${y} ${z} ${state}`, 15000, new RegExp(`(?<![\\d-])${x}[, ]${y}[, ]${z}\\b`));
+  if (!/Syntax error/i.test(answer)) return answer;
+  const there = await blockInfo(s, [x, y, z]);
+  const [name, list] = state.split(/ ?\[/);
+  const wanted = [...(list ?? '').matchAll(/"([^"]+)"=(?:"([^"]*)"|([\w-]+))/g)].map((m) => [m[1], m[2] ?? m[3]]);
+  if (there.type !== name || wanted.some(([k, v]) => String(there.states[k]) !== v)) return `${answer} (a script finds ${there.type} ${JSON.stringify(there.states)})`;
+  hidden.add(name);
+  return `Successfully found the block at ${x},${y},${z}.`;
+};
 for (let i = 0; i < written.length; i++) {
   const b = written[i];
-  answers.push(await s.command(`testforblock ${b.at[0]} ${b.at[1] + up} ${b.at[2]} ${expect(b)}`, 15000, at3(b.at[0], b.at[1] + up, b.at[2])));
+  answers.push(await ask([b.at[0], b.at[1] + up, b.at[2]], expect(b)));
   if (i % 5000 === 4999) console.log(`      ${i + 1} of ${written.length} asked`);
 }
 // The control for a block not found as written: the server places the same state itself, in the same place, among
@@ -271,7 +291,7 @@ if (controlled.length) {
   await loaded(s, areas);
   for (const i of controlled) {
     const [x, y, z] = controlAt(i);
-    controls.set(i, (await s.command(`testforblock ${x} ${y} ${z} ${expect(written[i])}`, 15000, at3(x, y, z))) === `Successfully found the block at ${x},${y},${z}.`);
+    controls.set(i, (await ask([x, y, z], expect(written[i]))) === `Successfully found the block at ${x},${y},${z}.`);
   }
   await s.stop();
 }
@@ -286,7 +306,7 @@ const names = [...new Set(theirs.map((i) => written[i].java.split('[')[0].replac
 check(
   'The server finds each written block, every state, but those it does not keep when it places them itself',
   notFound.length < written.length && ours.length === 0,
-  `${written.length - notFound.length} of ${written.length} found; ${theirs.length} not kept by the server either (${names.slice(0, 12).join(', ')}${names.length > 12 ? ', ...' : ''})${ours.length ? `; ${ours.length} the server keeps when it places them, first ${written[ours[0]].java} at ${written[ours[0]].at.join(' ')}: ${answers[ours[0]]}` : ''}`,
+  `${written.length - notFound.length} of ${written.length} found, ${hidden.size} kinds by a script; ${theirs.length} not kept by the server either (${names.slice(0, 12).join(', ')}${names.length > 12 ? ', ...' : ''})${ours.length ? `; ${ours.length} the server keeps when it places them, first ${written[ours[0]].java} at ${written[ours[0]].at.join(' ')}: ${answers[ours[0]]}` : ''}`,
 );
 if (ours.length) {
   const now = read(ours.slice(0, 20).map((i) => [written[i].at[0], written[i].at[1] + up, written[i].at[2]]));

@@ -133,6 +133,46 @@ pub fn game_rule_table_versions() -> impl Iterator<Item = i32> {
     RULE_TABLES.iter().map(|(v, _)| *v)
 }
 
+/// Game rules renamed by Java 1.21.11, old then new; `true` where the new
+/// one says the opposite.
+const RULES: &[(&str, &str, bool)] = &[
+    ("doDaylightCycle", "advance_time", false),
+    ("doWeatherCycle", "advance_weather", false),
+    ("doTileDrops", "block_drops", false),
+    ("doMobLoot", "mob_drops", false),
+    ("doEntityDrops", "entity_drops", false),
+    ("disableElytraMovementCheck", "elytra_movement_check", true),
+    ("disablePlayerMovementCheck", "player_movement_check", true),
+    ("disableRaids", "raids", true),
+    ("doImmediateRespawn", "immediate_respawn", false),
+    ("doLimitedCrafting", "limited_crafting", false),
+    ("commandModificationBlockLimit", "max_block_modifications", false),
+    ("maxCommandForkCount", "max_command_forks", false),
+    ("maxCommandChainLength", "max_command_sequence_length", false),
+    ("minecartMaxSpeed", "max_minecart_speed", false),
+    ("snowAccumulationHeight", "max_snow_accumulation_height", false),
+    ("naturalRegeneration", "natural_health_regeneration", false),
+    ("spawnRadius", "respawn_radius", false),
+    ("announceAdvancements", "show_advancement_messages", false),
+    ("doMobSpawning", "spawn_mobs", false),
+    ("doPatrolSpawning", "spawn_patrols", false),
+    ("doInsomnia", "spawn_phantoms", false),
+    ("doTraderSpawning", "spawn_wandering_traders", false),
+    ("doWardenSpawning", "spawn_wardens", false),
+    ("doVinesSpread", "spread_vines", false),
+];
+
+/// A rule's name the same in every version and edition, and whether its
+/// value is the opposite of what that name says.
+pub fn rule(id: &str) -> (String, bool) {
+    let id = id.strip_prefix("minecraft:").unwrap_or(id);
+    let plain = |t: &str| t.chars().filter(|c| *c != '_').collect::<String>().to_lowercase();
+    match RULES.iter().find(|(old, new, _)| plain(old) == plain(id) || *new == id) {
+        Some((old, new, opposite)) => (plain(old), *opposite && *new == id),
+        None => (plain(id), false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

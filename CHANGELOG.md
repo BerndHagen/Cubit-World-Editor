@@ -12,10 +12,19 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
   - Bees in their hives, books in chiseled bookshelves, and the patterns of decorated pots, placed or carried.
   - Effects of players and mobs. An armour stand hidden in Java is hidden in Bedrock.
 
-  Checked with the servers of both games, there and back, and looked at in Minecraft for Windows.
+  - Marks on maps: explorer maps of all kinds keep their mark and their kind, and banners show as the green mark Bedrock has, without colour and name.
+  - Learned recipes.
+  - Commands of command blocks and their minecarts, from Java to Bedrock, in Bedrock's own words: selectors, `execute`, titles and chat messages, items, blocks, effects, scores and most others. What Bedrock has no command for stays as it was written, and the report names it.
+
+  Checked with the servers of both games, there and back, and looked at in Minecraft for Windows. Bedrock keeps no statistics and advancements in a world and no skins on heads, so these still stay behind.
+- Converting a world brings its scoreboard along, to older Java versions and between Java and Bedrock: objectives, scores, where they are shown, and in Java the teams.
+- Converting to an older Java version brings data packs and what commands stored along. A pack made for that version goes on working; any other is copied and switched off, and the report names it.
+- The report of a conversion names boss bars made by command and structures saved by structure blocks, which are left out.
 
 ### Fixed
 
+- Levers on floors and ceilings that face south or east were switched the other way in every conversion, paste and view of a Bedrock world: one that was on came out off. Bedrock worlds converted with an earlier version may have such levers the wrong way round.
+- Explorer maps were lost on the way to Bedrock, and the five kinds that came with 26.3 on the way to older Java versions. In those they are plain maps now, with their picture and name.
 - Chests of shipwrecks and buried treasures and the jungle temple's dispensers that nobody had opened were empty after converting to Bedrock, as it names their loot otherwise. Minecarts and boats with a chest nobody opened lost theirs.
 - A painting copied in a Bedrock world and pasted turned or mirrored kept facing the old way.
 - Converting a world to Bedrock stopped with an error where it held an end gateway, a test block or a piston on the move. End gateways come along now, both ways, and lead where they led; the other two, which Bedrock does not have, are replaced and named in the report.

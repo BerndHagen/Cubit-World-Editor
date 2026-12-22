@@ -2129,8 +2129,67 @@ fn explorer_maps_up(item: &mut Compound, _: &mut Report) {
     item.insert("id", string(to));
 }
 
+/// The explorer maps 26.3 added with what they mark: the item, the
+/// decoration, and the name it is to have where the game knows neither.
+const NEW_EXPLORER_MAPS: [(&str, &str, &str); 5] = [
+    ("minecraft:abandoned_camp_map", "abandoned_camp", "Abandoned Camp Map"),
+    ("minecraft:buried_ancient_city_map", "ancient_city", "Buried Ancient City Map"),
+    ("minecraft:buried_mineshaft_map", "mineshaft", "Buried Mineshaft Map"),
+    ("minecraft:desert_pyramid_map", "desert_pyramid", "Desert Pyramid Map"),
+    ("minecraft:warm_ocean_ruins_map", "ocean_ruin_warm", "Warm Ocean Ruins Map"),
+];
+
+/// Takes from an item what 26.3 first could mark on a map: a game before
+/// that does not read an item with a mark it does not know. An explorer map
+/// 26.3 added stays the map it shows, by its name in English.
+fn new_marks_down(item: &mut Compound, report: &mut Report) {
+    let id = item.get_str("id").unwrap_or_default().to_owned();
+    let new = NEW_EXPLORER_MAPS.iter().find(|(k, _, _)| *k == id);
+    if new.is_some() {
+        item.insert("id", string("minecraft:filled_map"));
+    }
+    if let Some((_, _, name)) = new
+        && !matches!(item.get("components"), Some(Tag::Compound(_)))
+    {
+        let mut c = Compound::new();
+        c.insert("minecraft:item_name", string(name));
+        item.insert("components", Tag::Compound(c));
+        return;
+    }
+    let Some(Tag::Compound(c)) = item.get_mut("components") else { return };
+    if let Some((_, _, name)) = new {
+        let given = c.get("minecraft:item_name");
+        let by_kind = given.and_then(Tag::as_compound).and_then(|n| n.get_str("translate"));
+        if given.is_none() || by_kind.is_some_and(|k| k.starts_with("filled_map.")) {
+            c.insert("minecraft:item_name", string(name));
+        }
+    }
+    let Some(Tag::Compound(marks)) = c.get_mut("minecraft:map_decorations") else { return };
+    let newer: Vec<String> = marks
+        .iter()
+        .filter_map(|(id, m)| {
+            let kind = m.as_compound()?.get_str("type")?.trim_start_matches("minecraft:");
+            NEW_EXPLORER_MAPS
+                .iter()
+                .any(|(_, k, _)| *k == kind)
+                .then(|| (id.to_string_lossy().into_owned(), kind.to_owned()))
+        })
+        .map(|(id, kind)| {
+            report.lose(format!("map decoration {kind}"));
+            id
+        })
+        .collect();
+    for id in &newer {
+        marks.remove(id);
+    }
+    if marks.is_empty() {
+        c.remove("minecraft:map_decorations");
+    }
+}
+
 /// Back before 26.3: a map again, named as the explorer map it is; its colour is lost.
 fn explorer_maps_down(item: &mut Compound, report: &mut Report) {
+    new_marks_down(item, report);
     let id = item.get_str("id").unwrap_or_default().to_owned();
     let Some((_, key, _)) = EXPLORER_MAPS.iter().find(|(_, _, to)| *to == id) else { return };
     item.insert("id", string("minecraft:filled_map"));

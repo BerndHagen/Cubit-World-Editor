@@ -118,6 +118,26 @@ const BEACON_EFFECTS: [(&str, i32); 6] = [
     ("resistance", 11),
 ];
 
+/// A Java command as Bedrock's, or as it was where Bedrock has none that
+/// surely does the same (named).
+pub(crate) fn command_to_bedrock(java: &str, left_out: &mut Vec<String>) -> String {
+    if java.trim().is_empty() {
+        return String::new();
+    }
+    match crate::commands::to_bedrock(java) {
+        Ok(made) => {
+            if made.plainer {
+                left_out.push("the style or click of a command's text".to_owned());
+            }
+            made.text
+        }
+        Err(why) => {
+            left_out.push(format!("a command kept as written for Java, as Bedrock has not the same: {why}"));
+            java.to_owned()
+        }
+    }
+}
+
 fn short(id: &str) -> &str {
     id.strip_prefix("minecraft:").unwrap_or(id)
 }
@@ -603,11 +623,8 @@ pub fn bedrock_block_entity(
             handled.extend(["primary_effect", "secondary_effect", "Levels"]);
         }
         "CommandBlock" => {
-            let command = j.get_str("Command").unwrap_or_default();
-            if !command.is_empty() {
-                left_out.push("a command block's command, kept as written for Java".to_owned());
-            }
-            b.insert("Command", Tag::String(command.into()));
+            let command = command_to_bedrock(j.get_str("Command").unwrap_or_default(), left_out);
+            b.insert("Command", Tag::String(command.as_str().into()));
             for key in ["auto", "powered", "conditionMet", "TrackOutput"] {
                 if let Some(n) = j.get_i64(key) {
                     b.insert(key, Tag::Byte(i8::from(n != 0)));

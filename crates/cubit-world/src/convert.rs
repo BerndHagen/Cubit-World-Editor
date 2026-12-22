@@ -20,10 +20,15 @@
 //! - Players go along with what they carry: all of them to an older Java
 //!   version, one as the host of a world of the other edition
 //!   ([`Options::player`]). To an older Java version their statistics,
-//!   advancements and learned recipes go along too; Bedrock keeps none.
+//!   advancements and learned recipes go along too; to Bedrock and back the
+//!   recipes only, as it keeps none of the others.
 //! - Maps keep their numbers, and so show in every map item what they showed.
-//! - Scoreboards, data packs and structures in the making (what `/locate` finds) are not
-//!   converted; [`Report::notes`] says so.
+//! - Scoreboards go along everywhere ([`scores`]), data packs and what
+//!   commands stored to older Java versions ([`packs`]), and the commands of
+//!   command blocks into Bedrock's words ([`bedrock::commands`]).
+//! - Structures in the making (what `/locate` finds), boss bars made by
+//!   command and structures saved by structure blocks are not converted;
+//!   [`Report::notes`] says so of the last two.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -42,8 +47,10 @@ use crate::world_data::{DataEdit, Value, WorldData};
 use crate::{Dimension, Error, Layout, Result, substitutes};
 
 mod maps;
+mod packs;
 mod players;
 mod progress;
+mod scores;
 
 pub use players::Options;
 use players::People;
@@ -298,6 +305,8 @@ impl Conversion<'_> {
         let people = self.people(source, &from, out, options)?;
         let all = self.stage.finished_regions()?;
         self.progress.begin(all.iter().map(|(_, r)| r.iter().map(|(_, c)| c.len()).sum::<usize>()).sum());
+        // The ids Bedrock's entities got, by their UUID.
+        let mut entities = HashMap::new();
         match self.target {
             Target::Java(version) => {
                 for (dimension, regions) in &all {
@@ -306,7 +315,7 @@ impl Conversion<'_> {
                     }
                 }
             }
-            Target::Bedrock => self.bedrock(world, &all, &people, &tally)?,
+            Target::Bedrock => entities = self.bedrock(world, &all, &people, &tally)?,
         }
         people.write(world)?;
         let mut t = tally.into_inner().unwrap_or_else(poisoned);
@@ -318,16 +327,32 @@ impl Conversion<'_> {
         }
         notes.extend(people.notes);
         notes.extend(self.maps.write(world, self.target)?);
+        let board = scores::Scoreboard::read(source, self.stage.is_bedrock(), self.stage.world_version())?;
+        if let Some(board) = board {
+            let known = scores::Known { name: people.name.as_deref(), id: people.id, entities };
+            notes.extend(board.write(world, self.target, &known, &mut t.lost)?);
+        }
         if let Target::Java(version) = self.target
             && !self.stage.is_bedrock()
         {
             notes.extend(self.java_progress(source, world, version, &mut t.lost)?);
-            notes.push("Scoreboards and data packs are not converted.".to_owned());
+            notes.extend(packs::carry(source, world, version)?);
         } else {
             notes.push(
-                "Statistics, advancements, learned recipes, scoreboards and data packs are not converted."
-                    .to_owned(),
+                "Statistics and advancements are not converted, as Bedrock keeps none in a world.".to_owned(),
             );
+            if packs::has_packs(source) {
+                notes.push(
+                    "Data packs are not converted: Bedrock has behavior packs instead, of another form."
+                        .to_owned(),
+                );
+            }
+            if packs::has_storage(source) {
+                notes.push("What commands stored is left out, as Bedrock has no command storage.".to_owned());
+            }
+        }
+        if !self.stage.is_bedrock() {
+            notes.extend(packs::left_out(source));
         }
         notes.push(
             "Where no chunk was, the new game makes land by its own rules, so the edges may not meet."
@@ -723,13 +748,14 @@ impl Conversion<'_> {
 
     // ----- Bedrock
 
+    /// Writes a Bedrock world's chunks and entities; returns the ids those got, by their UUID.
     fn bedrock(
         &self,
         world: &Path,
         all: &[(Dimension, Vec<RegionChunks>)],
         people: &People,
         tally: &Mutex<Tally>,
-    ) -> Result<()> {
+    ) -> Result<HashMap<u128, i64>> {
         let mut made = bedrock_error(bedrock::World::open(world))?;
         let mut entity_chunks = Vec::new();
         for (dimension, regions) in all {
@@ -792,7 +818,8 @@ impl Conversion<'_> {
             let level = bedrock_error(bedrock::with_world_start_count(&made.level, count))?;
             bedrock_error(made.write_level(level))?;
         }
-        bedrock_error(made.db.write(&entities.changes))
+        bedrock_error(made.db.write(&entities.changes))?;
+        Ok(entities.new_ids.iter().filter_map(|(uuid, id)| Some((scores::uuid_number(uuid)?, *id))).collect())
     }
 }
 

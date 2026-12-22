@@ -180,6 +180,8 @@ pub struct EntityChanges {
     /// The `worldStartCount` to store in `level.dat` before the changes are
     /// written, where new unique ids were taken.
     pub world_start_count: Option<i64>,
+    /// The unique ids new entities got, by the UUID they were staged with.
+    pub new_ids: Vec<(Vec<i32>, i64)>,
     pub added: usize,
     pub removed: usize,
     pub rewritten: usize,
@@ -360,7 +362,11 @@ impl World {
                 .or_else(|| unique_id_of_uuid(uuid).filter(|id| !removed_set.contains(id)))
         };
 
-        let mut out = EntityChanges { world_start_count, ..EntityChanges::default() };
+        let mut out = EntityChanges {
+            world_start_count,
+            new_ids: new_ids.iter().map(|(uuid, id)| (uuid.to_vec(), *id)).collect(),
+            ..EntityChanges::default()
+        };
         let mut puts: Vec<(Dimension, (i32, i32), i64, Compound)> = Vec::new();
         for s in &staged {
             let id = s.own.or_else(|| new_ids.get(s.uuid).copied()).unwrap_or(-1);

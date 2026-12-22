@@ -13,9 +13,9 @@
 // campfire with beef in its third place; a decorated pot of two patterns with
 // diamonds; a spawner of zombified piglins; a beacon of haste and
 // regeneration; a crafter with three slots locked; a beehive with a bee and
-// a command block. Cubit pastes the row into a Bedrock world the Bedrock
+// a command block whose command Bedrock says the same way. Cubit pastes the row into a Bedrock world the Bedrock
 // Dedicated Server made (through the app's native module, convert-paste.mjs);
-// the paste names the command. The server tells through its
+// the paste loses nothing of it. The server tells through its
 // Script API each container's items slot by slot (the brewing stand's in
 // Bedrock's own places), the sign's text, colour and wax and the jukebox's
 // record; when it has saved, Cubit reads what it wrote: the chest's name
@@ -133,8 +133,8 @@ const box = [99, 199, 99, LAST + 1, 200, 101];
 const fit = negative ? paste(J.world, B.world, [99, 199, 99, LAST + 1, 199, 101], [0, 199, 0]) : paste(J.world, B.world, box, [0, 199, 0]);
 const bAt = (name) => [1 + 2 * index(name), 200, 1];
 check(
-  'The paste converts the row\'s block entities and names the command alone',
-  fit?.convertedBlocks === made.length && /command block's command/.test(lostText(fit)) && !/bee|sherd/.test(lostText(fit)),
+  'The paste converts the row\'s block entities, the command too, and names nothing as lost',
+  fit?.convertedBlocks === made.length && lostText(fit) === '',
   `${fit?.convertedBlocks} converted; ${lostText(fit)}`,
 );
 

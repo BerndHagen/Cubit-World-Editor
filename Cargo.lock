@@ -186,6 +186,7 @@ name = "cubit-world"
 version = "0.3.0"
 dependencies = [
  "cubit-anvil",
+ "cubit-assets",
  "cubit-bedrock",
  "cubit-chunk",
  "cubit-datafix",

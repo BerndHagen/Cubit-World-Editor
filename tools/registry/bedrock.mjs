@@ -146,6 +146,14 @@ for (const [name, block] of Object.entries(report)) {
 // ----- Bedrock state -> Java state.
 const mappings = readNbt(gunzipSync(await fetchChecked('blocks.nbt'))).bedrock_mappings;
 if (mappings.length !== java.length) throw new Error(`${mappings.length} mappings for ${java.length} Java states: not the same Java version`);
+// A lever on a floor or ceiling faces four ways in Java and lies two in
+// Bedrock. The mappings give those that face south or east the state that
+// looks the same, which is that of a lever switched the other way; what it
+// powers matters more, and `open_bit` is that (asked of the game with a lamp).
+mappings.forEach((m, id) => {
+  const j = java[id];
+  if (j.name === 'minecraft:lever' && j.props.face !== 'wall') m.state.open_bit = j.props.powered === 'true' ? 1 : 0;
+});
 const byBedrock = new Map();
 mappings.forEach((m, id) => {
   const j = java[id];

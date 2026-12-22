@@ -4,7 +4,7 @@
 // The 26.3 server makes the source: Cubit rides a tamed horse, carries a
 // named, worn and enchanted sword, diamonds, a shulker box of gold, things
 // older versions do not have, wears a helmet, holds a shield, has emeralds
-// in the ender chest, levels, an effect, a respawn point, and a sitting wolf
+// in the ender chest, levels, two recipes, an effect, a respawn point, and a sitting wolf
 // of their own; Alex stands in the stone at y -40. A parrot on Cubit's
 // shoulder is added to the saved data, and Cubit named as the world's host.
 //
@@ -22,13 +22,14 @@
 // player files and the host taken out of a Java world): nothing may be found.
 //
 //   node tools/gate/convert-players.mjs <java version>... [--negative] [--out <folder>]
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import { prepare as prepareBedrock, server, serverVersion } from './bedrock.mjs';
 import { offlineUuid } from './bot.mjs';
 import { before, makeSource } from './convert-source.mjs';
-import { cubit, parseArgs, problemsIn, saidIn, verify } from './lib.mjs';
+import { cubit, parseArgs, problemsIn, repo, saidIn, verify } from './lib.mjs';
 import { ownerServer, prepareOpen, session, sleep, stackText } from './player-session.mjs';
 
 const { versions, negative, out } = parseArgs();
@@ -81,6 +82,8 @@ const made = await session({ dir: S.dir, java: S.java, version: '26.3', port: PO
     'item replace entity Cubit armor.head with iron_helmet',
     'item replace entity Cubit weapon.offhand with shield',
     'item replace entity Cubit enderchest.4 with emerald 3',
+    'recipe give Cubit minecraft:cake',
+    'recipe give Cubit minecraft:ladder',
     'experience set Cubit 12 levels',
     'experience set Cubit 15 points',
     'effect give Cubit night_vision 6000 0',
@@ -132,11 +135,15 @@ async function asks(say, name, version, throughBedrock) {
   has('EMERALDS', `{EnderItems:[{Slot:4b,id:"minecraft:emerald",${count(3)}}]}`);
   if (!before(version, '1.19.4')) has('CHERRY', `{Inventory:[{Slot:17b,id:"minecraft:cherry_planks",${count(12)}}]}`);
   if (!before(version, '1.21.11')) has('SPEAR', '{Inventory:[{Slot:18b,id:"minecraft:diamond_spear"}]}');
-  say(`execute if entity @e[type=wolf,name=Fenris,nbt={${before(version, '1.16') ? `OwnerUUID:"${uuid}"` : `Owner:${ints}`}}] run say WOLF`);
-  if (throughBedrock) say(`execute if entity @e[type=horse,name=Rocinante,nbt={${before(version, '1.16') ? `OwnerUUID:"${uuid}"` : `Owner:${ints}`}}] run say HORSE`);
-  // Older versions send a parrot off the shoulder of whoever rides, and give
-  // it to the account that plays: the Guest's, where they get the host's data.
-  for (const id of new Set([uuid, offlineUuid(name)])) say(`execute if entity @e[type=parrot,nbt={${before(version, '1.16') ? `OwnerUUID:"${id}"` : `Owner:${intsOf(id)}`}}] run say PARROT`);
+  // Asked again, as a busy computer loads the entities later still.
+  for (let i = 0; i < 4; i++) {
+    if (i) await sleep(2500);
+    say(`execute if entity @e[type=wolf,name=Fenris,nbt={${before(version, '1.16') ? `OwnerUUID:"${uuid}"` : `Owner:${ints}`}}] run say WOLF`);
+    if (throughBedrock) say(`execute if entity @e[type=horse,name=Rocinante,nbt={${before(version, '1.16') ? `OwnerUUID:"${uuid}"` : `Owner:${ints}`}}] run say HORSE`);
+    // Older versions send a parrot off the shoulder of whoever rides, and give
+    // it to the account that plays: the Guest's, where they get the host's data.
+    for (const id of new Set([uuid, offlineUuid(name)])) say(`execute if entity @e[type=parrot,nbt={${before(version, '1.16') ? `OwnerUUID:"${id}"` : `Owner:${intsOf(id)}`}}] run say PARROT`);
+  }
   say(`data get entity ${name}`);
   await sleep(1000);
 }
@@ -158,6 +165,8 @@ function judge(log, name, version, throughBedrock) {
   const spawn = /SpawnX: ?-243\b/.test(data) && /SpawnY: ?150\b/.test(data) && /SpawnZ: ?5\b/.test(data);
   check('the respawn point', spawn || /respawn: ?\{[^}]*pos: ?\[I; ?-243, ?150, ?5\]/.test(data));
   check('night vision', /night_vision|\bId: ?16b?\b/.test(data));
+  check('knows how to make cake and ladders', ['cake', 'ladder'].every((n) => data.includes(`"minecraft:${n}"`)));
+  always('and not a beacon, which nobody taught them', !data.includes('"minecraft:beacon"'));
   if (throughBedrock) {
     check('the horse in the world, theirs', said.has('HORSE'));
     check('the parrot in the world, theirs', said.has('PARROT'));
@@ -249,6 +258,8 @@ const says = (key, want, within = 0.01) => Math.abs(Number(record.match(new RegE
 check('health, food, level, progress', says('health', was.health) && says('hunger', was.food) && says('level', was.level) && says('level_progress', was.progress));
 check('survival, at the place', says('game_mode', 0) && /^feet\t-244\.5 15\d\S* 6\.5/m.test(record), record.match(/^feet.*/m)?.[0] ?? '');
 for (const [what, stack] of [['the sword', /"minecraft:diamond_sword"/], ['the shulker box', /"minecraft:undyed_shulker_box"[^]*gold_ingot|gold_ingot[^]*shulker_box/], ['the helmet', /"minecraft:iron_helmet"/], ['the shield', /"minecraft:shield"/], ['the emeralds', /"minecraft:emerald"/], ['the cherry planks', /"minecraft:cherry_planks"/]]) check(what, stack.test(record));
+const learned = execFileSync(path.join(repo, 'target', 'release', 'examples', 'record.exe'), [B.world, '~local_player'], { maxBuffer: 1 << 28 }).toString();
+check('knows how to make cake and ladders', ['cake', 'ladder'].every((n) => learned.includes(`"minecraft:${n}"`)));
 const entities = cubit(['entities', B.world, 'all', 'records'], env).out;
 check('the horse and the wolf in the world, theirs', ['horse', 'wolf'].every((k) => entities.split(/\r?\n/).some((l) => new RegExp(`identifier: "minecraft:${k}"`).test(l) && /OwnerNew: -4294967295L/.test(l))));
 check('the parrot in the world, theirs', entities.split(/\r?\n/).some((l) => /identifier: "minecraft:parrot"/.test(l) && /OwnerNew: -4294967295L/.test(l)));

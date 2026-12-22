@@ -289,6 +289,14 @@ pub(crate) fn java_kind(
             potion(number - 1);
             return "minecraft:tipped_arrow";
         }
+        "filled_map" => {
+            if let Some((kind, name)) = crate::map_marks::kind(damage) {
+                if let Some(name) = name {
+                    components.insert("minecraft:item_name", name);
+                }
+                return kind;
+            }
+        }
         "suspicious_stew" => {
             if let Some((id, duration)) = STEWS.get(number) {
                 let mut effect = Compound::new();
@@ -402,7 +410,11 @@ pub(crate) fn java_component(
 
 /// The Bedrock item a Java item is a kind of, where the number tells them apart.
 pub(crate) fn plain_item(java: &str) -> &str {
-    if java == "minecraft:tipped_arrow" { "minecraft:arrow" } else { java }
+    match java {
+        "minecraft:tipped_arrow" => "minecraft:arrow",
+        _ if crate::map_marks::is_explorer_map(java) => "minecraft:filled_map",
+        _ => java,
+    }
 }
 
 /// Sets what a Java component says in a Bedrock stack's `tag`, or in its

@@ -10,14 +10,15 @@
 //! blue where Java keeps the number of a colour. The colours of both are the
 //! same but for a few of Bedrock's, such as water by its depth.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+use cubit_bedrock::map_marks;
 use cubit_nbt::{Compound, Flavor, List, NamedTag, Tag, TagKind};
 
 use super::{Target, bedrock_error, compound_list, error, write_gz};
 use crate::layout::DIMENSIONS_FOLDER;
-use crate::map_items::{MapNumbers, bedrock_id, number_of};
+use crate::map_items::{MapNumbers, MarkedMaps, bedrock_id, number_of};
 use crate::players::read_compound;
 use crate::{Error, Result};
 
@@ -53,6 +54,8 @@ pub(super) struct Map {
     pub locked: bool,
     banners: Vec<Banner>,
     frames: Vec<Frame>,
+    /// What it marks for its items to say, of a Bedrock map: as `map_decorations`.
+    marks: Compound,
 }
 
 fn int(c: &Compound, key: &str) -> Option<i32> {
@@ -116,6 +119,7 @@ impl Map {
             locked: flag("locked", false),
             banners: banners.collect(),
             frames: frames.collect(),
+            marks: Compound::new(),
         })
     }
 
@@ -292,7 +296,7 @@ impl Carried {
         }
         let (maps, unreadable) = read_maps(source)?;
         let numbers = (target == Target::Bedrock)
-            .then(|| MapNumbers::ToBedrock(maps.iter().map(|(n, _)| *n).collect()));
+            .then(|| MapNumbers::ToBedrock(MarkedMaps::new(maps.iter().map(|(n, _)| *n))));
         Ok(Self { maps, last: last_number(source), unreadable, numbers })
     }
 
@@ -303,9 +307,20 @@ impl Carried {
             Target::Java(version) => write_maps(world, &self.maps, self.last, version)?,
             Target::Bedrock => {
                 if self.maps.iter().any(|(_, m)| !m.banners.is_empty()) {
-                    notes.push("The banners marked on maps are left out: Bedrock marks none.".to_owned());
+                    notes.push(
+                        "Banners marked on maps are the green mark of Bedrock's maps, without their colours and names."
+                            .to_owned(),
+                    );
                 }
-                write_bedrock_maps(world, &self.maps)?;
+                let marks = |number| match &self.numbers {
+                    Some(MapNumbers::ToBedrock(maps)) => maps.marks(number),
+                    _ => Vec::new(),
+                };
+                let unknown = write_bedrock_maps(world, &self.maps, marks)?;
+                if !unknown.is_empty() {
+                    let named = unknown.into_iter().collect::<Vec<_>>().join(", ");
+                    notes.push(format!("Marks on maps that Bedrock has not are left out: {named}."));
+                }
             }
         }
         if !self.maps.is_empty() {
@@ -375,13 +390,60 @@ impl Map {
             locked: flag("mapLocked"),
             banners: Vec::new(),
             frames: Vec::new(),
+            marks: java_marks(c),
         })
+    }
+
+    /// A mark at a block as Bedrock's records keep it; `None` past the map's edge.
+    fn bedrock_mark(&self, sign: i32, at: [f64; 2], degrees: f64) -> Option<Compound> {
+        // In halves of a pixel from the middle.
+        let spot = [0, 1].map(|i| (at[i] - f64::from(self.center[i])) * 2.0 / f64::from(1 << self.scale));
+        if spot.iter().any(|v| !(-128.0..128.0).contains(v)) {
+            return None;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let whole = |v: f64| Tag::Int(v as i32);
+        let mut data = Compound::new();
+        data.insert("rot", whole((degrees * 16.0 / 360.0).round().rem_euclid(16.0)));
+        data.insert("type", Tag::Int(sign));
+        data.insert("x", whole(spot[0]));
+        data.insert("y", whole(spot[1]));
+        let mut key = Compound::new();
+        key.insert("blockX", whole(at[0].floor()));
+        key.insert("blockY", Tag::Int(64));
+        key.insert("blockZ", whole(at[1].floor()));
+        key.insert("type", Tag::Int(1));
+        let mut c = Compound::new();
+        c.insert("data", Tag::Compound(data));
+        c.insert("key", Tag::Compound(key));
+        Some(c)
+    }
+
+    /// What it marks in Bedrock: its banners, and `marks`, which its items
+    /// say. Those of a kind Bedrock has not are named in `unknown`. The game
+    /// marks the frames it hangs in itself.
+    fn bedrock_marks(&self, marks: &[Compound], unknown: &mut BTreeSet<String>) -> Result<Tag> {
+        let mut out = Vec::new();
+        for b in &self.banners {
+            let at = [f64::from(b.pos[0]), f64::from(b.pos[2])];
+            out.extend(self.bedrock_mark(map_marks::FRAME, at, 180.0));
+        }
+        for m in marks {
+            let kind = m.get_str("type").unwrap_or_default();
+            let Some(sign) = map_marks::sign(kind) else {
+                unknown.insert(kind.trim_start_matches("minecraft:").replace('_', " "));
+                continue;
+            };
+            let number = |key| m.get(key).and_then(Tag::as_f64).unwrap_or(0.0);
+            out.extend(self.bedrock_mark(sign, [number("x"), number("z")], number("rotation")));
+        }
+        super::list(out.into_iter().map(Tag::Compound).collect())
     }
 
     /// Its record in a Bedrock world, and those of the larger maps around
     /// it, blank, which the game makes with each map and turns to when it is
     /// made to show more.
-    fn bedrock_records(&self, id: i64) -> Vec<(i64, Compound)> {
+    fn bedrock_records(&self, id: i64, marks: &Tag) -> Vec<(i64, Compound)> {
         let dimension = self.bedrock_dimension();
         let locked = self.locked || !self.known_to(Target::Bedrock);
         let record = |id: i64, scale: i8, center: [i32; 2], colors: Vec<i8>| {
@@ -389,7 +451,8 @@ impl Map {
             let byte = |on: bool| Tag::Byte(i8::from(on && own));
             let mut c = Compound::new();
             c.insert("colors", Tag::ByteArray(colors));
-            c.insert("decorations", Tag::List(List::empty(TagKind::End)));
+            let marks = if own { marks.clone() } else { Tag::List(List::empty(TagKind::End)) };
+            c.insert("decorations", marks);
             c.insert("dimension", Tag::Byte(dimension));
             c.insert("fullyExplored", Tag::Byte(0));
             c.insert("height", Tag::Short(128));
@@ -421,17 +484,47 @@ impl Map {
     }
 }
 
-fn write_bedrock_maps(world: &Path, maps: &Maps) -> Result<()> {
+/// Writes maps into a Bedrock world, each with what `marks` gives for its
+/// number; returns the marks Bedrock has not.
+fn write_bedrock_maps(
+    world: &Path,
+    maps: &Maps,
+    marks: impl Fn(i64) -> Vec<Compound>,
+) -> Result<BTreeSet<String>> {
     let mut made = bedrock_error(cubit_bedrock::World::open(world))?;
+    let mut unknown = BTreeSet::new();
     for (number, map) in maps {
-        let changes = map.bedrock_records(bedrock_id(*number)).into_iter().map(|(id, c)| {
+        let marks = map.bedrock_marks(&marks(*number), &mut unknown)?;
+        let changes = map.bedrock_records(bedrock_id(*number), &marks).into_iter().map(|(id, c)| {
             let bytes = cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(c)), Flavor::Bedrock)
                 .map_err(|e| error(e.to_string()))?;
             Ok(cubit_leveldb::Change::Put(format!("{BEDROCK_KEY}{id}").into_bytes(), bytes))
         });
         bedrock_error(made.db.write(&changes.collect::<Result<Vec<_>>>()?))?;
     }
-    Ok(())
+    Ok(unknown)
+}
+
+/// What a Bedrock record marks but for frames, which Java marks itself, as
+/// a map item's `map_decorations`.
+fn java_marks(c: &Compound) -> Compound {
+    let mut out = Compound::new();
+    for d in compound_list(c, "decorations") {
+        let (Some(data), Some(key)) = (d.get_compound("data"), d.get_compound("key")) else { continue };
+        let sign = data.get_i64("type").filter(|n| *n != i64::from(map_marks::FRAME));
+        let Some(kind) = sign.and_then(map_marks::java_sign) else { continue };
+        let (Some(x), Some(z)) = (int(key, "blockX"), int(key, "blockZ")) else { continue };
+        let turn = data.get_i64("rot").and_then(|n| u8::try_from(n.rem_euclid(16)).ok()).unwrap_or(0);
+        let mut mark = Compound::new();
+        mark.insert("type", Tag::String(format!("minecraft:{kind}").into()));
+        mark.insert("x", Tag::Double(f64::from(x)));
+        mark.insert("z", Tag::Double(f64::from(z)));
+        mark.insert("rotation", Tag::Float(f32::from(turn) * 22.5));
+        // The game calls the one of an explorer map so.
+        let name = if out.is_empty() { "+".to_owned() } else { format!("+{}", out.len()) };
+        out.insert(name, Tag::Compound(mark));
+    }
+    out
 }
 
 /// Whether a record has a map's colours, none of them drawn.
@@ -439,10 +532,13 @@ fn is_blank(c: &Compound) -> bool {
     matches!(c.get("colors"), Some(Tag::ByteArray(a)) if a.iter().all(|b| *b == 0))
 }
 
+/// Bedrock's maps by id: the number each gets, and its marks.
+type BedrockMaps = HashMap<i64, (i32, Compound)>;
+
 /// The maps of a Bedrock world with the number each gets, by its id: the one
 /// it had in Java where Cubit made the world, else the next free. The blank
 /// larger maps the game makes around each are left out.
-fn read_bedrock_maps(world: &Path) -> Result<(Maps, HashMap<i64, i32>, Vec<String>)> {
+fn read_bedrock_maps(world: &Path) -> Result<(Maps, BedrockMaps, Vec<String>)> {
     let made = bedrock_error(cubit_bedrock::World::open(world))?;
     let ids: Vec<i64> = made
         .db
@@ -479,7 +575,7 @@ fn read_bedrock_maps(world: &Path) -> Result<(Maps, HashMap<i64, i32>, Vec<Strin
     let mut maps = Vec::new();
     for (id, map) in found {
         let Some(number) = own(id).or_else(|| free.next()) else { continue };
-        numbers.insert(id, number);
+        numbers.insert(id, (number, map.marks.clone()));
         maps.push((i64::from(number), map));
     }
     Ok((maps, numbers, unreadable))
@@ -506,6 +602,7 @@ mod tests {
                 name: Some(Tag::String("Home".into())),
             }],
             frames: vec![Frame { pos: [2, 71, 9], rotation: 90, entity: 7 }],
+            marks: Compound::new(),
         }
     }
 
@@ -536,23 +633,47 @@ mod tests {
         let (old, new) = (far.write(1976).unwrap(), far.write(2586).unwrap());
         assert_eq!((old.get("dimension"), old.get_i64("locked")), (Some(&Tag::Int(0)), Some(1)));
         assert_eq!((new.get_str("dimension"), new.get_i64("locked")), (Some("mod:moon"), Some(0)));
-        let record = &far.bedrock_records(1)[0].1;
+        let record = &far.bedrock_records(1, &none())[0].1;
         assert_eq!((record.get_i64("dimension"), record.get_i64("mapLocked")), (Some(0), Some(1)));
+    }
+
+    fn none() -> Tag {
+        Tag::List(List::empty(TagKind::End))
     }
 
     #[test]
     fn a_map_goes_to_bedrock_and_back() {
-        let records = map().bedrock_records(bedrock_id(3));
+        let mark = |kind: &str, x: f64| {
+            let mut c = Compound::new();
+            c.insert("type", Tag::String(format!("minecraft:{kind}").into()));
+            c.insert("x", Tag::Double(x));
+            c.insert("z", Tag::Double(-200.0));
+            c.insert("rotation", Tag::Float(180.0));
+            c
+        };
+        let mut unknown = BTreeSet::new();
+        let given = [mark("red_x", 74.0), mark("target_x", 64.0), mark("mansion", 900.0)];
+        let marks = map().bedrock_marks(&given, &mut unknown).unwrap();
+        assert_eq!(unknown.iter().collect::<Vec<_>>(), ["target x"]);
+        let records = map().bedrock_records(bedrock_id(3), &marks);
         // Itself of scale 2, and the blank ones of 3 and 4 around it, centred as the server centres them.
         assert_eq!(records.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [16, 17, 18]);
         assert_eq!(records[2].1.get_i64("parentMapId"), Some(-1));
         let back = Map::of_bedrock(&records[0].1, &mut HashMap::new()).unwrap();
+        // The banner is a green mark, which Java makes itself; the mansion is off the map.
+        assert_eq!(compound_list(&records[0].1, "decorations").count(), 2);
+        let spot = compound_list(&records[0].1, "decorations").nth(1).and_then(|d| d.get_compound("data"));
+        assert_eq!(
+            spot.map(|d| ["x", "y", "rot", "type"].map(|k| d.get_i64(k))),
+            Some([5, -4, 8, 4].map(Some))
+        );
+        assert_eq!((back.marks.len(), back.marks.get_compound("+")), (1, Some(&mark("red_x", 74.0))));
         assert_eq!((back.pixels, back.dimension), (map().pixels, map().dimension));
         assert_eq!((back.center, back.scale, back.locked), ([64, -192], 2, true));
         // As the server made them around a map at -320, 192 of scale 2.
         let mut game = map();
         game.center = [-320, 192];
-        let records = game.bedrock_records(1);
+        let records = game.bedrock_records(1, &none());
         let center = |i: usize| ["xCenter", "zCenter"].map(|k| records[i].1.get_i64(k).unwrap());
         assert_eq!((center(1), center(2)), ([-576, 448], [-1088, 960]));
     }

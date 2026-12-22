@@ -30,7 +30,7 @@ pub use enchantments::{
     EnchantmentInfo, Enchantments, MAX_ENCHANTMENT_LEVEL, enchantment, enchantments_of_world,
 };
 pub use entities::{EntityInfo, entities_of_world, entity, has_entity};
-pub use game_rules::{GameRules, RuleInfo, RuleKind, game_rule_table_versions, game_rules};
+pub use game_rules::{GameRules, RuleInfo, RuleKind, game_rule_table_versions, game_rules, rule};
 pub use items::{ItemInfo, Items, item, item_table_versions, items, items_of_world};
 pub use map_colors::{map_pixel, map_pixel_color, map_pixel_in};
 pub use progress::{Progress, progress};

@@ -46,6 +46,7 @@ use cubit_registry::bedrock as table;
 
 use crate::entity_edit::{BEDROCK_ENTITY, ENTITY_REFS};
 use crate::item_data;
+use crate::map_marks;
 use crate::old_entities;
 use crate::paintings::JAVA_PAINTING;
 use crate::states::Owner;
@@ -477,6 +478,9 @@ pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compoun
                         tag.insert("map_uuid", Tag::Long(n * MAP_IDS + 1));
                     }
                 }
+                // What it marks, which Bedrock keeps with the map.
+                "minecraft:map_decorations" => _ = tag.insert(map_marks::MARKS, v.clone()),
+                "minecraft:item_name" if map_marks::is_kind_name(id, v) => {}
                 other => {
                     let key = other.strip_prefix("minecraft:").unwrap_or(other);
                     if !item_data::bedrock_component(id, key, v, &mut tag, &mut damage, left_out) {
@@ -486,7 +490,8 @@ pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compoun
             }
         }
     }
-    if let Some(n) = damage {
+    let name = j.get_compound("components").and_then(|c| c.get("minecraft:item_name"));
+    if let Some(n) = damage.or_else(|| map_marks::number(id, name)) {
         crate::players::put_sorted(&mut out, "Damage", Tag::Short(n));
     }
     if !display.is_empty() {
@@ -575,6 +580,13 @@ pub fn java_entity_for(wrapper: &Compound, pets: &mut Pets, left_out: &mut Vec<S
     }
     if b.get_i64("Persistent") == Some(1) && health_attribute(b).is_some() {
         j.insert("PersistenceRequired", Tag::Byte(1));
+    }
+    if java == "minecraft:command_block_minecart" {
+        let command = b.get_str("Command").unwrap_or_default();
+        if !command.is_empty() {
+            left_out.push("a command block's command, kept as written for Bedrock".to_owned());
+        }
+        j.insert("Command", Tag::String(command.into()));
     }
     crate::effects::to_java(b, &mut j, left_out);
     crate::loot::to_java(b, &mut j);
@@ -751,6 +763,12 @@ pub fn bedrock_entity_for(j: &Compound, pets: &mut Pets, left_out: &mut Vec<Stri
     if j.get_i64("Fire").is_some_and(|f| f > 0) {
         left_out.push(format!("{id} Fire"));
     }
+    let commands = id == "minecraft:command_block_minecart";
+    if commands {
+        let command =
+            crate::block_entities::command_to_bedrock(j.get_str("Command").unwrap_or_default(), left_out);
+        b.insert("Command", Tag::String(command.as_str().into()));
+    }
     crate::looks::to_bedrock(id, j, &mut b, left_out);
     crate::effects::to_bedrock(j, &mut b, left_out);
     crate::loot::to_bedrock(j, &mut b, left_out);
@@ -764,6 +782,16 @@ pub fn bedrock_entity_for(j: &Compound, pets: &mut Pets, left_out: &mut Vec<Stri
         if !JAVA_HANDLED.contains(&k.as_ref())
             && !look.contains(&k.as_ref())
             && !(k == "CollarColor" && untamed)
+            && !(commands
+                && matches!(
+                    k.as_ref(),
+                    "Command"
+                        | "LastOutput"
+                        | "TrackOutput"
+                        | "SuccessCount"
+                        | "UpdateLastExecution"
+                        | "LastExecution"
+                ))
             && !(k == "Invisible" && id == "minecraft:armor_stand")
             && !says_nothing(v)
         {

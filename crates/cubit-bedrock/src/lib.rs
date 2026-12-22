@@ -10,6 +10,7 @@
 pub mod actors;
 pub mod block_data;
 pub mod block_entities;
+pub mod commands;
 pub mod convert;
 pub mod data_2d;
 pub mod data_3d;
@@ -24,6 +25,7 @@ pub mod java;
 pub mod key;
 pub mod looks;
 mod loot;
+pub mod map_marks;
 pub mod old_block_entities;
 pub mod old_entities;
 pub mod old_items;

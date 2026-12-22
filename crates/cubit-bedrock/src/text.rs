@@ -67,7 +67,24 @@ fn colour_of(name: &str) -> Option<char> {
     COLOURS.iter().find(|(_, n, _)| !n.is_empty() && *n == name).map(|(code, ..)| *code)
 }
 
+/// A stretch of a text the game puts together as it shows it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Part {
+    Text(String),
+    /// The names of who a selector finds.
+    Selector(String),
+    /// Somebody's score.
+    Score {
+        name: String,
+        objective: String,
+    },
+}
+
 struct Writer {
+    /// What came before `out`, where the text is wanted in parts.
+    parts: Option<Vec<Part>>,
+    /// Whether it held what the game puts in itself and has no part for.
+    unknown: bool,
     out: String,
     base: Style,
     now: Style,
@@ -96,23 +113,59 @@ impl Writer {
             if line.is_empty() {
                 continue;
             }
-            let again = std::mem::take(&mut self.fresh) && self.now != self.base;
-            if style != self.now || again {
-                if self.now != self.base || self.base != Style::default() {
-                    self.out.push_str("§r");
-                }
-                if let Some(c) = style.colour {
-                    self.out.extend(['§', c]);
-                }
-                for (on, code) in [(style.bold, 'l'), (style.italic, 'o'), (style.obfuscated, 'k')] {
-                    if on {
-                        self.out.extend(['§', code]);
-                    }
-                }
-                self.now = style;
-            }
+            self.say(style);
             self.out.push_str(line);
         }
+    }
+
+    /// The codes of a style, where it is not the one already said.
+    fn say(&mut self, style: Style) {
+        let again = std::mem::take(&mut self.fresh) && self.now != self.base;
+        if style != self.now || again {
+            if self.now != self.base || self.base != Style::default() {
+                self.out.push_str("§r");
+            }
+            if let Some(c) = style.colour {
+                self.out.extend(['§', c]);
+            }
+            for (on, code) in [(style.bold, 'l'), (style.italic, 'o'), (style.obfuscated, 'k')] {
+                if on {
+                    self.out.extend(['§', code]);
+                }
+            }
+            self.now = style;
+        }
+    }
+
+    /// A part the game puts in; whether that is what `c` is.
+    fn put_in(&mut self, c: &Compound, style: Style) -> bool {
+        if self.parts.is_none() {
+            return false;
+        }
+        let part = if let Some(s) = c.get_str("selector") {
+            Part::Selector(s.to_owned())
+        } else if let Some(s) = c.get_compound("score") {
+            let (Some(name), Some(objective)) = (s.get_str("name"), s.get_str("objective")) else {
+                self.unknown = true;
+                return true;
+            };
+            Part::Score { name: name.to_owned(), objective: objective.to_owned() }
+        } else {
+            // A translation, a key, a place in the world's data: by names Bedrock has not.
+            self.unknown |= ["translate", "keybind", "nbt", "object", "sprite", "player"]
+                .iter()
+                .any(|k| c.contains_key(k));
+            return self.unknown;
+        };
+        self.say(style);
+        let before = std::mem::take(&mut self.out);
+        if let Some(parts) = &mut self.parts {
+            if !before.is_empty() {
+                parts.push(Part::Text(before));
+            }
+            parts.push(part);
+        }
+        true
     }
 
     fn part(&mut self, t: &Tag, style: Style) {
@@ -140,7 +193,8 @@ impl Writer {
         if let Some(inner) = c.get("") {
             self.part(inner, style);
         }
-        if let Some(text) = c.get_str("text") {
+        if self.put_in(c, style) {
+        } else if let Some(text) = c.get_str("text") {
             self.write(text, style);
         } else if let Some(text) = c.get_str("fallback") {
             self.lost = true;
@@ -165,6 +219,7 @@ impl Writer {
                 "italic" => style.italic = on,
                 "obfuscated" => style.obfuscated = on,
                 "text" | "extra" | "fallback" | "type" | "" => {}
+                "selector" | "score" if self.parts.is_some() => {}
                 "underlined" | "strikethrough" if !on => {}
                 _ => self.lost = true,
             }
@@ -177,14 +232,51 @@ impl Writer {
 /// and `extra`, or a list) as Bedrock's text, shown where text looks like
 /// `base` on its own; and whether it held what Bedrock's text cannot say.
 pub fn bedrock_text(t: &Tag, base: Style) -> (String, bool) {
-    let mut w = Writer { out: String::new(), base, now: base, fresh: false, lost: false };
+    let mut w = Writer {
+        parts: None,
+        unknown: false,
+        out: String::new(),
+        base,
+        now: base,
+        fresh: false,
+        lost: false,
+    };
     w.part(t, base);
     (w.out, w.lost)
 }
 
+/// A Java text component of a command as Bedrock's raw text has it: in
+/// stretches, and whether a style or a click was left out; `None` where the
+/// game is to put in what Bedrock has not (a translation by its key).
+pub fn bedrock_parts(t: &Tag) -> Option<(Vec<Part>, bool)> {
+    let mut w = Writer {
+        parts: Some(Vec::new()),
+        unknown: false,
+        out: String::new(),
+        base: PLAIN,
+        now: PLAIN,
+        fresh: false,
+        lost: false,
+    };
+    w.part(t, PLAIN);
+    let mut parts = w.parts.take().unwrap_or_default();
+    if !w.out.is_empty() || parts.is_empty() {
+        parts.push(Part::Text(w.out));
+    }
+    (!w.unknown).then_some((parts, w.lost))
+}
+
 /// The lines of a sign as one text, without the empty ones at its end.
 pub fn bedrock_lines<'t>(lines: impl Iterator<Item = &'t Tag>) -> (String, bool) {
-    let mut w = Writer { out: String::new(), base: PLAIN, now: PLAIN, fresh: false, lost: false };
+    let mut w = Writer {
+        parts: None,
+        unknown: false,
+        out: String::new(),
+        base: PLAIN,
+        now: PLAIN,
+        fresh: false,
+        lost: false,
+    };
     for (i, line) in lines.enumerate() {
         if i > 0 {
             w.out.push('\n');

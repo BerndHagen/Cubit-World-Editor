@@ -43,6 +43,11 @@ const EFFECTS: [(&str, i8); 36] = [
     ("raid_omen", 36),
     ("breath_of_the_nautilus", 37),
 ];
+/// Whether an effect is in both games, by Java's name without its namespace.
+pub(crate) fn knows(java: &str) -> bool {
+    EFFECTS.iter().any(|(n, _)| *n == java)
+}
+
 const INVISIBILITY: i8 = 14;
 /// Bedrock's own poison that kills, which Java has not.
 const FATAL_POISON: i64 = 25;

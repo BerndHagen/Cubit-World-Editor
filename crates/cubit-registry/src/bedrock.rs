@@ -48,6 +48,7 @@ const HOLDS_WATER: &str = include_str!("../data/bedrock-1.26.70.holds-water.txt"
 const ENTITY_OFFSETS: &str = include_str!("../data/bedrock-1.26.70.entity-offsets.txt");
 const ENCHANTMENTS: &str = include_str!("../data/bedrock-1.26.70.enchantment-numbers.txt");
 const GAME_RULES: &str = include_str!("../data/bedrock-1.26.70.rules.txt");
+const RECIPES: &str = include_str!("../data/bedrock-1.26.70.recipes.txt");
 const ITEMS: &str = include_str!("../data/bedrock-1.26.70.item-stacks.txt");
 const CLASHES: &str = include_str!("../data/bedrock-1.26.70.enchantment-clashes.txt");
 const ENTITY_TYPES: &str = include_str!("../data/bedrock-1.26.70.entity-types.txt");
@@ -194,6 +195,11 @@ fn writing() -> &'static HashMap<String, &'static str> {
         }
         out
     })
+}
+
+/// Every Java state the tables write, in no order.
+pub fn java_states() -> impl Iterator<Item = &'static str> {
+    writing().keys().map(String::as_str)
 }
 
 /// A Java state's text with its properties sorted, as the tables are keyed.
@@ -397,6 +403,20 @@ impl Item {
     pub fn shown_id(&self) -> &'static str {
         self.java.unwrap_or(self.id)
     }
+}
+
+/// The recipes both games have (`data/bedrock-<version>.recipes.txt`, by
+/// `tools/registry/bedrock-recipes.mjs`): Java's name, without `minecraft:`,
+/// and Bedrock's of the same, several where Bedrock has one for each wood.
+pub fn recipes() -> &'static [(&'static str, Vec<&'static str>)] {
+    static TABLE: OnceLock<Vec<(&'static str, Vec<&'static str>)>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let lines = RECIPES.lines().filter(|l| !l.starts_with('#'));
+        lines
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(java, bedrock)| (java, bedrock.split(' ').collect()))
+            .collect()
+    })
 }
 
 /// Every item stack Cubit can put in a Bedrock player's slot, by Bedrock id and variant.
@@ -1051,6 +1071,30 @@ mod tests {
         let black = bedrock_state(&"minecraft:black_banner[rotation=4]".parse().unwrap()).unwrap();
         assert_eq!(black, bedrock_state(&"minecraft:white_banner[rotation=4]".parse().unwrap()).unwrap());
         assert_eq!(bedrock_state(&"minecraft:no_such_block".parse().unwrap()), None);
+    }
+
+    #[test]
+    fn a_lever_that_is_on_stays_on() {
+        for (face, facing) in ["floor", "ceiling", "wall"]
+            .iter()
+            .flat_map(|f| ["north", "south", "east", "west"].map(|d| (*f, d)))
+        {
+            for on in [false, true] {
+                let java = format!("minecraft:lever[face={face},facing={facing},powered={on}]");
+                let b = bedrock_state(&java.parse().unwrap()).unwrap();
+                assert!(b.properties.contains(&("open_bit", Value::Byte(i8::from(on)))), "{java}");
+                let text = b.properties.iter().map(|(k, v)| {
+                    let v = match v {
+                        Value::Byte(n) => n.to_string(),
+                        Value::Int(n) => n.to_string(),
+                        Value::String(s) => (*s).to_owned(),
+                    };
+                    ((*k).to_owned(), v)
+                });
+                let back = java_state(b.name, &text.collect::<Vec<_>>()).unwrap();
+                assert_eq!(back.property("powered"), Some(if on { "true" } else { "false" }), "{java}");
+            }
+        }
     }
 
     #[test]

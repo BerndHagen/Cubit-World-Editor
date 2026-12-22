@@ -12,6 +12,7 @@ authors.workspace = true
 cubit-nbt.workspace = true
 cubit-json.workspace = true
 cubit-anvil.workspace = true
+cubit-assets = { path = "../cubit-assets" }
 cubit-chunk.workspace = true
 cubit-registry.workspace = true
 cubit-script.workspace = true

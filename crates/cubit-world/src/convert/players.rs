@@ -75,6 +75,10 @@ pub(super) struct People {
     pub count: u64,
     /// Whom the tamed animals of the other edition are given to.
     pub owner: Option<Owner>,
+    /// The Java name of the one who comes along between the editions, where it is known.
+    pub name: Option<String>,
+    /// Their id in the Bedrock world.
+    pub id: Option<i64>,
     /// What players had with them that the new world keeps in its chunks, by chunk.
     pub beside: HashMap<(Dimension, i32, i32), Vec<Compound>>,
     pub lost: BTreeMap<String, u64>,
@@ -162,6 +166,18 @@ fn account_beside(folder: &Path) -> Option<u128> {
     hosts.into_iter().max_by_key(|(_, rank)| *rank).map(|(uuid, _)| uuid)
 }
 
+/// The name an account plays under, as the game wrote it down beside its
+/// worlds: a server's own folder, or that of the game for one played alone.
+fn name_beside(folder: &Path, uuid: u128) -> Option<String> {
+    folder.ancestors().take(2).find_map(|dir| {
+        let names = cubit_json::parse(&std::fs::read(dir.join("usercache.json")).ok()?).ok()?;
+        names.as_array()?.iter().find_map(|e| {
+            let of = e.get("uuid")?.as_str().and_then(crate::players::parse_uuid)?;
+            e.get("name")?.as_str().filter(|_| of == uuid).map(str::to_owned)
+        })
+    })
+}
+
 /// The player who becomes the host of a world of the other edition.
 fn chosen<'p>(players: &'p [Player], wanted: Option<&str>) -> Result<Option<&'p Player>> {
     let host = || players.iter().find(|p| p.host);
@@ -214,6 +230,7 @@ impl Conversion<'_> {
                 let host = host?;
                 let account = options.account.or_else(|| account_beside(out.parent()?));
                 people.owner = account.map(|u| Owner::Java(ints(u)));
+                people.name = account.and_then(|u| name_beside(out.parent()?, u));
                 people.notes.push(match account {
                     Some(u) if options.account.is_some() => {
                         format!("Tamed animals belong to {}, as chosen.", format_uuid(u))
@@ -243,6 +260,8 @@ impl Conversion<'_> {
                 if let Some(host) = self.host_of(&found.players, options, &mut people) {
                     let host = host?;
                     let (doc, from) = self.saved(source, host)?;
+                    let beside = || name_beside(source.parent()?, host.uuid?);
+                    people.name = host.name.clone().or_else(beside);
                     self.to_bedrock(settings, host, doc, from, &regions, &mut people)?;
                 }
             }
@@ -445,6 +464,7 @@ impl Conversion<'_> {
         }
         self.leave_beside(&mut c, from, (dimension, at, stayed), regions, people)?;
         let respawn = self.respawn(read_respawn(&c), people);
+        let book = c.remove("recipeBook");
         // Since that form items only gained kinds, which Bedrock may have.
         let form = cubit_bedrock::JAVA_DOCUMENT_VERSION;
         people.fix(&mut c, from.min(form), form);
@@ -458,6 +478,7 @@ impl Conversion<'_> {
         };
         let id = p.unique_id().ok_or_else(|| error("the form of a Bedrock player has no id"))?;
         people.owner = Some(Owner::Bedrock(id));
+        people.id = Some(id);
 
         let mode = match c.get_i64("playerGameType") {
             Some(3) => 6,
@@ -545,6 +566,25 @@ impl Conversion<'_> {
             }
         }
         let mut left_out = Vec::new();
+        if let Some(Tag::Compound(book)) = &book {
+            let known = super::progress::bedrock_recipes(book, from, &mut left_out);
+            if let Some(Tag::Compound(recipes)) = p.compound_mut().and_then(|r| r.get_mut("recipe_unlocking"))
+            {
+                // Those of the form are what everyone knows from the start.
+                let mut all: Vec<Tag> = recipes
+                    .get_list("unlocked_recipes")
+                    .into_iter()
+                    .flat_map(|l| l.iter().cloned())
+                    .collect();
+                for name in known {
+                    let name = Tag::String(name.into());
+                    if !all.contains(&name) {
+                        all.push(name);
+                    }
+                }
+                recipes.insert("unlocked_recipes", list(all)?);
+            }
+        }
         for (container, slot, stack) in stacks {
             if slot < container.size()
                 && let Some(stack) = cubit_bedrock::convert::bedrock_stack(stack, &mut left_out)
@@ -636,6 +676,7 @@ impl Conversion<'_> {
         let p = p.ok_or_else(|| error(format!("{} could not be read", host.file)))?;
         let record = p.compound().ok_or_else(|| error("a Bedrock player is a compound"))?;
         let form = cubit_bedrock::JAVA_DOCUMENT_VERSION;
+        people.id = p.unique_id();
 
         let mode = match p.game_mode().filter(|m| *m != 5).unwrap_or_else(|| world_mode(settings)) {
             6 => 3,
@@ -728,6 +769,13 @@ impl Conversion<'_> {
         }
         people.fix(&mut c, form, version);
         strip(&mut c, version, &mut people.lost);
+        let known: Vec<&str> = record
+            .get_compound("recipe_unlocking")
+            .and_then(|r| r.get_list("unlocked_recipes"))
+            .into_iter()
+            .flat_map(|l| l.iter().filter_map(Tag::as_str))
+            .collect();
+        c.insert("recipeBook", Tag::Compound(super::progress::java_book(&known, version)?));
         let respawn = self.respawn(self.slept(&p, regions), people);
         write_respawn(&mut c, respawn.as_ref(), version)?;
         c.insert("DataVersion", Tag::Int(version));

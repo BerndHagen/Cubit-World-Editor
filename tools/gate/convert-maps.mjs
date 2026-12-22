@@ -86,6 +86,9 @@ const made = await session({ dir: source.dir, java: source.java, version: FROM, 
   tell('item replace entity @e[type=item_frame,limit=1,sort=nearest,x=0,y=0,z=0] contents from entity Cubit hotbar.5');
   tell('data modify entity @e[type=item_frame,limit=1,sort=nearest,x=0,y=0,z=0] ItemRotation set value 3b');
   tell('execute at Cubit run item replace block ~ ~3 ~3 container.4 from entity Cubit hotbar.5');
+  // Explorer maps, which say what they mark: one all versions know, one since 26.3; and a banner on the map.
+  for (const [slot, item, sign, off] of [[5, 'buried_treasure_map', 'red_x', 4], [6, 'buried_mineshaft_map', 'mineshaft', -8]])
+    tell(`execute at Cubit run item replace block ~ ~3 ~3 container.${slot} with ${item}[map_id=0,map_decorations={"+":{type:"minecraft:${sign}",x:${off}.0d,z:7.0d,rotation:180.0f}}]`);
   tell('execute at Cubit run data get block ~ ~3 ~3');
   await sleep(1500);
 });
@@ -93,6 +96,7 @@ const chest = made.match(/(-?\d+), (-?\d+), (-?\d+) has the following block data
 always('a map hangs in a frame and lies in a chest', /map_id/.test(chest?.[4] ?? ''), chest?.[4]?.slice(0, 160) ?? made.slice(-300));
 if (failed.length) process.exit(1);
 const at = chest.slice(1, 4).map(Number);
+always('and explorer maps lie beside it', /buried_treasure_map/.test(chest[4]) && /buried_mineshaft_map/.test(chest[4]));
 const stone = [at[0] + 3, at[1] - 2, at[2] - 3];
 const mapFile = path.join(source.world, 'data', 'minecraft', 'maps', '0.dat');
 const nbt = gunzipSync(readFileSync(mapFile));
@@ -115,12 +119,24 @@ mkdirSync(path.dirname(B.world), { recursive: true });
 const toBedrock = cubit(['convert', source.world, B.world, 'bedrock']);
 for (const l of toBedrock.out.split(/\r?\n/).filter((l) => /\bmaps?\b/i.test(l))) console.log(`    ${l}`);
 always('converted', toBedrock.ok, toBedrock.ok ? '' : toBedrock.out.slice(-300));
-always('nothing of map items is named as lost', !/map_id|what a map shows/.test(toBedrock.out));
+always('nothing of map items is named as lost', !/map_id|what a map shows|map_decorations|_map, which/.test(toBedrock.out));
 const ours = mapKeys(B.world);
 always('the map and the larger ones around it are there', ours.length >= 1 && ours.includes('map_1'), ours.join(' '));
 const first = record(B.world, 'map_1');
 const items = () => cubit(['block-entities', B.world]).out.split(/\r?\n/).filter((l) => /map_uuid/.test(l));
-always('the frame and the chest name it', items().filter((l) => /map_uuid: 1L/.test(l)).length === 2, items().join(' | ').slice(0, 300));
+always('the frame and the chest name it', items().join().split('map_uuid: 1L').length === 5, items().join(' | ').slice(0, 300));
+always('the explorer maps are of their kinds', /Damage: 5s, Name: "minecraft:filled_map"/.test(items().join()) && /Damage: 24s, Name: "minecraft:filled_map"/.test(items().join()));
+/** Where a record marks something of a type: the block's x. */
+const markedAt = (bytes, type) => {
+  const out = [];
+  for (let i = bytes.indexOf('\x03\x06\x00blockX', 0, 'latin1'); i > 0; i = bytes.indexOf('\x03\x06\x00blockX', i + 1, 'latin1')) {
+    const data = bytes.subarray(bytes.lastIndexOf('\x03\x03\x00rot', i, 'latin1'), i);
+    const at = data.indexOf('\x03\x04\x00type', 0, 'latin1');
+    if (at >= 0 && data.readInt32LE(at + 7) === type) out.push(bytes.readInt32LE(i + 9));
+  }
+  return out;
+};
+always('the map marks what they mark', markedAt(first, 4).join() === '4' && markedAt(first, 27).join() === '-8', `${markedAt(first, 4)} ${markedAt(first, 27)}`);
 const s = server(B.dir);
 await s.until(/Server started/, 600000);
 const T = [at[0], at[1] + 3, at[2]];
@@ -138,9 +154,10 @@ await s.stop();
 const saved = record(B.world, 'map_1');
 always('the map shows what it showed once the server saved', rgba(saved).equals(rgba(first)) && rgba(saved).length === SIZE * 4);
 // The server marks a frame on the map in it: it reads the frame, the item and the map.
-const markX = saved.indexOf(Buffer.from('\x03\x06\x00blockX', 'latin1'));
-always('and the server marked the frame on it', markX > 0 && saved.readInt32LE(markX + 9) === stone[0] - 1, markX > 0 ? `x ${saved.readInt32LE(markX + 9)}` : 'no mark');
-always('and the frame and the chest still name it', items().filter((l) => /map_uuid: 1L/.test(l)).length === 2, items().join(' | ').slice(0, 300));
+const framed = markedAt(saved, 1);
+always('and the server marked the frame on it', framed.includes(stone[0] - 1), `x ${framed.join(' ')}`);
+always('and kept the other marks', markedAt(saved, 4).join() === '4' && markedAt(saved, 27).join() === '-8');
+always('and the frame and the chest still name it', items().join().split('map_uuid: 1L').length === 5, items().join(' | ').slice(0, 300));
 const signal = cubit(['block-entities', B.world]).out.split(/\r?\n/).find((l) => l.includes(`\t${stone[0] + 1} ${stone[1]} ${stone[2]}\t`)) ?? '';
 always('a comparator behind the frame reads the turn of its item', /OutputSignal: 4\b/.test(signal), signal);
 const theirs = mapKeys(B.world).filter((k) => !ours.includes(k));
@@ -196,7 +213,13 @@ for (const version of versions) {
   always('the frame hangs where it did, its item turned as it was', /\] FRAMED/.test(log));
   const [treasure = '', own = ''] = log.match(/has the following block data: .*/g) ?? [];
   const ids = (t) => [...t.matchAll(/(?:map_id"?|\bmap): (-?\d+)(L?)/g)].map((m) => `${m[1]}${m[2]}`);
-  always("the chest's map is the source's by its number", ids(own).join() === '0', own.slice(0, 200));
+  always("the chest's map is the source's by its number", ids(own).join() === '0,0,0', own.slice(0, 200));
+  // 26.3 made each explorer map an item; before 1.20.5 a sign is a number, 26 the red X.
+  const kinds = !before(version, '26.3') ? /buried_treasure_map/.test(own) && /buried_mineshaft_map/.test(own) : (own.match(/minecraft:filled_map/g) ?? []).length === 3 && /Buried Mineshaft Map/.test(own);
+  always('the explorer maps are what the version calls them', kinds, own.slice(0, 500));
+  const crosses = (t) => (before(version, '1.20.5') ? t.match(/\btype: 26b/g) : t.match(/"minecraft:red_x"/g)) ?? [];
+  always('each says what it marks', crosses(own).length >= 1 && /\bx: 4\.0d/.test(own) && /"minecraft:mineshaft"/.test(own) === !before(version, '26.3'), `${crosses(own).length}`);
+  always("so do the Bedrock server's treasure maps", crosses(treasure).length === ids(treasure).length, `${crosses(treasure).length}`);
   always('the treasure maps have numbers of their own', ids(treasure).length > 0 && new Set(ids(treasure)).size === ids(treasure).length && ids(treasure).every((n) => /^[1-9]\d*$/.test(n)), ids(treasure).join(' ') || treasure.slice(0, 200));
   for (const n of ids(treasure)) {
     const there = existsSync(file(n)) ? gunzipSync(readFileSync(file(n))) : null;

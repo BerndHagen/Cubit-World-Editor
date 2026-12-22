@@ -130,6 +130,10 @@ fn list(items: Vec<Tag>, kind: TagKind) -> Tag {
     Tag::List(List::from_items(items).unwrap_or(List::empty(kind)))
 }
 
+fn compounds_in<'a>(c: &'a Compound, key: &str) -> impl Iterator<Item = &'a Compound> {
+    c.get_list(key).into_iter().flat_map(List::iter).filter_map(Tag::as_compound)
+}
+
 fn int(c: &Compound, key: &str) -> Option<i32> {
     c.get_i64(key).and_then(|n| i32::try_from(n).ok())
 }
@@ -381,27 +385,14 @@ pub fn bedrock_block_entity(
             handled.extend(["front_text", "back_text", "is_waxed"]);
         }
         "Banner" => {
-            let patterns: Vec<Tag> = j
-                .get_list("patterns")
-                .into_iter()
-                .flat_map(List::iter)
-                .filter_map(Tag::as_compound)
-                .filter_map(|p| {
-                    let pattern = p.get_str("pattern").map(short)?;
-                    let Some((_, code)) = PATTERNS.iter().find(|(n, _)| *n == pattern) else {
-                        left_out.push(format!("banner pattern {pattern}"));
-                        return None;
-                    };
-                    let colour =
-                        crate::block_data::COLOURS.iter().position(|c| Some(*c) == p.get_str("color"))?;
-                    let mut out = Compound::new();
-                    out.insert("Color", Tag::Int(15 - i32::try_from(colour).ok()?));
-                    out.insert("Pattern", Tag::String((*code).into()));
-                    Some(Tag::Compound(out))
-                })
-                .collect();
-            if !patterns.is_empty() {
-                crate::players::put_sorted(&mut b, "Patterns", list(patterns, TagKind::Compound));
+            if crate::item_data::is_ominous(compounds_in(j, "patterns")) {
+                crate::players::put_sorted(&mut b, "Type", Tag::Int(1));
+            } else {
+                let patterns = crate::item_data::bedrock_patterns(compounds_in(j, "patterns"), left_out);
+                if !patterns.is_empty() {
+                    let patterns = patterns.into_iter().map(Tag::Compound).collect();
+                    crate::players::put_sorted(&mut b, "Patterns", list(patterns, TagKind::Compound));
+                }
             }
             handled.push("patterns");
         }
@@ -645,30 +636,12 @@ pub fn java_block_entity(
             handled.extend(["FrontText", "BackText", "IsWaxed"]);
         }
         "Banner" => {
-            let patterns: Vec<Tag> = b
-                .get_list("Patterns")
-                .into_iter()
-                .flat_map(List::iter)
-                .filter_map(Tag::as_compound)
-                .filter_map(|p| {
-                    let code = p.get_str("Pattern")?;
-                    let Some((name, _)) = PATTERNS.iter().find(|(_, c)| *c == code) else {
-                        left_out.push(format!("banner pattern {code}"));
-                        return None;
-                    };
-                    let colour =
-                        crate::block_data::COLOURS.get(usize::try_from(15 - p.get_i64("Color")?).ok()?)?;
-                    let mut out = Compound::new();
-                    out.insert("color", Tag::String((*colour).into()));
-                    out.insert("pattern", Tag::String(format!("minecraft:{name}").as_str().into()));
-                    Some(Tag::Compound(out))
-                })
-                .collect();
+            let patterns = crate::item_data::java_patterns(b, left_out);
             if !patterns.is_empty() {
-                j.insert("patterns", list(patterns, TagKind::Compound));
-            }
-            if b.get_i64("Type") == Some(1) {
-                left_out.push("an ominous banner's look".to_owned());
+                j.insert(
+                    "patterns",
+                    list(patterns.into_iter().map(Tag::Compound).collect(), TagKind::Compound),
+                );
             }
             handled.extend(["Patterns", "Base", "Type"]);
         }
@@ -918,7 +891,7 @@ mod tests {
         );
         let s = show(&j);
         assert!(
-            s.contains(r#"id: "minecraft:potion", count: 1, Slot: 0b"#)
+            s.contains(r#"{potion: "minecraft:water"}}, Slot: 0b"#)
                 && s.contains(r#"id: "minecraft:nether_wart", count: 4, Slot: 3b"#),
             "{s}"
         );

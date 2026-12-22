@@ -11,6 +11,7 @@ pub mod bedrock;
 pub mod equipment;
 pub mod spawner;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use cubit_nbt::{Compound, List, Tag, TagKind};
@@ -324,7 +325,8 @@ pub fn kind_of(c: &Compound, block: Option<&str>) -> String {
     let id = c.get_str("id").unwrap_or("");
     let Some(record) = bedrock_record(c) else { return id.to_owned() };
     if id == cubit_bedrock::BEDROCK_ENTITY {
-        return record.get_str("identifier").unwrap_or(id).to_owned();
+        return cubit_bedrock::old_entities::identifier(record)
+            .map_or_else(|| id.to_owned(), Cow::into_owned);
     }
     block
         .map(|b| cubit_registry::bedrock::block_entity_of_java(b).map_or(b, |k| k.java_id))

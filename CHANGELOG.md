@@ -14,6 +14,8 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 - Converting a world brings its maps along, between Java and Bedrock too: what each shows, its scale and place, and every map item in a chest, a frame or an inventory still shows its own map. Bedrock's worlds keep no marks of explorer maps or banners that Cubit could bring over; the report says so. Checked pixel by pixel with the servers of both games; how such a map looks to a Bedrock player nobody has seen yet.
 - Converting to an older Java version keeps players' statistics, advancements and learned recipes, under the names that version has for them.
 - Item frames between Java and Bedrock, in conversions, pastes and structure files. Java has them as entities and Bedrock as blocks, and Cubit left them out. In Bedrock worlds, frames can be copied, moved and turned.
+- Items keep what sets them apart between Java and Bedrock, in conversions, pastes and structure files: the kind of a potion or tipped arrow, a stew's effect, a goat horn's sound, an ominous bottle's strength, dyed leather, armour trims, banner patterns, a shield's banner, fireworks, signed books and what a bundle holds. Before, they arrived plain. Checked with the servers of both games, for six Java versions there and back. What the other game has no word for is named in the report.
+- Mobs and items lying about in Bedrock worlds from before 1.8, which tell their kind by number, are shown, copied and converted; Cubit passed over them. Villagers of that time keep their profession.
 - Restoring a selection from a backup brings its biomes back too, by today's name where an update renamed them.
 
 ### Fixed

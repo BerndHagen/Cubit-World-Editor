@@ -396,10 +396,12 @@ impl Item {
 
 /// Every item stack Cubit can put in a Bedrock player's slot, by Bedrock id and variant.
 pub fn items() -> &'static [Item] {
+    const WRITTEN_BOOK: &str = "minecraft:written_book\t0\tminecraft:written_book\t16\t0\t-\t-\t{Damage: 0s, Name: \"minecraft:written_book\", WasPickedUp: 0b}";
     static TABLE: OnceLock<Vec<Item>> = OnceLock::new();
     TABLE.get_or_init(|| {
         ITEMS
             .lines()
+            .chain([WRITTEN_BOOK])
             .filter(|l| !l.starts_with('#') && !l.is_empty())
             .filter_map(|l| {
                 let f: Vec<&str> = l.split('\t').collect();

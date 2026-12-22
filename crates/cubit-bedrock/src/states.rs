@@ -97,6 +97,20 @@ const PROFESSIONS: [&str; 15] = [
     "mason",
     "nitwit",
 ];
+/// The professions of `villager` and `zombie_villager`, the kinds before
+/// 1.11, by `Variant`: five looks, each of several professions of which
+/// `definitions` name one.
+const OLD_PROFESSIONS: [&str; 5] = ["farmer", "librarian", "cleric", "armorer", "butcher"];
+
+/// The profession of a villager of the kinds before 1.11.
+fn old_profession(b: &Compound, variant: Option<usize>) -> Option<&'static str> {
+    let named = definitions(b).into_iter().find_map(|d| {
+        let group = d.strip_prefix('+')?;
+        PROFESSIONS[1..].iter().find(|p| **p == id_name(group)).copied()
+    });
+    named.or_else(|| OLD_PROFESSIONS.get(variant?).copied())
+}
+
 /// Bedrock's villager biomes by `MarkVariant`.
 const VILLAGER_BIOMES: [&str; 7] = ["plains", "desert", "jungle", "savanna", "snow", "swamp", "taiga"];
 
@@ -610,7 +624,9 @@ pub fn to_java(
                 let v = component_of(b, identifier, c);
                 (v >= 0.0 && v.fract() == 0.0).then(|| format!("{v}").parse::<usize>().ok()).flatten()
             };
-            let profession = if java_type == "minecraft:villager" {
+            let profession = if matches!(identifier, "minecraft:villager" | "minecraft:zombie_villager") {
+                old_profession(b, place("variant")).unwrap_or("none")
+            } else if java_type == "minecraft:villager" {
                 place("variant").and_then(|n| PROFESSIONS.get(n)).copied().unwrap_or("none")
             } else {
                 "none"

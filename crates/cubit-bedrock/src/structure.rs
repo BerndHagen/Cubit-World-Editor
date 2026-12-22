@@ -366,7 +366,7 @@ pub fn entity_records(wrappers: &[Compound]) -> Vec<Compound> {
         .iter()
         .map(|(w, b, uuid)| {
             let mut c = (*b).clone();
-            let identifier = c.get_str("identifier").unwrap_or_default().to_owned();
+            let identifier = crate::old_entities::identifier(&c).unwrap_or_default().into_owned();
             let three = |key: &str| -> Option<[f64; 3]> {
                 let v: Vec<f64> = w
                     .get_list(key)?

@@ -30,6 +30,8 @@ pub const V26_2: i32 = 4903;
 pub const V26_3_SIGN_OPS: i32 = 5002;
 /// The first version that stores default block states by name alone (`cubit_chunk::ID_PALETTE`).
 pub const V26_3: i32 = 5009;
+/// The first version with potions of freezing.
+pub const V26_4: i32 = 5136;
 
 /// Items renamed by a release, other than blocks (whose renames the block
 /// registry knows): old id, new id, the release's data version.
@@ -1452,10 +1454,13 @@ pub(crate) fn item(item: &mut Compound, span: Span, report: &mut Report) {
             (V1_20_5, componentize, decomponentize),
             (V1_21, gear::item_1_21_up, gear::item_1_21_down),
             (V1_21_2, gear::item_1_21_2_up, gear::item_1_21_2_down),
+            (V1_21, nothing, trims_1_21_down),
+            (V1_21_4, nothing, trims_1_21_4_down),
             (V1_21_4, model_data_up, model_data_down),
             (V1_21_5, item_1_21_5_up, item_1_21_5_down),
             (V26_3, explorer_maps_up, explorer_maps_down),
             (V26_3, gear::pot_item_up, gear::pot_item_down),
+            (V26_4, nothing, freezing_down),
         ],
     );
     if span.from > span.to
@@ -1470,6 +1475,43 @@ pub(crate) fn components_mut(item: &mut Compound) -> Option<&mut Compound> {
     match item.get_mut("components") {
         Some(Tag::Compound(c)) => Some(c),
         _ => None,
+    }
+}
+
+fn nothing(_: &mut Compound, _: &mut Report) {}
+
+/// Takes out an armour trim whose material or pattern the older game lacks:
+/// since 1.20.5 it does away with an item that names one it does not know.
+fn trim_without(item: &mut Compound, unknown: &[&str], report: &mut Report) {
+    let Some(c) = components_mut(item) else { return };
+    let named = |k: &str| {
+        let name = c.get_compound("minecraft:trim")?.get_str(k)?;
+        let name = name.trim_start_matches("minecraft:");
+        unknown.contains(&name).then(|| name.to_owned())
+    };
+    if let Some(name) = named("pattern").or_else(|| named("material")) {
+        c.remove("minecraft:trim");
+        report.lose(format!("armor trim {name}"));
+    }
+}
+
+fn trims_1_21_down(item: &mut Compound, report: &mut Report) {
+    trim_without(item, &["bolt", "flow"], report);
+}
+
+fn trims_1_21_4_down(item: &mut Compound, report: &mut Report) {
+    trim_without(item, &["resin"], report);
+}
+
+/// Before 26.4 there was no potion of freezing: water, as the game has it for one it does not know.
+fn freezing_down(item: &mut Compound, report: &mut Report) {
+    let Some(c) = components_mut(item) else { return };
+    if let Some(Tag::Compound(p)) = c.get_mut("minecraft:potion_contents")
+        && let Some(name) = p.get_str("potion").map(str::to_owned)
+        && name.contains("freezing")
+    {
+        p.insert("potion", string("minecraft:water"));
+        report.lose(format!("potion {name}"));
     }
 }
 

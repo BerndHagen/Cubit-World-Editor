@@ -183,7 +183,8 @@ await run('damage @e[type=zombie,name=Bob] 5');
 await run('summon armor_stand Stand 5 200 1');
 await run('replaceitem entity @e[type=armor_stand] slot.armor.head 0 diamond_helmet');
 await s.command('scriptevent cubit:spawn minecraft:item 9.5 200 1.5', 15000, /CUBIT spawn/);
-await run('summon skeleton_horse 13 200 1');
+// Grown: one in ten the game summons is young, and nobody rides those.
+await run('summon skeleton_horse 13 200 1 0 0 minecraft:ageable_grow_up');
 await run('summon skeleton Rider 13 200 1');
 await run('ride @e[type=skeleton,name=Rider] start_riding @e[type=skeleton_horse,c=1] teleport_rider');
 await run('summon villager Trader 17 200 1');

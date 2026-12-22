@@ -555,7 +555,8 @@ impl Clipboard {
         let carried_block = |e: &Compound| e.get_str("id") == Some(cubit_bedrock::BEDROCK_BLOCK_ENTITY);
         let mut lost: Vec<String> = Vec::new();
         if bedrock {
-            let (mut clip, mut t) = self.for_version(target);
+            // Since that form items only gained kinds, which Bedrock may have.
+            let (mut clip, mut t) = self.for_version_with_data(target, self.data_version.min(target));
             if clip.entities.iter().all(carried) && clip.block_entities.iter().all(|(_, c)| carried_block(c))
             {
                 return (clip, t);
@@ -591,6 +592,7 @@ impl Clipboard {
         let converted = frames + to_java(&entities, &mut java.entities, &mut pets, &mut lost);
         let converted_blocks = java.block_entities_to_java(&mut lost);
         java.settle_maps(maps, &mut lost);
+        java.without_newer_kinds(target, &mut lost);
         let (clip, mut t) = java.for_version(target);
         t.converted = converted;
         t.converted_blocks = converted_blocks;
@@ -680,6 +682,17 @@ impl Clipboard {
             self.palette.len() - 1
         });
         u16::try_from(at).ok().filter(|i| *i != NOTHING)
+    }
+
+    /// Bedrock's items may be of kinds newer than Java 26.3, whose form a
+    /// conversion passes through: an older target does not get them.
+    fn without_newer_kinds(&mut self, target: i32, lost: &mut Vec<String>) {
+        for c in &mut self.entities {
+            without_newer_kinds(c, true, target, lost);
+        }
+        for (_, c) in &mut self.block_entities {
+            without_newer_kinds(c, false, target, lost);
+        }
     }
 
     fn settle_maps(&mut self, maps: Option<&MapNumbers>, lost: &mut Vec<String>) {
@@ -782,6 +795,12 @@ impl Clipboard {
     /// that has none at the target is dropped, as the game's upgrade drops
     /// it (beds since 26.2).
     pub fn for_version(&self, target: i32) -> (Clipboard, Translation) {
+        self.for_version_with_data(target, self.data_version)
+    }
+
+    /// [`Clipboard::for_version`], its entities, block entities and items
+    /// taken for data of version `from`.
+    fn for_version_with_data(&self, target: i32, from: i32) -> (Clipboard, Translation) {
         let mut translation = Translation::default();
         let mut palette: Vec<BlockState> = Vec::with_capacity(self.palette.len());
         let mut remap: Vec<u16> = Vec::with_capacity(self.palette.len());
@@ -845,7 +864,7 @@ impl Clipboard {
             })
             .map(|(p, data)| {
                 let mut data = data.clone();
-                cubit_datafix::block_entity(&mut data, self.data_version, target, &mut report);
+                cubit_datafix::block_entity(&mut data, from, target, &mut report);
                 (*p, data)
             })
             .collect();
@@ -854,7 +873,7 @@ impl Clipboard {
             .iter()
             .map(|e| {
                 let mut e = e.clone();
-                cubit_datafix::entity(&mut e, self.data_version, target, &mut report);
+                cubit_datafix::entity(&mut e, from, target, &mut report);
                 e
             })
             .collect();
@@ -873,6 +892,22 @@ impl Clipboard {
         };
         (clip, translation)
     }
+}
+
+/// [`Clipboard::without_newer_kinds`] of one entity or block entity.
+pub(crate) fn without_newer_kinds(c: &mut Compound, entity: bool, target: i32, lost: &mut Vec<String>) {
+    let newer = cubit_chunk::BLOCK_BIOMES;
+    if target >= newer {
+        return;
+    }
+    let mut report = cubit_datafix::Report::default();
+    let form = cubit_bedrock::JAVA_DOCUMENT_VERSION;
+    if entity {
+        cubit_datafix::entity(c, newer, form, &mut report);
+    } else {
+        cubit_datafix::block_entity(c, newer, form, &mut report);
+    }
+    lost.extend(report.lost.into_iter().flat_map(|(what, n)| vec![what; usize::try_from(n).unwrap_or(1)]));
 }
 
 /// Counts each thing left out into the translation's list.
@@ -1013,8 +1048,25 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// A 4 x 2 x 2 copy halved: the left cube a stone floor (a quarter of
-    /// it, kept), the right cube a single glass block (an eighth, air).
+    #[test]
+    fn a_potion_of_freezing_reaches_bedrock_and_only_the_java_that_has_it() {
+        let v = cubit_bedrock::JAVA_DOCUMENT_VERSION;
+        let newest = cubit_chunk::BLOCK_BIOMES;
+        let barrel = r#"{id: "minecraft:barrel", x: 0, y: 70, z: 0, Items: [{Slot: 3b, id: "minecraft:potion", count: 1, components: {"minecraft:potion_contents": {potion: "minecraft:freezing"}}}]}"#;
+        let Ok(Tag::Compound(barrel)) = cubit_nbt::snbt::parse(barrel) else { unreachable!() };
+        let palette = vec![BlockState::new("minecraft:barrel")];
+        let clip =
+            Clipboard::new([1; 3], palette, vec![0], vec![([0; 3], barrel)], vec![], [0, 70, 0], newest);
+        let (bedrock, t) = clip.for_world(v, true, None);
+        assert!(t.data_lost.is_empty(), "{:?}", t.data_lost);
+        let text = |c: &Clipboard| format!("{:?}", c.block_entity_list());
+        assert!(text(&bedrock).contains("Short(47)"), "{}", text(&bedrock));
+        assert!(text(&bedrock.for_world(newest, false, None).0).contains("minecraft:freezing"));
+        let (older, t) = bedrock.for_world(v, false, None);
+        assert!(!text(&older).contains("freezing"));
+        assert_eq!(t.data_lost, [("potion minecraft:freezing".to_owned(), 1)]);
+    }
+
     #[test]
     fn item_frames_are_entities_in_java_and_blocks_in_bedrock() {
         let v = cubit_bedrock::JAVA_DOCUMENT_VERSION;
@@ -1051,6 +1103,8 @@ mod tests {
         }
     }
 
+    /// A 4 x 2 x 2 copy halved: the left cube a stone floor (a quarter of
+    /// it, kept), the right cube a single glass block (an eighth, air).
     #[test]
     fn a_reduced_copy_keeps_what_fills_a_quarter_of_each_cube() {
         let palette = vec![state("minecraft:air"), state("minecraft:stone"), state("minecraft:glass")];

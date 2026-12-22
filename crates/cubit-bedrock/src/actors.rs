@@ -19,6 +19,8 @@
 //! the worlds of the corpus, where every entity's key is so;
 //! `tools/gate/bedrock-entities.mjs` follows it over several loads.
 
+use std::borrow::Cow;
+
 use cubit_nbt::{Compound, Flavor, NamedTag, Tag};
 
 use crate::key::{ChunkKey, Dimension, tag};
@@ -104,9 +106,10 @@ impl Actor {
         self.nbt.tag.as_compound()
     }
 
-    /// Its kind, such as `minecraft:cow`.
-    pub fn identifier(&self) -> Option<&str> {
-        self.compound()?.get_str("identifier")
+    /// Its kind, such as `minecraft:cow`, also where an old world says it by
+    /// number ([`crate::old_entities`]).
+    pub fn identifier(&self) -> Option<Cow<'_, str>> {
+        crate::old_entities::identifier(self.compound()?)
     }
 
     pub fn unique_id(&self) -> Option<i64> {
@@ -125,7 +128,7 @@ impl Actor {
     /// the game's floats.
     pub fn feet(&self) -> Option<[f64; 3]> {
         let [x, y, z] = self.position()?;
-        let offset = cubit_registry::bedrock::entity_height_offset(self.identifier().unwrap_or_default());
+        let offset = cubit_registry::bedrock::entity_height_offset(&self.identifier().unwrap_or_default());
         #[allow(clippy::cast_possible_truncation)] // The game's float.
         let y = f64::from(y as f32 - offset);
         Some([x, y, z])

@@ -740,7 +740,7 @@ fn bedrock_entities(folder: &Path, dimension: Option<&str>, records: bool) -> Re
         println!(
             "{}\t{}\t{feet}\t{}\t{key}\t{pos}\t{chunk}\t{}",
             a.dimension.name(),
-            a.identifier().unwrap_or("(no identifier)"),
+            a.identifier().as_deref().unwrap_or("(no identifier)"),
             a.unique_id().map_or_else(|| "-".to_owned(), |id| id.to_string()),
             a.name().unwrap_or("")
         );

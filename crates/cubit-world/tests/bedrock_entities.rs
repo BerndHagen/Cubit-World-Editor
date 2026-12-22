@@ -77,7 +77,7 @@ fn bedrock_entities_are_copied_moved_and_cleared_and_saved() {
     let all = world.actors().unwrap().actors;
     let count_before = world_start_count(&world);
     let carts: Vec<&Actor> =
-        all.iter().filter(|a| a.identifier() == Some("minecraft:chest_minecart")).collect();
+        all.iter().filter(|a| a.identifier().as_deref() == Some("minecraft:chest_minecart")).collect();
     assert!(carts.len() >= 3, "the corpus world has chest minecarts");
     let (copied, moved) = (carts[0], carts[1]);
     // Only the chosen entity in each box.
@@ -90,7 +90,7 @@ fn bedrock_entities_are_copied_moved_and_cleared_and_saved() {
     };
     let item = all
         .iter()
-        .find(|a| a.identifier() == Some("minecraft:item") && alone(a))
+        .find(|a| a.identifier().as_deref() == Some("minecraft:item") && alone(a))
         .expect("an item lies alone in the corpus world");
     let lone = |a: &Actor| {
         assert!(alone(a), "{:?} has company", a.identifier());

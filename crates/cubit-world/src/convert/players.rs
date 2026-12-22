@@ -445,7 +445,9 @@ impl Conversion<'_> {
         }
         self.leave_beside(&mut c, from, (dimension, at, stayed), regions, people)?;
         let respawn = self.respawn(read_respawn(&c), people);
-        people.fix(&mut c, from, cubit_bedrock::JAVA_DOCUMENT_VERSION);
+        // Since that form items only gained kinds, which Bedrock may have.
+        let form = cubit_bedrock::JAVA_DOCUMENT_VERSION;
+        people.fix(&mut c, from.min(form), form);
 
         let tag = cubit_nbt::snbt::parse(BEDROCK_PLAYER.trim()).map_err(|e| error(e.to_string()))?;
         let mut p = cubit_bedrock::players::Player {
@@ -726,6 +728,10 @@ impl Conversion<'_> {
         );
         settle(&mut c, self.maps.numbers.as_ref(), &mut left_out);
         people.lose(left_out);
+        // Bedrock's items may be of kinds newer than the form between.
+        if version < cubit_chunk::BLOCK_BIOMES {
+            people.fix(&mut c, cubit_chunk::BLOCK_BIOMES, form);
+        }
         people.fix(&mut c, form, version);
         strip(&mut c, version, &mut people.lost);
         let respawn = self.respawn(self.slept(&p, regions), people);

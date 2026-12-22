@@ -122,7 +122,9 @@ fn every_player_goes_to_an_older_version_and_the_host_where_it_looks_for_them() 
     assert_eq!(data.respawn.unwrap().pos, [4, 64, 4]);
     let level = read(&out.join("level.dat"));
     let stored = level.get_compound("Data").unwrap().get_compound("Player").unwrap();
-    assert!(!stored.contains_key("recipeBook") && !stored.contains_key("equipment"));
+    assert!(!stored.contains_key("equipment"));
+    let learned = stored.get_compound("recipeBook").unwrap().get_list("recipes").unwrap();
+    assert_eq!(learned.items(), [text("minecraft:chest")]);
     assert_eq!(stored.get_i64("DataVersion"), Some(i64::from(V1_16_5)));
 
     // Below y 0 there is nothing in 1.16.5: onto the stone.

@@ -38,8 +38,8 @@ use crate::world_data::data_error;
 /// slots, and whether every slot is kept (an entity's) or only the filled
 /// ones (a block's). `None` for a record that holds no slots Cubit edits.
 pub fn container(record: &Compound) -> Option<(&'static str, u8, bool)> {
-    if let Some(identifier) = record.get_str("identifier") {
-        return match identifier {
+    if let Some(identifier) = cubit_bedrock::old_entities::identifier(record) {
+        return match &*identifier {
             "minecraft:chest_minecart" | "minecraft:chest_boat" => Some(("ChestItems", 27, true)),
             "minecraft:hopper_minecart" => Some(("ChestItems", 5, true)),
             _ => None,

@@ -88,7 +88,7 @@ fn main() {
     for (n, w) in [&a, &b].into_iter().enumerate() {
         for e in w.actors().expect("entities").actors {
             // A villager of before 1.11 is another kind today; a zombie burns by day.
-            match e.identifier().unwrap_or("?") {
+            match e.identifier().as_deref().unwrap_or("?") {
                 "minecraft:zombie" => {}
                 "minecraft:villager" => {
                     *kinds[n].entry("entity minecraft:villager_v2".into()).or_default() += 1

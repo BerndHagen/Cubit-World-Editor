@@ -1069,3 +1069,35 @@ fn every_renamed_block_is_renamed_as_an_item() {
         }
     }
 }
+
+/// Since 1.20.5 a game does away with an item that names what it does not know.
+#[test]
+fn kinds_an_older_version_lacks_are_taken_out() {
+    let of = |components: &str, to: i32| {
+        let mut stack =
+            parsed(&format!(r#"{{id:"minecraft:iron_helmet",count:1,components:{{{components}}}}}"#));
+        let mut report = Report::default();
+        item(&mut stack, 5141, to, &mut report);
+        (stack.get_compound("components").cloned().unwrap_or_default(), report.lost.len())
+    };
+    let trim = |material: &str, pattern: &str| {
+        format!(r#""minecraft:trim":{{material:"minecraft:{material}",pattern:"minecraft:{pattern}"}}"#)
+    };
+    for (material, pattern, to, kept) in [
+        ("gold", "coast", 3839, true),
+        ("gold", "bolt", 3839, false),
+        ("gold", "bolt", 3955, true),
+        ("resin", "coast", 4082, false),
+        ("resin", "coast", 4189, true),
+    ] {
+        let (c, lost) = of(&trim(material, pattern), to);
+        assert_eq!(
+            (c.contains_key("minecraft:trim"), lost),
+            (kept, usize::from(!kept)),
+            "{material} {pattern} {to}"
+        );
+    }
+    let potion = r#""minecraft:potion_contents":{potion:"minecraft:long_freezing"}"#;
+    assert_eq!(of(potion, 5023), (parsed(r#"{"minecraft:potion_contents":{potion:"minecraft:water"}}"#), 1));
+    assert_eq!(of(potion, 5136).1, 0);
+}

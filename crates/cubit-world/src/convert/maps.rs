@@ -313,7 +313,10 @@ impl Carried {
             notes.push(format!("{} of dimensions the new world does not have left out.", counted(left)));
         }
         if !self.unreadable.is_empty() {
-            notes.push(format!("Maps that could not be read: {}.", self.unreadable.join(", ")));
+            let named = self.unreadable.iter().take(5).map(String::as_str).collect::<Vec<_>>().join(", ");
+            let more = self.unreadable.len().saturating_sub(5);
+            let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+            notes.push(format!("Maps that could not be read: {named}{more}."));
         }
         Ok(notes)
     }
@@ -427,6 +430,11 @@ fn write_bedrock_maps(world: &Path, maps: &Maps) -> Result<u64> {
     Ok(written)
 }
 
+/// Whether a record has a map's colours, none of them drawn.
+fn is_blank(c: &Compound) -> bool {
+    matches!(c.get("colors"), Some(Tag::ByteArray(a)) if a.iter().all(|b| *b == 0))
+}
+
 /// The maps of a Bedrock world with the number each gets, by its id: the one
 /// it had in Java where Cubit made the world, else the next free. The blank
 /// larger maps the game makes around each are left out.
@@ -452,6 +460,8 @@ fn read_bedrock_maps(world: &Path) -> Result<(Maps, HashMap<i64, i32>, Vec<Strin
                 parents.extend(c.get_i64("parentMapId"));
                 found.push((id, map));
             }
+            // One the game set aside and never drew: its dimension is whatever was in memory.
+            None if is_blank(&c) => {}
             None => unreadable.push(key),
         }
     }

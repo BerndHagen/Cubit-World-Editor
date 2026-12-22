@@ -135,7 +135,7 @@ if (summoned !== summons.length) throw new Error(`the Java server summoned ${sum
 // ----- Into the world the Bedrock game made, its host the owner.
 const B = prepareBedrock(out, 'entity-states-bedrock', version);
 rmSync(B.world, { recursive: true, force: true });
-cpSync(path.join(corpus, 'bedrock', 'worlds', `game-${version.split('.').slice(0, 3).join('.')}`), B.world, { recursive: true });
+cpSync(path.join(corpus, 'bedrock', 'worlds', 'game-1.26.70'), B.world, { recursive: true });
 scriptProbe(B.dir, B.world);
 const host = /unique_id\t(-?\d+)/.exec(spawnSync(cubitExe, ['player', B.world, '~local_player'], { encoding: 'utf8' }).stdout)?.[1];
 if (!host) throw new Error('the game-made world has no host with a unique id');

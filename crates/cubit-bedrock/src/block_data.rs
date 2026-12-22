@@ -467,7 +467,9 @@ pub fn java_with_entity(java: BlockState, entity: &Compound, at: [i32; 3]) -> Bl
         },
         Kind::Banner(_) => {
             let wall = path(&java.name).ends_with("_wall_banner");
-            match int("Base").and_then(|b| COLOURS.get(usize::try_from(15 - b).ok()?)) {
+            // A raid captain's banner is a type of its own, whatever colour it says.
+            let base = if int("Type") == Some(1) { Some(15) } else { int("Base") };
+            match base.and_then(|b| COLOURS.get(usize::try_from(15 - b).ok()?)) {
                 Some(c) => renamed(java, format!("minecraft:{c}_{}banner", if wall { "wall_" } else { "" })),
                 None => java,
             }

@@ -26,7 +26,8 @@
 //!
 //! Item stacks go by the item table ([`cubit_registry::bedrock::item`]):
 //! the item (a bed of colour 14 is Java's red bed), the count, the name,
-//! the lore, the enchantments and the wear. Riders are the caller's: Java
+//! the lore, the enchantments and the wear, and what else sets it apart
+//! ([`crate::item_data`]: a potion's kind, a banner's patterns). Riders are the caller's: Java
 //! nests them in `Passengers`, Bedrock links separate entities.
 //!
 //! An entity's look and age (a cat's coat, a sheep's wool, a horse's
@@ -42,6 +43,8 @@ use cubit_nbt::{Compound, List, Tag, TagKind};
 use cubit_registry::bedrock as table;
 
 use crate::entity_edit::{BEDROCK_ENTITY, ENTITY_REFS};
+use crate::item_data;
+use crate::old_entities;
 use crate::states::Owner;
 
 /// Tamed animals in a conversion: the player to give them to, and how many
@@ -190,14 +193,13 @@ pub fn java_stack(b: &Compound, left_out: &mut Vec<String>) -> Option<Compound> 
     if count <= 0 {
         return None;
     }
-    let Some(java) = table::item(name, b.get_i64("Damage").unwrap_or(0)).and_then(|i| i.java) else {
+    let number = b.get_i64("Damage").unwrap_or(0);
+    let Some(java) = table::item(name, number).and_then(|i| i.java) else {
         left_out.push(format!("item {name}, which Java has not"));
         return None;
     };
-    let mut out = Compound::new();
-    out.insert("id", Tag::String(java.into()));
-    out.insert("count", Tag::Int(i32::try_from(count).unwrap_or(1)));
     let mut components = Compound::new();
+    let mut java = item_data::java_kind(java, number, &mut components, left_out);
     if let Some(tag) = b.get_compound("tag") {
         for (k, v) in tag.iter() {
             match (k.to_string_lossy().as_ref(), v) {
@@ -308,10 +310,15 @@ pub fn java_stack(b: &Compound, left_out: &mut Vec<String>) -> Option<Compound> 
                 // Of a map: whether players are drawn on it, and what the game does as it is first held.
                 (other, _) if other.starts_with("map_") => {}
                 ("title" | "author" | "generation" | "xuid" | "id", _) if tag.contains_key("pages") => {}
+                (other, _) if item_data::java_component(&mut java, other, tag, &mut components, left_out) => {
+                }
                 (other, _) => left_out.push(format!("item tag {other}")),
             }
         }
     }
+    let mut out = Compound::new();
+    out.insert("id", Tag::String(java.into()));
+    out.insert("count", Tag::Int(i32::try_from(count).unwrap_or(1)));
     if !components.is_empty() {
         out.insert("components", Tag::Compound(components));
     }
@@ -330,7 +337,7 @@ pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compoun
     if id == "minecraft:air" {
         return None;
     }
-    let Some(item) = table::item_of_shown(id) else {
+    let Some(item) = table::item_of_shown(item_data::plain_item(id)) else {
         left_out.push(format!("item {id}, which Bedrock has not"));
         return None;
     };
@@ -339,6 +346,7 @@ pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compoun
     crate::players::put_sorted(&mut out, "Count", Tag::Byte(i8::try_from(count).unwrap_or(1)));
     let mut tag = Compound::new();
     let mut display = Compound::new();
+    let mut damage = None;
     if let Some(components) = j.get_compound("components") {
         for (k, v) in components.iter() {
             match k.to_string_lossy().as_ref() {
@@ -458,9 +466,17 @@ pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compoun
                         tag.insert("map_uuid", Tag::Long(n * MAP_IDS + 1));
                     }
                 }
-                other => left_out.push(format!("item component {other}")),
+                other => {
+                    let key = other.strip_prefix("minecraft:").unwrap_or(other);
+                    if !item_data::bedrock_component(id, key, v, &mut tag, &mut damage, left_out) {
+                        left_out.push(format!("item component {other}"));
+                    }
+                }
             }
         }
+    }
+    if let Some(n) = damage {
+        crate::players::put_sorted(&mut out, "Damage", Tag::Short(n));
     }
     if !display.is_empty() {
         tag.insert("display", Tag::Compound(display));
@@ -498,7 +514,7 @@ pub fn java_entity(wrapper: &Compound, left_out: &mut Vec<String>) -> Option<Com
 
 /// [`java_entity`], a tamed one given to the Java player `pets` names.
 pub fn java_entity_for(wrapper: &Compound, pets: &mut Pets, left_out: &mut Vec<String>) -> Option<Compound> {
-    let b = wrapper.get_compound("bedrock")?;
+    let b = &*old_entities::named(wrapper.get_compound("bedrock")?);
     let identifier = b.get_str("identifier").unwrap_or_default();
     let Some(java) = table::entity_of_bedrock(identifier, b.get_i64("Variant")).and_then(|t| t.java) else {
         left_out.push(format!("entity {identifier}, which Java has not"));
@@ -789,7 +805,7 @@ fn active_groups(b: &Compound) -> Vec<&str> {
 /// may sit (a grown zombie on a pig, which seats only a baby zombie).
 pub fn unseated(vehicle: &Compound, riders: &[&Compound]) -> Vec<String> {
     let identifier_of = |w: &Compound| {
-        w.get_compound("bedrock").and_then(|b| b.get_str("identifier")).unwrap_or_default().to_owned()
+        w.get_compound("bedrock").and_then(old_entities::identifier).unwrap_or_default().into_owned()
     };
     let Some(v) = vehicle.get_compound("bedrock") else { return Vec::new() };
     let vehicle_id = identifier_of(vehicle);

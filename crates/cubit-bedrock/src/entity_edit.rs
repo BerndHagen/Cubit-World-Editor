@@ -141,8 +141,8 @@ impl Actor {
 pub fn record_in_place(wrapper: &Compound) -> Option<Compound> {
     let mut c = wrapper.get_compound("bedrock")?.clone();
     if let Some([x, y, z]) = three(wrapper, "Pos") {
-        let identifier = c.get_str("identifier").unwrap_or_default();
-        let offset = cubit_registry::bedrock::entity_height_offset(identifier);
+        let identifier = crate::old_entities::identifier(&c).unwrap_or_default();
+        let offset = cubit_registry::bedrock::entity_height_offset(&identifier);
         #[allow(clippy::cast_possible_truncation)] // The game keeps floats.
         let y = f64::from(y as f32 + offset);
         c.insert("Pos", floats([x, y, z]));

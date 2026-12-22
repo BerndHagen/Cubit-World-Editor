@@ -236,7 +236,7 @@ Cubit is not an official Minecraft product. It is not approved by or associated 
 
 ## Screenshots
 
-Click a picture to see it in full size. They show test worlds and an invented player.
+Click a picture to see it in full size. They show a server's world, test worlds and an invented player.
 
 <table>
   <tr>
@@ -244,15 +244,31 @@ Click a picture to see it in full size. They show test worlds and an invented pl
     <th>Cubit - 3D View</th>
   </tr>
   <tr>
-    <td><a href="images/cubit-library.png"><img src="images/cubit-library.png" alt="The library with three worlds and the details of the selected one" width="450"></a></td>
-    <td><a href="images/cubit-view.png"><img src="images/cubit-view.png" alt="A museum of builds seen from above in the 3D view" width="450"></a></td>
+    <td><a href="images/cubit-library.png"><img src="images/cubit-library.png" alt="The library with four worlds and the details of the selected one" width="450"></a></td>
+    <td><a href="images/cubit-view.png"><img src="images/cubit-view.png" alt="A Japanese town with a pagoda and cherry trees in the 3D view" width="450"></a></td>
   </tr>
   <tr>
-    <th>Cubit - Fill and History</th>
+    <th>Cubit - Shapes and History</th>
+    <th>Cubit - Cutaway</th>
+  </tr>
+  <tr>
+    <td><a href="images/cubit-dome.png"><img src="images/cubit-dome.png" alt="A glass dome placed over an arena in the desert, listed in the history as unsaved" width="450"></a></td>
+    <td><a href="images/cubit-cutaway.png"><img src="images/cubit-cutaway.png" alt="The same town with everything above one height left out, showing the rooms of its houses" width="450"></a></td>
+  </tr>
+  <tr>
+    <th>Cubit - Selecting and Counting</th>
+    <th>Cubit - Saved Places</th>
+  </tr>
+  <tr>
+    <td><a href="images/cubit-count.png"><img src="images/cubit-count.png" alt="A box around a dark mansion and the blocks in it, counted by kind" width="450"></a></td>
+    <td><a href="images/cubit-places.png"><img src="images/cubit-places.png" alt="A village built into a cliff by the sea, with the list of saved places below" width="450"></a></td>
+  </tr>
+  <tr>
+    <th>Cubit - Map</th>
     <th>Cubit - Forest Planting</th>
   </tr>
   <tr>
-    <td><a href="images/cubit-fill.png"><img src="images/cubit-fill.png" alt="A box filled with light blue glass, listed in the history as unsaved" width="450"></a></td>
+    <td><a href="images/cubit-map.png"><img src="images/cubit-map.png" alt="A village in the jungle with the map of its surroundings open" width="450"></a></td>
     <td><a href="images/cubit-forest.png"><img src="images/cubit-forest.png" alt="A forest of cherry, oak and birch trees planted on a hillside" width="450"></a></td>
   </tr>
   <tr>

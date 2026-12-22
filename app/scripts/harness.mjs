@@ -6,7 +6,7 @@
 // position into hover moves, and pointer lock leaves that cursor in the
 // middle of the window.
 import { spawn } from 'node:child_process';
-import { lstatSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,11 +79,17 @@ async function removed(folder) {
  * is reported instead of waiting forever. A check failing with an error
  * closes the app too.
  */
-export async function launchApp({ saves, port = 9339, debug = false, env = {}, stallSeconds = 0, settings = null }) {
+export async function launchApp({ saves, port = Number(process.env.CUBIT_CHECK_PORT ?? 9339), debug = false, env = {}, stallSeconds = 0, settings = null, clients = process.env.CUBIT_CLIENTS }) {
   refuseLinkedWorlds(saves);
   const userData = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-data-'));
   // Settings to start with, such as the schematic library's folder.
   if (settings) writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
+  // CUBIT_CLIENTS, a folder of game files named by version such as 26.3.jar, saves each run its download of the textures.
+  // A check of the app without game files passes `clients: null`.
+  if (clients) {
+    mkdirSync(path.join(userData, 'game'));
+    for (const name of readdirSync(clients).filter((n) => /^26\.\d+(\.\d+)?\.jar$/.test(n))) cpSync(path.join(clients, name), path.join(userData, 'game', name));
+  }
   const backups = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-backups-'));
   const stages = mkdtempSync(path.join(os.tmpdir(), 'cubit-ui-stages-'));
   // CUBIT_APP_EXE runs a packaged Cubit.exe, such as the installed one, instead of the built app in this folder.
@@ -118,6 +124,23 @@ export async function launchApp({ saves, port = 9339, debug = false, env = {}, s
       if (m.type() === 'error') consoleErrors.push(m.text());
     });
     page.on('pageerror', (e) => consoleErrors.push(String(e)));
+    // Nothing may run out of the window, where no scroll bar leads: each place it does is logged once, as an error.
+    await page.evaluate(() => {
+      const said = new Set();
+      setInterval(() => {
+        const root = document.getElementById('root');
+        if (!root || (root.scrollHeight <= root.clientHeight + 1 && document.scrollingElement.scrollHeight <= innerHeight + 1)) return;
+        const lowest = [...root.querySelectorAll('*')].map((e) => [e.getBoundingClientRect().bottom, e]).filter(([bottom, e]) => {
+          if (bottom <= innerHeight + 1) return false;
+          for (let p = e.parentElement; p && p !== root; p = p.parentElement) if (getComputedStyle(p).overflowY !== 'visible') return false;
+          return true;
+        });
+        const what = lowest.length ? `${lowest[0][1].tagName}.${lowest[0][1].className}` : 'something placed absolutely';
+        if (said.has(what)) return;
+        said.add(what);
+        console.error(`Runs out of the window by ${root.scrollHeight - root.clientHeight} px: ${what}`);
+      }, 500);
+    });
     if (stallSeconds > 0) {
       stepDone('the app started');
       const timer = setInterval(async () => {

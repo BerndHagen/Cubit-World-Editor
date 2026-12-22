@@ -27,6 +27,8 @@ Minecraft 26.4, the game's natural features as a brush, and conversions that kee
 
 ### Fixed
 
+- With more than a few saved places, the Places list ran out of the bottom of the window instead of scrolling.
+- Going through the view's controls with Tab could push the whole window up, its toolbars out of sight, with no way to scroll back.
 - When Mojang's server stopped answering while Cubit fetched the game's server or textures, the step hung for minutes and Cancel did nothing. Cancel works at every moment now, and a silent server is an error after seconds.
 - The command line ended with a crash message when a program reading its output stopped early, as `cubit info <world> | head` does.
 - Chunks a Paper server saved with a biome list beside a section of one biome could not be opened, shown or edited; a world played on such a server could have thousands. Cubit reads them as Minecraft does and writes them back unchanged.

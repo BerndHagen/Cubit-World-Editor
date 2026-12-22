@@ -12,6 +12,13 @@ body,
   margin: 0;
 }
 
+/* The window never scrolls as a whole. What is placed absolutely stays within
+   it too: `overflow: hidden` on the page alone still lets the focus scroll it. */
+#root {
+  position: relative;
+  overflow: clip;
+}
+
 body {
   background: var(--bg);
   color: var(--text);

@@ -117,6 +117,11 @@ try {
   stepDone('the library');
 
   // ----- The view.
+  // With forty places saved, more than the panel shows at once.
+  await page.evaluate(() => {
+    const folder = document.querySelector('[data-world$="BuildMuseum"]').getAttribute('data-world');
+    localStorage.setItem(`cubit.bookmarks:${folder}`, JSON.stringify(Array.from({ length: 40 }, (_, n) => ({ id: `stop${n}`, name: `Stop ${n + 1}`, dimension: 'overworld', position: [n + 0.5, 80, 0.5], yaw: 0, pitch: 0 }))));
+  });
   await page.locator('[data-world$="BuildMuseum"]').first().click();
   await page.locator('.details-open').click();
   await page.waitForFunction(() => /[1-9][\d.,]* faces/.test(document.querySelector('.world-view-status')?.textContent ?? ''), null, { timeout: 180000 });
@@ -319,6 +324,23 @@ try {
   await page.waitForTimeout(800);
   const ySunk = await cameraY();
   check('Shift held alone sinks the camera', ySunk < ySink - 2, `${ySink} -> ${ySunk}`);
+  // Through every control with Tab, the block palette among them: the window as a whole stays where it is, whichever tab is open below.
+  await page.keyboard.press('Shift+F');
+  await page.locator('.palette-grid').waitFor();
+  const slid = [];
+  for (const tab of ['Places', 'Objects', 'History']) {
+    await page.getByRole('tab', { name: tab }).click();
+    for (let n = 0; n < 90; n += 1) {
+      await page.keyboard.press('Tab');
+      const at = await page.evaluate(() => [document.scrollingElement.scrollTop, document.getElementById('root').scrollTop, Math.round(document.getElementById('root').getBoundingClientRect().top), document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName]);
+      if (at[0] || at[1] || at[2]) slid.push(`${tab}, ${at[3]}: ${at.slice(0, 3).join(' ')}`);
+    }
+  }
+  const page_ = await page.evaluate(() => [document.scrollingElement.scrollHeight, innerHeight]);
+  check('Tab through the controls leaves the window in place', slid.length === 0 && page_[0] <= page_[1], slid[0] ?? page_.join(' of '));
+  await page.getByRole('tab', { name: 'Places' }).click();
+  const reached = await page.getByRole('button', { name: 'Go to Stop 40', exact: true }).click({ timeout: 5000 }).then(() => true, () => false);
+  check('The last of forty saved places is reached by scrolling the list', reached);
   check('No errors in the console', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 } finally {
   await harness.close();

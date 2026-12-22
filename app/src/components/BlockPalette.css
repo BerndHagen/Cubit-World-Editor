@@ -41,6 +41,8 @@
 }
 
 .palette-grid {
+  /* Holds the names of its cells, which are placed absolutely, in what it scrolls. */
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -58,6 +60,7 @@
 }
 
 .palette-cell {
+  position: relative;
   height: 34px;
   display: grid;
   place-items: center;

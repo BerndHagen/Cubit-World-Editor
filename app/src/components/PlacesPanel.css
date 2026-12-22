@@ -5,6 +5,8 @@
   display: grid;
   /* The list keeps room for its columns; the left side takes what is left, up to 380 px. */
   grid-template-columns: minmax(280px, 380px) minmax(440px, 1fr);
+  /* As high as the panel, however many places there are: the list scrolls. */
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .places-here {
@@ -136,12 +138,16 @@
   color: var(--text-muted);
   font-size: var(--text-xs);
   border-bottom: 1px solid var(--line);
+  /* The header keeps the scroll bar's room as the rows do, so the columns line up in a list that scrolls too. */
+  overflow: hidden;
+  scrollbar-gutter: stable;
 }
 
 .places-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .places-body .places-row:hover {

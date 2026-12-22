@@ -111,7 +111,7 @@ function check(name, ok, detail = '') {
 
 let harness;
 try {
-  harness = await launchApp({ saves, debug: Boolean(process.env.CUBIT_UI_DEBUG) });
+  harness = await launchApp({ clients: null, saves, debug: Boolean(process.env.CUBIT_UI_DEBUG) });
   const { page, consoleErrors } = harness;
   const resize = (width, height) => resizePage(page, width, height);
 
@@ -482,7 +482,7 @@ try {
 let offline;
 try {
   const emptyGame = mkdtempSync(path.join(os.tmpdir(), 'cubit-no-game-'));
-  offline = await launchApp({ saves, port: 9341, env: { CUBIT_MINECRAFT: emptyGame } });
+  offline = await launchApp({ clients: null, saves, port: 9341, env: { CUBIT_MINECRAFT: emptyGame } });
   const { page } = offline;
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
   await page.locator('[data-world]').filter({ has: page.locator('.world-card-name, .world-name', { hasText: /^BuildMuseum$/ }) }).first().click();

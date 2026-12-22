@@ -364,9 +364,14 @@ try {
   const tapA = await cam();
   await hold('KeyW', 150);
   const tapB = await cam();
-  await page.waitForTimeout(600);
+  // From 22 blocks/s, slowed at 5 per second, to the 0.01 it stops at: a second and a half.
+  await page.waitForTimeout(2300);
   const tapC = await cam();
-  check('Letting go glides to a stop', Math.hypot(tapC[0] - tapB[0], tapC[2] - tapB[2]) > 0.2 && Math.hypot(tapC[0] - tapA[0], tapC[2] - tapA[2]) < 6, `${tapA.join(' ')} / ${tapB.join(' ')} / ${tapC.join(' ')}`);
+  await page.waitForTimeout(400);
+  const tapD = await cam();
+  // How far depends on how long the key is really held; that it stands still after does not.
+  const glided = Math.hypot(tapC[0] - tapB[0], tapC[2] - tapB[2]);
+  check('Letting go glides to a stop', glided > 0.2 && tapC.join() === tapD.join() && Math.hypot(tapC[0] - tapA[0], tapC[2] - tapA[2]) < 12, [tapA, tapB, tapC, tapD].map((c) => c.join(' ')).join(' / '));
 
   const empty = [];
   for (const name of ['Nether', 'End']) {

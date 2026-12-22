@@ -15,8 +15,8 @@
 //!
 //! - where it stands, its motion and how it is turned (Bedrock stores some
 //!   types above their feet; [`crate::World::entity_edit`] adds that);
-//! - its name (Java's styled text as its plain text) and whether it is
-//!   always shown, its tags, its health (Bedrock's the `Current` of its
+//! - its name (Java's styles as Bedrock's codes, [`crate::text`]) and
+//!   whether it is always shown (which Bedrock keeps and does not do), its tags, its health (Bedrock's the `Current` of its
 //!   health attribute, within the type's most), its air, whether it stays
 //!   (`PersistenceRequired`, Bedrock's `Persistent`);
 //! - what it wears and holds: Java's `equipment` (head, chest, legs, feet,
@@ -30,7 +30,9 @@
 //! ([`crate::item_data`]: a potion's kind, a banner's patterns). Riders are the caller's: Java
 //! nests them in `Passengers`, Bedrock links separate entities.
 //!
-//! An entity's look and age (a cat's coat, a sheep's wool, a horse's
+//! A painting is made from nothing ([`crate::paintings`]); effects go by
+//! [`crate::effects`], what fills a chest cart as it is first opened by
+//! its loot table's name. An entity's look and age (a cat's coat, a sheep's wool, a horse's
 //! markings, a pig's climate, a young one) go by [`crate::looks`]; its state
 //! (tamed and whose, saddled, a chest and its items, a villager's
 //! profession, level and trades, a slime's size) by [`crate::states`], a
@@ -45,7 +47,9 @@ use cubit_registry::bedrock as table;
 use crate::entity_edit::{BEDROCK_ENTITY, ENTITY_REFS};
 use crate::item_data;
 use crate::old_entities;
+use crate::paintings::JAVA_PAINTING;
 use crate::states::Owner;
+use crate::text::{ITEM_NAME, LORE, PLAIN, bedrock_text};
 
 /// Tamed animals in a conversion: the player to give them to, and how many
 /// were found.
@@ -91,7 +95,10 @@ const BEDROCK_UNCONVERTED: [&str; 14] = [
 /// Java fields Cubit converts, carries otherwise, or leaves for the game
 /// to work out again (falling, standing on the ground, a portal's
 /// cooldown, being hurt).
-const JAVA_HANDLED: [&str; 26] = [
+const JAVA_HANDLED: [&str; 29] = [
+    "active_effects",
+    "LootTable",
+    "LootTableSeed",
     "id",
     "Pos",
     "Motion",
@@ -351,17 +358,21 @@ pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compoun
         for (k, v) in components.iter() {
             match k.to_string_lossy().as_ref() {
                 "minecraft:custom_name" => {
-                    let (text, styled) = plain_text(v);
-                    if styled {
+                    let (text, lost) = bedrock_text(v, ITEM_NAME);
+                    if lost {
                         left_out.push("the style of an item's name".to_owned());
                     }
                     crate::players::put_sorted(&mut display, "Name", Tag::String(text.as_str().into()));
                 }
                 "minecraft:lore" => {
-                    let lines: Vec<String> = match v {
-                        Tag::List(l) => l.iter().map(|t| plain_text(t).0).collect(),
+                    let lines: Vec<(String, bool)> = match v {
+                        Tag::List(l) => l.iter().map(|t| bedrock_text(t, LORE)).collect(),
                         _ => Vec::new(),
                     };
+                    if lines.iter().any(|(_, lost)| *lost) {
+                        left_out.push("the style of an item's lore".to_owned());
+                    }
+                    let lines: Vec<String> = lines.into_iter().map(|(text, _)| text).collect();
                     if !lines.is_empty() {
                         crate::players::put_sorted(&mut display, "Lore", strings(&lines));
                     }
@@ -434,8 +445,8 @@ pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compoun
                         .flat_map(List::iter)
                         .filter_map(raw)
                         .map(|t| {
-                            let (text, s) = plain_text(&t);
-                            styled |= s;
+                            let (text, lost) = bedrock_text(&t, PLAIN);
+                            styled |= lost;
                             let mut page = Compound::new();
                             page.insert("photoname", Tag::String("".into()));
                             page.insert("text", Tag::String(text.as_str().into()));
@@ -527,6 +538,9 @@ pub fn java_entity_for(wrapper: &Compound, pets: &mut Pets, left_out: &mut Vec<S
             j.insert(key, v.clone());
         }
     }
+    if java == JAVA_PAINTING && !crate::paintings::to_java(b, &mut j, three(wrapper, "Pos")?, left_out) {
+        return None;
+    }
     if let Some(name) = b.get_str("CustomName") {
         j.insert("CustomName", Tag::String(name.into()));
     }
@@ -562,6 +576,8 @@ pub fn java_entity_for(wrapper: &Compound, pets: &mut Pets, left_out: &mut Vec<S
     if b.get_i64("Persistent") == Some(1) && health_attribute(b).is_some() {
         j.insert("PersistenceRequired", Tag::Byte(1));
     }
+    crate::effects::to_java(b, &mut j, left_out);
+    crate::loot::to_java(b, &mut j);
     let mut equipment = Compound::new();
     for (slot, list, index) in EQUIPMENT {
         if let Some(stack) = b
@@ -619,6 +635,13 @@ pub fn bedrock_entity_for(j: &Compound, pets: &mut Pets, left_out: &mut Vec<Stri
         left_out.push(format!("entity {id}, which Bedrock has not"));
         return None;
     };
+    if id == JAVA_PAINTING {
+        let (mut b, rotation) = crate::paintings::to_bedrock(j, left_out)?;
+        crate::players::put_sorted(&mut b, "Tags", strings(&string_list(j, "Tags")));
+        let mut w = carried(j, b, left_out)?;
+        w.insert("Rotation", rotation);
+        return Some(w);
+    }
     // A young one from the game's new young one of the type, where it has young.
     // A villager of its profession and a slime of its size from the game's own; a young one from its young one.
     let template = crate::states::template(id, j).or(if crate::looks::java_is_young(id, j) {
@@ -650,14 +673,18 @@ pub fn bedrock_entity_for(j: &Compound, pets: &mut Pets, left_out: &mut Vec<Stri
     }
     let mut handled_name = false;
     if let Some(name) = j.get("CustomName") {
-        let (text, styled) = plain_text(name);
-        if styled {
+        let (text, lost) = bedrock_text(name, PLAIN);
+        if lost {
             left_out.push(format!("{id} CustomName's style"));
         }
         crate::players::put_sorted(&mut b, "CustomName", Tag::String(text.as_str().into()));
         handled_name = true;
     }
     if let Some(v) = j.get_i64("CustomNameVisible") {
+        // Bedrock keeps it, and yet shows a mob's or stand's name only to who points at it.
+        if v != 0 && j.contains_key("CustomName") {
+            left_out.push(format!("{id} name seen from afar"));
+        }
         crate::players::put_sorted(&mut b, "CustomNameVisible", Tag::Byte(i8::from(v != 0)));
     } else if handled_name {
         crate::players::put_sorted(&mut b, "CustomNameVisible", Tag::Byte(0));
@@ -725,6 +752,8 @@ pub fn bedrock_entity_for(j: &Compound, pets: &mut Pets, left_out: &mut Vec<Stri
         left_out.push(format!("{id} Fire"));
     }
     crate::looks::to_bedrock(id, j, &mut b, left_out);
+    crate::effects::to_bedrock(j, &mut b, left_out);
+    crate::loot::to_bedrock(j, &mut b, left_out);
     let mut look = crate::looks::java_keys(id);
     look.extend(crate::states::java_keys(id));
     // A collar says something only on a tamed one (one with an owner).
@@ -735,13 +764,20 @@ pub fn bedrock_entity_for(j: &Compound, pets: &mut Pets, left_out: &mut Vec<Stri
         if !JAVA_HANDLED.contains(&k.as_ref())
             && !look.contains(&k.as_ref())
             && !(k == "CollarColor" && untamed)
+            && !(k == "Invisible" && id == "minecraft:armor_stand")
             && !says_nothing(v)
         {
             left_out.push(format!("{id} {k}"));
         }
     }
+    carried(j, b, left_out)
+}
+
+/// The Bedrock record `b` of the Java entity `j`, carried for the stage
+/// where that one stands; `None` where it does not say.
+fn carried(j: &Compound, b: Compound, left_out: &mut Vec<String>) -> Option<Compound> {
     let Some(pos) = three(j, "Pos") else {
-        left_out.push(format!("entity {id} without a position"));
+        left_out.push(format!("entity {} without a position", j.get_str("id").unwrap_or_default()));
         return None;
     };
     let mut w = Compound::new();
@@ -881,15 +917,15 @@ mod tests {
         let b = bedrock_stack(&java, &mut lost).unwrap();
         assert_eq!(
             show(&b),
-            r#"{Count: 1b, Damage: 0s, Name: "minecraft:diamond_sword", WasPickedUp: 0b, tag: {Damage: 12, display: {Lore: ["One", "Two"], Name: "Blade"}, ench: [{id: 9s, lvl: 4s}, {id: 28s, lvl: 1s}]}}"#
+            r#"{Count: 1b, Damage: 0s, Name: "minecraft:diamond_sword", WasPickedUp: 0b, tag: {Damage: 12, display: {Lore: ["One", "Two"], Name: "§r§c§oBlade"}, ench: [{id: 9s, lvl: 4s}, {id: 28s, lvl: 1s}]}}"#
         );
-        assert_eq!(lost, ["the style of an item's name"]);
+        assert!(lost.is_empty(), "{lost:?}");
         let mut lost = Vec::new();
         let back = java_stack(&b, &mut lost).unwrap();
         assert!(lost.is_empty(), "{lost:?}");
         assert_eq!(
             show(&back),
-            r#"{id: "minecraft:diamond_sword", count: 1, components: {"minecraft:damage": 12, "minecraft:custom_name": "Blade", "minecraft:lore": ["One", "Two"], "minecraft:enchantments": {"minecraft:sharpness": 4, "minecraft:vanishing_curse": 1}}}"#
+            r#"{id: "minecraft:diamond_sword", count: 1, components: {"minecraft:damage": 12, "minecraft:custom_name": "§r§c§oBlade", "minecraft:lore": ["One", "Two"], "minecraft:enchantments": {"minecraft:sharpness": 4, "minecraft:vanishing_curse": 1}}}"#
         );
         // A bed's colour is its item; a block item gets the game's block state.
         let bed = bedrock_stack(&snbt(r#"{id: "minecraft:red_bed", count: 1}"#), &mut lost).unwrap();
@@ -926,7 +962,7 @@ mod tests {
             "{}",
             show(b)
         );
-        assert!(lost.is_empty(), "{lost:?}");
+        assert_eq!(lost, ["minecraft:zombie name seen from afar"]);
         assert_eq!(b.get_i64("IsBaby"), Some(1), "a young zombie is the game's young one");
         assert!(show(b).contains(r#""+minecraft:zombie_baby""#), "{}", show(b));
         let mut lost = Vec::new();

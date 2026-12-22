@@ -10,12 +10,12 @@
 // ingredient, blaze powder); a sign (blue glowing lines in front, a line
 // at the back, waxed); a red banner with two patterns; a lectern with the
 // book open at its second page; a jukebox playing "cat"; an unlit
-// campfire with beef in its third place; a decorated pot with diamonds (and
-// sherds, which Bedrock does away with as Java names them: named); a spawner of zombified piglins; a beacon of haste and
+// campfire with beef in its third place; a decorated pot of two patterns with
+// diamonds; a spawner of zombified piglins; a beacon of haste and
 // regeneration; a crafter with three slots locked; a beehive with a bee and
 // a command block. Cubit pastes the row into a Bedrock world the Bedrock
 // Dedicated Server made (through the app's native module, convert-paste.mjs);
-// the paste names the bee, the command and the pot's sherds. The server tells through its
+// the paste names the command. The server tells through its
 // Script API each container's items slot by slot (the brewing stand's in
 // Bedrock's own places), the sign's text, colour and wax and the jukebox's
 // record; when it has saved, Cubit reads what it wrote: the chest's name
@@ -133,8 +133,8 @@ const box = [99, 199, 99, LAST + 1, 200, 101];
 const fit = negative ? paste(J.world, B.world, [99, 199, 99, LAST + 1, 199, 101], [0, 199, 0]) : paste(J.world, B.world, box, [0, 199, 0]);
 const bAt = (name) => [1 + 2 * index(name), 200, 1];
 check(
-  'The paste converts the row\'s block entities and names the bee, the command and the pot\'s sherds',
-  fit?.convertedBlocks === made.length && /minecraft:beehive bees/.test(lostText(fit)) && /command block's command/.test(lostText(fit)) && /decorated pot's sherds/.test(lostText(fit)),
+  'The paste converts the row\'s block entities and names the command alone',
+  fit?.convertedBlocks === made.length && /command block's command/.test(lostText(fit)) && !/bee|sherd/.test(lostText(fit)),
   `${fit?.convertedBlocks} converted; ${lostText(fit)}`,
 );
 
@@ -164,6 +164,8 @@ const rec = (name) => saved.get(bAt(name).join(' ')) ?? '';
 check('Saved by Bedrock: the chest named "Loot", the shulker box in it with its apples', /CustomName: "Loot"/.test(rec('chest')) && /Name: "minecraft:red_shulker_box", Slot: 26b, WasPickedUp: 0b, tag: \{Items: \[\{Count: 2b, Damage: 0s, Name: "minecraft:apple", Slot: 3b/.test(rec('chest')), rec('chest').slice(0, 300));
 check('Saved by Bedrock: the banner\'s two patterns', /Patterns: \[\{Color: 15, Pattern: "ts"\}, \{Color: 0, Pattern: "cre"\}\]/.test(rec('banner')), rec('banner'));
 check('Saved by Bedrock: the lectern\'s book, open at its second page', /hasBook: 1b/.test(rec('lectern')) && /page: 1[,}]/.test(rec('lectern')) && /text: "Second"/.test(rec('lectern')), rec('lectern').slice(0, 300));
+check('Saved by Bedrock: the pot\'s two patterns', /sherds: \["minecraft:angler_pottery_sherd", "minecraft:brick", "minecraft:brick", "minecraft:skull_pottery_sherd"\]/.test(rec('pot')), rec('pot'));
+check('Saved by Bedrock: the bee in its hive', /ActorIdentifier: "minecraft:bee<>"/.test(rec('beehive')), rec('beehive').slice(0, 300));
 check('Saved by Bedrock: the campfire\'s beef in its third place', /Item3: \{Count: 1b, Damage: 0s, Name: "minecraft:beef"/.test(rec('campfire')), rec('campfire'));
 check('Saved by Bedrock: the pot\'s diamonds', /item: \{Count: 3b, Damage: 0s, Name: "minecraft:diamond"/.test(rec('pot')), rec('pot'));
 check('Saved by Bedrock: the spawner of zombified piglins (Bedrock\'s zombie_pigman)', /EntityIdentifier: "minecraft:zombie_pigman"/.test(rec('spawner')), rec('spawner').slice(0, 200));
@@ -215,7 +217,7 @@ const has = (d, re) => re.test(d);
 check('In Java: Bedrock\'s chest with its diamonds and emeralds in their slots', has(data('own', 'chest'), /\{count: 5, Slot: 0b, id: "minecraft:diamond"\}/) && has(data('own', 'chest'), /\{count: 2, Slot: 26b, id: "minecraft:emerald"\}/), data('own', 'chest').slice(0, 200));
 check('In Java: Bedrock\'s barrel', has(data('own', 'barrel'), /\{count: 3, Slot: 9b, id: "minecraft:emerald"\}/), data('own', 'barrel').slice(0, 200));
 check('In Java: Bedrock\'s furnace, the stick to smelt and the coal to burn', has(data('own', 'furnace'), /\{count: 1, Slot: 0b, id: "minecraft:stick"\}/) && has(data('own', 'furnace'), /Slot: 1b, id: "minecraft:coal"/), data('own', 'furnace').slice(0, 300));
-check('In Java: Bedrock\'s brewing stand, each in Java\'s places', has(data('own', 'brewing'), /\{count: 1, Slot: 3b, id: "minecraft:stick"\}/) && has(data('own', 'brewing'), /\{count: 1, Slot: 0b, id: "minecraft:potion"\}/) && has(data('own', 'brewing'), /Slot: 4b, id: "minecraft:blaze_powder"/), data('own', 'brewing').slice(0, 300));
+check('In Java: Bedrock\'s brewing stand, each in Java\'s places', has(data('own', 'brewing'), /\{count: 1, Slot: 3b, id: "minecraft:stick"\}/) && has(data('own', 'brewing'), /\{components: \{"minecraft:potion_contents": \{potion: "minecraft:water"\}\}, count: 1, Slot: 0b, id: "minecraft:potion"\}/) && has(data('own', 'brewing'), /Slot: 4b, id: "minecraft:blaze_powder"/), data('own', 'brewing').slice(0, 300));
 check('In Java: Bedrock\'s sign, red lines in front, a line at the back, waxed', has(data('own', 'sign'), /front_text: \{has_glowing_text: 0b, color: "red", messages: \["Hello", "World", "", ""\]\}/) && has(data('own', 'sign'), /messages: \["Back side", "", "", ""\]/) && has(data('own', 'sign'), /is_waxed: 1b/), data('own', 'sign').slice(0, 300));
 check('In Java: Bedrock\'s jukebox with "cat"', has(data('own', 'jukebox'), /RecordItem: \{count: 1, id: "minecraft:music_disc_cat"\}/), data('own', 'jukebox').slice(0, 200));
 check('Back in Java: the chest named "Loot" with the shulker box\'s apples and the book\'s pages', has(data('row', 'chest'), /CustomName: "Loot"/) && has(data('row', 'chest'), /"minecraft:container": \[\{(slot: 3, item: \{count: 2, id: "minecraft:apple"\}|item: \{count: 2, id: "minecraft:apple"\}, slot: 3)\}\]/) && has(data('row', 'chest'), /pages: \[\{raw: "First"\}, \{raw: "Second"\}\]|pages: \["First", "Second"\]/), data('row', 'chest').slice(0, 400));
@@ -225,7 +227,7 @@ check('Back in Java: the campfire\'s beef', has(data('row', 'campfire'), /\{coun
 check('Back in Java: the pot\'s diamonds', has(data('row', 'pot'), /item: \{count: 3, id: "minecraft:diamond"\}/), data('row', 'pot'));
 check('Back in Java: the spawner of zombified piglins', has(data('row', 'spawner'), /SpawnData: \{entity: \{id: "minecraft:zombified_piglin"\}/), data('row', 'spawner').slice(0, 200));
 check('Back in Java: the crafter\'s locked slots', has(data('row', 'crafter'), /disabled_slots: \[I; 0, 4, 8\]/), data('row', 'crafter'));
-check('Back in Java: the brewing stand in Java\'s places again', has(data('row', 'brewing'), /\{count: 1, Slot: 3b, id: "minecraft:stick"\}/) && has(data('row', 'brewing'), /\{count: 1, Slot: 0b, id: "minecraft:potion"\}/), data('row', 'brewing').slice(0, 300));
+check('Back in Java: the brewing stand in Java\'s places again', has(data('row', 'brewing'), /\{count: 1, Slot: 3b, id: "minecraft:stick"\}/) && has(data('row', 'brewing'), /\{components: \{"minecraft:potion_contents": \{potion: "minecraft:water"\}\}, count: 1, Slot: 0b, id: "minecraft:potion"\}/), data('row', 'brewing').slice(0, 300));
 
 const failed = results.filter((x) => !x.ok).length;
 console.log(`${results.length - failed} of ${results.length} passed`);

@@ -552,12 +552,9 @@ impl Conversion<'_> {
                 bedrock_error(p.put_stack(container, slot, Some(stack)))?;
             }
         }
-        left_out.extend(
-            compound_list(&c, "active_effects")
-                .map(|e| format!("effect {} of the player", e.get_str("id").unwrap_or("?"))),
-        );
         // As /spawnpoint keeps one: where they get out of the bed, or beside the anchor.
         if let Some(record) = p.compound_mut() {
+            cubit_bedrock::effects::to_bedrock(&c, record, &mut left_out);
             settle(record, self.maps.numbers.as_ref(), &mut left_out);
         }
         people.lose(left_out);
@@ -717,10 +714,7 @@ impl Conversion<'_> {
             equipment.insert("offhand", Tag::Compound(stack));
         }
         c.insert("equipment", Tag::Compound(equipment));
-        left_out.extend(
-            compound_list(record, "ActiveEffects")
-                .map(|e| format!("effect number {} of the player", e.get_i64("Id").unwrap_or(0))),
-        );
+        cubit_bedrock::effects::to_java(record, &mut c, &mut left_out);
         left_out.extend(
             compound_list(record, "PlayerUIItems")
                 .filter(|i| i.get_i64("Count").is_some_and(|n| n > 0))

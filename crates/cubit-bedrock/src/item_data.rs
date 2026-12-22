@@ -388,6 +388,11 @@ pub(crate) fn java_component(
         }
         // Worked out again from what it holds.
         "bundle_weight" => {}
+        "sherds" => {
+            if let Some(sides) = crate::block_entities::java_sherds(v) {
+                put("pot_decorations", sides);
+            }
+        }
         _ => return false,
     }
     true
@@ -416,6 +421,11 @@ pub(crate) fn bedrock_component(
     };
     match (key, v) {
         ("repair_cost", _) => _ = tag.insert("RepairCost", Tag::Int(whole(v.as_i64().unwrap_or(0)))),
+        ("pot_decorations", _) => {
+            if let Some(sherds) = crate::block_entities::bedrock_sherds(v) {
+                tag.insert("sherds", sherds);
+            }
+        }
         ("unbreakable", _) => _ = tag.insert("Unbreakable", Tag::Byte(1)),
         ("dyed_color", _) => {
             let rgb = whole(v.as_i64().unwrap_or(0)) & 0x00ff_ffff;

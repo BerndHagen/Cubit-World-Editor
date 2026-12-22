@@ -118,7 +118,7 @@ was.progress = number(first, 'XpP');
 /**
  * What the server in `version` says of the player called `name`, checked
  * against what the source's said. `edition`: whether it came through
- * Bedrock, which keeps no effect Cubit converts and no horse under the player.
+ * Bedrock, which keeps no horse under the player.
  */
 async function asks(say, name, version, throughBedrock) {
   // Since 1.17 a chunk's entities load after its blocks, and later than whoever stands in it.
@@ -157,11 +157,11 @@ function judge(log, name, version, throughBedrock) {
   if (before(version, '1.21.11')) always('no item the version does not have', !/diamond_spear/.test(data));
   const spawn = /SpawnX: ?-243\b/.test(data) && /SpawnY: ?150\b/.test(data) && /SpawnZ: ?5\b/.test(data);
   check('the respawn point', spawn || /respawn: ?\{[^}]*pos: ?\[I; ?-243, ?150, ?5\]/.test(data));
+  check('night vision', /night_vision|\bId: ?16b?\b/.test(data));
   if (throughBedrock) {
     check('the horse in the world, theirs', said.has('HORSE'));
     check('the parrot in the world, theirs', said.has('PARROT'));
   } else {
-    check('night vision', /night_vision|\bId: ?16b?\b/.test(data));
     check('rides Rocinante, whose saddle is on', /RootVehicle/.test(data) && /Rocinante/.test(data) && /minecraft:saddle/.test(data));
     check('the parrot on the shoulder, or beside them and theirs', /id: ?"minecraft:parrot"/.test(data) || said.has('PARROT'));
   }

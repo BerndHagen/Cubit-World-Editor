@@ -4,8 +4,20 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 
 ## Unreleased
 
+### Added
+
+- Converting between Java and Bedrock, and pasting from one into the other, keeps more of what was left out or lost:
+  - Paintings: all 47 pictures the two games share, on every wall where they hung.
+  - Colours, bold and italics of signs, names, lore and books. Bedrock has no underlined or struck text; the report names what is lost.
+  - Bees in their hives, books in chiseled bookshelves, and the patterns of decorated pots, placed or carried.
+  - Effects of players and mobs. An armour stand hidden in Java is hidden in Bedrock.
+
+  Checked with the servers of both games, there and back, and looked at in Minecraft for Windows.
+
 ### Fixed
 
+- Chests of shipwrecks and buried treasures and the jungle temple's dispensers that nobody had opened were empty after converting to Bedrock, as it names their loot otherwise. Minecarts and boats with a chest nobody opened lost theirs.
+- A painting copied in a Bedrock world and pasted turned or mirrored kept facing the old way.
 - Converting a world to Bedrock stopped with an error where it held an end gateway, a test block or a piston on the move. End gateways come along now, both ways, and lead where they led; the other two, which Bedrock does not have, are replaced and named in the report.
 - End gateways and double slabs of wool and concrete could not be set in Bedrock worlds: Cubit took them for blocks Bedrock does not have, as its commands refuse them. Copies hold them too; what Bedrock really lacks is left out of a paste and named.
 - Maps of a dimension the new world does not have, such as one a server added, were left out of conversions to Bedrock and to versions before 1.16, and hung empty in their frames. They keep their picture now, and are locked so the game does not draw other land over it.

@@ -236,6 +236,10 @@ impl Placer {
             }
         }
         self.hanging(&mut c, data, old_pos);
+        // A painting of a Bedrock world says itself which way it faces.
+        if let Some(Tag::Compound(b)) = c.get_mut("bedrock") {
+            cubit_bedrock::paintings::turn(b, |way| self.transform.direction(way));
+        }
         for key in BLOCK_POSITIONS {
             match c.get(key) {
                 Some(Tag::IntArray(v)) if v.len() == 3 => {

@@ -16,21 +16,24 @@
 //! its colour a number for each dye ([`SIGN_COLOURS`], as the game stores
 //! the dyes); a lectern's book, a jukebox's record, a campfire's four
 //! items, a decorated pot's item, a spawner's mob, a beacon's
-//! effects by number. A banner's patterns go by the short names both games
+//! effects by number. A pot's patterns are four names in the order it is
+//! crafted ([`POT_SIDES`]), a chiseled bookshelf's books six stacks with
+//! empty ones between, a hive's bees whole records with the ticks they
+//! stay. A sign's styles are codes in its text ([`crate::text`]), and what
+//! fills a chest as it is first opened a loot table, a few named otherwise. A banner's patterns go by the short names both games
 //! used before Java 1.20.5 named them in full ([`PATTERNS`]), which
 //! Bedrock keeps.
 //!
 //! What either keeps that the other cannot, or that Cubit does not convert
-//! (a bee in a hive, a chiseled bookshelf's books, a decorated pot's sherds,
-//! which Bedrock does away with as Java names them, a player head's skin), is
-//! named in `left_out` where it differs from what the game makes for a
-//! placed block.
+//! (a player head's skin), is named in `left_out` where it differs from
+//! what the game makes for a placed block.
 
 use cubit_chunk::BlockState;
 use cubit_nbt::{Compound, List, Tag, TagKind};
 use cubit_registry::bedrock as table;
 
-use crate::convert::{bedrock_stack, java_stack, plain_text};
+use crate::convert::{bedrock_entity, bedrock_stack, java_entity, java_stack};
+use crate::text::{PLAIN, bedrock_lines, bedrock_text};
 
 /// Java's dye colours by number, and the number Bedrock stores for a sign's
 /// text of that dye (the game's, set through its Script API).
@@ -192,38 +195,108 @@ fn java_items(b: &Compound, slot: impl Fn(i64) -> i64, left_out: &mut Vec<String
     list(items, TagKind::Compound)
 }
 
+/// An empty slot as the game stores one.
+fn no_item() -> Compound {
+    let mut c = Compound::new();
+    c.insert("Count", Tag::Byte(0));
+    c.insert("Damage", Tag::Short(0));
+    c.insert("Name", Tag::String("".into()));
+    c.insert("WasPickedUp", Tag::Byte(0));
+    c
+}
+
 /// A brewing stand's slots: Java's and Bedrock's for the same place.
 const BREWING: [(i64, i64); 5] = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 4)];
 
-/// A Java loot table as Bedrock names it, and back.
-fn bedrock_loot_table(java: &str) -> String {
-    format!("loot_tables/{}.json", short(java))
+/// The sides of a decorated pot by Java's names, in the order Bedrock lists them.
+pub(crate) const POT_SIDES: [&str; 4] = ["back", "left", "right", "front"];
+/// A side of no pattern, in both games.
+const PLAIN_SIDE: &str = "minecraft:brick";
+
+/// What a Java pot's sides are of, as Bedrock lists them; `None` for a plain one.
+pub(crate) fn bedrock_sherds(sides: &Tag) -> Option<Tag> {
+    let id = |t: &Tag| t.as_str().or_else(|| t.as_compound()?.get_str("id")).map(str::to_owned);
+    let sherds: Vec<Option<String>> = match sides {
+        Tag::Compound(c) => POT_SIDES.iter().map(|s| c.get(s).and_then(id)).collect(),
+        Tag::List(l) => (0..4).map(|i| l.items().get(i).and_then(id)).collect(),
+        _ => return None,
+    };
+    let sherds: Vec<String> = sherds.into_iter().map(|s| s.unwrap_or(PLAIN_SIDE.to_owned())).collect();
+    sherds
+        .iter()
+        .any(|s| s != PLAIN_SIDE)
+        .then(|| list(sherds.iter().map(|s| Tag::String(s.as_str().into())).collect(), TagKind::String))
 }
-fn java_loot_table(bedrock: &str) -> Option<String> {
-    let path = bedrock.strip_prefix("loot_tables/")?.strip_suffix(".json")?;
-    Some(format!("minecraft:{path}"))
+
+/// Bedrock's list of a pot's sides as Java names them.
+pub(crate) fn java_sherds(sherds: &Tag) -> Option<Tag> {
+    let Tag::List(sherds) = sherds else { return None };
+    let mut sides = Compound::new();
+    for (i, side) in POT_SIDES.iter().enumerate() {
+        let id = sherds.items().get(i).and_then(Tag::as_str).unwrap_or(PLAIN_SIDE);
+        let mut item = Compound::new();
+        item.insert("id", Tag::String(id.into()));
+        sides.insert(*side, Tag::Compound(item));
+    }
+    Some(Tag::Compound(sides))
+}
+
+/// How long a Java bee stays in its hive where it does not say.
+const BEE_STAYS: i64 = 600;
+/// Slots of a chiseled bookshelf.
+const SHELF: i64 = 6;
+
+/// The bees of a Java hive at `at` as Bedrock's `Occupants`.
+fn bedrock_bees(j: &Compound, at: [i32; 3], left_out: &mut Vec<String>) -> Vec<Tag> {
+    let mut out = Vec::new();
+    for bee in compounds_in(j, "bees") {
+        let Some(mut data) = bee.get_compound("entity_data").cloned() else { continue };
+        data.insert("Pos", list(at.map(|v| Tag::Double(f64::from(v) + 0.5)).into(), TagKind::Double));
+        // The flower they came from is a place; the game finds a new one.
+        for key in ["flower_pos", "hive_pos", "TicksSincePollination", "CannotEnterHiveTicks"] {
+            data.remove(key);
+        }
+        let Some(w) = bedrock_entity(&data, left_out) else { continue };
+        let Some(record) = crate::entity_edit::record_in_place(&w) else { continue };
+        let left =
+            bee.get_i64("min_ticks_in_hive").unwrap_or(BEE_STAYS) - bee.get_i64("ticks_in_hive").unwrap_or(0);
+        let mut occupant = Compound::new();
+        occupant.insert(
+            "ActorIdentifier",
+            Tag::String(format!("{}<>", record.get_str("identifier").unwrap_or_default()).as_str().into()),
+        );
+        occupant.insert("SaveData", Tag::Compound(record));
+        occupant.insert("TicksLeftToStay", Tag::Int(i32::try_from(left.max(0)).unwrap_or(0)));
+        out.push(Tag::Compound(occupant));
+    }
+    out
+}
+
+/// The bees of a Bedrock hive as Java's `bees`.
+fn java_bees(b: &Compound, left_out: &mut Vec<String>) -> Vec<Tag> {
+    let mut out = Vec::new();
+    for occupant in compounds_in(b, "Occupants") {
+        let Some(record) = occupant.get_compound("SaveData") else { continue };
+        let mut w = Compound::new();
+        w.insert("bedrock", Tag::Compound(record.clone()));
+        let Some(data) = java_entity(&w, left_out) else { continue };
+        let left = int(occupant, "TicksLeftToStay").unwrap_or(0);
+        let mut bee = Compound::new();
+        bee.insert("entity_data", Tag::Compound(data));
+        bee.insert("min_ticks_in_hive", Tag::Int(left));
+        bee.insert("ticks_in_hive", Tag::Int(0));
+        out.push(Tag::Compound(bee));
+    }
+    out
 }
 
 /// A Java sign side as Bedrock's: its four lines one text, its colour, its glow.
 fn bedrock_sign_side(j: &Compound, side: &mut Compound, left_out: &mut Vec<String>) {
-    let mut styled = false;
-    let mut lines: Vec<String> = j
-        .get_list("messages")
-        .into_iter()
-        .flat_map(List::iter)
-        .map(|m| {
-            let (text, s) = plain_text(m);
-            styled |= s;
-            text
-        })
-        .collect();
-    while lines.last().is_some_and(String::is_empty) {
-        lines.pop();
-    }
-    if styled {
+    let (text, lost) = bedrock_lines(j.get_list("messages").into_iter().flat_map(List::iter));
+    if lost {
         left_out.push("the style of a sign's text".to_owned());
     }
-    side.insert("Text", Tag::String(lines.join("\n").as_str().into()));
+    side.insert("Text", Tag::String(text.as_str().into()));
     let colour = j.get_str("color").unwrap_or("black");
     let number = if colour == "black" {
         UNDYED
@@ -289,20 +362,15 @@ pub fn bedrock_block_entity(
     let id = b.get_str("id").unwrap_or_default().to_owned();
     let mut handled: Vec<&str> = vec!["id", "x", "y", "z", "components", "keepPacked"];
     if let Some(name) = j.get("CustomName") {
-        let (text, styled) = plain_text(name);
-        if styled {
+        let (text, lost) = bedrock_text(name, PLAIN);
+        if lost {
             left_out.push(format!("the style of a {} name", short(java_id)));
         }
         b.insert("CustomName", Tag::String(text.as_str().into()));
         handled.push("CustomName");
     }
-    if let Some(loot) = j.get_str("LootTable") {
-        b.insert("LootTable", Tag::String(bedrock_loot_table(loot).as_str().into()));
-        if let Some(seed) = j.get_i64("LootTableSeed") {
-            b.insert("LootTableSeed", Tag::Int(i32::try_from(seed & 0x7fff_ffff).unwrap_or(0)));
-        }
-        handled.extend(["LootTable", "LootTableSeed"]);
-    }
+    crate::loot::to_bedrock(j, &mut b, left_out);
+    handled.extend(["LootTable", "LootTableSeed"]);
     match id.as_str() {
         "Chest" | "Barrel" | "ShulkerBox" | "Hopper" | "Dispenser" | "Dropper" => {
             b.insert("Items", bedrock_items(j, |s| s, left_out));
@@ -313,6 +381,30 @@ pub fn bedrock_block_entity(
                 b.insert("TransferCooldown", Tag::Int(i32::try_from(n).unwrap_or(0)));
                 handled.push("TransferCooldown");
             }
+        }
+        "ChiseledBookshelf" => {
+            // All six in their order, one without a book empty.
+            let mut slots: Vec<Tag> = (0..SHELF).map(|_| Tag::Compound(no_item())).collect();
+            for item in compounds_in(j, "Items") {
+                if let Some(slot) = item.get_i64("Slot").and_then(|s| usize::try_from(s).ok())
+                    && let Some(place) = slots.get_mut(slot)
+                    && let Some(stack) = bedrock_stack(item, left_out)
+                {
+                    *place = Tag::Compound(stack);
+                }
+            }
+            crate::players::put_sorted(&mut b, "Items", list(slots, TagKind::Compound));
+            // Counted from 1, with 0 for none; Java's from 0, with -1.
+            let last = int(j, "last_interacted_slot").unwrap_or(-1).clamp(-1, 5) + 1;
+            crate::players::put_sorted(&mut b, "LastInteractedSlot", Tag::Int(last));
+            handled.extend(["Items", "last_interacted_slot"]);
+        }
+        "Beehive" => {
+            let bees = bedrock_bees(j, at, left_out);
+            if !bees.is_empty() {
+                crate::players::put_sorted(&mut b, "Occupants", list(bees, TagKind::Compound));
+            }
+            handled.extend(["bees", "flower_pos"]);
         }
         "Crafter" => {
             b.insert("Items", bedrock_items(j, |s| s, left_out));
@@ -444,14 +536,10 @@ pub fn bedrock_block_entity(
             if let Some(item) = j.get_compound("item").and_then(|s| bedrock_stack(s, left_out)) {
                 b.insert("item", Tag::Compound(item));
             }
-            // Bedrock does away with sherds written as Java names them, and how it keeps them is not known.
-            // Java keeps them by side (`back`, `left`, `right`, `front`), a side without one plain brick.
-            if j.get_compound("sherds")
-                .is_some_and(|c| c.iter().any(|(_, s)| s.as_str() != Some("minecraft:brick")))
-            {
-                left_out.push("a decorated pot's sherds".to_owned());
+            if let Some(sherds) = j.get("sherds").and_then(bedrock_sherds) {
+                crate::players::put_sorted(&mut b, "sherds", sherds);
             }
-            handled.extend(["item", "sherds", "LootTable", "LootTableSeed"]);
+            handled.extend(["item", "sherds"]);
         }
         "MobSpawner" => {
             let mob = j
@@ -592,17 +680,31 @@ pub fn java_block_entity(
         j.insert("CustomName", Tag::String(name.into()));
     }
     handled.push("CustomName");
-    if let Some(loot) = b.get_str("LootTable").and_then(java_loot_table) {
-        j.insert("LootTable", Tag::String(loot.as_str().into()));
-        if let Some(seed) = b.get_i64("LootTableSeed") {
-            j.insert("LootTableSeed", Tag::Long(seed));
-        }
-    }
+    crate::loot::to_java(b, &mut j);
     handled.extend(["LootTable", "LootTableSeed"]);
     match id {
         "Chest" | "Barrel" | "ShulkerBox" | "Hopper" | "Dispenser" | "Dropper" => {
             j.insert("Items", java_items(b, |s| s, left_out));
             handled.extend(["Items", "TransferCooldown", "pairlead", "pairx", "pairz", "facing"]);
+        }
+        "ChiseledBookshelf" => {
+            let mut items = Vec::new();
+            for (slot, book) in (0i8..).zip(compounds_in(b, "Items")) {
+                if let Some(mut stack) = java_stack(book, left_out) {
+                    stack.insert("Slot", Tag::Byte(slot));
+                    items.push(Tag::Compound(stack));
+                }
+            }
+            j.insert("Items", list(items, TagKind::Compound));
+            j.insert(
+                "last_interacted_slot",
+                Tag::Int(int(b, "LastInteractedSlot").unwrap_or(0).clamp(0, 6) - 1),
+            );
+            handled.extend(["Items", "LastInteractedSlot"]);
+        }
+        "Beehive" => {
+            j.insert("bees", list(java_bees(b, left_out), TagKind::Compound));
+            handled.extend(["Occupants", "ShouldSpawnBees"]);
         }
         "Crafter" => {
             j.insert("Items", java_items(b, |s| s, left_out));
@@ -722,8 +824,8 @@ pub fn java_block_entity(
             if let Some(item) = b.get_compound("item").and_then(|s| java_stack(s, left_out)) {
                 j.insert("item", Tag::Compound(item));
             }
-            if b.get_list("sherds").is_some_and(|l| !l.is_empty()) {
-                left_out.push("a decorated pot's sherds".to_owned());
+            if let Some(sides) = b.get("sherds").and_then(java_sherds) {
+                j.insert("sherds", sides);
             }
             handled.extend(["item", "sherds", "animation"]);
         }
@@ -1013,12 +1115,59 @@ mod tests {
         let state: BlockState = "minecraft:beehive[facing=north,honey_level=0]".parse().unwrap();
         let b = bedrock_block_entity(
             &state,
-            &snbt(r#"{id: "minecraft:beehive", bees: [{entity_data: {id: "minecraft:bee"}}]}"#),
+            &snbt(r#"{id: "minecraft:beehive", bees: [{entity_data: {id: "minecraft:nobody"}}]}"#),
             [0, 0, 0],
             &mut lost,
         );
         assert!(b.is_some());
-        assert_eq!(lost, ["minecraft:beehive bees"]);
+        assert_eq!(lost, ["entity minecraft:nobody, which Bedrock has not"]);
+    }
+
+    #[test]
+    fn a_hive_keeps_its_bees() {
+        let (b, j) = there_and_back(
+            "minecraft:beehive[facing=north,honey_level=0]",
+            r#"{id: "minecraft:beehive", bees: [{entity_data: {id: "minecraft:bee", HasNectar: 1b}, ticks_in_hive: 100, min_ticks_in_hive: 2400}]}"#,
+        );
+        let bee = b.get_list("Occupants").unwrap().items()[0].as_compound().unwrap();
+        assert_eq!(bee.get_str("ActorIdentifier"), Some("minecraft:bee<>"));
+        assert_eq!(bee.get_i64("TicksLeftToStay"), Some(2300));
+        let back = j.get_list("bees").unwrap().items()[0].as_compound().unwrap();
+        assert_eq!(back.get_compound("entity_data").unwrap().get_str("id"), Some("minecraft:bee"));
+        assert_eq!(back.get_i64("min_ticks_in_hive"), Some(2300));
+    }
+
+    #[test]
+    fn a_shelf_keeps_its_books_and_a_pot_its_patterns() {
+        let (b, j) = there_and_back(
+            "minecraft:chiseled_bookshelf[facing=north,slot_0_occupied=true,slot_1_occupied=false,slot_2_occupied=false,slot_3_occupied=true,slot_4_occupied=false,slot_5_occupied=false]",
+            r#"{id: "minecraft:chiseled_bookshelf", last_interacted_slot: 3, Items: [{Slot: 0b, id: "minecraft:book", count: 1}, {Slot: 3b, id: "minecraft:writable_book", count: 1}]}"#,
+        );
+        let names: Vec<_> =
+            compounds_in(&b, "Items").map(|i| i.get_str("Name").unwrap_or_default()).collect();
+        assert_eq!(names, ["minecraft:book", "", "", "minecraft:writable_book", "", ""]);
+        assert_eq!(b.get_i64("LastInteractedSlot"), Some(4));
+        let slots: Vec<_> = compounds_in(&j, "Items").filter_map(|i| i.get_i64("Slot")).collect();
+        assert_eq!((slots, j.get_i64("last_interacted_slot")), (vec![0, 3], Some(3)));
+
+        let (b, j) = there_and_back(
+            "minecraft:decorated_pot[cracked=false,facing=north,waterlogged=false]",
+            r#"{id: "minecraft:decorated_pot", sherds: {back: {id: "minecraft:angler_pottery_sherd"}, front: {id: "minecraft:skull_pottery_sherd"}}}"#,
+        );
+        let sherds: Vec<_> = b.get_list("sherds").unwrap().iter().filter_map(Tag::as_str).collect();
+        assert_eq!(
+            sherds,
+            [
+                "minecraft:angler_pottery_sherd",
+                "minecraft:brick",
+                "minecraft:brick",
+                "minecraft:skull_pottery_sherd"
+            ]
+        );
+        assert_eq!(
+            j.get_compound("sherds").unwrap().get_compound("front").unwrap().get_str("id"),
+            Some("minecraft:skull_pottery_sherd")
+        );
     }
 
     #[test]

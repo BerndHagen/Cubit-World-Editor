@@ -12,7 +12,8 @@ use cubit_chunk::BlockState;
 use cubit_nbt::{Compound, List, Tag, TagKind};
 use cubit_registry::bedrock::{FRAME, GLOW_FRAME};
 
-use crate::convert::{bedrock_stack, java_stack, plain_text};
+use crate::convert::{bedrock_stack, java_stack};
+use crate::text::{PLAIN, bedrock_text};
 
 /// The ways a frame can face, by both games' number.
 const FACINGS: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
@@ -48,7 +49,7 @@ pub fn bedrock_frame(j: &Compound, left_out: &mut Vec<String>) -> (BlockState, C
     let map = item.as_ref().and_then(|i| i.get_str("Name")) == Some("minecraft:filled_map");
     let mut b = Compound::new();
     if let Some(name) = j.get("CustomName") {
-        b.insert("CustomName", Tag::String(plain_text(name).0.as_str().into()));
+        b.insert("CustomName", Tag::String(bedrock_text(name, PLAIN).0.as_str().into()));
     }
     if let Some(item) = item {
         let chance = match j.get("ItemDropChance") {

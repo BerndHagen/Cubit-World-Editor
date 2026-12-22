@@ -241,6 +241,9 @@ const YOUNG_BY_IS_BABY: &[&str] = &[
     "minecraft:zoglin",
 ];
 
+/// The property by which a Bedrock bee carries nectar.
+const NECTAR: &str = "minecraft:has_nectar";
+
 /// The Java fields a type's look is kept in (each converted or named).
 pub fn java_keys(java_type: &str) -> Vec<&'static str> {
     let mut keys: Vec<&'static str> =
@@ -252,6 +255,7 @@ pub fn java_keys(java_type: &str) -> Vec<&'static str> {
         "minecraft:panda" => keys.extend(["MainGene", "HiddenGene"]),
         // Its horns are crate::states'.
         "minecraft:goat" => keys.push("IsScreamingGoat"),
+        "minecraft:bee" => keys.push("HasNectar"),
         _ => {}
     }
     keys
@@ -446,6 +450,13 @@ pub fn to_bedrock(java_type: &str, j: &Compound, b: &mut Compound, left_out: &mu
                 set_component(b, &identifier, "color2", part(3));
             }
         }
+        "minecraft:bee" => {
+            if let Some(nectar) = j.get_i64("HasNectar") {
+                let mut p = b.get_compound("properties").cloned().unwrap_or_default();
+                p.insert(NECTAR, Tag::Byte(i8::from(nectar != 0)));
+                crate::players::put_sorted(b, "properties", Tag::Compound(p));
+            }
+        }
         "minecraft:panda" => panda_to_bedrock(j, b, &identifier, left_out),
         "minecraft:goat" => {
             let screamer = j.get_i64("IsScreamingGoat") == Some(1);
@@ -614,6 +625,10 @@ pub fn to_java(
                 Tag::Int(part("variant", 0) | part("mark_variant", 1) | part("color", 2) | part("color2", 3)),
             );
             handled.extend(["Variant", "MarkVariant", "Color", "Color2"]);
+        }
+        "minecraft:bee" => {
+            let nectar = b.get_compound("properties").and_then(|p| p.get_i64(NECTAR)).unwrap_or(0);
+            j.insert("HasNectar", Tag::Byte(i8::from(nectar != 0)));
         }
         "minecraft:panda" => {
             if let Some(gene) =

@@ -61,7 +61,7 @@ function levelInt(world, name) {
 }
 
 // ----- The scene, in the 1.12.2 world.
-const L = prepare(out, 'legacy-1.12', '1.12.2', 25701);
+const L = prepare(out, 'legacy-1.12', '1.12.2', Number(process.env.CUBIT_GATE_PORT ?? 25701));
 const X0 = Math.floor(levelInt(L.world, 'SpawnX') / 16) * 16;
 const Z0 = Math.floor(levelInt(L.world, 'SpawnZ') / 16) * 16;
 const Y0 = 120;
@@ -129,7 +129,7 @@ const info = cubit(['structure', schematic]);
 check('Cubit opens the schematic', info.ok, info.out.split(/\r?\n/).slice(2, 7).join(' | '));
 
 // ----- The game's own upgrade, and Cubit's paste beside it, two chunks along z.
-const U = prepare(out, 'legacy-upgrade', '1.13.2', 25702);
+const U = prepare(out, 'legacy-upgrade', '1.13.2', Number(process.env.CUBIT_GATE_PORT ?? 25702));
 rmSync(U.world, { recursive: true, force: true });
 cpSync(L.world, U.world, { recursive: true });
 rmSync(path.join(U.world, 'session.lock'), { force: true });
@@ -159,7 +159,7 @@ for (const [i, kind] of kinds.entries()) {
 }
 
 // 1.14.4 settles the pasted box's shapes on load, as 1.13 does not; the game's box is settled already.
-const S = prepare(out, 'legacy-settle', '1.14.4', 25703);
+const S = prepare(out, 'legacy-settle', '1.14.4', Number(process.env.CUBIT_GATE_PORT ?? 25703));
 rmSync(S.world, { recursive: true, force: true });
 cpSync(U.world, S.world, { recursive: true });
 rmSync(path.join(S.world, 'session.lock'), { force: true });

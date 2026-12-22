@@ -53,7 +53,7 @@ const MOBS = { cubit_plain: -244.5, cubit_named: -242.5, cubit_pet: -240.5, cubi
 const AREA = ['-250', '100', '-12', '-226', '110', '3'];
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'objects', version, 25621);
+  const { dir, world, java, env } = prepare(out, 'objects', version, Number(process.env.CUBIT_GATE_PORT ?? 25621));
   const sides = atLeast(version, '1.20');
   const equipment = atLeast(version, '1.21.5');
   const bodyKey = atLeast(version, '1.20.5');

@@ -25,3 +25,24 @@ export async function paperJar(version) {
   console.log(`  downloaded ${download.name} (build ${build.id})`);
   return jar;
 }
+
+/** WorldEdit's newest release for a server of `version`, a beta where there is no other; downloaded once and checked. */
+export async function worldEditJar(version) {
+  const query = `loaders=${encodeURIComponent('["paper"]')}&game_versions=${encodeURIComponent(JSON.stringify([version]))}`;
+  const res = await fetch(`https://api.modrinth.com/v2/project/worldedit/version?${query}`, { headers: { 'User-Agent': 'cubit-gate' } });
+  if (!res.ok) throw new Error(`Modrinth: HTTP ${res.status}`);
+  const all = await res.json();
+  const chosen = all.find((v) => v.version_type === 'release') ?? all[0];
+  if (!chosen) throw new Error(`WorldEdit has no build for ${version}`);
+  const file = chosen.files.find((f) => f.primary) ?? chosen.files[0];
+  const jar = path.join(corpus, 'worldedit', file.filename);
+  const sum = (bytes) => createHash('sha512').update(bytes).digest('hex');
+  if (!existsSync(jar) || sum(readFileSync(jar)) !== file.hashes.sha512) {
+    const bytes = Buffer.from(await (await fetch(file.url, { headers: { 'User-Agent': 'cubit-gate' } })).arrayBuffer());
+    if (sum(bytes) !== file.hashes.sha512) throw new Error(`${file.filename}: SHA-512 does not match`);
+    mkdirSync(path.dirname(jar), { recursive: true });
+    writeFileSync(jar, bytes);
+  }
+  console.log(`  WorldEdit ${chosen.version_number}`);
+  return jar;
+}

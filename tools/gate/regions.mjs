@@ -46,7 +46,7 @@ const SHAPES = [
 const changed = (text) => Number(/ - (\d+) blocks/.exec(text)?.[1] ?? NaN);
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env, old113 } = prepare(out, 'regions', version, 25612);
+  const { dir, world, java, env, old113 } = prepare(out, 'regions', version, Number(process.env.CUBIT_GATE_PORT ?? 25612));
   const stage = (steps) => {
     const counts = [];
     for (const s of steps) {

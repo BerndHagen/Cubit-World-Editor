@@ -647,8 +647,9 @@ pub struct Hole {
 }
 
 /// Names for a block the one it is taken from and how that is turned, with
-/// a test for whether a block is there and not air.
-type TakenFrom<'a> = dyn Fn([i32; 3], &dyn Fn([i32; 3]) -> bool) -> Option<([i32; 3], Transform)> + Sync + 'a;
+/// the world around it and a test for whether a block is there and not air.
+type TakenFrom<'a> =
+    dyn Fn([i32; 3], &dyn Around, &dyn Fn([i32; 3]) -> bool) -> Option<([i32; 3], Transform)> + Sync + 'a;
 
 /// The most blocks a deformation or a revolution spans.
 pub const TAKEN_MAX: u64 = 16 << 20;
@@ -980,9 +981,20 @@ impl Operation {
             dimension,
             selection,
             region,
-            edit: Edit::Deform(crate::formula::Deformation { expr, frame }),
+            edit: Edit::Deform(crate::formula::Deformation { expr, frame, copy: None }),
             global_mask: None,
         })
+    }
+
+    /// A deformation that takes its blocks from a copy instead of the world
+    /// (WorldEdit's `-l`), the copy's own coordinates laid over it as
+    /// `origin` says; other operations are as they were.
+    #[must_use]
+    pub fn taking_from(mut self, copy: Arc<Clipboard>, origin: crate::formula::Origin) -> Self {
+        if let Edit::Deform(d) = &mut self.edit {
+            d.copy = Some(crate::formula::Copied::new(copy, origin));
+        }
+        self
     }
 
     /// Repeats a region around an upright axis; `None` for a region without
@@ -2652,6 +2664,21 @@ impl Stage {
             summary.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             return Ok(summary);
         }
+        // A formula that looks at the world, or chooses its blocks, is worked out over it first.
+        let mut chosen: HashMap<[i32; 3], BlockState> = HashMap::new();
+        let worked_out;
+        let op = match &op.region {
+            Region::Formula(f, within)
+                if f.asks() || f.numbered() && matches!(op.edit, Edit::Fill { .. }) =>
+            {
+                let (region, blocks) = self.formula_plan(op, f, within, &regions, progress)?;
+                chosen = blocks;
+                worked_out = Operation { region, ..op.clone() };
+                &worked_out
+            }
+            _ => op,
+        };
+        let chosen = &chosen;
         let sel = op.selection;
         // A paste turns each state of the copy once.
         let pasted: Option<Pasted<'_>> = match &op.edit {
@@ -2705,13 +2732,18 @@ impl Stage {
         let terrain = match &op.edit {
             Edit::Terrain(t) => Some(self.terrain_plan(op, t, &regions, progress)?),
             Edit::Deform(d) => {
-                Some(self.taken_plan(op, &regions, progress, &|p, _| {
-                    d.source(p).map(|s| (s, Transform::IDENTITY))
-                })?)
+                let asks = d.expr.asks();
+                Some(match &d.copy {
+                    Some(copy) => self.copied_plan(op, d, &copy.clipboard, &regions, progress)?,
+                    None => self.taken_plan(op, &regions, progress, &|p, around, _| {
+                        let seen = asks.then_some((around, self.world_version));
+                        d.source(p, seen).map(|s| (s, Transform::IDENTITY))
+                    })?,
+                })
             }
             Edit::Revolve { turn, from } => {
                 let turned = |q| Transform::new(crate::transform::Rotation::from_quarters(q), Mirror::None);
-                Some(self.taken_plan(op, &regions, progress, &|p, solid| {
+                Some(self.taken_plan(op, &regions, progress, &|p, _, solid| {
                     turn.sources(p).find(|(s, _)| from.contains(*s) && solid(*s)).map(|(s, q)| (s, turned(q)))
                 })?)
             }
@@ -2902,7 +2934,8 @@ impl Stage {
                                         continue;
                                     }
                                 }
-                                blocks.push(([x, y, z], pattern.pick([x, y, z])));
+                                let block = chosen.get(&[x, y, z]).unwrap_or_else(|| pattern.pick([x, y, z]));
+                                blocks.push(([x, y, z], block));
                             }
                             (
                                 Edit::Paste(_) | Edit::Move { .. } | Edit::Restore { .. },
@@ -3636,12 +3669,7 @@ impl Stage {
         /// `None` where the game has not generated the chunk.
         type Found = Option<Arc<Source>>;
         let sel = op.selection;
-        let volume: u64 = (0..3).map(|a| u64::from((sel.max[a] - sel.min[a] + 1).unsigned_abs())).product();
-        if volume > TAKEN_MAX {
-            return Err(stage_error(format!(
-                "this reaches {volume} blocks; at most {TAKEN_MAX} are worked on at once"
-            )));
-        }
+        Self::within_reach(sel)?;
         // A source may lie anywhere: chunks are read as they are asked for and kept for the others.
         let read: Mutex<HashMap<(i32, i32), Found>> = Mutex::new(HashMap::new());
         let failed: Mutex<Option<Error>> = Mutex::new(None);
@@ -3694,6 +3722,7 @@ impl Stage {
             };
             let solid = |p: [i32; 3]| chunk_of(p).is_some_and(|s| !is_air(&block_at(&s, p)));
             let version = here.chunk.data_version();
+            let near = Near::reading(self, op.dimension, regions, &here.chunk);
             for y in sel.min[1]..=sel.max[1] {
                 if progress.is_cancelled() {
                     return Err(Error::Cancelled);
@@ -3707,7 +3736,9 @@ impl Stage {
                         if !test.contains(p) {
                             continue;
                         }
-                        let Some((at, turn)) = from(p, &solid).filter(|(at, _)| *at != p) else { continue };
+                        let Some((at, turn)) = from(p, &near, &solid).filter(|(at, _)| *at != p) else {
+                            continue;
+                        };
                         let Some(there) = chunk_of(at) else { continue };
                         let block = block_at(&there, at);
                         let full = seen_as(&block, there.chunk.data_version(), self.world_version);
@@ -3733,6 +3764,132 @@ impl Stage {
             Some(e) => Err(e),
             None => Ok(plans.into_iter().collect()),
         }
+    }
+
+    /// Refuses more blocks than are worked on at once.
+    fn within_reach(sel: Selection) -> Result<()> {
+        let volume: u64 = (0..3).map(|a| u64::from((sel.max[a] - sel.min[a] + 1).unsigned_abs())).product();
+        if volume > TAKEN_MAX {
+            return Err(stage_error(format!(
+                "this reaches {volume} blocks; at most {TAKEN_MAX} are worked on at once"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The blocks a formula takes of a region in the world as it is before
+    /// the operation, and for a fill those it sets instead of the pattern's.
+    fn formula_plan(
+        &self,
+        op: &Operation,
+        formula: &crate::formula::Formula,
+        within: &Region,
+        regions: &RegionCache,
+        progress: &Progress,
+    ) -> Result<(Region, HashMap<[i32; 3], BlockState>)> {
+        let sel = op.selection;
+        Self::within_reach(sel)?;
+        let default = |p: [i32; 3]| match &op.edit {
+            Edit::Fill { pattern, .. } => {
+                Some(cubit_registry::complete(pattern.pick(p), self.world_version).into_owned())
+            }
+            _ => None,
+        };
+        let chunks: Vec<(i32, i32)> = sel.chunks().collect();
+        let found = parallel(&chunks, progress, false, |&(cx, cz)| {
+            let test = within.chunk_test(cx, cz);
+            let mut out: Vec<([i32; 3], Option<BlockState>)> = Vec::new();
+            if test.is_empty() {
+                return Ok(out);
+            }
+            let Some(chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else { return Ok(out) };
+            let near = Near::reading(self, op.dimension, regions, &chunk);
+            for y in sel.min[1]..=sel.max[1] {
+                if progress.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                for z in sel.min[2].max(cz * 16)..=sel.max[2].min(cz * 16 + 15) {
+                    for x in sel.min[0].max(cx * 16)..=sel.max[0].min(cx * 16 + 15) {
+                        let p = [x, y, z];
+                        if test.contains(p)
+                            && let Some(made) = formula.made(p, &near, self.world_version, &default)
+                        {
+                            out.push((p, made));
+                        }
+                    }
+                }
+            }
+            Ok(out)
+        })?;
+        let mut held = HashSet::new();
+        let mut chosen = HashMap::new();
+        for (p, made) in found.into_iter().flatten() {
+            held.insert(p);
+            if let Some(block) = made {
+                chosen.insert(p, block);
+            }
+        }
+        Ok((Region::Blocks(Arc::new(held)), chosen))
+    }
+
+    /// What a deformation of a copy sets, by chunk: beyond the copy is air,
+    /// as in WorldEdit.
+    fn copied_plan(
+        &self,
+        op: &Operation,
+        deformation: &crate::formula::Deformation,
+        copy: &Clipboard,
+        regions: &RegionCache,
+        progress: &Progress,
+    ) -> Result<HashMap<(i32, i32), crate::terrain::Planned>> {
+        if copy.data_version() != self.world_version {
+            return Err(stage_error("the copy comes from another game version"));
+        }
+        let sel = op.selection;
+        Self::within_reach(sel)?;
+        let air = BlockState::new("minecraft:air");
+        let data = copy.block_entities();
+        let chunks: Vec<(i32, i32)> = sel.chunks().collect();
+        let plans = parallel(&chunks, progress, false, |&(cx, cz)| {
+            let test = op.region.chunk_test(cx, cz);
+            let mut planned = crate::terrain::Planned::default();
+            if test.is_empty() {
+                return Ok(((cx, cz), planned));
+            }
+            let Some(chunk) = self.current_chunk(op.dimension, cx, cz, regions)? else {
+                return Ok(((cx, cz), planned));
+            };
+            let near = Near::reading(self, op.dimension, regions, &chunk);
+            for y in sel.min[1]..=sel.max[1] {
+                if progress.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                if !holds_blocks(&chunk, y) {
+                    continue;
+                }
+                for z in sel.min[2].max(cz * 16)..=sel.max[2].min(cz * 16 + 15) {
+                    for x in sel.min[0].max(cx * 16)..=sel.max[0].min(cx * 16 + 15) {
+                        let p = [x, y, z];
+                        if !test.contains(p) {
+                            continue;
+                        }
+                        let Some(at) = deformation.source(p, Some((&near, self.world_version))) else {
+                            continue;
+                        };
+                        let state = copy.block(at).unwrap_or(&air);
+                        let same = block_of(&chunk, p, self.world_version).as_ref() == Some(state);
+                        if let Some(data) = data.get(&at) {
+                            planned.data.push((p, (*data).clone(), same));
+                        }
+                        if !same {
+                            planned.blocks.push((p, state.clone()));
+                        }
+                    }
+                }
+            }
+            Ok(((cx, cz), planned))
+        })?;
+        Ok(plans.into_iter().collect())
     }
 
     fn hollow_plan(

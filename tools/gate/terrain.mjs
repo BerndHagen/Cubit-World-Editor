@@ -21,7 +21,7 @@ import { blockIs, cubit, forceload, parseArgs, prepare, report, runGates, runSer
 const { versions, negative, out } = parseArgs();
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'terrain', version, 25611);
+  const { dir, world, java, env } = prepare(out, 'terrain', version, Number(process.env.CUBIT_GATE_PORT ?? 25611));
   const steps = [
     ['fill', '-246', '100', '-6', '-242', '104', '-2', 'stone'],
     ['hollow', '-247', '99', '-7', '-241', '105', '-1'],

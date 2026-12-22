@@ -17,11 +17,25 @@
 //! stops it; so does a program of more than a million loop runs.
 //!
 //! `random()` and `randint(n)` draw by the block's position, the same each
-//! time, so a preview shows what its apply does. Not built, each named when
-//! used: the block numbers of before 1.13 (`query`, `type`, `data`), the
-//! noise functions and the shared buffers (`megabuf`).
+//! time, so a preview shows what its apply does. `perlin`, `voronoi` and
+//! `ridgedmulti` are WorldEdit's own noises ([`cubit_noise`]), there with
+//! the crate's feature `noise`.
+//!
+//! `query`, `queryAbs` and `queryRel` look at the world's blocks by the
+//! numbers they had before 1.13 ([`Seen`]); in a shape's program `type` and
+//! `data` are the numbers of the block about to be set, and setting them
+//! sets another. A block that came later has none and reads as -1.
+//!
+//! `megabuf` is a program's memory, empty for each block: WorldEdit keeps it
+//! from one block to the next, in whatever order it takes them, which here
+//! has none. So `gmegabuf` and `gclosest`, which outlast a command, are not
+//! built and named when used.
 
+use std::collections::HashMap;
 use std::fmt;
+
+use crate::formula::Frame;
+use crate::mask::Around;
 
 /// Why an expression's text is not one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +55,10 @@ fn fail<T>(why: impl Into<String>) -> Result<T, ExprError> {
 
 /// The most variables of a program, x, y and z among them.
 const VARIABLES: usize = 64;
+/// The slots of `type` and `data`, after those of x, y and z.
+const NUMBERS: [usize; 2] = [3, 4];
+/// The most numbers a program keeps in `megabuf`.
+const MEMORY_MAX: usize = 1 << 20;
 /// The most times a loop runs, as in WorldEdit.
 const LOOP_MAX: u32 = 256;
 /// The most loop runs of one evaluation, loops within loops counted together.
@@ -50,6 +68,36 @@ const STEPS_MAX: u32 = 1_000_000;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Expr {
     body: Vec<St>,
+    /// It looks at blocks of the world (`query`).
+    asks: bool,
+    /// A shape's that names `type` or `data`.
+    numbered: bool,
+}
+
+/// The world a program may look at.
+#[derive(Clone, Copy)]
+pub struct Seen<'a> {
+    pub around: &'a dyn Around,
+    /// The game version of the world's blocks.
+    pub version: i32,
+    /// What x, y and z of `query` mean; the world's own without.
+    pub frame: Option<&'a Frame>,
+}
+
+impl fmt::Debug for Seen<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Seen").field("version", &self.version).finish_non_exhaustive()
+    }
+}
+
+impl Seen<'_> {
+    /// A block's number and metadata of before 1.13, -1 for one that came later.
+    fn numbers(&self, at: Option<[i32; 3]>) -> [f64; 2] {
+        // What no chunk holds is air, as the game answers.
+        let Some(block) = at.and_then(|p| self.around.block(p)) else { return [0.0, 0.0] };
+        crate::numbers::of(&block, self.version)
+            .map_or([-1.0, -1.0], |n| [f64::from(n >> 4), f64::from(n & 15)])
+    }
 }
 
 /// What a program computed for a block.
@@ -59,6 +107,8 @@ pub struct Computed {
     pub value: f64,
     /// x, y and z as it left them.
     pub at: [f64; 3],
+    /// `type` and `data` as it left them.
+    pub numbers: [f64; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +147,20 @@ enum Ex {
     /// `rotate(a, b, angle)`: two variables turned about 0.
     Rotate(usize, usize, Box<Ex>),
     Swap(usize, usize),
+    /// Whether the block at a place has these numbers, -1 standing for any;
+    /// where they are variables, they are set to the block's.
+    Query(Place, Box<[Ex; 3]>, Box<[Ex; 2]>),
+}
+
+/// What the coordinates of a query are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// The program's own x, y and z (`query`).
+    Framed,
+    /// The world's (`queryAbs`).
+    World,
+    /// Blocks from the one the program runs for (`queryRel`).
+    Beside,
 }
 
 // ----- Reading -----------------------------------------------------------
@@ -138,6 +202,13 @@ const FUNCTIONS: &[(&str, usize)] = &[
     ("tanh", 1),
     ("random", 0),
     ("randint", 1),
+    ("closest", 6),
+    #[cfg(feature = "noise")]
+    ("perlin", 7),
+    #[cfg(feature = "noise")]
+    ("voronoi", 5),
+    #[cfg(feature = "noise")]
+    ("ridgedmulti", 6),
 ];
 
 const KEYWORDS: &[&str] =
@@ -199,6 +270,7 @@ struct Parser {
     /// How many loops are open (break and continue), and switches (break).
     loops: usize,
     switches: usize,
+    asks: bool,
 }
 
 impl Parser {
@@ -230,13 +302,8 @@ impl Parser {
         if let Some(i) = self.names.iter().position(|n| n == name) {
             return Ok(i);
         }
-        if matches!(name, "type" | "data") {
-            return fail(format!(
-                "\"{name}\" is a block's number from before 1.13, which these worlds do not have."
-            ));
-        }
         if self.names.len() == VARIABLES {
-            return fail(format!("An expression has at most {VARIABLES} variables."));
+            return fail(format!("An expression has at most {} variables.", VARIABLES - NUMBERS.len()));
         }
         self.names.push(name.to_owned());
         self.set.push(false);
@@ -540,6 +607,26 @@ impl Parser {
                 }
             }
         }
+        let place = match name {
+            "query" => Some(Place::Framed),
+            "queryAbs" => Some(Place::World),
+            "queryRel" => Some(Place::Beside),
+            _ => None,
+        };
+        if let Some(place) = place {
+            let Ok([x, y, z, kind, data]) = <[Ex; 5]>::try_from(args) else {
+                return fail(format!(
+                    "{name} takes a place, a block's number and its data, such as {name}(x, y, z, 1, -1)."
+                ));
+            };
+            self.asks = true;
+            return Ok(Ex::Query(place, Box::new([x, y, z]), Box::new([kind, data])));
+        }
+        if let ("perlin", Some(Ex::Number(n))) = (name, args.get(5))
+            && !(1.0..31.0).contains(n)
+        {
+            return fail("perlin takes 1 to 30 octaves.");
+        }
         if let Some((f, arity)) = FUNCTIONS.iter().find(|(f, _)| *f == name) {
             if args.len() != *arity {
                 let word = if *arity == 1 { "argument" } else { "arguments" };
@@ -562,17 +649,17 @@ impl Parser {
                 (self.set[*a], self.set[*b]) = (true, true);
                 return Ok(Ex::Swap(*a, *b));
             }
+            ("megabuf", [_] | [_, _]) => return Ok(Ex::Call("megabuf", args)),
             _ => {}
         }
         fail(match name {
             "rotate" => "rotate takes two variables and an angle, such as rotate(x, z, pi/4).".to_owned(),
             "swap" => "swap takes two variables, such as swap(x, z).".to_owned(),
-            "query" | "queryAbs" | "queryRel" => format!(
-                "{name} asks for blocks by their numbers from before 1.13, which these worlds do not have; a mask such as >stone looks at blocks."
+            "megabuf" => "megabuf takes a place in memory, and a value to keep there.".to_owned(),
+            "gmegabuf" | "gclosest" => format!(
+                "{name} is not built: it keeps what other commands left; megabuf is a program's own memory."
             ),
-            "perlin" | "voronoi" | "ridgedmulti" | "megabuf" | "gmegabuf" | "closest" | "gclosest" => {
-                format!("{name} is not built.")
-            }
+            "perlin" | "voronoi" | "ridgedmulti" => format!("{name} is not built into this program."),
             _ => format!("\"{name}\" is not a function of expressions."),
         })
     }
@@ -590,11 +677,21 @@ enum Flow {
     Stopped,
 }
 
-struct Env {
+struct Env<'a> {
     vars: [f64; VARIABLES],
     block: [i32; 3],
     draws: u64,
     steps: u32,
+    memory: HashMap<i32, f64>,
+    seen: Option<Seen<'a>>,
+    /// Something was asked that has no answer: the program has no result.
+    stopped: bool,
+}
+
+/// Java's `(int)` of a double.
+#[allow(clippy::cast_possible_truncation)]
+fn int(v: f64) -> i32 {
+    v as i32
 }
 
 fn truth(v: f64) -> bool {
@@ -646,16 +743,54 @@ fn binary(op: &str, a: f64, b: f64) -> f64 {
 impl Expr {
     /// A program from its text.
     pub fn parse(text: &str) -> Result<Self, ExprError> {
+        Self::read(text, false)
+    }
+
+    /// A program for a shape, which knows `type` and `data`: the numbers of
+    /// the block it is about to set.
+    pub fn parse_shape(text: &str) -> Result<Self, ExprError> {
+        Self::read(text, true)
+    }
+
+    /// Whether it looks at blocks of the world, and so needs [`Seen`].
+    pub fn asks(&self) -> bool {
+        self.asks
+    }
+
+    /// Whether it is a shape's that names `type` or `data`: it reads which
+    /// block is about to be set, or may choose another.
+    pub fn numbered(&self) -> bool {
+        self.numbered
+    }
+
+    fn read(text: &str, shape: bool) -> Result<Self, ExprError> {
         if text.trim().is_empty() {
             return fail("An expression is missing, such as y<64.");
         }
-        let names: Vec<String> = ["x", "y", "z"].map(str::to_owned).to_vec();
-        let mut p = Parser { toks: tokens(text)?, at: 0, names, set: vec![true; 3], loops: 0, switches: 0 };
+        let mut p = Parser {
+            toks: tokens(text)?,
+            at: 0,
+            names: ["x", "y", "z", "type", "data"].map(str::to_owned).to_vec(),
+            set: vec![true, true, true, shape, shape],
+            loops: 0,
+            switches: 0,
+            asks: false,
+        };
+        let used = ["type", "data"].map(|n| p.toks.iter().any(|t| matches!(t, Tok::Ident(w) if w == n)));
         let body = p.statements()?;
         match p.peek() {
             None => {}
             Some(Tok::Op("}")) => return fail("A } has no { before it."),
             _ => return fail("A case or default needs a switch around it."),
+        }
+        for (slot, used) in NUMBERS.into_iter().zip(used) {
+            if used && !p.set[slot] {
+                return fail(format!(
+                    "\"{}\" is the number of the block a shape sets; here, set it first or ask query(x, y, z, 1, -1).",
+                    p.names[slot]
+                ));
+            }
+            p.set[slot] = true;
         }
         if let Some(i) = p.set.iter().position(|s| !s) {
             return fail(format!(
@@ -666,7 +801,7 @@ impl Expr {
         if body.iter().all(|s| matches!(s, St::Empty)) {
             return fail("The expression says nothing.");
         }
-        Ok(Self { body })
+        Ok(Self { body, asks: p.asks, numbered: shape && (used[0] || used[1]) })
     }
 
     /// Whether the whole program is one plain `a = b`, which in a condition
@@ -679,23 +814,50 @@ impl Expr {
     /// (whose position draws its random numbers); `None` for a program
     /// without a result.
     pub fn run(&self, at: [f64; 3], block: [i32; 3]) -> Option<Computed> {
-        let mut env = Env { vars: [0.0; VARIABLES], block, draws: 0, steps: 0 };
+        self.run_in(at, block, [0.0; 2], None)
+    }
+
+    /// The same, with `type` and `data` starting at `numbers` and the world
+    /// for it to look at; without one, whatever it asks for is air.
+    pub fn run_in(
+        &self,
+        at: [f64; 3],
+        block: [i32; 3],
+        numbers: [f64; 2],
+        seen: Option<Seen<'_>>,
+    ) -> Option<Computed> {
+        let mut env = Env {
+            vars: [0.0; VARIABLES],
+            block,
+            draws: 0,
+            steps: 0,
+            memory: HashMap::new(),
+            seen,
+            stopped: false,
+        };
         env.vars[..3].copy_from_slice(&at);
+        env.vars[3..5].copy_from_slice(&numbers);
         let value = match env.all(&self.body) {
             Flow::Next(v) => v.unwrap_or(0.0),
             Flow::Return(v) => v,
             _ => return None,
         };
-        Some(Computed { value, at: [env.vars[0], env.vars[1], env.vars[2]] })
+        let [x, y, z, kind, data] = [0, 1, 2, 3, 4].map(|i| env.vars[i]);
+        (!env.stopped).then_some(Computed { value, at: [x, y, z], numbers: [kind, data] })
     }
 
     /// Its value for a block at its own place; NaN without a result.
     pub fn eval(&self, block: [i32; 3]) -> f64 {
-        self.run(block.map(f64::from), block).map_or(f64::NAN, |c| c.value)
+        self.eval_in(block, None)
+    }
+
+    /// The same, with the world for it to look at.
+    pub fn eval_in(&self, block: [i32; 3], seen: Option<Seen<'_>>) -> f64 {
+        self.run_in(block.map(f64::from), block, [0.0; 2], seen).map_or(f64::NAN, |c| c.value)
     }
 }
 
-impl Env {
+impl Env<'_> {
     fn all(&mut self, body: &[St]) -> Flow {
         let mut last = None;
         for st in body {
@@ -886,11 +1048,98 @@ impl Env {
                 self.vars.swap(*a, *b);
                 0.0
             }
+            Ex::Query(place, at, numbers) => self.query(*place, at, numbers),
             Ex::Call(f, args) => self.call(f, args),
         }
     }
 
+    /// The block nearest to a place, as [`Frame::block`] rounds, asked for its numbers.
+    #[allow(clippy::float_cmp)]
+    fn query(&mut self, place: Place, at: &[Ex; 3], numbers: &[Ex; 2]) -> f64 {
+        let at = [self.value(&at[0]), self.value(&at[1]), self.value(&at[2])];
+        let whole =
+            |v: [f64; 3]| v.iter().all(|v| v.abs() <= 40_000_000.0).then(|| v.map(|v| int(v.floor())));
+        let there = match (place, self.seen.and_then(|s| s.frame)) {
+            (Place::Framed, Some(frame)) => frame.block(at),
+            (Place::Framed, None) => whole(at.map(|v| v + 0.5)),
+            (Place::World, _) => whole(at),
+            (Place::Beside, _) => whole([0, 1, 2].map(|i| f64::from(self.block[i]) + at[i])),
+        };
+        let has = self.seen.map_or([0.0; 2], |s| s.numbers(there));
+        let asked = [self.value(&numbers[0]), self.value(&numbers[1])];
+        for (e, has) in numbers.iter().zip(has) {
+            if let Ex::Var(slot) = e {
+                self.vars[*slot] = has;
+            }
+        }
+        flag((0..2).all(|i| asked[i] == -1.0 || asked[i] == has[i]))
+    }
+
+    fn remembered(&self, at: i32) -> f64 {
+        self.memory.get(&at).copied().unwrap_or(0.0)
+    }
+
+    /// Functions of a list of numbers.
+    fn call_listed(&mut self, f: &str, args: &[Ex]) -> f64 {
+        let v: Vec<f64> = args.iter().map(|a| self.value(a)).collect();
+        match (f, v.as_slice()) {
+            ("megabuf", [at]) => self.remembered(int(*at)),
+            ("megabuf", [at, value]) => {
+                if self.memory.len() >= MEMORY_MAX {
+                    self.stopped = true;
+                } else {
+                    self.memory.insert(int(*at), *value);
+                }
+                *value
+            }
+            // The first of the points kept from `index` on, three numbers each, nearest to a place.
+            ("closest", [x, y, z, index, count, stride]) => {
+                let (mut at, stride) = (int(*index), int(*stride));
+                let (mut found, mut nearest) = (-1, f64::MAX);
+                for _ in 0..int(*count) {
+                    self.steps += 1;
+                    if self.steps > STEPS_MAX {
+                        self.stopped = true;
+                        break;
+                    }
+                    let far: f64 = [x, y, z]
+                        .into_iter()
+                        .zip(0..)
+                        .map(|(v, i)| (self.remembered(at.wrapping_add(i)) - v).powi(2))
+                        .sum();
+                    if far < nearest {
+                        (found, nearest) = (at, far);
+                    }
+                    at = at.wrapping_add(stride);
+                }
+                f64::from(found)
+            }
+            #[cfg(feature = "noise")]
+            ("perlin", [seed, x, y, z, frequency, octaves, persistence]) => {
+                let at = [*x, *y, *z];
+                cubit_noise::perlin(int(*seed), at, *frequency, int(*octaves), *persistence).unwrap_or_else(
+                    || {
+                        self.stopped = true;
+                        0.0
+                    },
+                )
+            }
+            #[cfg(feature = "noise")]
+            ("voronoi", [seed, x, y, z, frequency]) => {
+                cubit_noise::voronoi(int(*seed), [*x, *y, *z], *frequency)
+            }
+            #[cfg(feature = "noise")]
+            ("ridgedmulti", [seed, x, y, z, frequency, octaves]) => {
+                cubit_noise::ridged_multi(int(*seed), [*x, *y, *z], *frequency, int(*octaves))
+            }
+            _ => 0.0,
+        }
+    }
+
     fn call(&mut self, f: &str, args: &[Ex]) -> f64 {
+        if matches!(f, "megabuf" | "closest" | "perlin" | "voronoi" | "ridgedmulti") {
+            return self.call_listed(f, args);
+        }
         if matches!(f, "max" | "min") {
             let pick = if f == "max" { f64::max } else { f64::min };
             return args.iter().map(|a| self.value(a)).reduce(pick).unwrap_or(0.0);
@@ -1014,6 +1263,75 @@ mod tests {
         assert_eq!(at("y -= 0.2 * sin(x * 5)", [0.0, 0.5, 0.0]).at, [0.0, 0.5, 0.0]);
     }
 
+    /// Stone at 0 0 0, oak stairs above it, calcite above those, else air.
+    struct Tower;
+
+    impl Around for Tower {
+        fn block(&self, at: [i32; 3]) -> Option<cubit_chunk::BlockState> {
+            let text = match at {
+                [0, 0, 0] => "minecraft:stone",
+                [0, 1, 0] => "minecraft:oak_stairs[facing=west,half=top,shape=straight,waterlogged=false]",
+                [0, 2, 0] => "minecraft:calcite",
+                _ => return None,
+            };
+            text.parse().ok()
+        }
+        fn biome(&self, _: [i32; 3]) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn blocks_are_asked_for_by_their_old_numbers() {
+        let run = |text: &str, block: [i32; 3], numbers: [f64; 2]| {
+            let seen = Seen { around: &Tower, version: 5141, frame: None };
+            let e = Expr::parse_shape(text).expect(text);
+            assert_eq!(e.asks(), text.contains("query"));
+            e.run_in(block.map(f64::from), block, numbers, Some(seen)).expect(text)
+        };
+        let is = |text: &str, block| run(text, block, [0.0; 2]).value > 0.0;
+        assert!(is("query(x, y, z, 1, 0)", [0, 0, 0]) && !is("query(x, y, z, 1, 1)", [0, 0, 0]));
+        assert!(is("queryRel(0, -1, 0, 1, -1)", [0, 1, 0]) && is("queryAbs(0, 0.9, 0, 1, -1)", [9, 9, 9]));
+        // Oak stairs are 53; upside down and to the west is 1 | 4.
+        let read = run("t = d = -1; query(x, y, z, t, d); t * 100 + d", [0, 1, 0], [0.0; 2]);
+        assert!((read.value - 5305.0).abs() < 1e-9);
+        assert!(is("query(x, y, z, 0, 0)", [0, 5, 0]), "air is 0");
+        assert!(is("t = 0; query(x, y, z, t, -1); t == -1", [0, 2, 0]), "calcite came later");
+        // A shape's own block, changed.
+        let made = run("if (y > 0) { type = 35; data = 14 } 1", [0, 1, 0], [1.0, 0.0]);
+        assert_eq!(made.numbers.map(int), [35, 14]);
+        assert!(Expr::parse_shape("type = 35").unwrap().numbered());
+        assert!(Expr::parse_shape("data == 1").unwrap().numbered(), "one that only reads is told too");
+        assert!(!Expr::parse_shape("x > 0").unwrap().numbered());
+        assert!(!Expr::parse("type = 35; type > x").unwrap().numbered(), "a variable like any other");
+    }
+
+    #[test]
+    fn a_program_keeps_numbers_while_it_runs() {
+        close("megabuf(5, 7); megabuf(5) + megabuf(6)", 7.0);
+        let points =
+            "megabuf(0, 9); megabuf(1, 9); megabuf(2, 9); megabuf(4, 2); megabuf(5, 3); megabuf(6, 5);";
+        close(&format!("{points} closest(x, y, z, 0, 2, 4)"), 4.0);
+        close("closest(x, y, z, 0, 0, 3)", -1.0);
+    }
+
+    #[cfg(feature = "noise")]
+    #[test]
+    fn noises_are_worldedits() {
+        let v = |text: &str| Expr::parse(text).unwrap().run([1.5, -2.25, 7.0], [1, -2, 7]).map(|c| c.value);
+        assert_eq!(
+            v("perlin(7, x, y, z, 0.3, 4, 0.5)"),
+            cubit_noise::perlin(7, [1.5, -2.25, 7.0], 0.3, 4, 0.5)
+        );
+        assert_eq!(v("voronoi(7, x, y, z, 0.3)"), Some(cubit_noise::voronoi(7, [1.5, -2.25, 7.0], 0.3)));
+        assert_eq!(
+            v("ridgedmulti(7, x, y, z, 0.3, 4)"),
+            Some(cubit_noise::ridged_multi(7, [1.5, -2.25, 7.0], 0.3, 4))
+        );
+        assert!(Expr::parse("perlin(7, x, y, z, 1, 31, 0.5)").unwrap_err().0.contains("1 to 30"));
+        assert!(v("n = 0; perlin(7, x, y, z, 1, n, 0.5)").is_none(), "no octaves, no result");
+    }
+
     #[test]
     fn mistakes_are_named() {
         let err = |t: &str| Expr::parse(t).unwrap_err().0;
@@ -1026,8 +1344,9 @@ mod tests {
         assert!(err("break").contains("loop"));
         assert!(err("for (i = 1, 3) { switch (i) { case 1: continue; } }").contains("loop"));
         assert!(err("if x 1").contains('('));
-        assert!(err("data = 3").contains("before 1.13"));
-        assert!(err("perlin(1, x, y, z, 1, 1, 1)").contains("not built"));
+        assert!(err("data > 3").contains("a shape sets"));
+        assert!(err("gmegabuf(1)").contains("not built"));
+        assert!(err("query(x, y, z, 1)").contains("takes a place"));
         assert!(err("rotate(x, 2, 1)").contains("two variables"));
         assert!(err("sin()").contains("takes 1 argument."));
         assert!(err("{ x").contains('}'));

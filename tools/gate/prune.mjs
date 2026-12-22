@@ -26,7 +26,7 @@ import { joinServer, packetIds, protocolOf } from './bot.mjs';
 import { blockIs, cubit, forceload, parseArgs, prepare, report, runGates, runServer, verify } from './lib.mjs';
 
 const { versions, negative, out } = parseArgs();
-const PORT = 25617;
+const PORT = Number(process.env.CUBIT_GATE_PORT ?? 25617);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The block names in a one-block export. */

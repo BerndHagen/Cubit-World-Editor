@@ -56,6 +56,22 @@ for (const [name, folder] of [['CUBIT_BACKUPS', 'cubit-check-backups-'], ['CUBIT
   process.on('exit', () => rmSync(own, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 }
 
+/** Removes a folder of the app's; Windows may hold its files for some seconds after the app is gone. */
+async function removed(folder) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      rmSync(folder, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (attempt === 60) {
+        console.log(`Left behind: ${folder} (${error.code})`);
+        return;
+      }
+      await sleep(500);
+    }
+  }
+}
+
 /**
  * Starts the app. `settings` is written as its settings file first. With `stallSeconds`, a watchdog ends a run in which no
  * step finished for that long: it says after which step, keeps a picture of
@@ -83,9 +99,7 @@ export async function launchApp({ saves, port = 9339, debug = false, env = {}, s
     const exited = new Promise((resolve) => (app.exitCode !== null ? resolve() : app.once('exit', resolve)));
     app.kill();
     await exited;
-    rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    rmSync(backups, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    rmSync(stages, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    for (const folder of [userData, backups, stages]) await removed(folder);
   };
   try {
     for (let attempt = 0; attempt < 50 && !browser; attempt += 1) {

@@ -143,6 +143,7 @@ const MAP_INTERVAL = 250;
 /** What a click in the view does. */
 export type Tool = 'look' | 'select' | 'lasso' | 'wand' | 'inspect' | 'pencil' | 'brush' | 'ruler' | 'shape' | 'line';
 const PAINTING = (t: Tool) => t === 'pencil' || t === 'brush';
+const askShape = (text: string) => api.editor.expressionProblem(text, true);
 /** Tools that place what the inspector describes where blocks are clicked. */
 const PLACING = (t: Tool) => t === 'shape' || t === 'line';
 /** The tools the inspector shows instead of the operation on the selection. */
@@ -253,8 +254,13 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [mask, setMask] = useState('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [editorReady, setEditorReady] = useState(false);
-  const masks = useMaskCheck(editorReady);
+  /** The selection the editor was last told of, for the masks that name it. */
+  const [selectionSent, setSelectionSent] = useState('');
+  const [clipboard, setClipboard] = useState<ClipboardInfo | null>(null);
+  const masks = useMaskCheck(editorReady, undefined, `${selectionSent !== ''} ${clipboard !== null}`);
   const expressions = useMaskCheck(editorReady, api.editor.expressionProblem);
+  /** Those of shapes, which know the numbers of the block they set. */
+  const shapeExpressions = useMaskCheck(editorReady, askShape);
   /** The global mask as typed, and as the editor last took it. */
   const [globalMask, setGlobalMask] = useState('');
   const [globalSent, setGlobalSent] = useState('');
@@ -442,7 +448,6 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [lineCurved, setLineCurved] = useState(false);
   const [lineHollow, setLineHollow] = useState(false);
   // Pasting.
-  const [clipboard, setClipboard] = useState<ClipboardInfo | null>(null);
   /** How the clipboard fits this world when it was made in another game version. */
   const [clipboardFit, setClipboardFit] = useState<ClipboardFit | null>(null);
   /** Whom tamed animals pasted from the other edition are given to (petOwnerKey); null for nobody; undefined until the players are known. */
@@ -594,6 +599,24 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const yawRef = useRef(0);
   const currentRegion = selectionRegion(corners, shape, form);
   const region = joinedRegion(parts, currentRegion);
+  const selectedKey = region ? JSON.stringify(region) : '';
+  // Masks may name the selection (#region): the editor is told of it before anything else asks.
+  useEffect(() => {
+    if (!editorReady) {
+      setSelectionSent('');
+      return;
+    }
+    let stale = false;
+    api.editor
+      .setSelection(region)
+      .then(() => !stale && setSelectionSent(selectedKey))
+      .catch((e: unknown) => setNotice({ text: (e as Error).message, error: true }));
+    return () => {
+      stale = true;
+    };
+    // The key stands for the region.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editorReady, selectedKey]);
   // The core's outline of the lasso, around exactly the columns it selects;
   // `points` null past the size it outlines. The last one stays drawn until
   // the next arrives.
@@ -849,7 +872,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       ? { kind: 'shape', ...shapeSpec(shapeSettings, shapeAt) }
       : tool === 'line' && linePoints.length > 0
         ? { kind: 'line', points: linePoints, radius: lineThickness, ...(lineCurved ? { curved: true } : {}), ...(lineHollow && lineThickness > 0 ? { hollow: true } : {}) }
-        : !OWN_PANEL(tool) && mode === 'formula' && formula.action === 'generate' && region && formula.text.trim() && expressions.known(formula.text) && !expressions.check(formula.text)
+        : !OWN_PANEL(tool) && mode === 'formula' && formula.action === 'generate' && region && formula.text.trim() && shapeExpressions.known(formula.text) && !shapeExpressions.check(formula.text)
           ? formulaRegion(region, formula.text, formula.origin, formula.hollow)
           : null;
   const placedKey = placedRegion ? JSON.stringify(placedRegion) : '';
@@ -1178,7 +1201,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   // Edits wait until the editor holds them to the global mask as typed.
   const globalText = globalMask.trim();
-  const globalTrouble = globalText ? masks.check(globalText) : null;
+  // Once set it stays as it was read: what it names (#region, #clipboard) may be gone since.
+  const globalTrouble = globalText && globalText !== globalSent ? masks.check(globalText) : null;
   const globalProblem = globalTrouble ? `The global mask: ${globalTrouble}` : globalText !== globalSent ? 'Setting the global mask...' : null;
   useEffect(() => {
     if (!editorReady) {
@@ -1193,7 +1217,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       .then(() => setGlobalSent(globalText))
       .catch((e: unknown) => setNotice({ text: (e as Error).message, error: true }));
   }, [editorReady, globalText, masks]);
-  const formulaProblem = !formula.text.trim() ? 'Write an expression, or choose an example.' : (expressions.check(formula.text) ?? (formula.action === 'generate' ? patternProblem(rows) : null));
+  const formulaProblem = !formula.text.trim() ? 'Write an expression, or choose an example.' : (formula.action === 'generate' ? (shapeExpressions.check(formula.text) ?? patternProblem(rows)) : (expressions.check(formula.text) ?? (formula.fromCopy && !clipboard ? 'Copy something to take its blocks.' : null)));
   // Biomes and whole chunks are not held to it, so they do not wait for it.
   const unmasked = !PLACING(tool) && (mode === 'biome' || mode === 'delete');
   const problem = (unmasked ? null : globalProblem) ?? (PLACING(tool)

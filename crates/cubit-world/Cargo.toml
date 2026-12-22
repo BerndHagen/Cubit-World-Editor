@@ -20,6 +20,11 @@ cubit-session.workspace = true
 cubit-bedrock.workspace = true
 cubit-leveldb.workspace = true
 flate2.workspace = true
+cubit-noise = { workspace = true, optional = true }
+
+[features]
+# The noise functions of expressions. Their crate is under the LGPL, unlike this one.
+noise = ["dep:cubit-noise"]
 
 [lints]
 workspace = true

@@ -1,5 +1,6 @@
 // Writes the third-party notices a build of Cubit ships: every Rust crate
-// compiled into the app's core and the command line, and every npm package
+// compiled into the app's core and the command line, one of Cubit's own that
+// translates the work of others included (cubit-noise), and every npm package
 // bundled into the app's page, each with its licence and the licence texts
 // its package carries. Electron's and Chromium's own notices are added by
 // the packager beside the app.
@@ -19,7 +20,7 @@ const app = path.join(repo, 'app');
 const out = path.resolve(process.argv[2] ?? path.join(app, 'resources', 'THIRD-PARTY-NOTICES.txt'));
 
 /** Licences whose terms a GPL-3.0-or-later program may include, as SPDX ids. */
-const ACCEPTED = new Set(['MIT', 'Apache-2.0', 'Apache-2.0 WITH LLVM-exception', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'Zlib', 'Unicode-3.0', 'Unicode-DFS-2016', 'OFL-1.1', '0BSD', 'BSL-1.0', 'CC0-1.0', 'Unlicense']);
+const ACCEPTED = new Set(['MIT', 'Apache-2.0', 'Apache-2.0 WITH LLVM-exception', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'Zlib', 'Unicode-3.0', 'Unicode-DFS-2016', 'OFL-1.1', '0BSD', 'BSL-1.0', 'CC0-1.0', 'Unlicense', 'LGPL-3.0-or-later']);
 
 /**
  * Whether an SPDX expression is fine to ship: every licence it names is one
@@ -62,7 +63,9 @@ const walk = (id) => {
   }
 };
 roots.forEach(walk);
-const crates = [...shipped].filter((id) => !members.has(id)).map((id) => packages.get(id)).sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+/** Cubit's own crates that are, for the most part, others' work. */
+const DERIVED = new Set(['cubit-noise']);
+const crates = [...shipped].filter((id) => !members.has(id) || DERIVED.has(packages.get(id).name)).map((id) => packages.get(id)).sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 
 // ----- npm: what the page's bundle takes in, the production dependencies and theirs.
 const tree = JSON.parse(execSync('npm ls --omit=dev --all --json', { cwd: app, maxBuffer: 64 * 1024 * 1024 }).toString());

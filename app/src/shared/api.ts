@@ -926,6 +926,8 @@ export interface TerrainOperation {
   /** For deforming: the expression that moves x, y and z to the block to take, and what they are. */
   expression?: string;
   origin?: FormulaOrigin;
+  /** For deforming: the blocks come from the copy, not from the world. */
+  fromClipboard?: boolean;
   /** For revolving: how many stand around the axis (2 to 360), and the axis, x and z; a half is the border between two blocks. */
   count?: number;
   axis?: [number, number];
@@ -1554,7 +1556,9 @@ export interface CubitApi {
     /** Why a mask's text (WorldEdit's mask language) is not a mask of the open world; null when it is. */
     maskProblem(text: string): Promise<string | null>;
     /** Why a text is not a program of WorldEdit's expression language; null when it is. */
-    expressionProblem(text: string): Promise<string | null>;
+    expressionProblem(text: string, shape?: boolean): Promise<string | null>;
+    /** Says what is selected, for the masks #region and #dregion. */
+    setSelection(region: RegionSpec | null): Promise<void>;
     /** Holds every edit from now on to a mask (WorldEdit's //gmask); null frees them. Biomes, entities and whole chunks are not held to it. */
     setGlobalMask(text: string | null): Promise<void>;
     /** Copies a region into the clipboard and clears it (air, entities removed), as one operation. */

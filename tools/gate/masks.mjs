@@ -39,7 +39,7 @@ const box = (a, b) => [...a, ...b].map(String);
 const put = (p, block) => ['fill', ...box(p, p), block];
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'masks', version, 25633);
+  const { dir, world, java, env } = prepare(out, 'masks', version, Number(process.env.CUBIT_GATE_PORT ?? 25633));
   // Air everywhere the layouts and their neighbours are, whatever the ground is there.
   const steps = [['fill', ...box([-253, 146, -13], [-199, 186, 6]), 'air']];
   // Tag rows: A (z -2) replaced with ##logs, B (z -4) its copy; C (z -6) with !##planks, D (z -8) its copy.

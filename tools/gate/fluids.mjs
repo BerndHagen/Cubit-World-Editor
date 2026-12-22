@@ -21,7 +21,7 @@ const Z = -10;
 const cell = (x) => [String(x), String(Y), String(Z), String(x), String(Y), String(Z)];
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'fluids', version, 25632);
+  const { dir, world, java, env } = prepare(out, 'fluids', version, Number(process.env.CUBIT_GATE_PORT ?? 25632));
   const steps = [
     ['fill', '-250', '100', '-12', '-236', '104', '-8', 'stone'],
     ['fill', ...cell(-248), 'water[level=3]'],

@@ -14,7 +14,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 cubit-script.workspace = true
-cubit-world.workspace = true
+cubit-world = { workspace = true, features = ["noise"] }
 cubit-nbt.workspace = true
 cubit-chunk.workspace = true
 cubit-datafix.workspace = true

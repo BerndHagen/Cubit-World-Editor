@@ -20,6 +20,7 @@ cubit-world = { path = "crates/cubit-world" }
 cubit-session = { path = "crates/cubit-session" }
 cubit-leveldb = { path = "crates/cubit-leveldb" }
 cubit-bedrock = { path = "crates/cubit-bedrock" }
+cubit-noise = { path = "crates/cubit-noise" }
 cubit-script = { path = "crates/cubit-script" }
 flate2 = "1"
 

@@ -59,7 +59,7 @@ print('made', gold, top, removed);
 `;
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'world-script', version, 25641);
+  const { dir, world, java, env } = prepare(out, 'world-script', version, Number(process.env.CUBIT_GATE_PORT ?? 25641));
   const [, minor, patch] = version.split('.').map(Number);
   const since = (m, p = 0) => !version.startsWith('1.') || minor > m || (minor === m && (patch || 0) >= p);
   const files = [FIRST, SECOND].map((s, i) => {

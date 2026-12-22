@@ -9,7 +9,7 @@ import { blockIs, cubit, forceload, parseArgs, prepare, report, runGates, runSer
 const { versions, negative, out } = parseArgs();
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env, old113 } = prepare(out, 'paste', version, 25608);
+  const { dir, world, java, env, old113 } = prepare(out, 'paste', version, Number(process.env.CUBIT_GATE_PORT ?? 25608));
   // The structure, in region -1 -1: a floor 5 x 3 at y 100 and a row on it at z -12.
   const steps = [
     ['fill', '-250', '100', '-12', '-246', '100', '-10', 'stone_bricks'],

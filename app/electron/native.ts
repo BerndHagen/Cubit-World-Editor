@@ -471,6 +471,8 @@ export interface NativeEditor {
   maskProblem(text: string): string | null | undefined;
   /** Holds every edit to a mask (WorldEdit's //gmask); none frees them. */
   setGlobalMask(text: string | undefined): void;
+  /** Says what is selected, for the masks #region and #dregion. */
+  setSelection(region: NativeRegion | undefined): void;
   cut(dimension: Dimension, region: NativeRegion): Promise<NativeCopyResult>;
   selectWand(dimension: Dimension, at: number[], exact: boolean, hole: { radius: number; depth: number; around: boolean } | undefined): Promise<{ blocks: number; complete: boolean; from: number[]; to: number[]; outline?: number[] | null; outlineStep: number; cancelled: boolean }>;
   previewSmooth(op: NativeSmoothOperation): Promise<NativeEditResult>;
@@ -607,7 +609,7 @@ export interface Native {
   exportStructure(path: string): Promise<void>;
   /** A lasso's outline (corners as x, z pairs), nine numbers an edge; null past 16 million columns. */
   lassoOutline(points: number[], minY: number, maxY: number): { outline: number[]; step: number } | null;
-  expressionProblem(text: string): string | null | undefined;
+  expressionProblem(text: string, shape: boolean): string | null | undefined;
   regionOutline(region: NativeRegion): { outline: number[]; step: number; blocks: number; from: number[]; to: number[] } | null;
 }
 

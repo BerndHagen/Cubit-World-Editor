@@ -146,6 +146,16 @@ impl Region {
         }
     }
 
+    /// Whether a formula of it looks at the world's blocks or at those it
+    /// sets, so that only a stage can tell which it holds.
+    pub fn asks(&self) -> bool {
+        match self {
+            Self::Formula(f, within) => f.asks() || f.numbered() || within.asks(),
+            Self::Union(parts) => parts.iter().any(Self::asks),
+            _ => false,
+        }
+    }
+
     /// Whether a block is inside. For many blocks, [`Region::chunk_test`] is faster.
     pub fn contains(&self, p: [i32; 3]) -> bool {
         self.chunk_test(p[0].div_euclid(16), p[2].div_euclid(16)).contains(p)

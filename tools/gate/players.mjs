@@ -43,7 +43,7 @@ import { cubit, parseArgs, problemsIn, runGates } from './lib.mjs';
 import { prepareOpen, session, sleep, stackText } from './player-session.mjs';
 
 const { versions, negative, out } = parseArgs();
-const PORT = 25617;
+const PORT = Number(process.env.CUBIT_GATE_PORT ?? 25617);
 /** What the player's data says about a key in the server's SNBT, such as `Health: 7.5f`. */
 const snbtValue = (text, key) => text.match(new RegExp(`[{,\\s]${key}: ?(-?[\\d.]+[bsLfd]?|"[^"]*")`))?.[1] ?? null;
 const near = (said, want, tolerance = 0.01) => said !== null && Math.abs(parseFloat(said) - want) <= tolerance;

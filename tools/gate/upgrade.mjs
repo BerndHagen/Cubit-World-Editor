@@ -187,7 +187,7 @@ function entities(v) {
 
 await runGates(pairs, async (pair) => {
   const [from, to] = pair.split(':');
-  const src = prepare(out, `upgrade-${from}`, from, 25711);
+  const src = prepare(out, `upgrade-${from}`, from, Number(process.env.CUBIT_GATE_PORT ?? 25711));
   const placed = blocks(from);
   const living = entities(from);
   // High above the land, near the spawn, which 1.13 keeps loaded.

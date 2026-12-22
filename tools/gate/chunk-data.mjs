@@ -33,7 +33,7 @@ const [CX, CZ] = [-15, 0];
 const AREA = [-250, -12, -227, 11];
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'chunk-data', version, 25617);
+  const { dir, world, java, env } = prepare(out, 'chunk-data', version, Number(process.env.CUBIT_GATE_PORT ?? 25617));
   const levelled = !atLeast(version, [1, 18]);
   const entitiesApart = atLeast(version, [1, 17]);
   const hasPoi = atLeast(version, [1, 14]);

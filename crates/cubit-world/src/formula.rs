@@ -5,7 +5,11 @@
 
 use std::sync::Arc;
 
-use crate::expr::Expr;
+use cubit_chunk::BlockState;
+
+use crate::clipboard::Clipboard;
+use crate::expr::{Computed, Expr, Seen};
+use crate::mask::Around;
 use crate::stage::Selection;
 
 /// What x, y and z mean to a formula.
@@ -72,20 +76,73 @@ impl Formula {
         Arc::new(Self { expr, frame, hollow })
     }
 
-    /// Whether the solid shape holds a block. A value that is no number (the
-    /// root of a negative one) counts as inside, as WorldEdit has it, which
-    /// leaves out only values of 0 and less; a program without a result
-    /// holds nothing.
+    /// Whether the formula looks at the world's blocks (`query`): then only
+    /// [`Formula::made`] decides which it takes.
+    pub fn asks(&self) -> bool {
+        self.expr.asks()
+    }
+
+    /// Whether the formula knows the blocks by `type` and `data`, and may
+    /// choose them itself.
+    pub fn numbered(&self) -> bool {
+        self.expr.numbered()
+    }
+
+    /// Whether what a program computed is inside the solid shape. A value
+    /// that is no number (the root of a negative one) counts, as WorldEdit
+    /// has it, which leaves out only values of 0 and less; a program without
+    /// a result holds nothing.
+    fn held(computed: Option<Computed>) -> Option<Computed> {
+        computed.filter(|c| c.value > 0.0 || c.value.is_nan())
+    }
+
     fn solid(&self, p: [i32; 3]) -> bool {
-        self.expr.run(self.frame.of(p), p).is_some_and(|c| c.value > 0.0 || c.value.is_nan())
+        Self::held(self.expr.run(self.frame.of(p), p)).is_some()
+    }
+
+    /// The blocks beside one, asked in WorldEdit's order.
+    const SIDES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]];
+
+    fn outside(p: [i32; 3], solid: impl Fn([i32; 3]) -> bool) -> bool {
+        Self::SIDES.iter().any(|d| !solid([p[0] + d[0], p[1] + d[1], p[2] + d[2]]))
     }
 
     /// Whether the shape holds a block. Hollow, the formula is asked beyond
     /// the selection too, so a shape cut off by it stays open there.
     pub fn contains(&self, p: [i32; 3]) -> bool {
-        const SIDES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]];
-        self.solid(p)
-            && (!self.hollow || SIDES.iter().any(|d| !self.solid([p[0] + d[0], p[1] + d[1], p[2] + d[2]])))
+        self.solid(p) && (!self.hollow || Self::outside(p, |q| self.solid(q)))
+    }
+
+    /// The same in a world the formula may look at, and which block it sets
+    /// where it chose one: `Some(None)` is `default`, the one it was to set.
+    /// `default` is nothing for a shape that sets no blocks.
+    pub(crate) fn made(
+        &self,
+        p: [i32; 3],
+        around: &dyn Around,
+        version: i32,
+        default: &dyn Fn([i32; 3]) -> Option<BlockState>,
+    ) -> Option<Option<BlockState>> {
+        let numbers = |p| match default(p).and_then(|b| crate::numbers::of(&b, version)) {
+            Some(n) => [f64::from(n >> 4), f64::from(n & 15)],
+            None => [-1.0, -1.0],
+        };
+        let run = |p: [i32; 3], numbers| {
+            let seen = Seen { around, version, frame: Some(&self.frame) };
+            Self::held(self.expr.run_in(self.frame.of(p), p, numbers, Some(seen)))
+        };
+        let had = numbers(p);
+        let made = run(p, had)?;
+        if self.hollow && !Self::outside(p, |q| run(q, numbers(q)).is_some()) {
+            return None;
+        }
+        let whole = |v: [f64; 2]| v.map(f64::trunc);
+        // A number no block has leaves the block it was to set.
+        Some(
+            (whole(made.numbers) != whole(had))
+                .then(|| crate::numbers::block(made.numbers, version))
+                .flatten(),
+        )
     }
 }
 
@@ -94,13 +151,48 @@ impl Formula {
 pub struct Deformation {
     pub expr: Expr,
     pub frame: Frame,
+    /// Taken from a copy, not from the world (`-l`).
+    pub copy: Option<Copied>,
+}
+
+/// A copy blocks are taken from, with its own coordinates laid over it: as
+/// WorldEdit has it, -1 to 1 run across the copy as they do across the
+/// selection, and the world's are those of where it was copied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Copied {
+    pub clipboard: Arc<Clipboard>,
+    frame: Frame,
+}
+
+impl Copied {
+    pub fn new(clipboard: Arc<Clipboard>, origin: Origin) -> Self {
+        let min = clipboard.origin();
+        let size = clipboard.size().map(|s| i32::try_from(s).unwrap_or(i32::MAX).max(1));
+        let max = [0, 1, 2].map(|i| min[i].saturating_add(size[i] - 1));
+        // A place given is the player's in the world; in the copy it is its lowest corner.
+        let origin = match origin {
+            Origin::At(_) => Origin::At(min.map(f64::from)),
+            other => other,
+        };
+        Self { frame: Frame::over(&Selection { min, max }, origin), clipboard }
+    }
 }
 
 impl Deformation {
     /// The block that comes to `p`: the one nearest to where the program
     /// leaves x, y and z. `None` where that is nowhere.
-    pub fn source(&self, p: [i32; 3]) -> Option<[i32; 3]> {
-        self.frame.block(self.expr.run(self.frame.of(p), p)?.at)
+    /// The world is there for a program that looks at it. For a
+    /// deformation of a copy the block is a position in the copy.
+    pub fn source(&self, p: [i32; 3], seen: Option<(&dyn Around, i32)>) -> Option<[i32; 3]> {
+        let seen = seen.map(|(around, version)| Seen { around, version, frame: Some(&self.frame) });
+        let at = self.expr.run_in(self.frame.of(p), p, [0.0; 2], seen)?.at;
+        match &self.copy {
+            None => self.frame.block(at),
+            Some(copy) => {
+                let min = copy.clipboard.origin();
+                copy.frame.block(at).map(|b| [0, 1, 2].map(|i| b[i] - min[i]))
+            }
+        }
     }
 }
 

@@ -383,6 +383,66 @@ fn a_deformation_takes_blocks_from_where_it_says_with_their_data() {
 }
 
 #[test]
+fn a_formula_looks_at_the_world_and_chooses_its_blocks() {
+    let (_dir, world, mut stage) = setup("regions-formula-world");
+    let s = Selection::between([-4, 63, 0], [4, 65, 0]);
+    let made = |text: &str, hollow| {
+        let f = Formula::new(Expr::parse_shape(text).unwrap(), Frame::over(&s, Origin::World), hollow);
+        Region::Formula(f, Box::new(Region::Box(s)))
+    };
+    // Wool above the three chests (54) at x 1 to 3, its colour counting up to the east.
+    let on_chests = made("type = 35; data = x; queryRel(0, -1, 0, 54, -1)", false);
+    assert!(on_chests.asks());
+    let op = Operation::fill_region(
+        "Wool",
+        Dimension::Overworld,
+        on_chests,
+        Pattern::single("minecraft:stone".parse().unwrap()),
+        None,
+    )
+    .unwrap();
+    let said = stage.preview(&op).unwrap();
+    assert_eq!((said.blocks, stage.apply(&op).unwrap().blocks), (3, 3));
+    let c = staged(&stage, &world, 0);
+    let wool = [1, 2, 3].map(|x| name(&c, [x, 65, 0]));
+    assert_eq!(wool, ["minecraft:orange_wool", "minecraft:magenta_wool", "minecraft:light_blue_wool"]);
+    // Read across the chunk border, and only looking: the pattern's block.
+    let beside = made("queryAbs(x + 5, y, z, 54, -1) > 0", false);
+    assert_eq!(fill(&mut stage, beside, "minecraft:gold_block"), 3);
+    assert_eq!(name(&staged(&stage, &world, -1), [-4, 64, 0]), "minecraft:gold_block");
+    // A number no block has leaves the pattern's; the block about to be set is told.
+    let kept = made("y == 65 && x > 0 && type == 1 && data == 3 ? type = 254 : 0", false);
+    assert_eq!(fill(&mut stage, kept, "minecraft:diorite"), 4);
+    assert_eq!(name(&staged(&stage, &world, 0), [4, 65, 0]), "minecraft:diorite");
+}
+
+#[test]
+fn a_deformation_takes_a_copy_with_its_data() {
+    let (_dir, world, mut stage) = setup("regions-deform-copy");
+    let d = Dimension::Overworld;
+    // The three chests and the block to the west of them, laid over a box twice as long.
+    let from = Region::Box(Selection::between([0, 64, 0], [3, 64, 0]));
+    let copy = Arc::new(stage.copy_region(d, &from, &Progress::new()).unwrap());
+    let to = Region::Box(Selection::between([0, 70, 0], [7, 70, 0]));
+    let deform = |text: &str, origin| {
+        Operation::deform("Deform", d, to.clone(), Expr::parse(text).unwrap(), origin)
+            .unwrap()
+            .taking_from(copy.clone(), origin)
+    };
+    stage.apply(&deform("x = x", Origin::Scaled)).unwrap();
+    let c = staged(&stage, &world, 0);
+    let chests = (0..8).filter(|x| name(&c, [*x, 70, 0]) == "minecraft:chest").count();
+    assert_eq!(chests, 6, "each block twice as long");
+    assert_eq!(c.block_entities().count(), 3 + 6, "with their data");
+    stage.undo().unwrap();
+    // The world's coordinates are those of where it was copied.
+    stage.apply(&deform("y = 64", Origin::World)).unwrap();
+    let c = staged(&stage, &world, 0);
+    let row: Vec<bool> = (0..8).map(|x| name(&c, [x, 70, 0]) == "minecraft:chest").collect();
+    assert_eq!(row, [false, true, true, true, false, false, false, false]);
+}
+
+#[test]
 fn a_revolution_repeats_a_region_around_its_axis() {
     let (_dir, world, mut stage) = setup("regions-revolve");
     let d = Dimension::Overworld;

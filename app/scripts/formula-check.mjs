@@ -5,7 +5,8 @@
 // example over a box, whose count, outline and preview must be what the
 // expression gives here; hollow keeps fewer; a mistyped expression is named
 // and stops it. Deform moves a stair and its chest; Revolve repeats them to
-// four around an axis; the Biome mode holds a biome to an expression.
+// four around an axis; the noise examples make land and cells of wool by
+// their old numbers; Deform takes the pillar from the copy; the Biome mode holds a biome to an expression.
 // Ctrl+S saves and the command line reads the blocks back.
 //
 //   node scripts/formula-check.mjs [output folder]
@@ -174,6 +175,44 @@ try {
   const turned = await firstRow();
   check('The step names the axis', /^4 Revolve to 2 around -48 -24\.5 6 /.test(turned), turned);
 
+  // The noise examples: land, and wool chosen by its old numbers.
+  await page.keyboard.press('Shift+T');
+  await page.getByRole('radio', { name: 'Generate', exact: true }).click();
+  await setBox([-68, 104, -43], [-59, 111, -36]);
+  await page.getByRole('combobox', { name: 'Examples' }).selectOption('Rolling land');
+  const land = Number((/([\d.,]+) blocks, outlined in amber/.exec(await panelSays(/[1-9][\d.,]* blocks, outlined in amber/))?.[1] ?? '0').replace(/[.,]/g, ''));
+  check('Rolling land fills a part of the box', land > 100 && land < 540, `${land} of 640`);
+  await page.getByRole('combobox', { name: 'Examples' }).selectOption('Cells of wool');
+  const cellsOfWool = await preview();
+  check('Cells of wool fills it all', /Would change 640 blocks/.test(cellsOfWool), cellsOfWool);
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+Enter');
+  await waitChanges(5).catch(() => {});
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(out, '4-wool.png') });
+
+  // Deform from the copy: the pillar laid over a box as large as it.
+  await page.getByRole('radio', { name: 'Deform', exact: true }).click();
+  await expression.fill('y += 0');
+  await page.getByRole('radio', { name: 'Center', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Take the blocks from the copy' }).check();
+  await page.waitForFunction(() => /Copy something/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
+  check('Without a copy it says so', /Copy something to take its blocks/.test(await status()) && (await previewButton().isDisabled()), await status());
+  await setBox([-48, 85, -32], [-48, 87, -31]);
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+c');
+  await page.waitForFunction(() => !/Copy something/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+  await page.keyboard.press('Shift+T');
+  await setBox([-40, 104, -42], [-40, 106, -41]);
+  const copied = await preview();
+  check('The copy lands in the box', /Would change 6 blocks/.test(copied), copied);
+  await page.screenshot({ path: path.join(out, '5-copy.png') });
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+Enter');
+  await waitChanges(6).catch(() => {});
+  const fromCopy = await firstRow();
+  check('The step says it is the copy', /^6 Deform the copy by y \+= 0/.test(fromCopy), fromCopy);
+
   // A biome where an expression is above 0.
   await page.keyboard.press('y');
   await setBox([-64, 108, -32], [-49, 111, -17]);
@@ -197,6 +236,9 @@ try {
 await harness.close();
 
 check('Saved: the pillar and its copy', count('diamond_block', [-48, 85, -32], [-48, 87, -31]) === 6 && count('diamond_block', [-48, 85, -18], [-48, 87, -17]) === 6, `${count('diamond_block')} diamond`);
+check('Saved: the pillar from the copy', count('diamond_block', [-40, 104, -42], [-40, 106, -41]) === 6);
+const wools = setup('count', '-68', '104', '-43', '-59', '111', '-36').stdout.split(/\r?\n/).filter((l) => /_wool/.test(l)).map((l) => Number(l.split('\t')[0]));
+check('Saved: wool of several colours', wools.length > 3 && wools.reduce((a, b) => a + b, 0) === 640, wools.join(' '));
 check('Saved: the ring leans, its middle in place', count('gold_block') > RING * 0.8 && count('gold_block', [-58, 98, -24], [-38, 98, -24]) > 0, `${count('gold_block')} gold of ${RING}`);
 rmSync(saves, { recursive: true, force: true });
 rmSync(stages, { recursive: true, force: true });

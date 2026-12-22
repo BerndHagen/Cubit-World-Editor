@@ -15,6 +15,7 @@ use cubit_world::clipboard::{Clipboard, Translation};
 use cubit_world::expr::Expr;
 use cubit_world::formula::{Formula, Frame, Origin, REVOLVE_MAX, Revolution};
 use cubit_world::hull::{HULL_POINTS, Hull};
+use cubit_world::mask::Named;
 use cubit_world::region::{BrushShape, Edge, Inscribed, Region, fitted_outline, prism_outline};
 use cubit_world::shape::{LineStyle, SHAPE_MAX, Shape, ShapeKind, Shell, line};
 use cubit_world::stage::{
@@ -260,12 +261,12 @@ type Wand = Arc<Mutex<Option<Arc<HashSet<[i32; 3]>>>>>;
 
 /// Masks in WorldEdit's mask language, for a world at `version`; a list
 /// matches where any of its masks does.
-fn masks(texts: Option<&Vec<String>>, version: i32) -> Result<Option<Mask>> {
+fn masks(texts: Option<&Vec<String>>, version: i32, named: &Named) -> Result<Option<Mask>> {
     match texts {
         Some(texts) => Ok(Some(Mask::any(
             texts
                 .iter()
-                .map(|t| Mask::parse(t, version).map_err(|e| error(e.to_string())))
+                .map(|t| Mask::parse_with(t, version, named).map_err(|e| error(e.to_string())))
                 .collect::<Result<_>>()?,
         ))),
         None => Ok(None),
@@ -286,11 +287,18 @@ fn expression(text: Option<&str>) -> Result<Expr> {
     Expr::parse(text.unwrap_or("")).map_err(|e| error(e.to_string()))
 }
 
+/// Whether a mask names the selection or the copy, which take work to find.
+fn names_these(text: &str) -> bool {
+    ["#region", "#sel", "#dregion", "#dsel", "#clipboard", "#copy"].iter().any(|w| text.contains(w))
+}
+
 /// Why a text is not a program of WorldEdit's expression language, or
-/// nothing when it is.
+/// nothing when it is. A `shape`'s knows `type` and `data`, the numbers of
+/// the block it sets.
 #[napi]
-pub fn expression_problem(text: String) -> Option<String> {
-    Expr::parse(&text).err().map(|e| e.to_string())
+pub fn expression_problem(text: String, shape: Option<bool>) -> Option<String> {
+    let read = if shape == Some(true) { Expr::parse_shape } else { Expr::parse };
+    read(&text).err().map(|e| e.to_string())
 }
 
 /// The most regions selected at once.
@@ -402,8 +410,9 @@ fn region(spec: &RegionSpec, wand: &Wand) -> Result<Region> {
             let within = region(within, wand)?;
             let bounds = within.bounds().ok_or_else(|| error("the region holds no blocks"))?;
             let frame = Frame::over(&bounds, origin(spec.origin.as_deref())?);
-            let formula =
-                Formula::new(expression(spec.expression.as_deref())?, frame, spec.hollow.unwrap_or(false));
+            let expr = Expr::parse_shape(spec.expression.as_deref().unwrap_or(""))
+                .map_err(|e| error(e.to_string()))?;
+            let formula = Formula::new(expr, frame, spec.hollow.unwrap_or(false));
             Region::Formula(formula, Box::new(within))
         }
         other => {
@@ -445,7 +454,8 @@ const FORMULA_OUTLINE_BLOCKS: u64 = 1_000_000;
 
 /// The outline of a shape or a line, for a view to show where it goes
 /// before it is applied, or of an inscribed or convex selection: as [`lasso_outline`], with the number of blocks.
-/// Absent past 8 million blocks.
+/// Absent past 8 million blocks, and for a formula that looks at the world
+/// or at the block it sets.
 #[napi(object)]
 #[derive(Clone, Debug)]
 pub struct RegionOutline {
@@ -464,7 +474,7 @@ pub fn region_outline(spec: RegionSpec) -> Result<Option<RegionOutline>> {
             let Some(b) = shape.bounds() else { return Ok(None) };
             // A formula is computed for each block, again as it is typed.
             let most = if spec.kind == "formula" { FORMULA_OUTLINE_BLOCKS } else { OUTLINE_BLOCKS };
-            if Selection::volume(&b) > most {
+            if shape.asks() || Selection::volume(&b) > most {
                 return Ok(None);
             }
             let mut set = HashSet::new();
@@ -582,6 +592,8 @@ pub struct TerrainOperation {
     /// take, and what they are (`scaled`, `center` or `world`).
     pub expression: Option<String>,
     pub origin: Option<String>,
+    /// For deforming: the blocks come from the clipboard, not from the world.
+    pub from_clipboard: Option<bool>,
     /// For revolving: how many stand around the axis, the region the first,
     /// and the axis, x and z (a half is the border between two blocks).
     pub count: Option<u32>,
@@ -830,10 +842,10 @@ fn parse_state(text: &str) -> Result<BlockState> {
     text.trim().parse::<BlockState>().map_err(|e| error(format!("{text}: {e}")))
 }
 
-fn operation(op: &EditOperation, wand: &Wand, version: i32) -> Result<Operation> {
+fn operation(op: &EditOperation, wand: &Wand, version: i32, named: &Named) -> Result<Operation> {
     let entries =
         op.pattern.iter().map(|e| Ok((parse_state(&e.block)?, e.weight))).collect::<Result<Vec<_>>>()?;
-    let mask = masks(op.mask.as_ref(), version)?;
+    let mask = masks(op.mask.as_ref(), version, named)?;
     if let Some(spec) = &op.region {
         let pattern = Pattern::weighted(entries).map_err(error)?;
         return Operation::fill_region(
@@ -1197,7 +1209,16 @@ pub struct Editor {
     /// The last region copied from a backup, for its restore's Preview and Apply.
     restore_copy: Arc<Mutex<Option<RestoreCopy>>>,
     /// Where every edit may change blocks: WorldEdit's global mask, with its text.
-    global_mask: Mutex<Option<(Mask, String)>>,
+    global_mask: Mutex<Option<HeldTo>>,
+    /// What is selected, for masks that name it.
+    selection: Mutex<Option<RegionSpec>>,
+}
+
+/// The global mask's text, with what it named when it was set.
+#[derive(Clone, Debug)]
+struct HeldTo {
+    text: String,
+    named: Named,
 }
 
 #[derive(Debug)]
@@ -1219,6 +1240,7 @@ impl Task for OpenEditorTask {
             pet_owner: Mutex::new(None),
             restore_copy: Arc::default(),
             global_mask: Mutex::new(None),
+            selection: Mutex::new(None),
         })
     }
 
@@ -2031,8 +2053,31 @@ impl Task for FindTask {
 
 impl Editor {
     /// The global mask as it is now, with its text.
-    fn held_to(&self) -> Option<(Mask, String)> {
-        self.global_mask.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    /// The global mask as it is now: `#dregion` is what is selected now, all
+    /// else it names what was there when it was set.
+    fn held_to(&self) -> Result<Option<(Mask, String)>> {
+        let Some(held) = lock(&self.global_mask).clone() else { return Ok(None) };
+        let mut named = held.named;
+        if held.text.contains("#d") {
+            // With nothing selected it matches nothing, as in WorldEdit.
+            named.region_now = Some(self.selected()?.unwrap_or_else(|| Region::Union(Vec::new())));
+        }
+        let mask = Mask::parse_with(&held.text, self.version, &named).map_err(|e| error(e.to_string()))?;
+        Ok(Some((mask, held.text)))
+    }
+
+    fn selected(&self) -> Result<Option<Region>> {
+        lock(&self.selection).as_ref().map(|spec| region(spec, &self.wand)).transpose()
+    }
+
+    /// What the masks may name: the selection and the copy, found only where one of them does.
+    fn named(&self, texts: Option<&[String]>) -> Result<Named> {
+        if !texts.unwrap_or(&[]).iter().any(|t| names_these(t)) {
+            return Ok(Named::default());
+        }
+        let region = self.selected()?;
+        let clipboard = clipboard_for(self.version, self.bedrock, *lock(&self.pet_owner)).map(|(c, _)| c);
+        Ok(Named { region_now: region.clone(), region, clipboard })
     }
 
     fn copy_task(&self, dimension_name: String, spec: &RegionSpec, cut: bool) -> Result<AsyncTask<CopyTask>> {
@@ -2042,7 +2087,7 @@ impl Editor {
             dimension: dimension(&dimension_name)?,
             region: region(spec, &self.wand)?,
             cut,
-            global_mask: self.held_to(),
+            global_mask: self.held_to()?,
         }))
     }
 
@@ -2053,7 +2098,7 @@ impl Editor {
             dimension(&op.dimension)?,
             region(&op.region, &self.wand)?,
             iterations,
-            masks(op.mask.as_ref(), self.version)?,
+            masks(op.mask.as_ref(), self.version, &self.named(op.mask.as_deref())?)?,
         )
         .ok_or_else(|| error("the region holds no blocks"))
     }
@@ -2255,13 +2300,18 @@ impl Editor {
                 region,
                 op.inhabited_minutes.map(|m| i64::from(m) * 1200),
             ),
-            "deform" => Operation::deform(
-                op.name.clone(),
-                dimension,
-                region,
-                expression(op.expression.as_deref())?,
-                origin(op.origin.as_deref())?,
-            ),
+            "deform" => {
+                let origin = origin(op.origin.as_deref())?;
+                let expr = expression(op.expression.as_deref())?;
+                let made = Operation::deform(op.name.clone(), dimension, region, expr, origin);
+                if op.from_clipboard == Some(true) {
+                    let (copy, _) = clipboard_for(self.version, self.bedrock, *lock(&self.pet_owner))
+                        .ok_or_else(|| error("nothing has been copied yet"))?;
+                    made.map(|m| m.taking_from(copy, origin))
+                } else {
+                    made
+                }
+            }
             "revolve" => {
                 let count = op.count.unwrap_or(0);
                 if !(2..=REVOLVE_MAX).contains(&count) {
@@ -2310,7 +2360,7 @@ impl Editor {
             region(&op.region, &self.wand)?,
             Pattern::weighted(entries).map_err(error)?,
             op.layers.clamp(1, OVERLAY_MAX),
-            masks(op.mask.as_ref(), self.version)?,
+            masks(op.mask.as_ref(), self.version, &self.named(op.mask.as_deref())?)?,
         )
         .ok_or_else(|| error("the region holds no blocks"))
     }
@@ -2358,14 +2408,14 @@ impl Editor {
         })
     }
 
-    fn task(&self, step: Step) -> AsyncTask<EditTask> {
-        AsyncTask::new(EditTask {
+    fn task(&self, step: Step) -> Result<AsyncTask<EditTask>> {
+        Ok(AsyncTask::new(EditTask {
             stage: self.stage.clone(),
             step: Some(step),
-            global_mask: self.held_to(),
+            global_mask: self.held_to()?,
             running: self.running.clone(),
             restore_copy: self.restore_copy.clone(),
-        })
+        }))
     }
 }
 
@@ -2374,18 +2424,35 @@ impl Editor {
     /// Why a mask's text is not a mask of this world, or nothing when it is.
     #[napi]
     pub fn mask_problem(&self, text: String) -> Option<String> {
-        Mask::parse(&text, self.version).err().map(|e| e.to_string())
+        let named = match self.named(Some(std::slice::from_ref(&text))) {
+            Ok(named) => named,
+            Err(e) => return Some(e.reason.to_string()),
+        };
+        Mask::parse_with(&text, self.version, &named).err().map(|e| e.to_string())
+    }
+
+    /// Says what is selected, for the masks `#region` and `#dregion`.
+    #[napi]
+    pub fn set_selection(&self, region: Option<RegionSpec>) {
+        *lock(&self.selection) = region;
     }
 
     /// Holds every edit from now on to a mask, or with none frees them:
     /// WorldEdit's `//gmask`. Biomes, entities and whole chunks are not held to it.
     #[napi]
     pub fn set_global_mask(&self, text: Option<String>) -> Result<()> {
-        let mask = match text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-            Some(t) => Some((Mask::parse(t, self.version).map_err(|e| error(e.to_string()))?, t.to_owned())),
+        let held = match text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            Some(t) => {
+                let text = t.to_owned();
+                let mut named = self.named(Some(std::slice::from_ref(&text)))?;
+                // `#dregion` may name what is selected later on.
+                named.region_now.get_or_insert_with(|| Region::Union(Vec::new()));
+                Mask::parse_with(&text, self.version, &named).map_err(|e| error(e.to_string()))?;
+                Some(HeldTo { text, named })
+            }
             None => None,
         };
-        *self.global_mask.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = mask;
+        *lock(&self.global_mask) = held;
         Ok(())
     }
 
@@ -2416,49 +2483,49 @@ impl Editor {
     /// Counts what an operation would change, staging nothing.
     #[napi]
     pub fn preview(&self, op: EditOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(operation(&op, &self.wand, self.version)?)))
+        self.task(Step::Preview(operation(&op, &self.wand, self.version, &self.named(op.mask.as_deref())?)?))
     }
 
     /// Stages an operation and records it in the history.
     #[napi]
     pub fn apply(&self, op: EditOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(operation(&op, &self.wand, self.version)?)))
+        self.task(Step::Apply(operation(&op, &self.wand, self.version, &self.named(op.mask.as_deref())?)?))
     }
 
     /// Counts what a terrain brush stroke would change.
     #[napi]
     pub fn preview_brush(&self, op: BrushOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(self.brush_step(&op, false)?))
+        self.task(self.brush_step(&op, false)?)
     }
 
     /// Stages a terrain brush stroke: morph, raise, lower, gravity, snow, splatter or a heightmap.
     #[napi]
     pub fn brush(&self, op: BrushOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(self.brush_step(&op, true)?))
+        self.task(self.brush_step(&op, true)?)
     }
 
     /// Counts what smoothing would change.
     #[napi]
     pub fn preview_smooth(&self, op: SmoothOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(self.smooth_operation(&op)?)))
+        self.task(Step::Preview(self.smooth_operation(&op)?))
     }
 
     /// Stages ground smoothing over a region.
     #[napi]
     pub fn smooth(&self, op: SmoothOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(self.smooth_operation(&op)?)))
+        self.task(Step::Apply(self.smooth_operation(&op)?))
     }
 
     /// Counts what stacking would change.
     #[napi]
     pub fn preview_stack(&self, op: StackOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Stack { spec: self.stack_spec(&op)?, apply: false }))
+        self.task(Step::Stack { spec: self.stack_spec(&op)?, apply: false })
     }
 
     /// Stages a stack: the region repeated next to itself.
     #[napi]
     pub fn stack(&self, op: StackOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Stack { spec: self.stack_spec(&op)?, apply: true }))
+        self.task(Step::Stack { spec: self.stack_spec(&op)?, apply: true })
     }
 
     /// The kinds of natural feature whose blocks the world's version has, in the order to list them.
@@ -2507,37 +2574,37 @@ impl Editor {
     /// Counts what setting a biome would change.
     #[napi]
     pub fn preview_biome(&self, op: BiomeOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(self.biome_operation(&op)?)))
+        self.task(Step::Preview(self.biome_operation(&op)?))
     }
 
     /// Stages a biome for the cells a region reaches.
     #[napi]
     pub fn set_biome(&self, op: BiomeOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(self.biome_operation(&op)?)))
+        self.task(Step::Apply(self.biome_operation(&op)?))
     }
 
     /// Counts what an overlay would change.
     #[napi]
     pub fn preview_overlay(&self, op: OverlayOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(self.overlay_operation(&op)?)))
+        self.task(Step::Preview(self.overlay_operation(&op)?))
     }
 
     /// Stages an overlay: layers of the pattern on the surface.
     #[napi]
     pub fn overlay(&self, op: OverlayOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(self.overlay_operation(&op)?)))
+        self.task(Step::Apply(self.overlay_operation(&op)?))
     }
 
     /// Counts what hollowing or naturalizing would change.
     #[napi]
     pub fn preview_terrain(&self, op: TerrainOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(self.terrain_operation(&op)?)))
+        self.task(Step::Preview(self.terrain_operation(&op)?))
     }
 
     /// Stages hollowing or naturalizing a region.
     #[napi]
     pub fn terrain(&self, op: TerrainOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(self.terrain_operation(&op)?)))
+        self.task(Step::Apply(self.terrain_operation(&op)?))
     }
 
     /// The world's backups, newest first: what a region can be restored from.
@@ -2550,37 +2617,37 @@ impl Editor {
     /// Counts what restoring a region from a backup would change.
     #[napi]
     pub fn preview_restore(&self, op: RestoreOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Restore { spec: self.restore_spec(&op)?, apply: false }))
+        self.task(Step::Restore { spec: self.restore_spec(&op)?, apply: false })
     }
 
     /// Stages restoring a region from one of the world's backups.
     #[napi]
     pub fn restore(&self, op: RestoreOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Restore { spec: self.restore_spec(&op)?, apply: true }))
+        self.task(Step::Restore { spec: self.restore_spec(&op)?, apply: true })
     }
 
     /// Runs a script over a region and counts what it would change.
     #[napi]
     pub fn preview_script(&self, op: ScriptOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Script { spec: self.script_spec(op)?, apply: false }))
+        self.task(Step::Script { spec: self.script_spec(op)?, apply: false })
     }
 
     /// Runs a script over a region and stages what it makes as one operation.
     #[napi]
     pub fn script(&self, op: ScriptOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Script { spec: self.script_spec(op)?, apply: true }))
+        self.task(Step::Script { spec: self.script_spec(op)?, apply: true })
     }
 
     /// Counts what a move would change.
     #[napi]
     pub fn preview_move(&self, op: MoveOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Move { spec: self.move_spec(&op)?, apply: false }))
+        self.task(Step::Move { spec: self.move_spec(&op)?, apply: false })
     }
 
     /// Stages a move of the region.
     #[napi(js_name = "moveRegion")]
     pub fn move_region(&self, op: MoveOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Move { spec: self.move_spec(&op)?, apply: true }))
+        self.task(Step::Move { spec: self.move_spec(&op)?, apply: true })
     }
 
     /// Selects with the magic wand: the blocks joined to `at` that are the
@@ -2639,18 +2706,13 @@ impl Editor {
     /// Counts what pasting the clipboard would change, staging nothing.
     #[napi]
     pub fn preview_paste(&self, op: PasteOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(paste_operation(
-            &op,
-            self.version,
-            self.bedrock,
-            *lock(&self.pet_owner),
-        )?)))
+        self.task(Step::Preview(paste_operation(&op, self.version, self.bedrock, *lock(&self.pet_owner))?))
     }
 
     /// Stages a paste of the clipboard and records it in the history.
     #[napi]
     pub fn paste(&self, op: PasteOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(paste_operation(&op, self.version, self.bedrock, *lock(&self.pet_owner))?)))
+        self.task(Step::Apply(paste_operation(&op, self.version, self.bedrock, *lock(&self.pet_owner))?))
     }
 
     /// Names the player of this world whom tamed animals pasted from the
@@ -2702,7 +2764,8 @@ impl Editor {
         if blocks.is_empty() {
             return Err(error("name a block to find"));
         }
-        let mask = masks(Some(&blocks), self.version)?.unwrap_or_else(|| Mask::new(Vec::new()));
+        let mask = masks(Some(&blocks), self.version, &self.named(Some(&blocks))?)?
+            .unwrap_or_else(|| Mask::new(Vec::new()));
         let near = match near.as_slice() {
             [x, y, z] => [*x, *y, *z],
             _ => return Err(error("where to look from is three numbers")),
@@ -2731,7 +2794,11 @@ impl Editor {
             running: self.running.clone(),
             dimension: dimension(&dimension_name)?,
             region: self::region(&region, &self.wand)?,
-            mask: masks(blocks.as_ref().filter(|b| !b.is_empty()), self.version)?,
+            mask: masks(
+                blocks.as_ref().filter(|b| !b.is_empty()),
+                self.version,
+                &self.named(blocks.as_deref())?,
+            )?,
         }))
     }
 
@@ -2760,12 +2827,12 @@ impl Editor {
     }
 
     #[napi]
-    pub fn undo(&self) -> AsyncTask<EditTask> {
+    pub fn undo(&self) -> Result<AsyncTask<EditTask>> {
         self.task(Step::Undo)
     }
 
     #[napi]
-    pub fn redo(&self) -> AsyncTask<EditTask> {
+    pub fn redo(&self) -> Result<AsyncTask<EditTask>> {
         self.task(Step::Redo)
     }
 
@@ -3710,13 +3777,13 @@ impl Editor {
     /// Counts what changing an object would change.
     #[napi]
     pub fn preview_object(&self, op: ObjectOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(self.object_operation(&op)?)))
+        self.task(Step::Preview(self.object_operation(&op)?))
     }
 
     /// Stages changes to an object as one operation.
     #[napi]
     pub fn edit_object(&self, op: ObjectOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(self.object_operation(&op)?)))
+        self.task(Step::Apply(self.object_operation(&op)?))
     }
 
     /// Makes `dest` a world for the game's server of this world's version
@@ -3780,7 +3847,7 @@ impl Editor {
             return Err(error("there is no change to make"));
         }
         let op = Operation::chunk_data(op.name, dimension(&op.dimension)?, (op.x, op.z), edits);
-        Ok(self.task(Step::Apply(op)))
+        self.task(Step::Apply(op))
     }
 
     /// How many of each kind removing would take.
@@ -3808,12 +3875,12 @@ impl Editor {
     /// Counts what removing entities would change.
     #[napi]
     pub fn preview_remove_entities(&self, op: RemoveEntitiesOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Preview(self.remove_operation(&op)?)))
+        self.task(Step::Preview(self.remove_operation(&op)?))
     }
 
     /// Stages removing the region's entities by kind.
     #[napi]
     pub fn remove_entities(&self, op: RemoveEntitiesOperation) -> Result<AsyncTask<EditTask>> {
-        Ok(self.task(Step::Apply(self.remove_operation(&op)?)))
+        self.task(Step::Apply(self.remove_operation(&op)?))
     }
 }

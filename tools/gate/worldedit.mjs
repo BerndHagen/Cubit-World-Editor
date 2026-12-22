@@ -19,36 +19,14 @@
 //
 // Paper's build comes from fill.papermc.io, WorldEdit's newest release for
 // the version from Modrinth, each checked by its hash and kept in the corpus.
-import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
-import { corpus, cubit, forceload, parseArgs, prepare, report, runGates, runServer, verify } from './lib.mjs';
-import { paperJar } from './paper.mjs';
+import { cubit, forceload, parseArgs, prepare, report, runGates, runServer, verify } from './lib.mjs';
+import { paperJar, worldEditJar } from './paper.mjs';
 
 const { versions, negative, out } = parseArgs();
 const PORT = Number(process.env.CUBIT_GATE_PORT ?? 25661);
-
-/** WorldEdit's newest release for a server of `version`, a beta where there is no other; downloaded once and checked. */
-async function worldEditJar(version) {
-  const query = `loaders=${encodeURIComponent('["paper"]')}&game_versions=${encodeURIComponent(JSON.stringify([version]))}`;
-  const res = await fetch(`https://api.modrinth.com/v2/project/worldedit/version?${query}`, { headers: { 'User-Agent': 'cubit-gate' } });
-  if (!res.ok) throw new Error(`Modrinth: HTTP ${res.status}`);
-  const all = await res.json();
-  const chosen = all.find((v) => v.version_type === 'release') ?? all[0];
-  if (!chosen) throw new Error(`WorldEdit has no build for ${version}`);
-  const file = chosen.files.find((f) => f.primary) ?? chosen.files[0];
-  const jar = path.join(corpus, 'worldedit', file.filename);
-  const sum = (bytes) => createHash('sha512').update(bytes).digest('hex');
-  if (!existsSync(jar) || sum(readFileSync(jar)) !== file.hashes.sha512) {
-    const bytes = Buffer.from(await (await fetch(file.url, { headers: { 'User-Agent': 'cubit-gate' } })).arrayBuffer());
-    if (sum(bytes) !== file.hashes.sha512) throw new Error(`${file.filename}: SHA-512 does not match`);
-    mkdirSync(path.dirname(jar), { recursive: true });
-    writeFileSync(jar, bytes);
-  }
-  console.log(`  WorldEdit ${chosen.version_number}`);
-  return jar;
-}
 
 const SIZE = [12, 6, 6];
 const FROM = [-250, 100, -12];

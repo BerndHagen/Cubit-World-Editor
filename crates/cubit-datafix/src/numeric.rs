@@ -87,6 +87,24 @@ impl Era {
         self.since(block_since(number)).then_some(number)
     }
 
+    /// The block of a number (`id << 4 | metadata`) as 1.13.2 has it; `None`
+    /// where this Minecraft writes no such number.
+    #[must_use]
+    pub fn block(self, number: u16) -> Option<BlockState> {
+        static T: OnceLock<HashMap<u16, BlockState>> = OnceLock::new();
+        let by_number = T.get_or_init(|| {
+            let mut out = HashMap::new();
+            for (name, entries) in table() {
+                for e in entries {
+                    let state = BlockState { name: name.as_str().into(), properties: e.properties.clone() };
+                    out.insert(e.number, state);
+                }
+            }
+            out
+        });
+        by_number.get(&number).filter(|_| self.since(block_since(number))).cloned()
+    }
+
     /// Every block state this Minecraft has a number for, each number once,
     /// in their order.
     #[must_use]

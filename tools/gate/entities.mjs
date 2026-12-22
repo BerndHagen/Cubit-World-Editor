@@ -13,7 +13,7 @@ import { blockIs, cubit, forceload, parseArgs, prepare, problemsIn, report, runG
 const { versions, negative, out } = parseArgs();
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'entities', version, 25609);
+  const { dir, world, java, env } = prepare(out, 'entities', version, Number(process.env.CUBIT_GATE_PORT ?? 25609));
   const stage = (steps) => {
     for (const s of steps) {
       const r = cubit(['stage', world, ...s], env);

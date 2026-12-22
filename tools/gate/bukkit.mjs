@@ -20,7 +20,7 @@ import { paperJar } from './paper.mjs';
 import { scratch } from './scratch.mjs';
 
 const { versions, negative, out } = parseArgs();
-const PORT = 25619;
+const PORT = Number(process.env.CUBIT_GATE_PORT ?? 25619);
 
 /** True when the folder holds a region file with chunks in it. */
 const hasRegions = (dir) => existsSync(dir) && readdirSync(dir).some((f) => f.endsWith('.mca') && statSync(path.join(dir, f)).size > 0);

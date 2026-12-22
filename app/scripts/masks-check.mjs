@@ -6,7 +6,8 @@
 // stone, and air (-244). In the app the box selection takes the row and
 // Replace takes masks in WorldEdit's mask language: a tag less a block, a
 // list with a space after its comma, a tag the version lacks named as the
-// reason. The global mask `=y<102` holds a fill, a cut (Ctrl+X) and the
+// reason; `#region` is the selection it was set with, `#dregion` the one there
+// is now, `#clipboard` what is still as it was copied. The global mask `=y<102` holds a fill, a cut (Ctrl+X) and the
 // selection's history names; a mistyped one holds every edit but a biome's.
 // Ctrl+S saves and the command line reads the blocks back.
 //
@@ -113,6 +114,14 @@ try {
   await mask.fill('mymod:crate');
   const mod = await preview();
   check("A mod's block is taken as written", /Would change 0 blocks|no blocks|nothing/i.test(mod), mod);
+  await mask.fill('#clipboard');
+  const uncopied = await reason(/copied/);
+  check('#clipboard without a copy says so', /copied/.test(uncopied) && (await previewButton().isDisabled()), uncopied);
+  await page.locator('.world-view-canvas').focus();
+  await page.keyboard.press('Control+c');
+  await page.waitForFunction(() => !/copied/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+  await page.getByRole('button', { name: /^Replace/ }).first().click();
+  await field('Block 1').fill('gold_block');
   await mask.fill('##logs !birch_log');
   const logs = await preview();
   check('##logs !birch_log matches the oak log alone', /Would change 1 block\b/.test(logs), logs);
@@ -121,6 +130,24 @@ try {
   await waitChanges(1).catch(() => {});
   const replaced = await firstRow();
   check('The history names the mask', /^1 Replace ##logs !birch_log with gold_block /.test(replaced), replaced);
+
+  await mask.fill('#clipboard');
+  const same = await preview();
+  check('#clipboard matches what is still as it was copied', /Would change 4 blocks/.test(same), same);
+  await mask.fill('#existing');
+  await setBox([-247, Y, Z], [-246, Y, Z]);
+  await field('Global mask').fill('#region');
+  await globalShown().waitFor({ timeout: 10000 }).catch(() => {});
+  await setBox([-248, Y, Z], [-244, Y, Z]);
+  await field('Block 1').fill('glass');
+  const fixed = await preview();
+  check('#region stays the selection it was set with', /Would change 2 blocks/.test(fixed), fixed);
+  await field('Global mask').fill('#dregion');
+  await page.waitForFunction(() => /#dregion/.test(document.querySelector('.world-view-global-mask')?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
+  const moving = await preview();
+  check('#dregion follows the selection', /Would change 4 blocks/.test(moving), moving);
+  await field('Global mask').fill('');
+  await page.waitForFunction(() => !document.querySelector('.world-view-global-mask'), null, { timeout: 10000 }).catch(() => {});
 
   // The global mask holds a fill.
   await page.getByRole('button', { name: /^Fill/ }).first().click();

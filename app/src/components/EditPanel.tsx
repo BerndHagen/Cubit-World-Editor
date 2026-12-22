@@ -999,7 +999,13 @@ export function EditPanel(props: Props) {
             Hollow: only its outermost blocks
           </label>
         ) : (
-          <p className="edit-meta">Blocks bring their data, such as a chest's items. Entities stay.</p>
+          <>
+            <label className="checkbox edit-option">
+              <input type="checkbox" checked={f.fromCopy === true} onChange={(e) => props.onFormula({ ...f, fromCopy: e.target.checked })} />
+              Take the blocks from the copy
+            </label>
+            <p className="edit-meta">{f.fromCopy ? 'The same coordinates laid over the copy; beyond it is air. ' : ''}Blocks bring their data, such as a chest's items. Entities stay.</p>
+          </>
         )}
         {f.action === 'generate' && props.formulaBlocks !== null && (
           <p className="edit-meta">

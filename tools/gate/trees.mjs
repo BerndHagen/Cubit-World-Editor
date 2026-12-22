@@ -32,7 +32,7 @@ const argv = process.argv.slice(2);
 const shapes = argv.includes('--shapes');
 const { versions, negative, out } = parseArgs(argv.filter((a) => a !== '--shapes'));
 
-const PORT = 25642;
+const PORT = Number(process.env.CUBIT_GATE_PORT ?? 25642);
 const IGNORED = new Set(['bee_nest', 'pale_moss_block', 'short_grass', 'tall_grass', 'pale_moss_carpet', 'moss_block', 'azalea', 'flowering_azalea', 'shelf_mushroom']);
 const CUBITS = { poplar: 'yellow_poplar' };
 const name = (state) => state.split('[')[0];

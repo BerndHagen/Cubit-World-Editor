@@ -26,7 +26,7 @@ const SHIFT = 40;
 const VOLUME = (TO[0] - FROM[0] + 1) * (TO[1] - FROM[1] + 1) * (TO[2] - FROM[2] + 1);
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'count', version, 25631);
+  const { dir, world, java, env } = prepare(out, 'count', version, Number(process.env.CUBIT_GATE_PORT ?? 25631));
   const counted = negative ? [FROM[0] + 1, FROM[1], FROM[2], TO[0] + 1, TO[1], TO[2]] : [...FROM, ...TO];
   const r = cubit(['stage', world, 'count', ...counted.map(String), 'blocks'], env);
   if (!r.ok) {

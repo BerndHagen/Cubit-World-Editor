@@ -13,6 +13,8 @@ export interface FormulaSettings {
   text: string;
   origin: FormulaOrigin;
   hollow: boolean;
+  /** Deform: the blocks come from the copy, not from the world. */
+  fromCopy?: boolean;
 }
 
 export interface FormulaExample {
@@ -27,6 +29,12 @@ export const FORMULA_EXAMPLES: readonly FormulaExample[] = [
   { name: 'Ring', action: 'generate', text: '(0.75 - sqrt(x^2 + z^2))^2 + y^2 < 0.25^2', origin: 'scaled' },
   { name: 'Hills', action: 'generate', text: 'y < 0.5 * sin(x * 4) * cos(z * 4)', origin: 'scaled' },
   { name: 'Spiral ramp', action: 'generate', text: 'r = sqrt(x^2 + z^2);\nturn = (atan2(z, x) / pi + 1) / 2;\nup = (y + 1) * 1.5 - turn;\nr < 1 && r > 0.4 && up - floor(up) < 0.15', origin: 'scaled' },
+  { name: 'Rolling land', action: 'generate', text: 'y < 2 * perlin(1, x, 0, z, 2, 4, 0.5) - 1', origin: 'scaled' },
+  { name: 'Ridges', action: 'generate', text: 'y < 2 * ridgedmulti(1, x, 0, z, 1, 4) - 1', origin: 'scaled' },
+  { name: 'Caves', action: 'generate', text: 'abs(perlin(1, x, y, z, 0.06, 3, 0.5) - 0.5) < 0.04', origin: 'world' },
+  { name: 'Cells of wool', action: 'generate', text: 'type = 35;\ndata = floor(voronoi(1, x, y, z, 0.15) * 15.99);\n1', origin: 'world' },
+  { name: 'Snow on what stands', action: 'generate', text: 'type = 78;\ndata = 0;\nqueryRel(0, 0, 0, 0, 0) && !queryRel(0, -1, 0, 0, 0)', origin: 'world' },
+  { name: 'Rough', action: 'deform', text: 'y += 6 * perlin(1, x, 0, z, 0.1, 3, 0.5) - 3', origin: 'world' },
   { name: 'Wave', action: 'deform', text: 'y -= 0.2 * sin(x * 5)', origin: 'scaled' },
   { name: 'Twist', action: 'deform', text: 'rotate(x, z, y * pi / 32)', origin: 'center' },
   { name: 'Turn by 45 degrees', action: 'deform', text: 'rotate(x, z, pi / 4)', origin: 'center' },
@@ -70,7 +78,7 @@ export function generateOperation(dimension: Dimension, bounds: Box, region: Reg
 }
 
 export function deformOperation(dimension: Dimension, region: RegionSpec, f: FormulaSettings): TerrainOperation {
-  return { name: `Deform by ${brief(f.text)}`, dimension, region, kind: 'deform', thickness: 1, pattern: [], expression: f.text.trim(), origin: f.origin };
+  return { name: `Deform ${f.fromCopy ? 'the copy ' : ''}by ${brief(f.text)}`, dimension, region, kind: 'deform', thickness: 1, pattern: [], expression: f.text.trim(), origin: f.origin, ...(f.fromCopy ? { fromClipboard: true } : {}) };
 }
 
 // ----- Revolve ---------------------------------------------------------------

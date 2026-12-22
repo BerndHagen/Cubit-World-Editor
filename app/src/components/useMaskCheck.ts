@@ -12,17 +12,18 @@ const askMask = (text: string) => api.editor.maskProblem(text);
  * asked; `known` says whether it has answered for a text. Each text is
  * asked once; texts asked for while drawing are sent after it. `ask`, the
  * same function each time, asks another question of the kind, such as of
- * expressions.
+ * expressions; `names` stands for what the texts may name (a selection, a
+ * copy): once it changes, they are asked again.
  */
-export function useMaskCheck(ready: boolean, ask: (text: string) => Promise<string | null> = askMask): { check: MaskCheck; known(text: string): boolean } {
+export function useMaskCheck(ready: boolean, ask: (text: string) => Promise<string | null> = askMask, names = ''): { check: MaskCheck; known(text: string): boolean } {
   const [answers, setAnswers] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   const asked = useRef(new Set<string>());
   const wanted = useRef(new Set<string>());
-  // Another world's editor reads another version: what it said does not hold.
+  // Another world's editor reads another version, and a mask may name what is selected: what it said does not hold.
   useEffect(() => {
     asked.current.clear();
     setAnswers(new Map());
-  }, [ready]);
+  }, [ready, names]);
   const check = useCallback<MaskCheck>(
     (text) => {
       const t = text.trim();

@@ -46,9 +46,9 @@ function awaiting(world) {
 
 await runGates(pairs, async (pair) => {
   const [from, to] = pair.split(':');
-  const G = prepare(out, `depths-${from}`, to, 25763);
+  const G = prepare(out, `depths-${from}`, to, Number(process.env.CUBIT_GATE_PORT ?? 25763));
   rmSync(G.world, { recursive: true, force: true });
-  const source = prepare(out, 'depths-source', from, 25764);
+  const source = prepare(out, 'depths-source', from, Number(process.env.CUBIT_GATE_PORT ?? 25764));
   mkdirSync(G.world, { recursive: true });
   cpSync(source.world, G.world, { recursive: true });
   rmSync(path.join(G.world, 'session.lock'), { force: true });

@@ -38,7 +38,7 @@ for (let i = 0; i < SIZE[0]; i++)
       }
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'formula', version, 25635);
+  const { dir, world, java, env } = prepare(out, 'formula', version, Number(process.env.CUBIT_GATE_PORT ?? 25635));
   const at = (x, y, z) => [x, y, z];
   const steps = [
     ['fill', ...box([-253, 140, -115], [-195, 245, 6]), 'air'],

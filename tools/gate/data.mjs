@@ -11,7 +11,7 @@ import { cubit, parseArgs, prepare, problemsIn, runGates, runServer } from './li
 const { versions, negative, out } = parseArgs();
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'data', version, 25615);
+  const { dir, world, java, env } = prepare(out, 'data', version, Number(process.env.CUBIT_GATE_PORT ?? 25615));
   const [major, minor] = version.split('.').map(Number);
   const named = major === 1 && minor < 21 || (major === 1 && minor === 21 && Number(version.split('.')[2] ?? 0) < 11);
   const keep = named ? 'keepInventory' : 'minecraft:keep_inventory';

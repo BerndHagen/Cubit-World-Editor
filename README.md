@@ -213,6 +213,7 @@ crates/cubit-datafix/    Moving data from one game version to another
 crates/cubit-registry/   Blocks, items and game rules of every version
 crates/cubit-assets/     The game's models and textures
 crates/cubit-json/       The game's JSON files
+crates/cubit-noise/      The noise functions of WorldEdit's expressions (LGPL)
 crates/cubit-mesh/       What the 3D view and the icons draw
 crates/cubit-node/       Connects the core to the app
 crates/cubit-cli/        The command line
@@ -228,7 +229,7 @@ Minecraft itself decides whether Cubit is right. More than fifty [server tests](
 
 ## License
 
-The app and the command line are distributed under the [GNU General Public License v3.0](LICENSE) or later. All other crates are also available under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), so you can use them in your own tools. Translating between Bedrock and Java blocks builds on [GeyserMC's mappings](https://github.com/GeyserMC/mappings) ([MIT](crates/cubit-registry/data/bedrock-mappings-LICENSE.txt)).
+The app and the command line are distributed under the [GNU General Public License v3.0](LICENSE) or later. `cubit-noise`, a translation of [jlibnoise](https://github.com/RaeASunshine/jlibnoise)'s noise functions, is under the [LGPL v3.0](crates/cubit-noise/COPYING.LESSER) or later. All other crates are also available under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), so you can use them in your own tools. Translating between Bedrock and Java blocks builds on [GeyserMC's mappings](https://github.com/GeyserMC/mappings) ([MIT](crates/cubit-registry/data/bedrock-mappings-LICENSE.txt)).
 
 Cubit is not an official Minecraft product. It is not approved by or associated with Mojang or Microsoft, and it includes none of the game's textures or models.
 

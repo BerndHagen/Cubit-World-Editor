@@ -18,7 +18,7 @@ const { versions, negative, out } = parseArgs();
 const exported = (file) => [...gunzipSync(readFileSync(file)).toString('latin1').matchAll(/minecraft:[a-z_]+/g)].map((m) => m[0]);
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'chunks', version, 25613);
+  const { dir, world, java, env } = prepare(out, 'chunks', version, Number(process.env.CUBIT_GATE_PORT ?? 25613));
   const [major, minor] = version.split('.').map(Number);
   const bottom = major > 1 || minor >= 18 ? -64 : 0;
   const step = (args) => {

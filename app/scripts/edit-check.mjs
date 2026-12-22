@@ -313,12 +313,16 @@ try {
   const started = await page
     .waitForFunction(() => Number(document.querySelector('.edit-job .progress-bar')?.getAttribute('aria-valuenow') ?? 0) > 0, null, { timeout: 30000, polling: 50 })
     .then(() => true, () => false);
-  const jobText = await page.locator('.edit-status').innerText().catch(() => '');
-  check('A running operation shows its progress in chunks', started && /Applying[\s\S]*\d+ of 256 chunks/.test(jobText), jobText.replace(/\s+/g, ' '));
-  await page.screenshot({ path: path.join(out, '2a-job-running.png') });
-  check('The Jobs tab counts the running job', (await page.locator('.history-tab-count').innerText().catch(() => '')) === '1');
-  check('Undo waits while a job runs', await page.getByRole('button', { name: 'Undo' }).isDisabled());
+  // Everything is read at once and Cancel clicked right after: the job takes a few seconds only.
+  const running = await page.evaluate(() => ({
+    text: document.querySelector('.edit-status')?.innerText ?? '',
+    count: document.querySelector('.history-tab-count')?.innerText ?? '',
+    undo: document.querySelector('button[aria-label="Undo"]')?.disabled,
+  }));
   await page.locator('.edit-job').getByRole('button', { name: 'Cancel' }).click();
+  check('A running operation shows its progress in chunks', started && /Applying[\s\S]*\d+ of 256 chunks/.test(running.text), running.text.replace(/\s+/g, ' '));
+  check('The Jobs tab counts the running job', running.count === '1', running.count);
+  check('Undo waits while a job runs', running.undo === true);
   await page.waitForFunction(() => /Cancelled; nothing changed/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 30000 }).then(
     () => check('Cancel stops it and says nothing changed', true),
     async () => check('Cancel stops it and says nothing changed', false, await page.locator('.edit-status').innerText()),

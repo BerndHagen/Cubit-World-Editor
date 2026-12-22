@@ -121,7 +121,7 @@ function structure() {
 }
 
 await runGates(versions, async (version) => {
-  const G = prepare(out, 'old-edit', version, 25781);
+  const G = prepare(out, 'old-edit', version, Number(process.env.CUBIT_GATE_PORT ?? 25781));
   if (version === '1.2.5') await play(G.dir, G.java); // Looks for its spawn anew, and makes the land there.
   const stage = (...args) => cubit(['stage', G.world, ...args.map(String)], G.env);
   const info = cubit(['info', G.world]).out;

@@ -161,7 +161,9 @@ Usage:
                                 commas, ##tags, !, #existing #solid #fullcube
                                 #surface, >mask (above) <mask (below) ~mask
                                 (beside), %50, $biome, ^[property=value],
-                                ^=[property=value] and =expression of x y z
+                                ^=[property=value], #region (the command's
+                                own box, as in !#region ~#region) and
+                                =expression of x y z
                                 (the rest of the text); masks separated by
                                 spaces must all match. --mask <mask> holds
                                 every edit of a command to a global mask.
@@ -195,9 +197,10 @@ Usage:
                [raw|center|at=x,y,z] [hollow] [nether|end]
                                 the same, for the biome
       deform <x1> <y1> <z1> <x2> <y2> <z2> <expression>
-               [raw|center|at=x,y,z] [nether|end]
+               [raw|center|at=x,y,z] [from=<file>] [nether|end]
                                 each block taken from where the expression
-                                leaves x, y and z, such as y-=0.2*sin(x*5)
+                                leaves x, y and z, such as y-=0.2*sin(x*5);
+                                with from, out of a structure file
       script <file.js> <x1> <y1> <z1> <x2> <y2> <z2> [<setting>=<value>]...
                              [seed=<n>] [nether|end]
                                 run a script over the box and stage what it
@@ -1412,6 +1415,17 @@ fn split_list(text: &str) -> Vec<&str> {
     out.into_iter().filter(|s| !s.is_empty()).collect()
 }
 
+/// A mask whose `#region` is the box the command names first, where it does.
+fn mask_of(text: &str, stage: &Stage, args: &[&str]) -> Result<Mask> {
+    let v: Vec<i32> = args.iter().take(6).filter_map(|a| a.parse().ok()).collect();
+    let region = match v.as_slice() {
+        &[x1, y1, z1, x2, y2, z2] => Some(Region::Box(Selection::between([x1, y1, z1], [x2, y2, z2]))),
+        _ => None,
+    };
+    let named = cubit_world::mask::Named { region_now: region.clone(), region, clipboard: None };
+    Ok(Mask::parse_with(text, stage.world_version(), &named).map_err(|e| e.to_string())?)
+}
+
 /// `stone` or `60%stone_bricks,40%cracked_stone_bricks`.
 fn parse_pattern(text: &str) -> Result<Pattern> {
     let mut entries = Vec::new();
@@ -1458,7 +1472,7 @@ fn parse_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Operation
         }
         ("replace", _) if args.len() == 8 || args.len() == 9 => {
             let (coords, rest) = args.split_at(6);
-            let mask = Mask::parse(rest[0], stage.world_version()).map_err(|e| e.to_string())?;
+            let mask = mask_of(rest[0], stage, args)?;
             Ok(Operation::fill(
                 format!("Replace {} with {}", rest[0], rest[1]),
                 parse_dimension(rest.get(2))?,
@@ -1649,8 +1663,8 @@ fn stage_command(world: &Path, args: &[&str]) -> Result<bool> {
     let (args, global) = match args.iter().position(|a| *a == "--mask") {
         Some(i) => {
             let text = args.get(i + 1).ok_or("--mask needs a mask, such as \"=y<64\"")?;
-            let mask = Mask::parse(text, stage.world_version()).map_err(|e| e.to_string())?;
             let rest: Vec<&str> = args[..i].iter().chain(&args[i + 2..]).copied().collect();
+            let mask = mask_of(text, &stage, rest.get(1..).unwrap_or(&[]))?;
             (rest, Some(mask))
         }
         None => (args.to_vec(), None),
@@ -2546,12 +2560,13 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                 }
                 .into());
             };
-            let (mut origin, mut hollow) = (Origin::Scaled, false);
+            let (mut origin, mut hollow, mut from) = (Origin::Scaled, false, None);
             for w in rest.iter().filter(|w| !is_dimension(w)) {
                 match *w {
                     "raw" => origin = Origin::World,
                     "center" | "centre" => origin = Origin::Centre,
                     "hollow" if !deform => hollow = true,
+                    w if deform && w.starts_with("from=") => from = w.strip_prefix("from="),
                     other => {
                         let at: Option<Vec<f64>> = other
                             .strip_prefix("at=")
@@ -2565,16 +2580,28 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                     }
                 }
             }
-            let expr = Expr::parse(text).map_err(|e| e.to_string())?;
+            let read = if kind == "generate" { Expr::parse_shape } else { Expr::parse };
+            let expr = read(text).map_err(|e| e.to_string())?;
             let dimension = dimension_in(rest)?;
             let op = if deform {
-                Operation::deform(
+                let made = Operation::deform(
                     format!("Deform by {text}"),
                     dimension,
                     Region::Box(selection),
                     expr,
                     origin,
-                )
+                );
+                match from {
+                    None => made,
+                    Some(file) => {
+                        let (copy, _) = structure::read(&std::fs::read(file)?)?.for_world(
+                            stage.world_version(),
+                            stage.is_bedrock(),
+                            None,
+                        );
+                        made.map(|m| m.taking_from(std::sync::Arc::new(copy), origin))
+                    }
+                }
             } else {
                 let what = *what.ok_or("a pattern or biome is missing")?;
                 let formula = Formula::new(expr, Frame::over(&selection, origin), hollow);
@@ -2623,7 +2650,7 @@ fn parse_region_operation(stage: &Stage, kind: &str, args: &[&str]) -> Result<Op
                     }
                     layers = n;
                 } else {
-                    mask = Some(Mask::parse(w, stage.world_version()).map_err(|e| e.to_string())?);
+                    mask = Some(mask_of(w, stage, args)?);
                 }
             }
             let region = Region::Box(Selection::between([v[0], v[1], v[2]], [v[3], v[4], v[5]]));

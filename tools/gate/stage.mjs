@@ -11,7 +11,7 @@ const any = (word, [x, y, z], blocks) => [word, blocks.map((b) => `execute if bl
 const bricks = ['stone_bricks', 'cracked_stone_bricks', 'mossy_stone_bricks'];
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env, old113 } = prepare(out, 'stage', version, 25607);
+  const { dir, world, java, env, old113 } = prepare(out, 'stage', version, Number(process.env.CUBIT_GATE_PORT ?? 25607));
   const steps = [
     ['fill', '-250', '100', '-12', '-227', '108', '11', '60%stone_bricks,30%cracked_stone_bricks,10%mossy_stone_bricks'],
     ['replace', '-250', '100', '-12', '-227', '103', '11', 'stone_bricks', 'glass'],

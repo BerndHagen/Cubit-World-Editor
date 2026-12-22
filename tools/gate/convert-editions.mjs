@@ -100,7 +100,7 @@ const FROM = [-444, 40, -124];
 const TO = [-437, 71, -102];
 for (const version of versions) {
   console.log(`== Bedrock to ${version}`);
-  const J = prepare(out, 'convert-java', version, 25637);
+  const J = prepare(out, 'convert-java', version, Number(process.env.CUBIT_GATE_PORT ?? 25637));
   rmSync(J.world, { recursive: true, force: true });
   const r = cubit(['convert', bedrock, J.world, version], env);
   console.log(`  ${r.out.split(/\r?\n/)[0]}`);

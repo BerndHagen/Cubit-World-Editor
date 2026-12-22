@@ -158,6 +158,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cubit-noise"
+version = "0.2.0"
+
+[[package]]
 name = "cubit-registry"
 version = "0.2.0"
 dependencies = [
@@ -188,6 +192,7 @@ dependencies = [
  "cubit-json",
  "cubit-leveldb",
  "cubit-nbt",
+ "cubit-noise",
  "cubit-registry",
  "cubit-script",
  "cubit-session",

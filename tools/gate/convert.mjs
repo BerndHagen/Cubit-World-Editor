@@ -38,7 +38,7 @@ const BOXES = [
 const VOLUME = 31 * 32 * 31;
 
 await runGates(versions, async (version) => {
-  const prepared = prepare(out, 'convert', version, 25636);
+  const prepared = prepare(out, 'convert', version, Number(process.env.CUBIT_GATE_PORT ?? 25636));
   const { dir, world, java } = prepared;
   rmSync(world, { recursive: true, force: true });
   const r = cubit(['convert', source, world, version], env);

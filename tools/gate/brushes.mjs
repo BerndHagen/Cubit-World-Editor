@@ -24,7 +24,7 @@ const { versions, negative, out } = parseArgs();
 const ground = (x, z, r = 5) => ['fill', String(x - r), '95', String(z - r), String(x + r), '100', String(z + r), 'stone'];
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'brushes', version, 25613);
+  const { dir, world, java, env } = prepare(out, 'brushes', version, Number(process.env.CUBIT_GATE_PORT ?? 25613));
   const picture = path.join(dir, 'white.pgm');
   writeFileSync(picture, Buffer.concat([Buffer.from('P5\n3 3\n255\n'), Buffer.alloc(9, 255)]));
   const z = 22;

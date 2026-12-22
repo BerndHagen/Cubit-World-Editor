@@ -24,7 +24,7 @@ const LOW = 99;
 const HIGH = 112;
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env, old113 } = prepare(out, 'tools', version, 25610);
+  const { dir, world, java, env, old113 } = prepare(out, 'tools', version, Number(process.env.CUBIT_GATE_PORT ?? 25610));
   const edit = spawnSync(process.execPath, [editScript, nativeModule, world, ...(negative ? ['--negative'] : [])], { encoding: 'utf8', env: { ...process.env, ...env } });
   console.log(`${edit.stdout}${edit.stderr}`.trimEnd());
   if (edit.status !== 0) return false;

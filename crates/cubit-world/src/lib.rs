@@ -26,6 +26,7 @@ mod layout;
 pub mod light;
 pub mod mask;
 pub mod moves;
+mod numbers;
 pub mod objects;
 pub mod old_world;
 pub mod place;

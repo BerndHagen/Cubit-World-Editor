@@ -32,7 +32,7 @@ import { cubit, parseArgs, problemsIn, saidIn, verify } from './lib.mjs';
 import { ownerServer, prepareOpen, session, sleep, stackText } from './player-session.mjs';
 
 const { versions, negative, out } = parseArgs();
-const PORT = 25638;
+const PORT = Number(process.env.CUBIT_GATE_PORT ?? 25638);
 const failed = [];
 let where = '';
 /** With --negative every check of something converted must fail. */

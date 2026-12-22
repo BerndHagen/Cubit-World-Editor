@@ -233,14 +233,14 @@ for (const pair of pairs) {
   console.log(`== ${from} to ${to}`);
   try {
     // 1. The older game builds; Cubit exports.
-    const src = prepare(out, `datafix-${from}`, from, 25640);
+    const src = prepare(out, `datafix-${from}`, from, Number(process.env.CUBIT_GATE_PORT ?? 25640));
     await runServer(src.dir, src.java, [...forceload(from, [-256, -16, -230, 16]), 'say LOADED', '', '', ...build(from)]);
     const exported = path.join(src.dir, `box-${from}.nbt`);
     const e = cubit(['stage', src.world, 'export', ...[...at([0, 0, 0]), ...at([5, 2, 2])].map(String), exported], src.env);
     console.log(`  export: ${e.out}`);
     if (!e.ok) throw new Error('export failed');
     // 2. The newer game upgrades the whole world; Cubit imports the old box beside it.
-    const dst = prepare(out, `datafix-${from}-${to}`, to, 25641);
+    const dst = prepare(out, `datafix-${from}-${to}`, to, Number(process.env.CUBIT_GATE_PORT ?? 25641));
     rmSync(dst.world, { recursive: true, force: true });
     cpSync(src.world, dst.world, { recursive: true });
     rmSync(path.join(dst.world, 'session.lock'), { force: true });

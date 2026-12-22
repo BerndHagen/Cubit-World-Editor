@@ -1021,7 +1021,7 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
       pattern: patternOf(v.pattern, true),
       ...(minutes !== undefined ? { inhabitedMinutes: minutes } : {}),
       ...(fluids ? { fluids } : {}),
-      ...(v.kind === 'deform' ? { expression: v.expression!, origin: v.origin! } : {}),
+      ...(v.kind === 'deform' ? { expression: v.expression!, origin: v.origin!, ...(v.fromClipboard === true ? { fromClipboard: true } : {}) } : {}),
       ...(v.kind === 'revolve' ? { count: v.count!, axis: axis! } : {}),
     };
   };
@@ -1267,9 +1267,12 @@ export function registerIpc(win: BrowserWindow, native: Native, library: WorldLi
     if (typeof text !== 'string' || text.length > 1024) throw new Error('A mask is up to 1,024 characters');
     return requireEditor().maskProblem(text) ?? null;
   });
-  handle('editor:expression-problem', (_event, text) => {
+  handle('editor:set-selection', (_event, region) => {
+    requireEditor().setSelection(region == null ? undefined : regionOf(region));
+  });
+  handle('editor:expression-problem', (_event, text, shape) => {
     if (typeof text !== 'string' || text.length > 2000) throw new Error('An expression is up to 2,000 characters');
-    return native.expressionProblem(text) ?? null;
+    return native.expressionProblem(text, shape === true) ?? null;
   });
   handle('editor:set-global-mask', (_event, text) => {
     if (text !== null && (typeof text !== 'string' || text.length > 1024)) throw new Error('A mask is up to 1,024 characters');

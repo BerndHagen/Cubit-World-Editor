@@ -1,0 +1,12 @@
+[package]
+name = "cubit-noise"
+description = "The noise functions of WorldEdit's expressions: Perlin, Voronoi and ridged multifractal"
+license = "LGPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors = ["Jason Bevins", "Garrett Fleenor", "Bernd Hagen"]
+
+[lints]
+workspace = true

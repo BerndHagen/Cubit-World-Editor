@@ -21,7 +21,7 @@ const SITES = [
 ];
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env } = prepare(out, 'hole', version, 25634);
+  const { dir, world, java, env } = prepare(out, 'hole', version, Number(process.env.CUBIT_GATE_PORT ?? 25634));
   const steps = [['fill', '-250', '148', '-24', '-234', '160', '-4', 'air']];
   for (const [, z, how] of SITES) {
     steps.push(['fill', '-246', '150', `${z - 2}`, '-238', '155', `${z + 2}`, 'stone']);

@@ -46,8 +46,8 @@ function build(p, version) {
 
 await runGates(versions, async (pair) => {
   const [older, newer] = pair.split(':');
-  const a = prepare(out, `mixed-${older}-old`, older, 25651);
-  const b = prepare(out, `mixed-${older}-to`, newer, 25652);
+  const a = prepare(out, `mixed-${older}-old`, older, Number(process.env.CUBIT_GATE_PORT ?? 25651));
+  const b = prepare(out, `mixed-${older}-to`, newer, Number(process.env.CUBIT_GATE_PORT ?? 25652));
   await runServer(a.dir, a.java, [area(FRESH), area(OLD), 'say built', 5000, ...build(FRESH, older), ...build(OLD, older), 2000, 'forceload remove all', 3000]);
   rmSync(b.world, { recursive: true });
   cpSync(a.world, b.world, { recursive: true });

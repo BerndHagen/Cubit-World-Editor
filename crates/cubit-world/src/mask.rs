@@ -19,6 +19,9 @@
 //! | `$plains` | a block in the biome |
 //! | `^[open=false]` | a block whose properties named are those values, or that lacks them |
 //! | `^=[open=false]` | a block whose properties named are those values |
+//! | `#region`, `#selection`, `#sel` | the blocks of the selection |
+//! | `#dregion`, `#dselection`, `#dsel` | the same, for a mask that is kept: of the selection as it is later on |
+//! | `#clipboard`, `#copy` | a block as the copy has it at its place, where it was copied; beyond the copy, air |
 //! | `=y<64` | where the expression of x, y and z is above 0; it takes the rest of the text |
 //!
 //! A list may have spaces around its commas. Names of other namespaces than
@@ -29,12 +32,15 @@
 //! by position, the same blocks each time, so a preview shows what the
 //! apply does.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::{Arc, RwLock};
 
 use cubit_chunk::BlockState;
 
-use crate::expr::Expr;
+use crate::clipboard::Clipboard;
+use crate::expr::{Expr, Seen};
+use crate::region::{ChunkTest, Region};
 
 /// The blocks around the one a mask is matched at: the world as it is
 /// before the operation, staged edits included.
@@ -75,6 +81,48 @@ fn fail<T>(why: impl Into<String>) -> Result<T, MaskError> {
     Err(MaskError(why.into()))
 }
 
+/// What a mask may name beside blocks.
+#[derive(Clone, Debug, Default)]
+pub struct Named {
+    /// What is selected as the mask is read: `#region`.
+    pub region: Option<Region>,
+    /// What is selected as the mask is used: `#dregion`.
+    pub region_now: Option<Region>,
+    /// What was copied, in the form of the world's version: `#clipboard`.
+    pub clipboard: Option<Arc<Clipboard>>,
+}
+
+type Tests = HashMap<(i32, i32), Arc<ChunkTest>>;
+
+/// A region with its tests, each made once for the many blocks of a chunk.
+#[derive(Clone, Debug)]
+struct Selected {
+    region: Arc<Region>,
+    tests: Arc<RwLock<Tests>>,
+}
+
+impl PartialEq for Selected {
+    fn eq(&self, other: &Self) -> bool {
+        self.region == other.region
+    }
+}
+
+impl Selected {
+    fn contains(&self, p: [i32; 3]) -> bool {
+        if let Region::Box(s) = &*self.region {
+            return (0..3).all(|i| (s.min[i]..=s.max[i]).contains(&p[i]));
+        }
+        let key = (p[0].div_euclid(16), p[2].div_euclid(16));
+        let known = self.tests.read().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned();
+        let test = known.unwrap_or_else(|| {
+            let made = Arc::new(self.region.chunk_test(key.0, key.1));
+            let mut tests = self.tests.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+            tests.entry(key).or_insert(made).clone()
+        });
+        test.contains(p)
+    }
+}
+
 /// Which blocks an operation may change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mask {
@@ -113,6 +161,9 @@ enum Node {
     All(Vec<Node>),
     Any(Vec<Node>),
     Expression(Expr),
+    Region(Selected),
+    /// The block is the copy's at that place of the world it was copied from.
+    Clipboard(Arc<Clipboard>),
 }
 
 const NEIGHBOURS: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
@@ -149,7 +200,12 @@ impl Mask {
     /// A mask from its text, for a world at `data_version`, whose blocks,
     /// tags and biomes it may name.
     pub fn parse(text: &str, data_version: i32) -> Result<Self, MaskError> {
-        let mut parser = Parser { data_version, salt: 0 };
+        Self::parse_with(text, data_version, &Named::default())
+    }
+
+    /// The same, for a mask that may name the selection and the copy.
+    pub fn parse_with(text: &str, data_version: i32, named: &Named) -> Result<Self, MaskError> {
+        let mut parser = Parser { data_version, salt: 0, named };
         let node = parser.all(text.trim())?;
         Ok(Self { node, data_version })
     }
@@ -172,7 +228,8 @@ impl Mask {
         self.node.by_state()
     }
 
-    /// How far beside a block the mask looks: 1 for `~` and `#surface`, else 0.
+    /// How far beside a block the mask looks: 1 for `~`, `#surface` and an
+    /// expression that asks for blocks, which may lie anywhere; else 0.
     pub fn reach(&self) -> i32 {
         self.node.reach()
     }
@@ -208,6 +265,8 @@ impl Node {
             | Self::Random { .. }
             | Self::Offset(..)
             | Self::Adjacent(_)
+            | Self::Region(_)
+            | Self::Clipboard(_)
             | Self::Expression(_) => false,
         }
     }
@@ -215,6 +274,7 @@ impl Node {
     fn reach(&self) -> i32 {
         match self {
             Self::Surface => 1,
+            Self::Expression(e) => i32::from(e.asks()),
             Self::Adjacent(n) => 1 + n.reach(),
             Self::Offset(_, n) | Self::Not(n) => n.reach(),
             Self::All(v) | Self::Any(v) => v.iter().map(Node::reach).max().unwrap_or(0),
@@ -259,15 +319,27 @@ impl Node {
             Self::Not(n) => !n.matches(mask, around, at, block),
             Self::All(v) => v.iter().all(|n| n.matches(mask, around, at, block)),
             Self::Any(v) => v.iter().any(|n| n.matches(mask, around, at, block)),
-            Self::Expression(e) => at.is_some_and(|p| e.eval(p) > 0.0),
+            Self::Expression(e) => at.is_some_and(|p| {
+                let seen = Seen { around, version: mask.data_version, frame: None };
+                e.eval_in(p, Some(seen)) > 0.0
+            }),
+            Self::Region(selected) => at.is_some_and(|p| selected.contains(p)),
+            Self::Clipboard(copy) => at.is_some_and(|p| {
+                let o = copy.origin();
+                match copy.block([p[0] - o[0], p[1] - o[1], p[2] - o[2]]) {
+                    Some(b) => b == block,
+                    None => block.name == "minecraft:air",
+                }
+            }),
         }
     }
 }
 
-struct Parser {
+struct Parser<'a> {
     data_version: i32,
     /// Each `%` mask picks its own blocks.
     salt: u64,
+    named: &'a Named,
 }
 
 /// Splits at `sep` outside brackets and parentheses.
@@ -306,7 +378,7 @@ fn term_end(text: &str) -> usize {
     text.trim_end().len()
 }
 
-impl Parser {
+impl Parser<'_> {
     /// Masks separated by spaces, an expression taking the rest of the text.
     fn all(&mut self, text: &str) -> Result<Node, MaskError> {
         if text.is_empty() {
@@ -363,6 +435,16 @@ impl Parser {
         }
     }
 
+    #[allow(clippy::unused_self)]
+    fn selected(&self, word: &str, region: Option<&Region>) -> Result<Node, MaskError> {
+        match region {
+            Some(region) => {
+                Ok(Node::Region(Selected { region: Arc::new(region.clone()), tests: Arc::default() }))
+            }
+            None => fail(format!("\"#{word}\" is what is selected, and nothing is.")),
+        }
+    }
+
     fn item(&mut self, text: &str) -> Result<Node, MaskError> {
         if text.is_empty() {
             return fail("A block is missing between commas.");
@@ -382,14 +464,17 @@ impl Parser {
                 "solid" => Ok(Node::Solid),
                 "fullcube" => Ok(Node::FullCube),
                 "surface" | "exposed" => Ok(Node::Surface),
-                "region" | "sel" | "selection" | "dregion" | "dsel" | "dselection" | "clipboard" => {
-                    fail(format!("\"#{word}\" is not built: operations already change only the selection."))
-                }
+                "region" | "sel" | "selection" => self.selected(word, self.named.region.as_ref()),
+                "dregion" | "dsel" | "dselection" => self.selected(word, self.named.region_now.as_ref()),
+                "clipboard" | "copy" => match &self.named.clipboard {
+                    Some(copy) => Ok(Node::Clipboard(Arc::clone(copy))),
+                    None => fail(format!("\"#{word}\" is what was copied, and nothing has been copied yet.")),
+                },
                 _ if cubit_registry::block_tag(word, self.data_version).is_some() => {
                     fail(format!("\"#{word}\": a block tag takes two #, as ##{word}."))
                 }
                 _ => fail(format!(
-                    "\"#{word}\" is not a mask; there are #existing, #solid, #fullcube and #surface, and tags such as ##logs."
+                    "\"#{word}\" is not a mask; there are #existing, #solid, #fullcube, #surface, #region and #clipboard, and tags such as ##logs."
                 )),
             };
         }
@@ -615,6 +700,43 @@ mod tests {
     }
 
     #[test]
+    fn the_selection_and_the_copy_are_masks() {
+        let mut w = World(HashMap::new());
+        w.0.insert([1, 64, 1], state("minecraft:stone"));
+        w.0.insert([2, 64, 1], state("minecraft:dirt"));
+        let (stone, air) = (state("minecraft:stone"), state("minecraft:air"));
+        // Copied at 1 64 1: stone, then air where dirt stands now.
+        let copy = Clipboard::new([2, 1, 1], vec![stone, air], vec![0, 1], vec![], vec![], [1, 64, 1], V);
+        let triangle = Region::Prism { points: vec![[0, 0], [20, 0], [0, 20]], min_y: 60, max_y: 70 };
+        let named = Named {
+            region: Some(triangle),
+            region_now: Some(Region::Box(crate::stage::Selection::between([2, 64, 1], [2, 64, 1]))),
+            clipboard: Some(Arc::new(copy)),
+        };
+        let at = |mask: &str, p: [i32; 3]| {
+            let m = Mask::parse_with(mask, V, &named).expect(mask);
+            assert!(!m.by_state());
+            m.matches_at(&w, p, &w.block(p).expect("a block"))
+        };
+        assert!(at("#region", [1, 64, 1]) && at("#sel", [18, 60, 1]));
+        assert!(!at("#region", [18, 64, 18]) && !at("#region", [1, 71, 1]));
+        assert!(at("#dregion", [2, 64, 1]) && !at("#dsel", [1, 64, 1]));
+        // Just outside the selection, beside it.
+        assert!(at("!#region ~#region", [1, 71, 1]) && !at("!#region ~#region", [1, 72, 1]));
+        assert!(at("#clipboard", [1, 64, 1]) && !at("#copy", [2, 64, 1]));
+        assert!(at("#clipboard", [9, 64, 1]), "beyond the copy is air, as here");
+    }
+
+    #[test]
+    fn an_expression_looks_at_blocks_beside_it() {
+        let mut w = World(HashMap::new());
+        w.0.insert([0, 63, 0], state("minecraft:stone"));
+        assert!(at("=queryRel(0, -1, 0, 1, 0)", &w, [0, 64, 0]));
+        assert!(!at("=queryRel(0, -1, 0, 1, 0)", &w, [1, 64, 0]));
+        assert_eq!(Mask::parse("=queryRel(0, -1, 0, 1, 0)", V).unwrap().reach(), 1);
+    }
+
+    #[test]
     fn mistakes_are_named() {
         let err = |t: &str| Mask::parse(t, V).unwrap_err().0;
         assert!(err("").contains("Name the blocks"));
@@ -627,8 +749,9 @@ mod tests {
         assert!(err("$moon").contains("not a biome"));
         assert!(err("^[open]").contains("not a property"));
         assert!(err("=y=3").contains("=="));
-        assert!(err("=queryRel(0,-1,0,0,0)").contains("before 1.13"));
-        assert!(err("=perlin(1,x,y,z,1,1,1)").contains("not built"));
+        assert!(err("=query(0, -1, 0)").contains("takes a place"));
+        assert!(err("#region").contains("nothing is") && err("!#copy").contains("nothing has been copied"));
+        assert!(err("=perlin(1,x,y,z,1,1)").contains("7 arguments"));
         assert!(err("=y<").contains("ends too soon"));
         assert!(err("=y<3 z").contains("&&"));
         assert!(err("=w>1").contains("not known"));

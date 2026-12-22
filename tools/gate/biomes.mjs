@@ -51,7 +51,7 @@ const SMALL = [[-253, 66, -10], [-251, 67, -10]];
 const BETWEEN = [-239, 70, -6]; // in the wider box, in neither A nor B
 
 await runGates(versions, async (version) => {
-  const { dir, world, java, env, old113 } = prepare(out, 'biomes', version, 25615);
+  const { dir, world, java, env, old113 } = prepare(out, 'biomes', version, Number(process.env.CUBIT_GATE_PORT ?? 25615));
   const old114 = !atLeast(version, '1.15');
   const byCommand = atLeast(version, '1.19.3');
   const byBlock = atLeast(version, '26.4');

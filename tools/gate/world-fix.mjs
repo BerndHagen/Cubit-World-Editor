@@ -1,5 +1,5 @@
-// Whole world upgrade gate without a server: every chunk of a real world
-// upgraded by the DataFixer in the 26.3 server's jar (WorldFix.java), and by
+// Whole world upgrade gate without a server: every chunk of a real world,
+// and since 1.17 its entity files, upgraded by the DataFixer in the 26.3 server's jar (WorldFix.java), and by
 // Cubit, compared (examples/upgrade_check.rs). Reads the world only.
 //
 //   node tools/gate/world-fix.mjs <world>... [--keep]

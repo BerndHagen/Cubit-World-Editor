@@ -5,8 +5,9 @@
 // blocks and saves. In the app the western box is selected and Restore
 // (Shift+R) is switched to The seed: Preview waits for the agreement to the
 // Minecraft EULA, which the panel asks for and records; a first Preview is
-// cancelled while the game's server is fetched or starts, which changes
-// nothing; the second downloads what it lacks from Mojang (into the run's
+// cancelled while Mojang's server is silent, a second
+// while the game's server is fetched or starts, which changes
+// nothing; the third downloads what it lacks from Mojang (into the run's
 // own settings folder), runs the 26.3 server and counts every block of the
 // box; Apply stages one step named for it, Save writes it. On disk the
 // eastern half alone is gold, and the western box is the land the game
@@ -28,6 +29,7 @@
 // Mojang's servers the first time.
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -80,7 +82,25 @@ const [sx, , sz] = OLD ? /Spawn\s+(-?\d+) (-?\d+) (-?\d+)/.exec(spawnSync(cubit,
 const BOX = [sx - 20, 60, sz - 20, sx, 90, sz + 20].map(String);
 const VOLUME = 21 * 31 * 41;
 
-const harness = await launchApp({ saves });
+// Mojang's lists by way of a server here, which can fall silent: open, and never answering.
+const MOJANG = 'https://piston-meta.mojang.com';
+let silent = false;
+let unanswered = 0;
+const lists = createServer(async (request, response) => {
+  if (silent) return void (unanswered += 1);
+  try {
+    const answer = await fetch(MOJANG + request.url);
+    const text = await answer.text();
+    response.statusCode = answer.status;
+    // The list names the versions' files by their address: those come this way too.
+    response.end(request.url.includes('version_manifest') ? text.replaceAll(MOJANG, `http://127.0.0.1:${lists.address().port}`) : text);
+  } catch {
+    response.statusCode = 502;
+    response.end();
+  }
+});
+await new Promise((done) => lists.listen(0, '127.0.0.1', done));
+const harness = await launchApp({ saves, env: { CUBIT_MANIFEST_URL: `http://127.0.0.1:${lists.address().port}/mc/game/version_manifest_v2.json` } });
 const cli = (...args) => spawnSync(cubit, args, { encoding: 'utf8', env: { ...process.env, CUBIT_STAGES: harness.stages, CUBIT_BACKUPS: harness.backups } });
 const gold = () => cli('stage', world, 'find', 'gold_block').stdout.trim().split(/\r?\n/).at(-1) ?? '';
 const firstLand = path.join(out, 'first.schem');
@@ -137,10 +157,23 @@ try {
     () => check('Agreeing is recorded and said', false),
   );
 
+  // Mojang's server silent: Cancel ends the wait at once all the same.
+  silent = true;
+  await previewButton.click();
+  for (let i = 0; i < 100 && unanswered === 0; i += 1) await page.waitForTimeout(100);
+  const pressed = Date.now();
+  await page.locator('.edit-status').getByRole('button', { name: 'Cancel' }).click();
+  const ended = await page
+    .waitForFunction(() => /Cancelled; nothing changed/.test(document.querySelector('.edit-panel')?.textContent ?? ''), null, { timeout: 2000 })
+    .then(() => true, () => false);
+  check("Mojang's server silent: Cancel ends the wait within two seconds", unanswered > 0 && ended, `${unanswered} unanswered, ${Date.now() - pressed} ms`);
+  silent = false;
+  if (!ended) await page.waitForFunction(() => !document.querySelector('.edit-status button'), null, { timeout: 60000 }).catch(() => {});
+
   // A first preview, cancelled while the server is fetched or starts.
   await previewButton.click();
   const early = await page
-    .waitForFunction(() => /Downloading|Starting the/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 120000 })
+    .waitForFunction(() => /Downloading|Starting the/.test(document.querySelector('.edit-status')?.textContent ?? ''), null, { timeout: 60000 })
     .then(() => page.locator('.edit-status').innerText(), () => '');
   await page.locator('.edit-status').getByRole('button', { name: 'Cancel' }).click().catch(() => {});
   const cancelled = await page

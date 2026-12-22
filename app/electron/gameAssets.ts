@@ -10,9 +10,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
 
+import { fetchFile, fetchText, untilAborted } from '../src/lib/fetching';
 import { minecraftFolder } from './library';
 
-const MANIFEST_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
+// CUBIT_MANIFEST_URL puts another server in Mojang's place, for checks of what a silent one does.
+const MANIFEST_URL = process.env['CUBIT_MANIFEST_URL'] ?? 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
 
 interface ManifestEntry {
   id: string;
@@ -59,9 +61,7 @@ function manifest(): Promise<Manifest> {
   manifestPromise ??= (async () => {
     const cached = path.join(cacheFolder(), 'version_manifest_v2.json');
     try {
-      const response = await fetch(MANIFEST_URL);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const text = await response.text();
+      const text = await fetchText(MANIFEST_URL);
       await fs.mkdir(cacheFolder(), { recursive: true });
       await fs.writeFile(cached, text);
       return JSON.parse(text) as Manifest;
@@ -82,20 +82,20 @@ export interface VersionJson {
   javaVersion?: { component: string; majorVersion: number };
 }
 
-/** A game version's file from Mojang, kept for offline use once read. */
-export async function versionJson(version: string): Promise<VersionJson> {
+/** A game version's file from Mojang, kept for offline use once read; `signal` cancels the wait for it. */
+export async function versionJson(version: string, signal?: AbortSignal): Promise<VersionJson> {
   const cached = path.join(cacheFolder(), 'versions', `${version}.json`);
   try {
-    const entry = (await manifest()).versions.find((v) => v.id === version);
+    // The list is shared by everything that asks for it, so a cancel ends the wait and not the request.
+    const entry = (await untilAborted(manifest(), signal)).versions.find((v) => v.id === version);
     if (!entry) throw new Error(`Mojang does not list a game version ${version}`);
-    const response = await fetch(entry.url);
-    if (!response.ok) throw new Error(`Version ${version}: HTTP ${response.status}`);
-    const text = await response.text();
+    const text = await fetchText(entry.url, signal);
     if (createHash('sha1').update(text).digest('hex') !== entry.sha1) throw new Error(`Version ${version}'s file did not match Mojang's checksum`);
     await fs.mkdir(path.dirname(cached), { recursive: true });
     await fs.writeFile(cached, text);
     return JSON.parse(text) as VersionJson;
   } catch (error) {
+    signal?.throwIfAborted();
     const offline = await readJson<VersionJson>(cached);
     if (offline) return offline;
     throw error;
@@ -105,9 +105,7 @@ export async function versionJson(version: string): Promise<VersionJson> {
 async function clientDownload(version: string): Promise<{ sha1: string; size: number; url: string }> {
   const entry = (await manifest()).versions.find((v) => v.id === version);
   if (!entry) throw new Error(`Mojang does not list a game version ${version}`);
-  const response = await fetch(entry.url);
-  if (!response.ok) throw new Error(`Version ${version}: HTTP ${response.status}`);
-  const json = (await response.json()) as VersionJson;
+  const json = JSON.parse(await fetchText(entry.url)) as VersionJson;
   if (!json.downloads?.client) throw new Error(`Version ${version} has no client download`);
   return json.downloads.client;
 }
@@ -155,19 +153,10 @@ async function findClientJar(version: string, onProgress: ((p: DownloadProgress)
   if (!download) throw new Error(`The game files for ${version} are not on this computer`);
   // Download it from Mojang, as the launcher would.
   const client = await clientDownload(version);
-  const response = await fetch(client.url);
-  if (!response.ok || !response.body) throw new Error(`Downloading ${version}: HTTP ${response.status}`);
-  const chunks: Uint8Array[] = [];
   let received = 0;
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    onProgress?.({ version, received, total: client.size });
-  }
-  const bytes = Buffer.concat(chunks);
+  const bytes = await fetchFile(client.url, { onBytes: (n) => onProgress?.({ version, received: (received += n), total: client.size }) }).catch((error: Error) => {
+    throw new Error(`Downloading ${version}: ${error.message}`);
+  });
   if (createHash('sha1').update(bytes).digest('hex') !== client.sha1) {
     throw new Error(`The game files for ${version} did not match Mojang's checksum`);
   }

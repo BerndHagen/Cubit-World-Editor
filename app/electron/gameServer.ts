@@ -18,6 +18,7 @@ import path from 'node:path';
 import { app } from 'electron';
 
 import { onlyAroundSpawn } from '../src/lib/worldData';
+import { fetchFile, fetchText } from '../src/lib/fetching';
 import type { GameStep } from '../src/shared/api';
 import { versionJson } from './gameAssets';
 import type { Native } from './native';
@@ -63,17 +64,9 @@ async function download(url: string, file: string, hash: string, signal: AbortSi
     onBytes?.((await fs.stat(file)).size);
     return;
   }
-  const response = await fetch(url, { signal });
-  if (!response.ok || !response.body) throw new Error(`Downloading ${path.basename(file)}: HTTP ${response.status}`);
-  const chunks: Uint8Array[] = [];
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    onBytes?.(value.length);
-  }
-  const bytes = Buffer.concat(chunks);
+  const bytes = await fetchFile(url, { signal, onBytes }).catch((error: Error) => {
+    throw signal.aborted ? error : new Error(`Downloading ${path.basename(file)}: ${error.message}`);
+  });
   if (sha1(bytes) !== hash) throw new Error(`${path.basename(file)} did not match Mojang's checksum`);
   await fs.mkdir(path.dirname(file), { recursive: true });
   const partial = `${file}.part`;
@@ -140,7 +133,7 @@ export class GameServers {
 
   /** The version's server jar, downloaded once. */
   private async serverJar(version: string, onProgress: (p: GameProgress) => void, signal: AbortSignal): Promise<string> {
-    const info = await versionJson(version);
+    const info = await versionJson(version, signal);
     const server = info.downloads?.server;
     if (!server) throw new Error(`Mojang offers no server for ${version}`);
     const jar = this.folder('servers', version, 'server.jar');
@@ -151,11 +144,12 @@ export class GameServers {
 
   /** The Java runtime Mojang runs the version with, downloaded once: its `java` executable. */
   private async java(version: string, onProgress: (p: GameProgress) => void, signal: AbortSignal): Promise<string> {
-    const component = (await versionJson(version)).javaVersion?.component ?? 'jre-legacy';
+    const component = (await versionJson(version, signal)).javaVersion?.component ?? 'jre-legacy';
     const root = this.folder('runtime', component, platform());
     const marker = path.join(root, '.cubit-complete');
-    const listResponse = await fetch(RUNTIMES_URL, { signal }).catch(() => null);
-    const list = listResponse?.ok ? ((await listResponse.json()) as Record<string, Record<string, { manifest: { sha1: string; url: string } }[]>>) : null;
+    const listText = await fetchText(RUNTIMES_URL, signal).catch(() => null);
+    signal.throwIfAborted();
+    const list = listText === null ? null : (JSON.parse(listText) as Record<string, Record<string, { manifest: { sha1: string; url: string } }[]>>);
     const entry = list?.[platform()]?.[component]?.[0];
     const done = await fs.readFile(marker, 'utf8').catch(() => null);
     // Offline, a runtime downloaded before is used as it is.
@@ -164,8 +158,7 @@ export class GameServers {
       throw new Error(`Mojang offers no Java runtime ${component} for this computer, or it cannot be reached`);
     }
     if (done?.split('\n')[0] === entry.manifest.sha1) return path.join(root, done.split('\n')[1] ?? '');
-    const manifestResponse = await fetch(entry.manifest.url, { signal });
-    const manifestText = await manifestResponse.text();
+    const manifestText = await fetchText(entry.manifest.url, signal);
     if (sha1(Buffer.from(manifestText)) !== entry.manifest.sha1) throw new Error(`The Java runtime's list did not match Mojang's checksum`);
     const files = Object.entries((JSON.parse(manifestText) as { files: Record<string, RuntimeFile> }).files);
     const total = files.reduce((n, [, f]) => n + (f.downloads?.raw.size ?? 0), 0);

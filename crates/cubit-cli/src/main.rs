@@ -415,7 +415,24 @@ default next to them in stages.";
 
 const MAX_LISTED: usize = 25;
 
+/// Keeps quiet when whoever reads the output has stopped, as `cubit info | head`
+/// does: `println!` panics then, which is no fault to report. It still
+/// unwinds, so what was open is closed properly.
+fn quiet_when_nobody_reads() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let unread = info
+            .payload()
+            .downcast_ref::<String>()
+            .is_some_and(|m| m.starts_with("failed printing to stdout"));
+        if !unread {
+            report(info);
+        }
+    }));
+}
+
 fn main() -> ExitCode {
+    quiet_when_nobody_reads();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["info", world] if cubit_bedrock::is_bedrock_world(Path::new(world)) => {

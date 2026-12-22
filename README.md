@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/BerndHagen/Cubit-World-Editor/releases/latest"><img src="https://img.shields.io/github/v/release/BerndHagen/Cubit-World-Editor?style=flat-square&label=Release&color=brightgreen" alt="Latest release"></a>&nbsp;&nbsp;
-  <img src="https://img.shields.io/badge/Java%20Edition-1.2%20to%2026.3-62B47A?style=flat-square" alt="Minecraft Java Edition 1.2 to 26.3">&nbsp;&nbsp;
+  <img src="https://img.shields.io/badge/Java%20Edition-1.2%20to%2026.4-62B47A?style=flat-square" alt="Minecraft Java Edition 1.2 to 26.4">&nbsp;&nbsp;
   <img src="https://img.shields.io/badge/Bedrock%20Edition-all%20versions-4C9BD6?style=flat-square" alt="Minecraft Bedrock Edition, all versions">&nbsp;&nbsp;
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%C2%B7%2011-9f9f9f?style=flat-square" alt="Platform: Windows 10 and 11">&nbsp;&nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License: GPL-3.0"></a>&nbsp;&nbsp;
@@ -37,7 +37,7 @@ You see every change before it counts. Edits stay in Cubit, with undo and redo, 
 
 - **Selections** by box, ellipsoid, cylinder, lasso or magic wand, several at once
 - **Fill and replace** with mixed patterns, limited by WorldEdit masks, such as `##logs` for every log
-- **Copy and paste** with turning and mirroring; chests keep their contents, and signs and mobs come along
+- **Copy and paste** with turning and mirroring; chests keep their contents, signs and mobs come along, and biomes too if you want them
 - **Scripts:** build a maze, light every cave floor or age a castle with the scripts that come with Cubit, or [write your own](docs/scripts.md)
 - **Schematics:** open and save `.schem`, `.litematic`, `.nbt` and `.mcstructure`, open old `.schematic` files, and browse a folder of them as pictures
 
@@ -45,14 +45,16 @@ You see every change before it counts. Edits stay in Cubit, with undo and redo, 
 
 - **Twelve terrain brushes** to raise, lower, erode, smooth out and paint the land
 - **Trees and forests** of 28 kinds, grown the way the game grows them
+- **Natural features** of 44 kinds, such as boulders, ice spikes, geodes, coral and ore veins, painted with the brush or scattered over a selection
+- **Formulas** in WorldEdit's expression language, noise included, for shapes, rolling land and caves
 - **Regenerate from the seed:** puts a selection back as the game first made it, caves and ores included
-- **Structures and features:** place a village, a temple or an ore vein with the game's own generator
+- **Structures:** place a village, a temple or any other structure with the game's own generator
 
 **Worlds and players**
 
 - **Players:** move someone who is stuck, set health and experience, or give back lost items with their names and enchantments
 - **World settings:** game rules, difficulty, time, weather and the spawn point
-- **Convert** a whole world to an older Java version, or between Java and Bedrock, as a new world
+- **Convert** a whole world to an older Java version, or between Java and Bedrock, as a new world with its players, items and maps
 - **Shrink** a world by deleting chunks or keeping only the area you choose
 
 ## Table of Contents
@@ -115,15 +117,14 @@ This fills part of a world with glass. Nothing reaches the world until the last 
 
 | World | View and copy | Edit | Convert to |
 |-------|:---:|:---:|------------|
-| Java 1.13 to 26.3 | Yes | Yes | Older Java versions from 1.14.4, or Bedrock |
+| Java 1.13 to 26.4 | Yes | Yes | Older Java versions from 1.14.4, or Bedrock |
 | Java 1.2 to 1.12 | Yes | Yes | Bedrock |
 | Java Alpha and Beta, up to 1.1 | Yes | No | Bedrock |
 | Bedrock, all versions | Yes | Yes | Java |
 
 - **Old worlds keep their version.** Cubit saves a 1.8 world as a 1.8 world. Blocks that version doesn't have are left out, and Cubit tells you which.
-- **Fences and glass panes in old worlds** stand unjoined in Cubit's view, because those worlds don't store how they join. In Minecraft they look as always.
 - **Newer worlds played across many versions** often still contain land from before 1.13, because Minecraft only upgrades what players visit. Cubit shows that land but doesn't change it. To edit it, choose **Edit > Optimize World** in Minecraft first.
-- **Version limits:** regenerating from the seed needs a Java world from 1.13, and placing structures and features one from 1.19. Both use Minecraft's own server, which Cubit downloads from Mojang after asking you to accept the Minecraft EULA.
+- **Version limits:** regenerating from the seed needs a Java world from 1.2; before 1.13 it works in the Overworld only. Placing structures needs one from 1.19. Both use Minecraft's own server, which Cubit downloads from Mojang after asking you to accept the Minecraft EULA.
 - **Not supported:** plugins, WorldEdit's own CraftScripts, and worlds whose chunks a mod stores in its own compression.
 
 The [capability inventory](docs/capability-inventory.md) compares Cubit with WorldEdit and Amulet in detail.
@@ -151,7 +152,7 @@ Uninstalling keeps these folders. The portable version stores everything in its 
 |---------|----------|
 | Saving waits, or **Back up now** is disabled | The world is still open in Minecraft or on a server. Close it there. |
 | A world is missing from the library | Your launcher may keep worlds in another folder. Click **Add world** or drop the folder onto the window. |
-| "Chunks too old to show" appears in the status bar | That land was never upgraded. Use **Optimize World** in Minecraft, as described under [Supported Worlds](#supported-worlds). |
+| Part of a newer world can't be changed | That land was last saved before Minecraft 1.13. Use **Optimize World** in Minecraft, as described under [Supported Worlds](#supported-worlds). |
 | A server world won't save | Stop the server first. Worlds with separate Nether and End folders, as Paper makes them, open as one. |
 | A world looks wrong after an edit | Restore its backup, then [open an issue](https://github.com/BerndHagen/Cubit-World-Editor/issues) with the world's version and what you did. |
 
@@ -223,7 +224,7 @@ tools/gate/              Tests judged by Minecraft's own servers
 
 ### How Cubit Is Tested
 
-Minecraft itself decides whether Cubit is right. More than fifty [server tests](tools/gate/README.md) change a world with Cubit, start Mojang's official server on it, and ask the server whether every block, item and mob is where it should be. They cover Java versions from 1.13.2 to 26.3 and the Bedrock server.
+Minecraft itself decides whether Cubit is right. More than fifty [server tests](tools/gate/README.md) change a world with Cubit, start Mojang's official server on it, and ask the server whether every block, item and mob is where it should be. They cover Java versions from 1.2.5 to 26.4.1 and the Bedrock server.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how to report problems and send changes, and [What works today](docs/what-works.md) describes how each part reads and writes worlds.
 

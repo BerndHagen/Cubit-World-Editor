@@ -243,7 +243,8 @@ const answers = [];
  */
 const hidden = new Set();
 const ask = async ([x, y, z], state) => {
-  const answer = await s.command(`testforblock ${x} ${y} ${z} ${state}`, 15000, new RegExp(`(?<![\\d-])${x}[, ]${y}[, ]${z}\\b`));
+  // A syntax error quotes only the end of the position.
+  const answer = await s.command(`testforblock ${x} ${y} ${z} ${state}`, 15000, new RegExp(`(?<![\\d-])${x},${y},${z}\\b|Syntax error`));
   if (!/Syntax error/i.test(answer)) return answer;
   const there = await blockInfo(s, [x, y, z]);
   const [name, list] = state.split(/ ?\[/);
@@ -317,13 +318,18 @@ if (ours.length) {
 const placedOk = placedB.filter((a) => a === 'Block placed').length;
 const aRead = read(heightStates.map((_, i) => aAt(i)));
 const bRead = read(heightStates.map((_, i) => bAt(i)));
-const compared = heightStates.map((j, i) => ({ j, a: aRead[i]?.height, b: bRead[i]?.height, placed: placedB[i] === 'Block placed' })).filter((c) => c.placed);
+// Where the server's block is gone, its height says nothing of it: coral it
+// places with nothing to hold on to breaks into water, which washes signs and
+// fire beside it away.
+const kept = (i) => !/^minecraft:(flowing_)?water\b/.test(bRead[i]?.block ?? '');
+const washed = heightStates.filter((_, i) => placedB[i] === 'Block placed' && !kept(i)).length;
+const compared = heightStates.map((j, i) => ({ j, a: aRead[i]?.height, b: bRead[i]?.height, placed: placedB[i] === 'Block placed' && kept(i) })).filter((c) => c.placed);
 const differ = compared.filter((c) => c.a !== c.b);
 for (const c of differ.slice(0, 10)) console.log(`      height differs: ${c.j}: Cubit ${c.a}, the game ${c.b}; there now: ${bRead[heightStates.indexOf(c.j)]?.block}`);
 check(
   "Each column's height is the one the game stores for the same block",
   floor.includes('blocks filled') && compared.length >= 450 && differ.length === 0,
-  `${compared.length - differ.length} of ${compared.length} (${placedOk} placed by the server)${differ[0] ? `; first ${differ[0].j}: Cubit ${differ[0].a}, the game ${differ[0].b}` : ''}`,
+  `${compared.length - differ.length} of ${compared.length} (${placedOk} placed by the server, ${washed} of them washed away)${differ[0] ? `; first ${differ[0].j}: Cubit ${differ[0].a}, the game ${differ[0].b}` : ''}`,
 );
 const verifyAfter = cubit(['verify', world]);
 check('cubit verify: every record writes back byte for byte after the server saved', verifyAfter.status === 0);

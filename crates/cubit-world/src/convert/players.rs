@@ -28,11 +28,12 @@ use std::path::Path;
 
 use cubit_bedrock::players::{Container as Slots, put_sorted};
 use cubit_bedrock::states::Owner;
-use cubit_nbt::{Compound, Flavor, List, NamedTag, NbtString, Tag};
+use cubit_nbt::{Compound, Flavor, NamedTag, NbtString, Tag};
 
-use super::{Conversion, Target, bedrock_error, error, known, strip, write_gz};
+use super::{Conversion, Target, bedrock_error, compound_list, error, known, list, strip, write_gz};
 use crate::entity::random_uuid;
 use crate::layout::DIMENSIONS_FOLDER;
+use crate::map_items::settle;
 use crate::players::{Player, format_uuid, host_uuid, read_compound, read_players};
 use crate::respawn::{Respawn, read_respawn, write_respawn};
 use crate::stage::RegionCache;
@@ -95,15 +96,6 @@ impl People {
             *self.lost.entry(what).or_default() += n;
         }
     }
-}
-
-fn list(items: Vec<Tag>) -> Result<Tag> {
-    List::from_items(items).map(Tag::List).map_err(|e| error(e.to_string()))
-}
-
-/// The compounds of a list, none where there is no such list.
-fn compounds<'c>(c: &'c Compound, key: &str) -> impl Iterator<Item = &'c Compound> {
-    c.get_list(key).into_iter().flat_map(List::iter).filter_map(Tag::as_compound)
 }
 
 #[allow(clippy::cast_possible_truncation)] // The four words of the number.
@@ -408,12 +400,14 @@ impl Conversion<'_> {
             }
             let respawn = self.respawn(read_respawn(&c), people);
             write_respawn(&mut c, None, from)?;
-            // The recipes they know: named otherwise in other versions, and
-            // learned again as their ingredients are picked up.
-            c.remove("recipeBook");
+            let book = c.remove("recipeBook");
             people.fix(&mut c, from, version);
             carried(&mut c, version, &mut people.lost);
             strip(&mut c, version, &mut people.lost);
+            if let Some(Tag::Compound(book)) = book {
+                let book = super::progress::recipe_book(book, from, version, &mut people.lost)?;
+                c.insert("recipeBook", Tag::Compound(book));
+            }
             write_respawn(&mut c, respawn.as_ref(), version)?;
             c.insert("DataVersion", Tag::Int(version));
             people.count += 1;
@@ -531,7 +525,7 @@ impl Conversion<'_> {
 
         let mut stacks: Vec<(Slots, u8, &Compound)> = Vec::new();
         for (key, container) in [("Inventory", Slots::Inventory), ("EnderItems", Slots::EnderChest)] {
-            for stack in compounds(&c, key) {
+            for stack in compound_list(&c, key) {
                 if let Some(slot) = stack.get_i64("Slot").and_then(|s| u8::try_from(s).ok()) {
                     stacks.push((container, slot, stack));
                 }
@@ -557,11 +551,14 @@ impl Conversion<'_> {
             }
         }
         left_out.extend(
-            compounds(&c, "active_effects")
+            compound_list(&c, "active_effects")
                 .map(|e| format!("effect {} of the player", e.get_str("id").unwrap_or("?"))),
         );
-        people.lose(left_out);
         // As /spawnpoint keeps one: where they get out of the bed, or beside the anchor.
+        if let Some(record) = p.compound_mut() {
+            settle(record, self.maps.numbers.as_ref(), &mut left_out);
+        }
+        people.lose(left_out);
         let respawn = respawn.map(|r| Respawn { pos: self.beside_bed(&r, regions), forced: true, ..r });
         bedrock_data::set_respawn(&mut p, respawn.as_ref())?;
         people.count = 1;
@@ -719,16 +716,16 @@ impl Conversion<'_> {
         }
         c.insert("equipment", Tag::Compound(equipment));
         left_out.extend(
-            compounds(record, "ActiveEffects")
+            compound_list(record, "ActiveEffects")
                 .map(|e| format!("effect number {} of the player", e.get_i64("Id").unwrap_or(0))),
         );
         left_out.extend(
-            compounds(record, "PlayerUIItems")
+            compound_list(record, "PlayerUIItems")
                 .filter(|i| i.get_i64("Count").is_some_and(|n| n > 0))
                 .map(|i| format!("item {} in the player's crafting grid", i.get_str("Name").unwrap_or("?"))),
         );
+        settle(&mut c, self.maps.numbers.as_ref(), &mut left_out);
         people.lose(left_out);
-
         people.fix(&mut c, form, version);
         strip(&mut c, version, &mut people.lost);
         let respawn = self.respawn(self.slept(&p, regions), people);

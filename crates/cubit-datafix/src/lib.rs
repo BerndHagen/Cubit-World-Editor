@@ -75,6 +75,16 @@ impl Span {
     }
 }
 
+/// A text component of data version `from` in the form of `to`: JSON in a
+/// string before 1.21.5, NBT since.
+pub fn text(tag: &Tag, from: i32, to: i32) -> Tag {
+    match (from >= steps::V1_21_5, to >= steps::V1_21_5) {
+        (true, false) => text::to_json(tag),
+        (false, true) => text::to_nbt(tag),
+        _ => tag.clone(),
+    }
+}
+
 /// Converts a block entity's data (with its `id`) from data version `from` to `to`.
 pub fn block_entity(data: &mut Compound, from: i32, to: i32, report: &mut Report) {
     if from == to {

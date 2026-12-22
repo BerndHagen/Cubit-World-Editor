@@ -16,6 +16,7 @@ pub mod data_3d;
 pub mod delete;
 pub mod edit;
 pub mod entity_edit;
+pub mod frames;
 pub mod fresh;
 pub mod java;
 pub mod key;

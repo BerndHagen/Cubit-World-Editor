@@ -1051,3 +1051,21 @@ fn leftovers_of_real_worlds() {
     block_entity(&mut jukebox, 3120, 5023, &mut Report::default());
     assert_eq!(jukebox, parsed(r#"{id:"minecraft:jukebox",ticks_since_song_started:63L}"#));
 }
+
+#[test]
+fn every_renamed_block_is_renamed_as_an_item() {
+    for (old, new, before, after) in [
+        ("minecraft:sign", "minecraft:oak_sign", 1631, 1976),
+        ("minecraft:grass_path", "minecraft:dirt_path", 2586, 2730),
+        ("minecraft:grass", "minecraft:short_grass", 3465, 3700),
+        ("minecraft:chain", "minecraft:iron_chain", 2586, 5141),
+        ("minecraft:chain", "minecraft:iron_chain", 4440, 4556),
+    ] {
+        for (id, from, to, want) in [(old, before, after, new), (new, after, before, old)] {
+            let count = if from >= V1_20_5 { ("count", Tag::Int(3)) } else { ("Count", Tag::Byte(3)) };
+            let mut stack = compound(&[("id", s(id)), count]);
+            item(&mut stack, from, to, &mut Report::default());
+            assert_eq!(stack.get_str("id"), Some(want), "{id} from {from} to {to}");
+        }
+    }
+}

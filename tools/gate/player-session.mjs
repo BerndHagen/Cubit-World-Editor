@@ -20,11 +20,12 @@ export function prepareOpen(out, name, version, port) {
 
 /**
  * Runs the server in `dir`; once it is up, the players named log in and
- * `withPlayers(say)` runs, `say` sending console commands; then the server
+ * `withPlayers(say, bots)` runs, `say` sending console commands; then the server
  * stops, saving them. Resolves with the server's log. `jvm` is what to run,
- * `-jar server.jar` unless given, `args` what the server is told besides.
+ * `-jar server.jar` unless given, `args` what the server is told besides,
+ * `seen` gets each packet the players are sent.
  */
-export function session({ dir, java, version, port, players = ['Cubit'], jvm = ['-jar', 'server.jar'], args = [] }, withPlayers) {
+export function session({ dir, java, version, port, players = ['Cubit'], jvm = ['-jar', 'server.jar'], args = [], seen }, withPlayers) {
   return new Promise((resolve, reject) => {
     const heap = process.env.CUBIT_GATE_HEAP ?? '4G';
     const server = spawn(java, [`-Xmx${heap}`, ...jvm, ...args, 'nogui'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -39,10 +40,10 @@ export function session({ dir, java, version, port, players = ['Cubit'], jvm = [
         const protocol = protocolOf(version);
         const ids = protocol >= 764 ? packetIds(version, java) : null;
         const bots = [];
-        for (const name of players) bots.push(await joinServer({ port, protocol, ids, name, log: (l) => console.log(`  ${name}: ${l}`) }));
+        for (const name of players) bots.push(await joinServer({ port, protocol, ids, name, log: (l) => console.log(`  ${name}: ${l}`), seen }));
         // The server places the players a moment after the login.
         await sleep(2500);
-        await withPlayers(say);
+        await withPlayers(say, bots);
         await sleep(1500);
         say('stop');
         await sleep(500);

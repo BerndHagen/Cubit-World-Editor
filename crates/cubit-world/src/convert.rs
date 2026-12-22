@@ -19,9 +19,10 @@
 //!   makes the land below 0 as well.
 //! - Players go along with what they carry: all of them to an older Java
 //!   version, one as the host of a world of the other edition
-//!   ([`Options::player`]).
-//! - Maps, statistics, advancements, learned recipes, scoreboards, data
-//!   packs and structures in the making (what `/locate` finds) are not
+//!   ([`Options::player`]). To an older Java version their statistics,
+//!   advancements and learned recipes go along too; Bedrock keeps none.
+//! - Maps keep their numbers, and so show in every map item what they showed.
+//! - Scoreboards, data packs and structures in the making (what `/locate` finds) are not
 //!   converted; [`Report::notes`] says so.
 
 use std::collections::{BTreeMap, HashMap};
@@ -40,7 +41,9 @@ use crate::stage::{Progress, RegionCache, RegionChunks, Selection, Stage, parall
 use crate::world_data::{DataEdit, Value, WorldData};
 use crate::{Dimension, Error, Layout, Result, substitutes};
 
+mod maps;
 mod players;
+mod progress;
 
 pub use players::Options;
 use players::People;
@@ -192,6 +195,15 @@ pub struct Report {
     pub notes: Vec<String>,
 }
 
+fn list(items: Vec<Tag>) -> Result<Tag> {
+    List::from_items(items).map(Tag::List).map_err(|e| error(e.to_string()))
+}
+
+/// The compounds of a list, none where there is no such list.
+fn compound_list<'c>(c: &'c Compound, key: &str) -> impl Iterator<Item = &'c Compound> {
+    c.get_list(key).into_iter().flat_map(List::iter).filter_map(Tag::as_compound)
+}
+
 fn error(reason: impl Into<String>) -> Error {
     Error::Edit { reason: reason.into() }
 }
@@ -246,7 +258,9 @@ pub fn convert_world(
         if let Some(why) = refusal(stage.world_version(), stage.is_bedrock(), target) {
             return Err(error(why));
         }
-        let report = Conversion { stage: &stage, target, progress }.run(source, &world, out, options)?;
+        let maps = maps::Carried::read(source, stage.is_bedrock(), target)?;
+        let report =
+            Conversion { stage: &stage, target, progress, maps }.run(source, &world, out, options)?;
         std::fs::rename(&world, out).map_err(|e| Error::io(out, e))?;
         Ok(report)
     })();
@@ -260,6 +274,7 @@ struct Conversion<'a> {
     stage: &'a Stage,
     target: Target,
     progress: &'a Progress,
+    maps: maps::Carried,
 }
 
 /// A source chunk in the target's form.
@@ -302,10 +317,18 @@ impl Conversion<'_> {
             *t.lost.entry(what).or_default() += n;
         }
         notes.extend(people.notes);
-        notes.push(
-            "Maps, statistics, advancements, learned recipes, scoreboards and data packs are not converted."
-                .to_owned(),
-        );
+        notes.extend(self.maps.write(world, self.target)?);
+        if let Target::Java(version) = self.target
+            && !self.stage.is_bedrock()
+        {
+            notes.extend(self.java_progress(source, world, version, &mut t.lost)?);
+            notes.push("Scoreboards and data packs are not converted.".to_owned());
+        } else {
+            notes.push(
+                "Statistics, advancements, learned recipes, scoreboards and data packs are not converted."
+                    .to_owned(),
+            );
+        }
         notes.push(
             "Where no chunk was, the new game makes land by its own rules, so the edges may not meet."
                 .to_owned(),
@@ -417,13 +440,27 @@ impl Conversion<'_> {
         let (x, z) = (cx * 16, cz * 16);
         let region = Region::Box(Selection::between([x, low, z], [x + 15, high, z + 15]));
         let clip = self.stage.copy_region_from(dimension, &region, regions, &Progress::new())?;
+        let clip = if self.stage.is_bedrock() && self.target != Target::Bedrock {
+            let (mut clip, mut lost) = (clip, Vec::new());
+            clip.frames_to_java(&mut lost);
+            for what in lost {
+                *own.lost.entry(what).or_default() += 1;
+            }
+            clip
+        } else {
+            clip
+        };
         let clip = self.fitted(clip, dimension, &mut own);
         let clip = match people.beside.get(&(dimension, cx, cz)) {
             Some(entities) => clip.and_entities(entities),
             None => clip,
         };
-        let (clip, translated) =
-            clip.for_world(self.target.form(), self.target == Target::Bedrock, people.owner);
+        let (clip, translated) = clip.for_world_with(
+            self.target.form(),
+            self.target == Target::Bedrock,
+            people.owner,
+            self.maps.numbers.as_ref(),
+        );
         for (what, n) in translated.unknown.into_iter().chain(translated.data_lost) {
             *own.lost.entry(what).or_default() += n;
         }

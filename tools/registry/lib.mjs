@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 
 export const here = path.dirname(fileURLToPath(import.meta.url));
 export const repo = path.resolve(here, '..', '..');
@@ -90,6 +91,30 @@ export function jarEntries(bin, jar) {
   const r = spawnSync(path.join(bin, exe('jar')), ['tf', jar], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`jar tf ${jar} failed`);
   return r.stdout.split(/\r?\n/).filter(Boolean);
+}
+
+/**
+ * The files of a jar whose names `wanted` takes, as [name, bytes], read in
+ * memory: thousands of small files are slow to unpack to a disk.
+ */
+export function jarFiles(jar, wanted) {
+  const zip = readFileSync(jar);
+  const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0) throw new Error(`${jar} is not a zip`);
+  const out = [];
+  let at = zip.readUInt32LE(end + 16);
+  for (let i = zip.readUInt16LE(end + 10); i > 0; i -= 1) {
+    const [method, size, local] = [zip.readUInt16LE(at + 10), zip.readUInt32LE(at + 20), zip.readUInt32LE(at + 42)];
+    const [name, extra, comment] = [28, 30, 32].map((o) => zip.readUInt16LE(at + o));
+    const file = zip.toString('utf8', at + 46, at + 46 + name);
+    if (wanted(file)) {
+      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+      const bytes = zip.subarray(start, start + size);
+      out.push([file, method === 8 ? inflateRawSync(bytes) : bytes]);
+    }
+    at += 46 + name + extra + comment;
+  }
+  return out;
 }
 
 /** Compiles the Java tools into a temporary folder; returns it and how to remove it. */

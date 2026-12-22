@@ -22,6 +22,8 @@ mod entities;
 mod game_rules;
 mod items;
 pub mod joins;
+mod map_colors;
+mod progress;
 mod tags;
 pub use collision::{Collision, collision, collision_table_versions};
 pub use enchantments::{
@@ -30,6 +32,8 @@ pub use enchantments::{
 pub use entities::{EntityInfo, entities_of_world, entity, has_entity};
 pub use game_rules::{GameRules, RuleInfo, RuleKind, game_rule_table_versions, game_rules};
 pub use items::{ItemInfo, Items, item, item_table_versions, items, items_of_world};
+pub use map_colors::{map_pixel, map_pixel_color, map_pixel_in};
+pub use progress::{Progress, progress};
 pub use tags::{block_tag, block_tag_names};
 
 /// Every block rename between the 1.13.2 and 26.3 registries, old name then

@@ -751,7 +751,8 @@ mod tests {
         assert!(err("=y=3").contains("=="));
         assert!(err("=query(0, -1, 0)").contains("takes a place"));
         assert!(err("#region").contains("nothing is") && err("!#copy").contains("nothing has been copied"));
-        assert!(err("=perlin(1,x,y,z,1,1)").contains("7 arguments"));
+        let noise = if cfg!(feature = "noise") { "7 arguments" } else { "not built into" };
+        assert!(err("=perlin(1,x,y,z,1,1)").contains(noise));
         assert!(err("=y<").contains("ends too soon"));
         assert!(err("=y<3 z").contains("&&"));
         assert!(err("=w>1").contains("not known"));

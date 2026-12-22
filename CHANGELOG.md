@@ -11,10 +11,14 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 - `.litematic` files are now checked with Litematica itself, on 26.3 and 26.4.1: it reads each of the game's 1,511 structures from Cubit's files as the game reads the originals, and Cubit reads what Litematica saves.
 - Formulas have the rest of WorldEdit's language: the noise functions `perlin`, `voronoi` and `ridgedmulti`, the block numbers from before 1.13 (`type`, `data`, `query`, `queryAbs`, `queryRel`), and a memory (`megabuf`, `closest`). Six new examples use them, among them rolling land, caves and cells of coloured wool. Deform can take its blocks from the copy. WorldEdit and Cubit, given the same nine expressions, make the same blocks. Not included: `gmegabuf` and `gclosest`, which share memory between commands.
 - Masks: `#region`, the selection as it was when the mask was set; `#dregion`, the selection there is now; `#clipboard`, the blocks that are still as they were copied.
+- Converting a world brings its maps along, between Java and Bedrock too: what each shows, its scale and place, and every map item in a chest, a frame or an inventory still shows its own map. Bedrock's worlds keep no marks of explorer maps or banners that Cubit could bring over; the report says so. Checked pixel by pixel with the servers of both games; how such a map looks to a Bedrock player nobody has seen yet.
+- Converting to an older Java version keeps players' statistics, advancements and learned recipes, under the names that version has for them.
+- Item frames between Java and Bedrock, in conversions, pastes and structure files. Java has them as entities and Bedrock as blocks, and Cubit left them out. In Bedrock worlds, frames can be copied, moved and turned.
 - Restoring a selection from a backup brings its biomes back too, by today's name where an update renamed them.
 
 ### Fixed
 
+- Chains as items keep their name between versions from before and after 1.21.9 (`chain` and `iron_chain`): a chest holding chains lost them when it was pasted or converted across that update.
 - In a low window the map's biome legend stands beside the map; below it, a legend of four rows hung out of the view.
 - Fences, glass panes, iron bars, walls, stairs, redstone and tripwire in Java worlds from before 1.13 and in Bedrock worlds are drawn joined as Minecraft joins them. Those worlds don't store how they join, so Cubit works it out from the blocks around them by the game's own rules. Checked against what the game makes of the same places in five worlds people built in: three Java worlds of 1.8 and before, and Bedrock worlds of 1.10 and 1.21.
 - Beds brought into a world of 26.2 or later (pasted, imported from a structure file, or copied from land an older version saved) no longer carry the data beds had before; Minecraft logged an error for each such bed as it loaded the chunk.

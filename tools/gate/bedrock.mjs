@@ -43,11 +43,13 @@ export function prepare(out, name, version) {
   // Nobody joins: the allow list stays on and empty (the server refuses an allow list without Xbox sign-in, so
   // online mode stays on), the server is not shown on the LAN, and its signaling binds to localhost. Bedrock has no
   // setting to bind its game port to localhost only.
+  // Gates that run side by side each have their own, as with a Java server's.
+  const port = process.env.CUBIT_GATE_PORT ? Number(process.env.CUBIT_GATE_PORT) + 2 : 19232;
   const set = {
     'level-name': 'gate',
     'level-seed': '12345',
-    'server-port': '19232',
-    'server-portv6': '19233',
+    'server-port': String(port),
+    'server-portv6': String(port + 1),
     'allow-list': 'true',
     'online-mode': 'true',
     'enable-lan-visibility': 'false',

@@ -96,8 +96,46 @@ pub fn is_known(name: &str) -> bool {
     table().by_name.contains_key(name)
 }
 
-/// The Java state a Bedrock state is read as; `None` for a block Java does not have.
+/// Bedrock's item frames, which are blocks there and entities in Java.
+pub const FRAME: &str = "minecraft:frame";
+pub const GLOW_FRAME: &str = "minecraft:glow_frame";
+const FRAME_FACINGS: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+
+/// A Bedrock frame read as a block of its own name with what its state says
+/// in Java's words, so that it can be copied and turned as any other.
+fn frame(name: &str, properties: &[(String, String)]) -> BlockState {
+    let of = |key: &str| properties.iter().find(|(k, _)| k == key).map_or("", |(_, v)| v.as_str());
+    let facing = of("facing_direction").parse().ok().and_then(|n: usize| FRAME_FACINGS.get(n));
+    let bit = |key: &str| if matches!(of(key), "1" | "true") { "true" } else { "false" };
+    let mut state = BlockState::new(name);
+    state.properties = [
+        ("facing", *facing.unwrap_or(&"south")),
+        ("map", bit("item_frame_map_bit")),
+        ("photo", bit("item_frame_photo_bit")),
+    ]
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .into();
+    state
+}
+
+/// The Bedrock state of a frame as [`frame`] reads it.
+fn frame_state(name: &'static str, state: &BlockState) -> BedrockState {
+    let facing = FRAME_FACINGS.iter().position(|f| state.property("facing") == Some(f)).unwrap_or(3);
+    let bit = |key: &str| Value::Byte(i8::from(state.property(key) == Some("true")));
+    let properties = vec![
+        ("facing_direction", Value::Int(i32::try_from(facing).unwrap_or(3))),
+        ("item_frame_map_bit", bit("map")),
+        ("item_frame_photo_bit", bit("photo")),
+    ];
+    BedrockState { name, properties }
+}
+
+/// The Java state a Bedrock state is read as; `None` for a block Java does
+/// not have. A frame, an entity in Java, is read under its own name.
 pub fn java_state(name: &str, properties: &[(String, String)]) -> Option<BlockState> {
+    if matches!(name, FRAME | GLOW_FRAME) {
+        return Some(frame(name, properties));
+    }
     let t = table();
     let java = match t.exact.get(key(name, properties).as_str()) {
         Some(java) => *java,
@@ -178,6 +216,9 @@ fn state_types() -> &'static HashMap<&'static str, &'static str> {
 /// The Bedrock state a Java state (of [`JAVA_VERSION`], every property
 /// given) is written as; `None` for a state the tables do not have.
 pub fn bedrock_state(java: &BlockState) -> Option<BedrockState> {
+    if let Some(name) = [FRAME, GLOW_FRAME].into_iter().find(|n| *n == java.name) {
+        return Some(frame_state(name, java));
+    }
     let mut pairs: Vec<String> = java.properties.iter().map(|(k, v)| format!("{k}={v}")).collect();
     pairs.sort_unstable();
     let key =

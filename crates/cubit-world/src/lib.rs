@@ -24,6 +24,7 @@ pub mod hull;
 pub mod item_data;
 mod layout;
 pub mod light;
+mod map_items;
 pub mod mask;
 pub mod moves;
 mod numbers;

@@ -127,10 +127,12 @@ const uuidBytes = (u) => Buffer.from(u.replace(/-/g, ''), 'hex');
 /**
  * Logs `name` in to the server on `port`. `ids` is null before 1.20.2
  * (protocol 764), which has no configuration phase. Resolves once the player is in
- * play with { close(), uuid }; rejects if the server disconnects it first.
- * `log` gets a line for each step.
+ * play with { close(), uuid, use() }, use() using what the player holds (since
+ * 1.21); rejects if the server disconnects it first.
+ * `log` gets a line for each step, `seen` the bytes of each packet in play
+ * after its id.
  */
-export function joinServer({ port, protocol, ids, name = 'Cubit', log = () => {} }) {
+export function joinServer({ port, protocol, ids, name = 'Cubit', log = () => {}, seen = () => {} }) {
   const uuid = offlineUuid(name);
   return new Promise((resolve, reject) => {
     const socket = net.connect(port, '127.0.0.1');
@@ -161,7 +163,9 @@ export function joinServer({ port, protocol, ids, name = 'Cubit', log = () => {}
       log('in play');
       if (!settled) {
         settled = true;
-        resolve({ uuid, close: () => socket.end() });
+        // The main hand, the first such action, looking straight ahead.
+        const use = () => send(ids.play.serverbound.use_item, Buffer.concat([varint(0), varint(1), Buffer.alloc(8)]));
+        resolve({ uuid, close: () => socket.end(), use });
       }
     };
     const onPacket = (id, data) => {
@@ -185,6 +189,7 @@ export function joinServer({ port, protocol, ids, name = 'Cubit', log = () => {}
         }
         return;
       }
+      if (state === 'play') seen(data);
       // Before 1.20.2 there is no table: keep-alives where the protocol is known, else nothing, which a stay under 30 seconds needs not.
       if (!ids) {
         const k = PLAY_KEEP_ALIVE[protocol];

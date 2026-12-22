@@ -9,6 +9,7 @@ use cubit_chunk::BlockState;
 use cubit_nbt::{Compound, Tag};
 use cubit_registry::PlacedBlockEntity;
 
+use crate::map_items::{MapNumbers, settle};
 use crate::transform::Transform;
 
 /// A position of the box the world had no block for: a chunk the game had
@@ -209,12 +210,8 @@ impl Clipboard {
         self.block_entities.len()
     }
 
-    fn index(&self, [x, y, z]: [i32; 3]) -> Option<usize> {
-        let [sx, sy, sz] = self.size.map(|s| i32::try_from(s).unwrap_or(i32::MAX));
-        if !(0..sx).contains(&x) || !(0..sy).contains(&y) || !(0..sz).contains(&z) {
-            return None;
-        }
-        usize::try_from((i64::from(y) * i64::from(sz) + i64::from(z)) * i64::from(sx) + i64::from(x)).ok()
+    fn index(&self, local: [i32; 3]) -> Option<usize> {
+        index_in(self.size, local)
     }
 
     /// The block at a local position; `None` outside the box and where the
@@ -347,6 +344,15 @@ impl Clipboard {
     pub fn pasted_size(&self, transform: Transform) -> [u32; 3] {
         transform.size(self.size)
     }
+}
+
+/// A local position's place in a box of `size`; `None` outside it.
+fn index_in(size: [u32; 3], [x, y, z]: [i32; 3]) -> Option<usize> {
+    let [sx, sy, sz] = size.map(|s| i32::try_from(s).unwrap_or(i32::MAX));
+    if !(0..sx).contains(&x) || !(0..sy).contains(&y) || !(0..sz).contains(&z) {
+        return None;
+    }
+    usize::try_from((i64::from(y) * i64::from(sz) + i64::from(z)) * i64::from(sx) + i64::from(x)).ok()
 }
 
 /// Air of any kind, which a paste can leave out.
@@ -533,6 +539,17 @@ impl Clipboard {
         bedrock: bool,
         owner: Option<cubit_bedrock::states::Owner>,
     ) -> (Clipboard, Translation) {
+        self.for_world_with(target, bedrock, owner, None)
+    }
+
+    /// The same, the maps its map items show going along where `maps` are given.
+    pub(crate) fn for_world_with(
+        &self,
+        target: i32,
+        bedrock: bool,
+        owner: Option<cubit_bedrock::states::Owner>,
+        maps: Option<&MapNumbers>,
+    ) -> (Clipboard, Translation) {
         let mut pets = cubit_bedrock::convert::Pets { owner, tamed: 0 };
         let carried = |e: &Compound| e.get_str("id") == Some(cubit_bedrock::BEDROCK_ENTITY);
         let carried_block = |e: &Compound| e.get_str("id") == Some(cubit_bedrock::BEDROCK_BLOCK_ENTITY);
@@ -544,6 +561,7 @@ impl Clipboard {
                 return (clip, t);
             }
             t.converted_blocks = clip.block_entities_to_bedrock(&mut lost);
+            let frames = clip.frames_to_bedrock(&mut lost);
             let mut out = Vec::new();
             let mut converted = 0;
             for e in &clip.entities {
@@ -554,23 +572,120 @@ impl Clipboard {
                 }
             }
             clip.entities = out;
-            t.converted = converted;
+            clip.settle_maps(maps, &mut lost);
+            t.converted = converted + frames;
             t.tamed = pets.tamed;
             add_lost(&mut t, lost);
             return (clip, t);
         }
-        if !self.entities.iter().any(carried) && !self.block_entities.iter().any(|(_, c)| carried_block(c)) {
+        let framed = self.palette.iter().any(cubit_bedrock::frames::is_bedrock_frame);
+        if !framed
+            && !self.entities.iter().any(carried)
+            && !self.block_entities.iter().any(|(_, c)| carried_block(c))
+        {
             return self.for_version(target);
         }
         let mut java = self.clone();
-        let converted = to_java(&self.entities, &mut java.entities, &mut pets, &mut lost);
+        let frames = java.frames_to_java(&mut lost);
+        let entities = std::mem::take(&mut java.entities);
+        let converted = frames + to_java(&entities, &mut java.entities, &mut pets, &mut lost);
         let converted_blocks = java.block_entities_to_java(&mut lost);
+        java.settle_maps(maps, &mut lost);
         let (clip, mut t) = java.for_version(target);
         t.converted = converted;
         t.converted_blocks = converted_blocks;
         t.tamed = pets.tamed;
         add_lost(&mut t, lost);
         (clip, t)
+    }
+
+    /// Its Java item frames (of Java 26.3's form) as Bedrock's blocks with
+    /// what they hold; one in a place Bedrock has no room for a frame is
+    /// named. Returns how many became blocks.
+    fn frames_to_bedrock(&mut self, lost: &mut Vec<String>) -> usize {
+        let (frames, others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.entities).into_iter().partition(cubit_bedrock::frames::is_java_frame);
+        self.entities = others;
+        let mut converted = 0;
+        for frame in &frames {
+            let place = cubit_bedrock::frames::place_of(frame);
+            let local = place.map(|p| [0, 1, 2].map(|i| p[i] - self.origin[i]));
+            let room = local
+                .and_then(|l| self.index(l))
+                .filter(|_| local.is_some_and(|l| self.block(l).is_none_or(is_air)));
+            let (Some(at), Some(local), Some(index)) = (place, local, room) else {
+                lost.push(
+                    "item frame in a block or beside another, where Bedrock has room for none".to_owned(),
+                );
+                continue;
+            };
+            let (state, record) = cubit_bedrock::frames::bedrock_frame(frame, lost);
+            let Some(slot) = self.slot_of(state) else { continue };
+            self.indices[index] = slot;
+            let mut w = Compound::new();
+            w.insert("id", Tag::String(cubit_bedrock::BEDROCK_BLOCK_ENTITY.into()));
+            for (k, v) in ["x", "y", "z"].into_iter().zip(at) {
+                w.insert(k, Tag::Int(v));
+            }
+            w.insert("bedrock", Tag::Compound(record));
+            self.block_entities.push((local, w));
+            converted += 1;
+        }
+        converted
+    }
+
+    /// Its Bedrock item frames as Java's entities (of Java 26.3's form), air
+    /// where they were. Returns how many there were.
+    pub(crate) fn frames_to_java(&mut self, lost: &mut Vec<String>) -> usize {
+        let frames: Vec<bool> = self.palette.iter().map(cubit_bedrock::frames::is_bedrock_frame).collect();
+        if !frames.contains(&true) {
+            return 0;
+        }
+        let Some(air) = self.slot_of(BlockState::new("minecraft:air")) else { return 0 };
+        let mut records: HashMap<[i32; 3], Compound> = HashMap::new();
+        self.block_entities.retain(|(local, c)| {
+            let frame = self
+                .indices
+                .get(index_in(self.size, *local).unwrap_or(usize::MAX))
+                .is_some_and(|i| frames.get(usize::from(*i)) == Some(&true));
+            if frame && let Some(b) = c.get_compound("bedrock") {
+                records.insert(*local, b.clone());
+            }
+            !frame
+        });
+        let [sx, _, sz] = self.size.map(|s| s as usize);
+        let mut converted = 0;
+        for i in 0..self.indices.len() {
+            let slot = usize::from(self.indices[i]);
+            if frames.get(slot) != Some(&true) {
+                continue;
+            }
+            let local = [i % sx, i / sx / sz, i / sx % sz].map(|v| i32::try_from(v).unwrap_or(0));
+            let at = [0, 1, 2].map(|n| self.origin[n] + local[n]);
+            let mut frame =
+                cubit_bedrock::frames::java_frame(&self.palette[slot], records.get(&local), at, lost);
+            crate::entity::give_uuid(&mut frame, cubit_bedrock::JAVA_DOCUMENT_VERSION);
+            self.entities.push(frame);
+            self.indices[i] = air;
+            converted += 1;
+        }
+        converted
+    }
+
+    /// A state's place in the palette, added where it is new; `None` where
+    /// the palette is full.
+    fn slot_of(&mut self, state: BlockState) -> Option<u16> {
+        let at = self.palette.iter().position(|s| *s == state).unwrap_or_else(|| {
+            self.palette.push(state);
+            self.palette.len() - 1
+        });
+        u16::try_from(at).ok().filter(|i| *i != NOTHING)
+    }
+
+    fn settle_maps(&mut self, maps: Option<&MapNumbers>, lost: &mut Vec<String>) {
+        for c in self.entities.iter_mut().chain(self.block_entities.iter_mut().map(|(_, c)| c)) {
+            settle(c, maps, lost);
+        }
     }
 
     /// Its Java block entities (of Java 26.3's form) as Bedrock records
@@ -900,6 +1015,42 @@ mod tests {
 
     /// A 4 x 2 x 2 copy halved: the left cube a stone floor (a quarter of
     /// it, kept), the right cube a single glass block (an eighth, air).
+    #[test]
+    fn item_frames_are_entities_in_java_and_blocks_in_bedrock() {
+        let v = cubit_bedrock::JAVA_DOCUMENT_VERSION;
+        let frame = |x: i32, item: &str| {
+            let Ok(Tag::Compound(c)) = cubit_nbt::snbt::parse(&format!(
+                r#"{{id: "minecraft:item_frame", UUID: [I; {x}, 2, 3, 4], Pos: [{x}.5d, 70.5d, 9.03d], block_pos: [I; {x}, 70, 9], Facing: 3b, ItemRotation: 2b, Item: {{id: "minecraft:{item}", count: 1}}}}"#
+            )) else {
+                unreachable!()
+            };
+            c
+        };
+        let palette = ["minecraft:air", "minecraft:stone"].map(BlockState::new).into();
+        // A place of stone, where Bedrock has no room for a frame.
+        let clip = Clipboard::new(
+            [3, 1, 1],
+            palette,
+            vec![0, 1, 0],
+            Vec::new(),
+            vec![frame(100, "clock"), frame(101, "apple")],
+            [100, 70, 9],
+            v,
+        );
+        let (bedrock, t) = clip.for_world(v, true, None);
+        assert_eq!(bedrock.block([0, 0, 0]).unwrap().name, "minecraft:frame");
+        assert_eq!(bedrock.block([1, 0, 0]).unwrap().name, "minecraft:stone");
+        assert_eq!((bedrock.entities().len(), bedrock.block_entity_list().len(), t.converted), (0, 1, 1));
+        assert!(t.data_lost.iter().any(|(w, n)| w.starts_with("item frame in a block") && *n == 1));
+        let (java, t) = bedrock.for_world(v, false, None);
+        assert_eq!(java.block([0, 0, 0]).unwrap().name, "minecraft:air");
+        assert!(java.block_entity_list().is_empty() && t.data_lost.is_empty(), "{:?}", t.data_lost);
+        let [back] = java.entities() else { panic!("{} entities", java.entities().len()) };
+        for key in ["block_pos", "Facing", "ItemRotation", "Item"] {
+            assert_eq!(back.get(key), frame(100, "clock").get(key), "{key}");
+        }
+    }
+
     #[test]
     fn a_reduced_copy_keeps_what_fills_a_quarter_of_each_cube() {
         let palette = vec![state("minecraft:air"), state("minecraft:stone"), state("minecraft:glass")];

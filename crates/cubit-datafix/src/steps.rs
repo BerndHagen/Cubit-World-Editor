@@ -44,13 +44,15 @@ const ITEM_RENAMES: [(&str, &str, i32); 7] = [
 ];
 
 /// Every rename with its release, oldest first: the item renames above and
-/// each block rename at the first block table that no longer has the old name.
+/// each block rename at the first block table with the new name but not the old.
 fn renames() -> Vec<(&'static str, &'static str, i32)> {
     let mut all: Vec<(&str, &str, i32)> =
         ITEM_RENAMES.iter().filter(|r| !r.0.contains("sweeping")).copied().collect();
     let tables: Vec<i32> = cubit_registry::table_versions().collect();
     for (old, new) in cubit_registry::RENAMES {
-        if let Some(&at) = tables.iter().find(|&&v| !cubit_registry::knows(v, old)) {
+        if let Some(&at) =
+            tables.iter().find(|&&v| cubit_registry::knows(v, new) && !cubit_registry::knows(v, old))
+        {
             all.push((old, new, at));
         }
     }

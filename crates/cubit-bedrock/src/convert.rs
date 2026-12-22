@@ -301,6 +301,12 @@ pub fn java_stack(b: &Compound, left_out: &mut Vec<String>) -> Option<Compound> 
                         components.insert("minecraft:writable_book_content", Tag::Compound(book));
                     }
                 }
+                // Which map it shows, by Bedrock's id: whoever brings the item into a world numbers it.
+                ("map_uuid", Tag::Long(id)) => {
+                    components.insert("minecraft:map_id", Tag::Long(*id));
+                }
+                // Of a map: whether players are drawn on it, and what the game does as it is first held.
+                (other, _) if other.starts_with("map_") => {}
                 ("title" | "author" | "generation" | "xuid" | "id", _) if tag.contains_key("pages") => {}
                 (other, _) => left_out.push(format!("item tag {other}")),
             }
@@ -311,6 +317,10 @@ pub fn java_stack(b: &Compound, left_out: &mut Vec<String>) -> Option<Compound> 
     }
     Some(out)
 }
+
+/// How far apart the Bedrock ids of Java's maps are: a map takes one for
+/// each of its five scales.
+pub const MAP_IDS: i64 = 5;
 
 /// A Java stack (of the form of Java 26.3) as a Bedrock stack, the item a
 /// new stack of it as the game stores one; `None` for an item Bedrock has
@@ -439,6 +449,13 @@ pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compoun
                             "generation",
                             Tag::Int(i32::try_from(book.get_i64("generation").unwrap_or(0)).unwrap_or(0)),
                         );
+                    }
+                }
+                // Which map it shows, as an id [`MAP_IDS`] apart: whoever brings the item into a world settles it.
+                "minecraft:map_id" => {
+                    if let Some(n) = v.as_i64() {
+                        tag.insert("map_display_players", Tag::Byte(1));
+                        tag.insert("map_uuid", Tag::Long(n * MAP_IDS + 1));
                     }
                 }
                 other => left_out.push(format!("item component {other}")),

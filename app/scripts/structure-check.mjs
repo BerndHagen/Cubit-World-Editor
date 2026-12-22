@@ -79,6 +79,8 @@ try {
   const opened = await notice(page);
   check('Ctrl+O, Browse other files opens the file and says what it holds', /Opened top\.nbt: 7 x 5 x 8, [\d.,]+ blocks/.test(opened), opened);
   check('It starts pasting', (await page.getByRole('button', { name: 'Paste' }).getAttribute('aria-pressed')) === 'true');
+  // The core works out how the copy fits this world after the file is open.
+  await page.getByText(/^Made in Minecraft/).waitFor({ timeout: 15000 }).catch(() => {});
   const clip = (await page.locator('[aria-labelledby="edit-clipboard"]').innerText()).replace(/\s+/g, ' ');
   check('The clipboard names the file', /7 x 5 x 8 from top\.nbt/.test(clip), clip);
   check('It names the release the file is from and this world\'s', /Made in Minecraft 1\.16\.5; this world is 1\.21\.11\. Every block keeps its form\./.test(clip), clip);

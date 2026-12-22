@@ -556,7 +556,7 @@ impl Clipboard {
         let mut lost: Vec<String> = Vec::new();
         if bedrock {
             // Since that form items only gained kinds, which Bedrock may have.
-            let (mut clip, mut t) = self.for_version_with_data(target, self.data_version.min(target));
+            let (mut clip, mut t) = self.for_version_with_data(target, self.data_version.min(target), true);
             if clip.entities.iter().all(carried) && clip.block_entities.iter().all(|(_, c)| carried_block(c))
             {
                 return (clip, t);
@@ -795,18 +795,19 @@ impl Clipboard {
     /// that has none at the target is dropped, as the game's upgrade drops
     /// it (beds since 26.2).
     pub fn for_version(&self, target: i32) -> (Clipboard, Translation) {
-        self.for_version_with_data(target, self.data_version)
+        self.for_version_with_data(target, self.data_version, false)
     }
 
     /// [`Clipboard::for_version`], its entities, block entities and items
     /// taken for data of version `from`.
-    fn for_version_with_data(&self, target: i32, from: i32) -> (Clipboard, Translation) {
+    fn for_version_with_data(&self, target: i32, from: i32, bedrock: bool) -> (Clipboard, Translation) {
         let mut translation = Translation::default();
         let mut palette: Vec<BlockState> = Vec::with_capacity(self.palette.len());
         let mut remap: Vec<u16> = Vec::with_capacity(self.palette.len());
         let mut unknown_slots: Vec<bool> = Vec::with_capacity(self.palette.len());
         for state in &self.palette {
-            match state_between(state, self.data_version, target) {
+            let has = |s: &BlockState| !bedrock || cubit_registry::bedrock::has_block(s);
+            match state_between(state, self.data_version, target).filter(has) {
                 Some(s) => {
                     if &s != state {
                         translation.changed += 1;

@@ -2,7 +2,9 @@
 //! chunks, in a file for each number the map items name.
 //!
 //! The numbers stay, so every map item shows what it showed. A colour an
-//! older version cannot draw becomes the closest it has.
+//! older version cannot draw becomes the closest it has. A map of a dimension
+//! the new world does not have, such as one a server added, stays the picture
+//! it is: it is locked, or the game would draw the Overworld over it.
 //!
 //! Between the editions each map is drawn anew: Bedrock keeps red, green and
 //! blue where Java keeps the number of a colour. The colours of both are the
@@ -117,17 +119,17 @@ impl Map {
         })
     }
 
-    /// The `data` of its file at `version`; `None` where that version has no such dimension.
-    fn write(&self, version: i32) -> Result<Option<Compound>> {
+    /// The `data` of its file at `version`.
+    fn write(&self, version: i32) -> Result<Compound> {
         let mut c = Compound::new();
+        let known = self.known_to(Target::Java(version));
         let dimension = if version >= V1_16 {
             Tag::String(self.dimension.as_str().into())
         } else {
             match self.dimension.as_str() {
-                "minecraft:overworld" => Tag::Int(0),
                 "minecraft:the_nether" => Tag::Int(-1),
                 "minecraft:the_end" => Tag::Int(1),
-                _ => return Ok(None),
+                _ => Tag::Int(0),
             }
         };
         c.insert("dimension", dimension);
@@ -139,7 +141,7 @@ impl Map {
         for (key, on) in [
             ("trackingPosition", self.tracking),
             ("unlimitedTracking", self.unlimited),
-            ("locked", self.locked),
+            ("locked", self.locked || !known),
         ] {
             c.insert(key, Tag::Byte(i8::from(on)));
         }
@@ -174,7 +176,15 @@ impl Map {
             Tag::Compound(e)
         });
         c.insert("frames", super::list(frames.collect())?);
-        Ok(Some(c))
+        Ok(c)
+    }
+
+    /// Whether the new world has the dimension it shows.
+    fn known_to(&self, target: Target) -> bool {
+        matches!(
+            self.dimension.as_str(),
+            "minecraft:overworld" | "minecraft:the_nether" | "minecraft:the_end"
+        ) || matches!(target, Target::Java(version) if version >= V1_16)
     }
 }
 
@@ -224,20 +234,16 @@ pub(super) fn read_maps(world: &Path) -> Result<(Maps, Vec<String>)> {
     Ok((maps, unreadable))
 }
 
-/// Writes maps into a Java world of `version`; returns how many it took.
-pub(super) fn write_maps(world: &Path, maps: &[(i64, Map)], last: i64, version: i32) -> Result<u64> {
+/// Writes maps into a Java world of `version`.
+pub(super) fn write_maps(world: &Path, maps: &[(i64, Map)], last: i64, version: i32) -> Result<()> {
     let file = |c: Compound| {
         let mut doc = Compound::new();
         doc.insert("data", Tag::Compound(c));
         doc.insert("DataVersion", Tag::Int(version));
         NamedTag::new(Tag::Compound(doc))
     };
-    let mut written = 0;
     for (number, map) in maps {
-        if let Some(c) = map.write(version)? {
-            write_gz(&world.join(map_file(*number, version)), &file(c))?;
-            written += 1;
-        }
+        write_gz(&world.join(map_file(*number, version)), &file(map.write(version)?))?;
     }
     let last = maps.iter().map(|(n, _)| *n).fold(last, i64::max);
     if last >= 0 {
@@ -248,7 +254,7 @@ pub(super) fn write_maps(world: &Path, maps: &[(i64, Map)], last: i64, version: 
         c.insert("map", Tag::Int(last));
         write_gz(&world.join(last_file(version)), &file(c))?;
     }
-    Ok(written)
+    Ok(())
 }
 
 /// The last map number a Java world gave out; -1 for none.
@@ -285,32 +291,33 @@ impl Carried {
             return Ok(Self { maps, last: -1, unreadable, numbers: Some(MapNumbers::ToJava(numbers)) });
         }
         let (maps, unreadable) = read_maps(source)?;
-        let numbers = (target == Target::Bedrock).then(|| {
-            let there = maps.iter().filter(|(_, m)| m.bedrock_dimension().is_some()).map(|(n, _)| *n);
-            MapNumbers::ToBedrock(there.collect())
-        });
+        let numbers = (target == Target::Bedrock)
+            .then(|| MapNumbers::ToBedrock(maps.iter().map(|(n, _)| *n).collect()));
         Ok(Self { maps, last: last_number(source), unreadable, numbers })
     }
 
     /// Writes them into the new world; returns notes on them.
     pub(super) fn write(&self, world: &Path, target: Target) -> Result<Vec<String>> {
         let mut notes = Vec::new();
-        let written = match target {
+        match target {
             Target::Java(version) => write_maps(world, &self.maps, self.last, version)?,
             Target::Bedrock => {
                 if self.maps.iter().any(|(_, m)| !m.banners.is_empty()) {
                     notes.push("The banners marked on maps are left out: Bedrock marks none.".to_owned());
                 }
-                write_bedrock_maps(world, &self.maps)?
+                write_bedrock_maps(world, &self.maps)?;
             }
-        };
-        if written > 0 {
-            let numbers = if self.numbers.is_none() { ", under the same numbers" } else { "" };
-            notes.push(format!("{} converted{numbers}.", counted(written)));
         }
-        let left = self.maps.len() as u64 - written;
-        if left > 0 {
-            notes.push(format!("{} of dimensions the new world does not have left out.", counted(left)));
+        if !self.maps.is_empty() {
+            let numbers = if self.numbers.is_none() { ", under the same numbers" } else { "" };
+            notes.push(format!("{} converted{numbers}.", counted(self.maps.len() as u64)));
+        }
+        let locked = self.maps.iter().filter(|(_, m)| !m.locked && !m.known_to(target)).count() as u64;
+        if locked > 0 {
+            notes.push(format!(
+                "{} of dimensions the new world does not have locked, to keep what they show.",
+                counted(locked)
+            ));
         }
         if !self.unreadable.is_empty() {
             let named = self.unreadable.iter().take(5).map(String::as_str).collect::<Vec<_>>().join(", ");
@@ -330,12 +337,11 @@ const BEDROCK_KEY: &str = "map_";
 const NO_PARENT: i64 = -1;
 
 impl Map {
-    fn bedrock_dimension(&self) -> Option<i8> {
+    fn bedrock_dimension(&self) -> i8 {
         match self.dimension.as_str() {
-            "minecraft:overworld" => Some(0),
-            "minecraft:the_nether" => Some(1),
-            "minecraft:the_end" => Some(2),
-            _ => None,
+            "minecraft:the_nether" => 1,
+            "minecraft:the_end" => 2,
+            _ => 0,
         }
     }
 
@@ -375,8 +381,9 @@ impl Map {
     /// Its record in a Bedrock world, and those of the larger maps around
     /// it, blank, which the game makes with each map and turns to when it is
     /// made to show more.
-    fn bedrock_records(&self, id: i64) -> Option<Vec<(i64, Compound)>> {
-        let dimension = self.bedrock_dimension()?;
+    fn bedrock_records(&self, id: i64) -> Vec<(i64, Compound)> {
+        let dimension = self.bedrock_dimension();
+        let locked = self.locked || !self.known_to(Target::Bedrock);
         let record = |id: i64, scale: i8, center: [i32; 2], colors: Vec<i8>| {
             let own = scale == self.scale;
             let byte = |on: bool| Tag::Byte(i8::from(on && own));
@@ -387,7 +394,7 @@ impl Map {
             c.insert("fullyExplored", Tag::Byte(0));
             c.insert("height", Tag::Short(128));
             c.insert("mapId", Tag::Long(id));
-            c.insert("mapLocked", byte(self.locked));
+            c.insert("mapLocked", byte(locked));
             c.insert("parentMapId", Tag::Long(if scale < 4 { id + 1 } else { NO_PARENT }));
             c.insert("scale", Tag::Byte(scale));
             c.insert("unlimitedTracking", byte(self.unlimited));
@@ -410,24 +417,21 @@ impl Map {
             });
             out.push(record(id + n, scale, center, vec![0; PIXELS * 4]));
         }
-        Some(out)
+        out
     }
 }
 
-fn write_bedrock_maps(world: &Path, maps: &Maps) -> Result<u64> {
+fn write_bedrock_maps(world: &Path, maps: &Maps) -> Result<()> {
     let mut made = bedrock_error(cubit_bedrock::World::open(world))?;
-    let mut written = 0;
     for (number, map) in maps {
-        let Some(records) = map.bedrock_records(bedrock_id(*number)) else { continue };
-        let changes = records.into_iter().map(|(id, c)| {
+        let changes = map.bedrock_records(bedrock_id(*number)).into_iter().map(|(id, c)| {
             let bytes = cubit_nbt::to_vec(&NamedTag::new(Tag::Compound(c)), Flavor::Bedrock)
                 .map_err(|e| error(e.to_string()))?;
             Ok(cubit_leveldb::Change::Put(format!("{BEDROCK_KEY}{id}").into_bytes(), bytes))
         });
         bedrock_error(made.db.write(&changes.collect::<Result<Vec<_>>>()?))?;
-        written += 1;
     }
-    Ok(written)
+    Ok(())
 }
 
 /// Whether a record has a map's colours, none of them drawn.
@@ -507,22 +511,19 @@ mod tests {
 
     #[test]
     fn a_map_is_kept_as_each_version_keeps_it() {
-        let old = map().write(1976).unwrap().unwrap();
+        let old = map().write(1976).unwrap();
         assert_eq!(old.get("dimension"), Some(&Tag::Int(-1)));
         let banner = compound_list(&old, "banners").next().unwrap();
         assert_eq!(banner.get_str("Name"), Some("\"Home\""));
         assert_eq!(banner.get_compound("Pos").and_then(|p| p.get_i64("Y")), Some(70));
-        let mid = map().write(4189).unwrap().unwrap();
+        let mid = map().write(4189).unwrap();
         let banner = compound_list(&mid, "banners").next().unwrap();
         assert_eq!((banner.get_str("name"), banner.get_str("color")), (Some("\"Home\""), Some("red")));
         assert_eq!(banner.get("pos"), Some(&Tag::IntArray(vec![1, 70, -3])));
         for version in [1976, 2586, 3337, 4189, 5023] {
-            let c = map().write(version).unwrap().unwrap();
+            let c = map().write(version).unwrap();
             let back = Map::read(&c, version).unwrap();
-            assert_eq!(
-                back.write(5141).unwrap().unwrap().get("banners"),
-                map().write(5141).unwrap().unwrap().get("banners")
-            );
+            assert_eq!(back.write(5141).unwrap().get("banners"), map().write(5141).unwrap().get("banners"));
             assert_eq!((back.center, back.scale, back.locked), ([64, -192], 2, true));
             assert_eq!(back.frames[0].entity, 7);
             assert_eq!(back.pixels[5] == 59 * 4 + 2, version >= 2724, "{version}");
@@ -530,12 +531,18 @@ mod tests {
         }
         let mut far = map();
         far.dimension = "mod:moon".to_owned();
-        assert!(far.write(1976).unwrap().is_none() && far.write(2586).unwrap().is_some());
+        far.locked = false;
+        // Where that is no dimension it stays the picture it is.
+        let (old, new) = (far.write(1976).unwrap(), far.write(2586).unwrap());
+        assert_eq!((old.get("dimension"), old.get_i64("locked")), (Some(&Tag::Int(0)), Some(1)));
+        assert_eq!((new.get_str("dimension"), new.get_i64("locked")), (Some("mod:moon"), Some(0)));
+        let record = &far.bedrock_records(1)[0].1;
+        assert_eq!((record.get_i64("dimension"), record.get_i64("mapLocked")), (Some(0), Some(1)));
     }
 
     #[test]
     fn a_map_goes_to_bedrock_and_back() {
-        let records = map().bedrock_records(bedrock_id(3)).unwrap();
+        let records = map().bedrock_records(bedrock_id(3));
         // Itself of scale 2, and the blank ones of 3 and 4 around it, centred as the server centres them.
         assert_eq!(records.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [16, 17, 18]);
         assert_eq!(records[2].1.get_i64("parentMapId"), Some(-1));
@@ -545,7 +552,7 @@ mod tests {
         // As the server made them around a map at -320, 192 of scale 2.
         let mut game = map();
         game.center = [-320, 192];
-        let records = game.bedrock_records(1).unwrap();
+        let records = game.bedrock_records(1);
         let center = |i: usize| ["xCenter", "zCenter"].map(|k| records[i].1.get_i64(k).unwrap());
         assert_eq!((center(1), center(2)), ([-576, 448], [-1088, 960]));
     }

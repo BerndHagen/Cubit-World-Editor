@@ -42,7 +42,7 @@ try {
     byBlock.get(id).push({ props: Object.fromEntries((props ?? '').split(',').filter(Boolean).map((p) => p.split('='))), value });
   }
   const bits = (id, n = 0) => parseInt(byBlock.get(id)[n].value, 16);
-  if ((bits('minecraft:stone') & 0x7ff) !== 0x7ff || bits('minecraft:air') !== 0 || !(bits('minecraft:oak_leaves') & 0x1000)) throw new Error('the tool is not reading the game right');
+  if ((bits('minecraft:stone') & 0x7ff) !== 0x7ff || bits('minecraft:air') !== 0 || !(bits('minecraft:oak_leaves') & 0x1000) || !(bits('minecraft:oak_planks') & 0x2000) || bits('minecraft:stone') & 0x2000) throw new Error('the tool is not reading the game right');
   const lines = [...byBlock].sort(([a], [b]) => a.localeCompare(b)).flatMap(([id, states]) => blockLines(id, states));
   const out = path.join(repo, 'crates', 'cubit-registry', 'data', `${dataVersion}.sides.txt`);
   writeFileSync(out, [

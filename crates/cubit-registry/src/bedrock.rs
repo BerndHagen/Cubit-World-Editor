@@ -246,12 +246,17 @@ pub fn bedrock_state(java: &BlockState) -> Option<BedrockState> {
 
 /// Whether the game has a Bedrock block the tables name: a few it does not
 /// (`data/bedrock-<version>.not-in-game.txt`, asked of the game by
-/// `tools/registry/bedrock-known.mjs`), such as the double wool and concrete
-/// slabs, which the mappings name for Java blocks Bedrock has only behind an
-/// experiment. Cubit does not write those.
+/// `tools/registry/bedrock-known.mjs`), a moving piston's block, which stands
+/// only while it moves, and `unknown`, which the mappings give for Java's
+/// test blocks. Cubit does not write those.
 pub fn in_game(name: &str) -> bool {
     static TABLE: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
     !TABLE.get_or_init(|| NOT_IN_GAME.lines().filter(|l| !l.is_empty()).collect()).contains(name)
+}
+
+/// Whether Bedrock has a block for a Java state of the tables' form.
+pub fn has_block(java: &BlockState) -> bool {
+    bedrock_state(&crate::complete(java, JAVA_DATA_VERSION)).is_some_and(|b| in_game(b.name))
 }
 
 /// Whether a Bedrock block keeps the water it is placed in, in its
@@ -954,14 +959,12 @@ mod tests {
             }
         }
         assert_eq!(same, 17_832, "each Bedrock state reads back as exactly one Java state");
-        // Those the game does not have are few: the double wool and concrete slabs, the end gateway, a moving
-        // piston, and "unknown", which the mappings give for Java's test blocks.
+        // Commands keep back the end gateway and the double slabs of wool and concrete, but the game has them.
         let missing: std::collections::BTreeSet<&str> =
             all.iter().filter_map(bedrock_state).map(|b| b.name).filter(|n| !in_game(n)).collect();
-        assert_eq!(missing.len(), 35, "{missing:?}");
-        assert!(
-            missing.contains("minecraft:magenta_wool_double_slab") && in_game("minecraft:magenta_wool_slab")
-        );
+        assert_eq!(missing.into_iter().collect::<Vec<_>>(), ["minecraft:moving_block", "minecraft:unknown"]);
+        assert!(!has_block(&"minecraft:test_block".parse().unwrap()));
+        assert!(has_block(&"minecraft:magenta_wool_slab[type=double]".parse().unwrap()));
     }
 
     /// As the game judged them (tools/registry/bedrock-heights.mjs), and as its own worlds store them.

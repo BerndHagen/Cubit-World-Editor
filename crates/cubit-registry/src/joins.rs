@@ -1,6 +1,6 @@
 //! The shapes blocks take from the blocks beside them: fences, panes and
 //! walls that join, the corners of stairs, where redstone and tripwire lead,
-//! double chests.
+//! double chests, the blocks fire clings to.
 //!
 //! The game works these out as a block is placed or its neighbours change,
 //! and since 1.13 stores them (Bedrock since some way into 1.26). An older
@@ -31,6 +31,7 @@ const COVERS_NORTH: u16 = 1 << 6;
 const CONDUCTOR: u16 = 1 << 10;
 const SIGNAL: u16 = 1 << 11;
 const JOINS_NOTHING: u16 = 1 << 12;
+const BURNS: u16 = 1 << 13;
 
 /// The version whose blocks the table has.
 const TABLE_VERSION: i32 = 5023;
@@ -142,6 +143,7 @@ pub fn joins(name: &str) -> bool {
                 | "minecraft:mycelium"
                 | "minecraft:pumpkin_stem"
                 | "minecraft:melon_stem"
+                | "minecraft:fire"
         )
 }
 
@@ -305,6 +307,13 @@ impl<'a> View<'_, 'a> {
                     matches!(n, "minecraft:snow" | "minecraft:snow_block" | "minecraft:powder_snow")
                 };
                 Cow::Owned(with(state, &[("snowy", yes(self.named(up(at), snow)))]))
+            }
+            // On ground that holds or feeds it fire stands; elsewhere it clings to what burns around it.
+            "minecraft:fire" => {
+                let burns = |p: [i32; 3]| self.sides(p) & BURNS != 0;
+                let ground = self.sides(down(at)) & (STURDY_UP | BURNS) != 0;
+                let sides = four([0, 1, 2, 3].map(|w| !ground && burns(step(at, w))));
+                Cow::Owned(with(&sides, &[("up", yes(!ground && burns(up(at))))]))
             }
             _ if self.flattened && is_chest(name) => {
                 let Some(f) = facing(state).filter(|_| state.property("type") == Some("single")) else {
@@ -552,6 +561,19 @@ mod tests {
         assert_eq!(middle(THEN, &other).property("type"), Some("single"));
         let s = middle(THEN, &[([0, 0, 0], "melon_stem[age=7]"), ([0, 0, 1], "melon")]);
         assert_eq!(s, "minecraft:attached_melon_stem[facing=south]".parse().unwrap());
+    }
+
+    #[test]
+    fn fire_clings_to_what_burns() {
+        let wall =
+            [([0, 0, 0], "fire"), ([1, 0, 0], "oak_planks"), ([0, 0, 1], "stone"), ([0, 1, 0], "oak_log")];
+        let f = middle(THEN, &wall);
+        assert_eq!((sides_of(&f), f.property("up")), (["false", "true", "false", "false"], Some("true")));
+        // On sturdy ground, and on ground that burns, it stands.
+        for ground in ["netherrack", "oak_leaves"] {
+            let f = middle(THEN, &[wall[0], wall[1], wall[3], ([0, -1, 0], ground)]);
+            assert_eq!((sides_of(&f), f.property("up")), (["false"; 4], Some("false")), "{ground}");
+        }
     }
 
     #[test]

@@ -4,8 +4,10 @@
 //   crates/cubit-registry/data/bedrock-<bedrock version>.not-in-game.txt
 //     A Bedrock block name per line that the Bedrock Dedicated Server of the
 //     corpus rejects as unknown: the mappings name it (for a Java block
-//     Bedrock has only behind an experiment, or under another name), the
-//     game's commands do not.
+//     Bedrock has only under another name), the game does not. Commands keep
+//     back some it has, such as the end gateway and the double slabs of wool:
+//     a script sets each block they do not know, and it counts as missing
+//     where another stands there after.
 //   crates/cubit-registry/data/bedrock-<bedrock version>.holds-water.txt
 //     A Bedrock block name per line that keeps the water it is placed in,
 //     in its position's second layer, as the game places it.
@@ -26,7 +28,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { prepare, server, serverVersion } from '../gate/bedrock.mjs';
+import { prepare, scriptProbe, server, serverVersion, setByScript } from '../gate/bedrock.mjs';
 import { repo } from '../gate/lib.mjs';
 
 const BEDROCK = '1.26.70';
@@ -63,8 +65,13 @@ const command = (key) => {
     .join(',')}]`;
 };
 
-const { dir } = prepare(out, 'bedrock-known', version);
-const s = server(dir);
+const { dir, world } = prepare(out, 'bedrock-known', version);
+// The server makes the world first: the script goes into it.
+let s = server(dir);
+await s.until(/Server started/);
+await s.stop();
+scriptProbe(dir, world);
+s = server(dir);
 await s.until(/Server started/);
 // The chunk asked about, loaded and kept loaded.
 s.send('tickingarea add 0 0 0 0 0 0 known true');
@@ -73,16 +80,23 @@ for (let tries = 0; !/^Successfully found/.test(await s.command('testforblock 0 
   if (tries > 60) throw new Error('chunk 0 0 never loaded');
   await new Promise((r) => setTimeout(r, 2000));
 }
-const unknown = [];
+const hidden = [];
 for (const [name, key] of byName) {
   // Answered with the position (found or not), or with a syntax error that quotes it.
   const answer = await s.command(`testforblock 0 319 0 ${command(key)}`, 15000, /\b0[, ]319[, ]0\b/);
-  if (/Syntax error/i.test(answer)) unknown.push(name);
+  if (/Syntax error/i.test(answer)) hidden.push(name);
   else if (!/0,319,0/.test(answer)) throw new Error(`${name}: ${answer}`);
 }
+const unknown = [];
+for (const name of hidden) {
+  const now = await setByScript(s, [0, 319, 0], name);
+  if (now !== name || name === 'minecraft:unknown') unknown.push(name);
+}
+await setByScript(s, [0, 319, 0], 'minecraft:air');
+if (unknown.length === hidden.length && hidden.length > 2) throw new Error('the script sets no block');
 
 // ----- Which blocks keep the water they are placed in.
-const known = [...byName].filter(([name]) => !unknown.includes(name));
+const known = [...byName].filter(([name]) => !hidden.includes(name));
 const SIDE = Math.ceil(Math.sqrt(known.length));
 const cell = (i) => [16 + (i % SIDE) * 3, 300, 16 + Math.floor(i / SIDE) * 3];
 const far = cell(known.length - 1);

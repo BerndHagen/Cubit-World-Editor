@@ -302,7 +302,7 @@ export function scriptProbe(dir, world) {
   );
   writeFileSync(
     path.join(pack, 'scripts', 'main.js'),
-    `import { BiomeTypes, EnchantmentTypes, EntityTypes, ItemStack, ItemTypes, SignSide, system, world } from '@minecraft/server';
+    `import { BiomeTypes, BlockPermutation, EnchantmentTypes, EntityTypes, ItemStack, ItemTypes, SignSide, system, world } from '@minecraft/server';
 const itemIds = () => ItemTypes.getAll().map((t) => t.id).sort();
 const enchantmentTypes = () => EnchantmentTypes.getAll().sort((a, b) => (a.id < b.id ? -1 : 1));
 function playerReport(p) {
@@ -618,6 +618,19 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
     try { world.getDimension('overworld').getBlock({ x: +x, y: +y, z: +z }).getComponent('minecraft:record_player').setRecord(id); console.warn('CUBIT recorded ' + e.message); } catch (err) { console.warn('CUBIT recorded ' + e.message + ' error ' + err); }
     return;
   }
+  // 'x y z name': sets a block, those too that commands keep back, and names what stands there half a second later.
+  if (e.id === 'cubit:set') {
+    const [x, y, z, name] = e.message.split(' ');
+    const at = { x: Number(x), y: Number(y), z: Number(z) };
+    const key = 'CUBIT set ' + [x, y, z].join(',') + ' ';
+    try {
+      world.getDimension('overworld').setBlockPermutation(at, BlockPermutation.resolve(name));
+      system.runTimeout(() => console.warn(key + world.getDimension('overworld').getBlock(at)?.typeId), 10);
+    } catch (err) {
+      console.warn(key + 'error: ' + String(err));
+    }
+    return;
+  }
   if (e.id === 'cubit:block') {
     const [x, y, z] = e.message.split(' ').map(Number);
     const key = 'CUBIT block ' + e.message.replaceAll(' ', ',') + ' ';
@@ -670,6 +683,13 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
   writeFileSync(path.join(world, 'world_behavior_packs.json'), JSON.stringify([{ pack_id: uuid(1), version: [1, 0, 0] }]));
   const props = path.join(dir, 'server.properties');
   writeFileSync(props, readFileSync(props, 'utf8').replace(/content-log-console-output-enabled=\w+/, 'content-log-console-output-enabled=true'));
+}
+
+/** Sets a block by the script of {@link scriptProbe}, those too that commands keep back; what stands there after, or `error: ...`. */
+export async function setByScript(s, at, name) {
+  const key = `CUBIT set ${at.join(',')} `;
+  const line = await s.command(`scriptevent cubit:set ${at.join(' ')} ${name}`, 30000, new RegExp(key));
+  return line.slice(line.indexOf(key) + key.length).trim();
 }
 
 /** What the game says of the block at `at`, through {@link scriptProbe}: `{ type, item, name, slots, holds, piston }`. */

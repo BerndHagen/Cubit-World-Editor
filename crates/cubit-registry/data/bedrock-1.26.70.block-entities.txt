@@ -70,7 +70,7 @@ minecraft:dragon_head	minecraft:skull	{components: {}}	{BlockEntityVersion: 0, D
 minecraft:dragon_wall_head	minecraft:skull	{components: {}}	{BlockEntityVersion: 0, DoingAnimation: 0b, MouthTickCount: 0, Rotation: 0.0f, SkullType: -1b, id: "Skull"}
 minecraft:dropper	minecraft:dropper	{components: {}, Items: []}	{BlockEntityVersion: 0, Items: [], id: "Dropper"}
 minecraft:enchanting_table	minecraft:enchanting_table	{components: {}}	{BlockEntityVersion: 0, id: "EnchantTable", rott: -1.0031898f}
-minecraft:end_gateway	minecraft:end_gateway	{components: {}, Age: 0L}	-
+minecraft:end_gateway	minecraft:end_gateway	{components: {}, Age: 0L}	{id: "EndGateway", Age: 0, BlockEntityVersion: 0, EndGatewayBadPosChecked: 0b, ExitPortal: [0, 0, 0]}
 minecraft:end_portal	minecraft:end_portal	{components: {}}	{BlockEntityVersion: 0, id: "EndPortal"}
 minecraft:ender_chest	minecraft:ender_chest	{components: {}}	{BlockEntityVersion: 0, Findable: 0b, Items: [], id: "EnderChest"}
 minecraft:exposed_copper_chest	minecraft:chest	{components: {}, Items: []}	{BlockEntityVersion: 0, Findable: 0b, Items: [], id: "Chest"}

@@ -430,6 +430,16 @@ pub fn bedrock_block_entity(
             }
             handled.extend(["Items", "CookingTimes", "CookingTotalTimes"]);
         }
+        "EndGateway" => {
+            if let Some(age) = j.get_i64("Age") {
+                b.insert("Age", Tag::Int(i32::try_from(age).unwrap_or(i32::MAX)));
+            }
+            if let Some(Tag::IntArray(exit)) = j.get("exit_portal") {
+                b.insert("ExitPortal", list(exit.iter().map(|v| Tag::Int(*v)).collect(), TagKind::Int));
+            }
+            // Bedrock looks for ground around every exit, as Java does without ExactTeleport.
+            handled.extend(["Age", "exit_portal", "ExactTeleport"]);
+        }
         "DecoratedPot" => {
             if let Some(item) = j.get_compound("item").and_then(|s| bedrock_stack(s, left_out)) {
                 b.insert("item", Tag::Compound(item));
@@ -659,6 +669,21 @@ pub fn java_block_entity(
                 j.insert("RecordItem", Tag::Compound(record));
             }
             handled.extend(["RecordItem", "FinishedRecording", "TicksPlaying"]);
+        }
+        "EndGateway" => {
+            j.insert("Age", Tag::Long(b.get_i64("Age").unwrap_or(0)));
+            let exit: Vec<i32> = b
+                .get_list("ExitPortal")
+                .into_iter()
+                .flat_map(List::iter)
+                .filter_map(Tag::as_i64)
+                .filter_map(|v| i32::try_from(v).ok())
+                .collect();
+            // Three zeros: it leads nowhere yet.
+            if exit.len() == 3 && exit != [0, 0, 0] {
+                j.insert("exit_portal", Tag::IntArray(exit));
+            }
+            handled.extend(["Age", "ExitPortal", "EndGatewayBadPosChecked"]);
         }
         "Campfire" => {
             // Bedrock keeps no total cooking time; Java cooks an item whose
@@ -994,17 +1019,18 @@ mod tests {
         );
         assert!(b.is_some());
         assert_eq!(lost, ["minecraft:beehive bees"]);
+    }
+
+    #[test]
+    fn a_gateway_keeps_where_it_leads() {
         let mut lost = Vec::new();
         let gateway: BlockState = "minecraft:end_gateway".parse().unwrap();
-        assert!(
-            bedrock_block_entity(
-                &gateway,
-                &snbt(r#"{id: "minecraft:end_gateway", Age: 50L}"#),
-                [0, 0, 0],
-                &mut lost
-            )
-            .is_none()
-        );
-        assert_eq!(lost, ["minecraft:end_gateway, which Bedrock has not"]);
+        let j = snbt(r#"{id: "minecraft:end_gateway", Age: 5000L, exit_portal: [I; 1000, 75, -12]}"#);
+        let b = bedrock_block_entity(&gateway, &j, [96, 75, 0], &mut lost).unwrap();
+        let exit: Vec<i64> = b.get_list("ExitPortal").unwrap().iter().filter_map(Tag::as_i64).collect();
+        assert_eq!((b.get_i64("Age"), exit), (Some(5000), vec![1000, 75, -12]));
+        let back = java_block_entity(&gateway, &b, [96, 75, 0], &mut lost).unwrap();
+        assert_eq!(back.get("exit_portal"), j.get("exit_portal"));
+        assert_eq!((back.get_i64("Age"), lost.len()), (Some(5000), 0), "{lost:?}");
     }
 }

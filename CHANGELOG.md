@@ -2,6 +2,16 @@
 
 All notable changes to Cubit are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org/); until 1.0, a minor version may change how things work.
 
+## Unreleased
+
+### Fixed
+
+- Converting a world to Bedrock stopped with an error where it held an end gateway, a test block or a piston on the move. End gateways come along now, both ways, and lead where they led; the other two, which Bedrock does not have, are replaced and named in the report.
+- End gateways and double slabs of wool and concrete could not be set in Bedrock worlds: Cubit took them for blocks Bedrock does not have, as its commands refuse them. Copies hold them too; what Bedrock really lacks is left out of a paste and named.
+- Maps of a dimension the new world does not have, such as one a server added, were left out of conversions to Bedrock and to versions before 1.16, and hung empty in their frames. They keep their picture now, and are locked so the game does not draw other land over it.
+- Fire on walls and under ceilings in Java worlds from before 1.13 and in Bedrock worlds is drawn there; it was drawn on the floor. Checked against 400 fires the game's own server placed.
+- A script with very many brackets in one another took seconds to be refused.
+
 ## 0.3.0 - 2026-12-22
 
 Minecraft 26.4, the game's natural features as a brush, and conversions that keep maps and what sets items apart. If you play 26.4, you need this version: 0.2.0 shows no land in such a world.

@@ -25,6 +25,8 @@ const LONGEST: usize = 4_000;
 
 struct Parser<'a> {
     tokens: &'a [Token],
+    /// By token: where the bracket that opens there closes.
+    closing: Vec<Option<usize>>,
     i: usize,
     depth: usize,
     /// Whether `in` is the language's operator here: not in the head of a `for`.
@@ -44,10 +46,37 @@ struct Within {
     labels: Vec<(Rc<str>, bool)>,
 }
 
+/// Where each bracket closes, found once: looked for from each, a script of
+/// nothing but brackets would be read through again for every one.
+fn closing(tokens: &[Token]) -> Vec<Option<usize>> {
+    let mut found = vec![None; tokens.len()];
+    let mut open = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
+        match t.kind {
+            Kind::Sign("(" | "[" | "{") => open.push(i),
+            Kind::Sign(")" | "]" | "}") => {
+                if let Some(start) = open.pop() {
+                    found[start] = Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// The whole script, as the body of a function without parameters.
 pub(crate) fn parse(tokens: &[Token]) -> Result<Function> {
-    let mut p =
-        Parser { tokens, i: 0, depth: 0, allow_in: true, brackets: (0, 0), within: Within::default() };
+    let closing = closing(tokens);
+    let mut p = Parser {
+        tokens,
+        closing,
+        i: 0,
+        depth: 0,
+        allow_in: true,
+        brackets: (0, 0),
+        within: Within::default(),
+    };
     let mut body = Block::default();
     while p.kind() != &Kind::End {
         p.statement_into(&mut body)?;
@@ -693,21 +722,8 @@ impl Parser<'_> {
 
     /// Whether the brackets that open here close before `=>`.
     fn arrow_after_brackets(&self) -> bool {
-        let mut open = 0usize;
-        for (n, t) in self.tokens[self.i..].iter().enumerate() {
-            match t.kind {
-                Kind::Sign("(" | "[" | "{") => open += 1,
-                Kind::Sign(")" | "]" | "}") => {
-                    open = open.saturating_sub(1);
-                    if open == 0 {
-                        return self.ahead(n + 1) == &Kind::Sign("=>");
-                    }
-                }
-                Kind::End => return false,
-                _ => {}
-            }
-        }
-        false
+        let end = self.closing.get(self.i).copied().flatten();
+        end.is_some_and(|end| self.ahead(end - self.i + 1) == &Kind::Sign("=>"))
     }
 
     fn params(&mut self) -> Result<(Vec<Part>, Option<Pattern>)> {
@@ -1055,6 +1071,7 @@ impl Parser<'_> {
                 for tokens in &parts {
                     let mut p = Parser {
                         tokens,
+                        closing: closing(tokens),
                         i: 0,
                         depth: self.depth,
                         allow_in: true,

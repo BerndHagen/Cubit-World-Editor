@@ -479,7 +479,8 @@ impl Conversion<'_> {
     /// A state the target has for `state`, and the name of one it does not.
     fn fit(&self, state: &BlockState, dimension: Dimension) -> (BlockState, bool) {
         let (from, to) = (self.stage.world_version(), self.target.form());
-        if state_for_version(state, to).is_some() {
+        let has = |s: BlockState| self.target != Target::Bedrock || cubit_registry::bedrock::has_block(&s);
+        if state_for_version(state, to).is_some_and(has) {
             return (state.clone(), true);
         }
         let whole = cubit_registry::collision(state, from) == Collision::Full;

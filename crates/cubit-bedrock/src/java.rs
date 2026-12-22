@@ -36,7 +36,7 @@ pub struct JavaSection {
 /// Whether a Bedrock block, as stored, leaves unsaid how its Java form joins
 /// the blocks beside it: fences, panes and stairs before they kept it (late
 /// in 1.26), walls before 1.16, and redstone, tripwire, chorus and grass
-/// under snow always.
+/// under snow and fire always.
 pub fn unsaid(stored: &NamedTag, java: &BlockState) -> bool {
     let name = java.name.as_str();
     if !cubit_registry::joins::joins(name) {
@@ -56,6 +56,7 @@ pub fn unsaid(stored: &NamedTag, java: &BlockState) -> bool {
         name,
         "minecraft:redstone_wire"
             | "minecraft:tripwire"
+            | "minecraft:fire"
             | "minecraft:chorus_plant"
             | "minecraft:grass_block"
             | "minecraft:podzol"

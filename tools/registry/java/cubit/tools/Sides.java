@@ -21,6 +21,7 @@ import java.io.PrintStream;
  *   10    redstone passes into it (a conductor)
  *   11    it gives a redstone signal
  *   12    nothing joins it, however sturdy (leaves, pumpkins, shulker boxes)
+ *   13    fire catches on it
  *
  *   java -cp tools:client.jar:libs cubit.tools.Sides client.jar [mappings.txt]
  */
@@ -34,6 +35,7 @@ public final class Sides {
         Object level = staticField(cls("net.minecraft.world.level.EmptyBlockGetter"), "INSTANCE");
         Object origin = staticField(cls("net.minecraft.core.BlockPos"), "ZERO");
         Class<?> blockClass = cls("net.minecraft.world.level.block.Block");
+        Object fire = staticField(cls("net.minecraft.world.level.block.Blocks"), "FIRE");
         Class<?> directions = cls("net.minecraft.core.Direction");
         Object[] faces = {
             staticField(directions, "NORTH"), staticField(directions, "EAST"), staticField(directions, "SOUTH"),
@@ -64,6 +66,7 @@ public final class Sides {
                 if ((Boolean) call(state.getClass(), state, "isRedstoneConductor", level, origin)) bits |= 1 << 10;
                 if ((Boolean) call(state.getClass(), state, "isSignalSource")) bits |= 1 << 11;
                 if ((Boolean) call(blockClass, null, "isExceptionForConnection", state)) bits |= 1 << 12;
+                if ((Boolean) call(fire.getClass(), fire, "canBurn", state)) bits |= 1 << 13;
                 out.println(Collision.name(state) + " " + Integer.toHexString(bits));
             }
         }

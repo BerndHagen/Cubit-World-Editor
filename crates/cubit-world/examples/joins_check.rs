@@ -2,8 +2,10 @@
 //! ([`cubit_registry::joins`]) with those the game gave them:
 //!
 //! ```text
-//! joins_check <world as stored> <its copy the game loaded and saved> <cx1> <cz1> <cx2> <cz2> [flattened]
+//! joins_check <world as stored> <its copy the game loaded and saved> <cx1> <cz1> <cx2> <cz2> [flattened] [only=<block>]
 //! ```
+//!
+//! With `only=` just that block is compared, read from the first world as if it said nothing of its shape.
 //!
 //! Each block of the chunks named that joins, settled from the first world,
 //! must be as it is in the second; blocks that became others there are left
@@ -64,6 +66,7 @@ fn main() {
     let number = |i: usize| args[i].parse::<i32>().expect("a chunk coordinate");
     let area = [number(2), number(3), number(4), number(5)];
     let flattened = args.iter().any(|a| a == "flattened");
+    let only = args.iter().find_map(|a| a.strip_prefix("only=")).map(|b| format!("minecraft:{b}"));
     let ((before, unsaid), (after, _)) = (read(Path::new(&args[0]), area), read(Path::new(&args[1]), area));
     // Every state with all its properties, as the rules read them.
     let version = before.values().map(Chunk::data_version).max().expect("chunks");
@@ -71,7 +74,11 @@ fn main() {
     for s in
         before.values().flat_map(|c| c.sections()).filter_map(|s| s.blocks.as_ref()).flat_map(|b| b.palette())
     {
-        whole.entry(s.clone()).or_insert_with(|| cubit_registry::complete(s, version).into_owned());
+        whole.entry(s.clone()).or_insert_with(|| {
+            let bare = BlockState::new(s.name.clone());
+            let said = if only.as_ref() == Some(&s.name) { &bare } else { s };
+            cubit_registry::complete(said, version).into_owned()
+        });
     }
     let local = |v: i32| usize::try_from(v.rem_euclid(16)).unwrap_or(0);
     let block = |[x, y, z]: [i32; 3]| {
@@ -95,8 +102,11 @@ fn main() {
         let Some(game) = after.get(&(cx, cz)) else { continue };
         for section in chunk.sections() {
             let Some(blocks) = &section.blocks else { continue };
-            let joins: Vec<bool> =
-                blocks.palette().iter().map(|s| cubit_registry::joins::joins(&s.name)).collect();
+            let joins: Vec<bool> = blocks
+                .palette()
+                .iter()
+                .map(|s| cubit_registry::joins::joins(&s.name) && only.as_ref().is_none_or(|o| *o == s.name))
+                .collect();
             for (i, _) in blocks.indices().iter().enumerate().filter(|(_, p)| joins[usize::from(**p)]) {
                 let n = i32::try_from(i).unwrap_or(0);
                 let at = [cx * 16 + (n & 15), section.y * 16 + (n >> 8), cz * 16 + (n >> 4 & 15)];

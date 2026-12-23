@@ -37,6 +37,14 @@ const museum = path.join(saves, 'BuildMuseum');
 const modern = path.join(saves, '26.3');
 const hosted = path.join(saves, 'New World');
 
+// What the check changes starts out otherwise, whatever the copies were left in.
+const early = mkdtempSync(path.join(os.tmpdir(), 'cubit-data-setup-'));
+for (const [world, key, value] of [[museum, 'game_mode', '1'], [modern, 'day_time', '1000']]) {
+  const made = spawnSync(cubit, ['data', world, 'set', key, value], { encoding: 'utf8', env: { ...process.env, CUBIT_BACKUPS: path.join(early, 'b'), CUBIT_STAGES: path.join(early, 's') } });
+  if (made.status !== 0) throw new Error(`${key} of ${world} cannot be set: ${made.stderr}${made.stdout}`);
+}
+rmSync(early, { recursive: true, force: true });
+
 // A step taking over 3 minutes is a stall: the watchdog reports it and ends the run.
 const harness = await launchApp({ saves, stallSeconds: 180 });
 try {

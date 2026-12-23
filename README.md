@@ -54,7 +54,7 @@ You see every change before it counts. Edits stay in Cubit, with undo and redo, 
 
 - **Players:** move someone who is stuck, set health and experience, or give back lost items with their names and enchantments
 - **World settings:** game rules, difficulty, time, weather and the spawn point
-- **Convert** a whole world to an older Java version, or between Java and Bedrock, as a new world with its players, items and maps
+- **Convert** a whole world to an older Java version, or between Java and Bedrock, as a new world with its players, items, maps and scoreboard
 - **Shrink** a world by deleting chunks or keeping only the area you choose
 
 ## Table of Contents

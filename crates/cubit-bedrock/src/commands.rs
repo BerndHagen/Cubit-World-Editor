@@ -33,9 +33,56 @@ pub struct Command {
 /// what stands in the way.
 pub fn to_bedrock(java: &str) -> Result<Command, String> {
     let java = java.trim();
+    let java = java.strip_prefix('/').unwrap_or(java);
     let mut t = Translator { plainer: false };
-    let text = t.command(java.strip_prefix('/').unwrap_or(java))?;
+    let text = t.command(java).map_err(|why| if is_old(java) { OLD.to_owned() } else { why })?;
     Ok(Command { text, plainer: t.plainer })
+}
+
+/// Why a command in the form of before 1.13 stays as it is: the game did not
+/// bring them into the new form either, so newer versions refuse them too.
+pub const OLD: &str = "the form of before 1.13";
+
+/// Whether a command that could not be read is in the form of before 1.13.
+fn is_old(java: &str) -> bool {
+    const VERBS: [&str; 9] = [
+        "achievement",
+        "blockdata",
+        "entitydata",
+        "replaceitem",
+        "stats",
+        "testfor",
+        "testforblock",
+        "testforblocks",
+        "toggledownfall",
+    ];
+    let words: Vec<&str> = java.split_whitespace().collect();
+    let Some((verb, rest)) = words.split_first() else { return false };
+    let numeral = |w: &&str| w.parse::<i32>().is_ok();
+    let word = |i: usize| rest.get(i);
+    // `@p[r=3]`, `@a[score_x_min=1]`, `@e[c=1]`, `@a[m=2]`.
+    let old_selector = |w: &&str| {
+        w.starts_with('@')
+            && w.split(['[', ',', ']'])
+                .skip(1)
+                .filter_map(|a| a.split_once('='))
+                .any(|(k, _)| matches!(k, "r" | "rm" | "c" | "m" | "l" | "lm") || k.starts_with("score_"))
+    };
+    // `minecraft:267`, and entities as before 1.11: `ArmorStand`.
+    let old_name = |w: &&str| w.strip_prefix("minecraft:").is_some_and(|n| n.parse::<u32>().is_ok());
+    VERBS.contains(verb)
+        || rest.iter().any(|w| old_selector(w) || old_name(w))
+        || match *verb {
+            "execute" => word(0).is_some_and(|w| w.starts_with('@')),
+            "effect" => word(0).is_some_and(|w| !matches!(*w, "give" | "clear")),
+            "gamemode" => word(0).is_some_and(|w| numeral(w) || matches!(*w, "s" | "c" | "a" | "sp")),
+            "give" => word(1).is_some_and(numeral) || word(3).is_some_and(numeral),
+            "clear" => word(2).is_some_and(numeral) && word(3).is_some_and(numeral),
+            "setblock" => word(4).is_some_and(numeral),
+            "fill" => word(7).is_some_and(numeral),
+            "summon" => word(0).is_some_and(|w| w.contains(|c: char| c.is_ascii_uppercase())),
+            _ => false,
+        }
 }
 
 fn no<T>(what: impl Into<String>) -> Result<T, String> {
@@ -1226,8 +1273,15 @@ mod tests {
             ("setblock 0 0 0 stone[a=b]", "block minecraft:stone"),
             ("execute if block 0 0 0 water", "a test for block minecraft:water"),
             ("summon creeper ~ ~ ~ {powered:1b}", "an argument Bedrock's command has not"),
-            ("gamemode 1 @p", "a game mode by another name"),
-            ("execute @p ~ ~ ~ say hi", "execute @p"),
+            ("gamemode 1 @p", OLD),
+            ("execute @p ~ ~ ~ say hi", OLD),
+            ("testfor @a[r=3]", OLD),
+            ("/tp @a[score_x_min=1] 1 2 3", OLD),
+            ("setblock 1 2 3 wool 14", OLD),
+            ("give @p minecraft:267", OLD),
+            ("effect @p 1 20", OLD),
+            ("summon ArmorStand ~ ~ ~", OLD),
+            ("setblock ~ ~ ~ nothing_known", "block minecraft:nothing_known"),
             (r#"tellraw @a {"translate":"block.minecraft.stone"}"#, "a text the game puts in itself"),
             ("give", "a command without its target"),
             ("", "a command without its name"),

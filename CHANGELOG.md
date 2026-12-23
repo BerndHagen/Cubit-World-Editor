@@ -2,7 +2,9 @@
 
 All notable changes to Cubit are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org/); until 1.0, a minor version may change how things work.
 
-## Unreleased
+## 0.4.0 - 2026-12-23
+
+Conversions between Java and Bedrock that keep far more: paintings, marks on maps, scoreboards, recipes, and command blocks whose commands Bedrock understands. If you have converted a world between Java and Bedrock, read about the levers below.
 
 ### Added
 
@@ -11,10 +13,9 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
   - Colours, bold and italics of signs, names, lore and books. Bedrock has no underlined or struck text; the report names what is lost.
   - Bees in their hives, books in chiseled bookshelves, and the patterns of decorated pots, placed or carried.
   - Effects of players and mobs. An armour stand hidden in Java is hidden in Bedrock.
-
   - Marks on maps: explorer maps of all kinds keep their mark and their kind, and banners show as the green mark Bedrock has, without colour and name.
   - Learned recipes.
-  - Commands of command blocks and their minecarts, from Java to Bedrock, in Bedrock's own words: selectors, `execute`, titles and chat messages, items, blocks, effects, scores and most others. What Bedrock has no command for stays as it was written, and the report names it.
+  - Commands of command blocks and their minecarts, from Java to Bedrock, in Bedrock's own words: selectors, `execute`, titles and chat messages, items, blocks, effects, scores and most others. What Bedrock has no command for stays as it was written, and the report names it; so do most commands written the way they were before 1.13, which newer Java versions refuse too.
 
   Checked with the servers of both games, there and back, and looked at in Minecraft for Windows. Bedrock keeps no statistics and advancements in a world and no skins on heads, so these still stay behind.
 - Converting a world brings its scoreboard along, to older Java versions and between Java and Bedrock: objectives, scores, where they are shown, and in Java the teams.
@@ -28,10 +29,19 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 - Chests of shipwrecks and buried treasures and the jungle temple's dispensers that nobody had opened were empty after converting to Bedrock, as it names their loot otherwise. Minecarts and boats with a chest nobody opened lost theirs.
 - A painting copied in a Bedrock world and pasted turned or mirrored kept facing the old way.
 - Converting a world to Bedrock stopped with an error where it held an end gateway, a test block or a piston on the move. End gateways come along now, both ways, and lead where they led; the other two, which Bedrock does not have, are replaced and named in the report.
+- A world with two mobs of the same id, as crashes and copied region files leave them, could not be converted to Bedrock: the conversion stopped. Both come along now. Three of 34 worlds people had played in were like that.
 - End gateways and double slabs of wool and concrete could not be set in Bedrock worlds: Cubit took them for blocks Bedrock does not have, as its commands refuse them. Copies hold them too; what Bedrock really lacks is left out of a paste and named.
 - Maps of a dimension the new world does not have, such as one a server added, were left out of conversions to Bedrock and to versions before 1.16, and hung empty in their frames. They keep their picture now, and are locked so the game does not draw other land over it.
 - Fire on walls and under ceilings in Java worlds from before 1.13 and in Bedrock worlds is drawn there; it was drawn on the floor. Checked against 400 fires the game's own server placed.
 - A script with very many brackets in one another took seconds to be refused.
+
+### Known limitations
+
+- Java worlds from before 1.2 are shown, copied from and converted to Bedrock, but not changed.
+- Land from before 1.13 in a newer Java world is shown and not edited; Minecraft's Optimize World upgrades it.
+- Conversions leave out boss bars made by command and structures saved by structure blocks. Between Java and Bedrock they also leave out data packs, statistics and advancements, and the skins of player heads. Commands of Bedrock's command blocks stay as they were written on the way to Java.
+- Scripts for WorldEdit (CraftScripts) do not run as they are, as they use WorldEdit's own names.
+- Windows 10 and 11, 64-bit, only. The installer is not code-signed, so Windows SmartScreen may warn before it runs.
 
 ## 0.3.0 - 2026-12-22
 

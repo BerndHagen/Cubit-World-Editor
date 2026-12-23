@@ -131,6 +131,11 @@ pub(crate) fn command_to_bedrock(java: &str, left_out: &mut Vec<String>) -> Stri
             }
             made.text
         }
+        // They no longer worked in newer Java versions either.
+        Err(why) if why == crate::commands::OLD => {
+            left_out.push("a command written as before 1.13, which is kept as it is".to_owned());
+            java.to_owned()
+        }
         Err(why) => {
             left_out.push(format!("a command kept as written for Java, as Bedrock has not the same: {why}"));
             java.to_owned()

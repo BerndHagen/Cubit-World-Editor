@@ -49,14 +49,14 @@ dependencies = [
 
 [[package]]
 name = "cubit-anvil"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "cubit-assets"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cubit-anvil",
  "cubit-chunk",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "cubit-bedrock"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cubit-chunk",
  "cubit-json",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "cubit-chunk"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cubit-anvil",
  "cubit-nbt",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "cubit-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cubit-bedrock",
  "cubit-chunk",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "cubit-datafix"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cubit-chunk",
  "cubit-json",
@@ -112,18 +112,18 @@ dependencies = [
 
 [[package]]
 name = "cubit-json"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "cubit-leveldb"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "cubit-mesh"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cubit-anvil",
  "cubit-assets",
@@ -136,11 +136,11 @@ dependencies = [
 
 [[package]]
 name = "cubit-nbt"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "cubit-node"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cubit-assets",
  "cubit-bedrock",
@@ -159,11 +159,11 @@ dependencies = [
 
 [[package]]
 name = "cubit-noise"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "cubit-registry"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cubit-chunk",
  "cubit-nbt",
@@ -171,11 +171,11 @@ dependencies = [
 
 [[package]]
 name = "cubit-script"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "cubit-session"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cubit-session",
  "rustix",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "cubit-world"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cubit-anvil",
  "cubit-assets",

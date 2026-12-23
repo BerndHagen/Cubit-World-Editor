@@ -198,6 +198,9 @@ struct Staged<'a> {
     own: Option<i64>,
 }
 
+/// A UUID in a chunk: the dimension, the chunk's place, the UUID.
+type InChunk<'a> = (i32, (i32, i32), &'a [i32]);
+
 impl World {
     /// A chunk's entities as a Java entity chunk document (see the module):
     /// `None` where the chunk has none and no list of them.
@@ -325,7 +328,12 @@ impl World {
 
         // New unique ids, as the game's next load would take them.
         let new_count = staged.iter().filter(|s| s.own.is_none()).count();
+        // Java worlds can hold two entities of one UUID, as after a crash or
+        // with a region file copied: each gets its own id, and what names the
+        // UUID means the one in its chunk, else the first.
         let mut new_ids: HashMap<&[i32], i64> = HashMap::new();
+        let mut nearby: HashMap<InChunk<'_>, i64> = HashMap::new();
+        let mut ids: Vec<i64> = staged.iter().map(|s| s.own.unwrap_or(-1)).collect();
         let mut world_start_count = None;
         if new_count > 0 {
             let count = self
@@ -339,7 +347,7 @@ impl World {
             // The count is the high half, as 32 bits.
             let high = i64::from(count as u32 as i32);
             let mut low = 0i64;
-            for s in staged.iter().filter(|s| s.own.is_none()) {
+            for (s, own) in staged.iter().zip(&mut ids).filter(|(s, _)| s.own.is_none()) {
                 let id = loop {
                     low += 1;
                     let id = (high << 32) | low;
@@ -347,9 +355,9 @@ impl World {
                         break id;
                     }
                 };
-                if new_ids.insert(s.uuid, id).is_some() {
-                    return Err(refused("two staged entities have the same UUID"));
-                }
+                *own = id;
+                new_ids.entry(s.uuid).or_insert(id);
+                nearby.entry((s.dimension.0, s.chunk, s.uuid)).or_insert(id);
             }
             world_start_count = Some(count - 1);
         }
@@ -368,8 +376,9 @@ impl World {
             ..EntityChanges::default()
         };
         let mut puts: Vec<(Dimension, (i32, i32), i64, Compound)> = Vec::new();
-        for s in &staged {
-            let id = s.own.or_else(|| new_ids.get(s.uuid).copied()).unwrap_or(-1);
+        // The riders of new entities: each sits on one.
+        let mut seated: BTreeSet<i64> = BTreeSet::new();
+        for (s, &id) in staged.iter().zip(&ids) {
             let is_new = s.own.is_none();
             let mut c = record_in_place(s.wrapper).unwrap_or_else(|| s.bedrock.clone());
             let refs = s.wrapper.get_compound(ENTITY_REFS);
@@ -395,7 +404,12 @@ impl World {
                 let mut kept_links = Vec::new();
                 for (link, uuid) in links.iter().filter_map(Tag::as_compound).zip(uuids) {
                     // A copy carries only riders copied with it; the world's entities keep those that stay.
-                    let rider = if is_new { new_ids.get(uuid).copied() } else { resolve(uuid) };
+                    let rider = if is_new {
+                        let near = nearby.get(&(s.dimension.0, s.chunk, uuid)).or_else(|| new_ids.get(uuid));
+                        near.copied().filter(|r| seated.insert(*r))
+                    } else {
+                        resolve(uuid)
+                    };
                     if let Some(rider) = rider {
                         let mut l = link.clone();
                         l.insert("entityID", Tag::Long(rider));

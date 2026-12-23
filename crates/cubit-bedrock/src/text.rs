@@ -208,7 +208,8 @@ impl Writer {
     fn style(&mut self, c: &Compound, around: Style) -> Style {
         let mut style = around;
         for (k, v) in c.iter() {
-            let on = v.as_i64() == Some(1);
+            // Older versions took it in quotes too, as many maps have it.
+            let on = v.as_i64() == Some(1) || v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("true"));
             match k.to_string_lossy().as_ref() {
                 "color" => match v.as_str().and_then(colour_of) {
                     Some(code) => style.colour = Some(code),
@@ -337,6 +338,8 @@ mod tests {
     #[test]
     fn what_has_no_code_is_told() {
         assert_eq!(text(r#"{text: "a", underlined: 1b}"#, PLAIN), ("a".to_owned(), true));
+        assert_eq!(text(r#"{text: "a", underlined: "true"}"#, PLAIN), ("a".to_owned(), true));
+        assert_eq!(text(r#"{text: "a", bold: "true", italic: "false"}"#, PLAIN), ("§la".to_owned(), false));
         assert_eq!(text(r#"{text: "a", underlined: 0b}"#, PLAIN), ("a".to_owned(), false));
         assert_eq!(text(r#""§nold§r way""#, PLAIN), ("old§r way".to_owned(), true));
         assert_eq!(text(r#"{translate: "block.minecraft.stone"}"#, PLAIN), (String::new(), true));

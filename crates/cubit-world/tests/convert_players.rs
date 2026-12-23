@@ -6,7 +6,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::{TempDir, compound, list, text, world, write_chunk};
+use common::{TempDir, compound, entity, list, text, world, write_chunk, write_entities};
 use cubit_nbt::{Compound, Flavor, NamedTag, Tag, snbt};
 use cubit_world::convert::{Options, Report, Target, convert_world};
 use cubit_world::player_data::read_player;
@@ -209,4 +209,48 @@ fn a_server_s_player_goes_to_the_other_edition_only_when_chosen() {
     let wrong = convert_world(&source, &dir.0.join("wrong"), Target::Bedrock, &nobody, &Progress::new());
     assert!(wrong.unwrap_err().to_string().contains("somebody is no player"));
     assert!(!dir.0.join("wrong").exists());
+}
+
+/// A world can hold two entities of one UUID, as after a crash: a zombie and
+/// its rider twice over, once with the rider's own twin beside them.
+#[test]
+fn entities_of_one_uuid_all_go_to_bedrock_each_with_an_id_of_its_own() {
+    let dir = TempDir::new("convert-twins");
+    let here = source(&dir.0, true);
+    let mounted = |x: f64| {
+        let mut chicken = entity("minecraft:chicken", [x, 64.0, 3.5], 0.0, 21);
+        let rider = entity("minecraft:zombie", [x, 64.4, 3.5], 0.0, 22);
+        chicken.insert("Passengers", list(vec![Tag::Compound(rider)]));
+        chicken
+    };
+    write_entities(
+        &here,
+        0,
+        vec![mounted(2.5), mounted(6.5), entity("minecraft:zombie", [9.5, 64.0, 3.5], 0.0, 22)],
+    );
+    let out = dir.0.join("bedrock");
+    convert(&here, &out, Target::Bedrock, &Options::default());
+    let actors = cubit_bedrock::World::open(&out).unwrap().actors().unwrap().actors;
+    let of = |kind: &str| -> Vec<_> {
+        actors
+            .iter()
+            .filter(|a| a.nbt.tag.as_compound().unwrap().get_str("identifier") == Some(kind))
+            .collect()
+    };
+    assert_eq!((of("minecraft:chicken").len(), of("minecraft:zombie").len()), (2, 3));
+    let mut ids: Vec<_> = actors.iter().map(|a| a.unique_id().unwrap()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 5);
+    // Nobody rides two at once.
+    let mut riders: Vec<i64> = of("minecraft:chicken")
+        .iter()
+        .filter_map(|a| a.nbt.tag.as_compound()?.get_list("LinksTag"))
+        .flat_map(cubit_nbt::List::iter)
+        .filter_map(|l| l.as_compound()?.get_i64("entityID"))
+        .collect();
+    let all = riders.len();
+    riders.sort_unstable();
+    riders.dedup();
+    assert!(all >= 1 && riders.len() == all, "{riders:?}");
 }

@@ -61,7 +61,7 @@ pub(crate) fn bedrock_id(number: i64) -> i64 {
 
 /// The Java number of a Bedrock map with such an id.
 pub(crate) fn number_of(id: i64) -> Option<i64> {
-    (id > 0 && (id - 1) % MAP_IDS == 0).then(|| (id - 1) / MAP_IDS)
+    id.checked_sub(1).filter(|n| *n >= 0 && n % MAP_IDS == 0).map(|n| n / MAP_IDS)
 }
 
 /// Points every map item in `c` to its map, `maps` being those that go along.

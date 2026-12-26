@@ -2066,7 +2066,7 @@ impl Stage {
         };
         let mut targets = BitCubes::default();
         let mut read: HashSet<(i32, i32)> = HashSet::from([chunk_of(start)]);
-        for (key, bits) in first.as_ref().map(&matching).unwrap_or_default() {
+        for (key, bits) in first.as_ref().map(matching).unwrap_or_default() {
             targets.put(key, bits);
         }
         drop(first);
@@ -2085,7 +2085,7 @@ impl Stage {
                     Ok(self
                         .current_chunk(dimension, cx, cz, &regions)?
                         .as_ref()
-                        .map(&matching)
+                        .map(matching)
                         .unwrap_or_default())
                 })?;
                 for (k, cubes) in batch.into_iter().zip(found) {

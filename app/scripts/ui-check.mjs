@@ -487,7 +487,9 @@ try {
   await page.waitForSelector('[data-ready="true"]', { timeout: 20000 });
   await page.locator('[data-world]').filter({ has: page.locator('.world-card-name, .world-name', { hasText: /^BuildMuseum$/ }) }).first().click();
   await page.waitForFunction(() => document.querySelector('.details-name h2')?.textContent === 'BuildMuseum', null, { timeout: 10000 }).catch(() => {});
-  const said = await page.waitForSelector('.world-preview.unavailable', { timeout: 30000 }).then(() => true, () => false);
+  // Its own answer: until it comes, the preview may still show that of the world selected before.
+  const says = () => document.querySelector('.world-preview.unavailable')?.textContent?.includes('not on this computer') ?? false;
+  const said = (await page.waitForFunction(() => document.querySelector('.world-preview.loading') !== null, null, { timeout: 2000 }).catch(() => null), await page.waitForFunction(says, null, { timeout: 30000 }).then(() => true, () => false));
   // The cards' pictures need game files too: without them a card shows the world's icon,
   // once each card has tried (they are tried one at a time; until then a card shows it is being drawn).
   await page.waitForFunction(() => document.querySelectorAll('.world-card').length > 0 && document.querySelectorAll('.world-card .picture-loading').length === 0, null, { timeout: 60000 }).catch(() => {});

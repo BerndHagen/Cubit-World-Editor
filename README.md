@@ -37,7 +37,7 @@ You see every change before it counts. Edits stay in Cubit, with undo and redo, 
 
 - **Selections** by box, ellipsoid, cylinder, lasso or magic wand, several at once
 - **Fill and replace** with mixed patterns, limited by WorldEdit masks, such as `##logs` for every log
-- **Copy and paste** with turning and mirroring; chests keep their contents, signs and mobs come along, and biomes too if you want them
+- **Copy and paste** with turning and mirroring: drag the copy into place or nudge it with the arrow keys; chests keep their contents, signs and mobs come along, and biomes too if you want them
 - **Scripts:** build a maze, light every cave floor or age a castle with the scripts that come with Cubit, or [write your own](docs/scripts.md)
 - **Schematics:** open and save `.schem`, `.litematic`, `.nbt` and `.mcstructure`, open old `.schematic` files, and browse a folder of them as pictures
 
@@ -45,7 +45,7 @@ You see every change before it counts. Edits stay in Cubit, with undo and redo, 
 
 - **Twelve terrain brushes** to raise, lower, erode, smooth out and paint the land
 - **Trees and forests** of 28 kinds, grown the way the game grows them
-- **Natural features** of 44 kinds, such as boulders, ice spikes, geodes, coral and ore veins, painted with the brush or scattered over a selection
+- **Natural features** of 50 kinds, such as boulders, icicles, geodes, coral and ore veins, painted with the brush or scattered over a selection
 - **Formulas** in WorldEdit's expression language, noise included, for shapes, rolling land and caves
 - **Regenerate from the seed:** puts a selection back as the game first made it, caves and ores included
 - **Structures:** place a village, a temple or any other structure with the game's own generator
@@ -111,7 +111,8 @@ This fills part of a world with glass. Nothing reaches the world until the last 
 | **I** | Inspect a chest, sign or mob | **E** / **Q** | Up or down one floor |
 | **Shift+G** | Terrain and forests | **X** | Cut away everything above you |
 | **Shift+Y** | Scripts | **Ctrl+F** | Find blocks |
-| **Shift+R** | Restore from a backup or the seed | **F1** | All shortcuts |
+| **Shift+R** | Restore from a backup or the seed | **Arrows**, **PgUp** / **PgDn** | Move a paste or shape one block, with **Ctrl** ten |
+| **Right-click** | Menu for a block, such as setting the world spawn there | **F1** | All shortcuts |
 
 ## Supported Worlds
 

@@ -2,7 +2,9 @@
 
 All notable changes to Cubit are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org/); until 1.0, a minor version may change how things work.
 
-## Unreleased
+## 0.5.0 - 2026-12-26
+
+Move things by hand in the 3D view, point at a block to set the spawn, and use the keyboard in every field and list. Minecraft 26.4's ice caves now work in Bedrock worlds and in conversions.
 
 ### Added
 
@@ -25,6 +27,14 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 
 - Converting to Java 1.15, 1.16 or 1.17 could give the land above a cave the cave's biome. It now takes the biome at sea level.
 - Inspect outlines the frostbite in its own size.
+
+### Known limitations
+
+- Java worlds from before 1.2 are shown, copied from and converted to Bedrock, but not changed.
+- Land from before 1.13 in a newer Java world is shown and not edited; Minecraft's Optimize World upgrades it.
+- Conversions leave out boss bars made by command and structures saved by structure blocks. Between Java and Bedrock they also leave out data packs, statistics and advancements, and the skins of player heads. Commands of Bedrock's command blocks stay as they were written on the way to Java.
+- Scripts for WorldEdit (CraftScripts) do not run as they are, as they use WorldEdit's own names.
+- Windows 10 and 11, 64-bit, only. The installer is not code-signed, so Windows SmartScreen may warn before it runs.
 
 ## 0.4.0 - 2026-12-23
 

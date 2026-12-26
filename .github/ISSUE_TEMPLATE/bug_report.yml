@@ -11,7 +11,7 @@ body:
     attributes:
       label: Cubit version
       description: The library's status bar shows it; click it for the About window.
-      placeholder: "0.4.0"
+      placeholder: "0.5.0"
     validations:
       required: true
   - type: input

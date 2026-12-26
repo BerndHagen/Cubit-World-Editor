@@ -48,6 +48,8 @@ import { BlockIcon, BlockPalette } from './BlockPalette';
 import { BiomePicker } from './BiomePicker';
 import { biomeLabel } from '../lib/biomes';
 import { Icon } from './Icon';
+import { STEP_HINT, stepText } from '../lib/number';
+import { Choice } from './Choice';
 import { NumberField } from './NumberField';
 import { ProgressBar } from './ProgressBar';
 import { ScriptSection } from './ScriptSection';
@@ -121,6 +123,8 @@ interface Props {
   revolveCount: number;
   onRevolveCount(n: number): void;
   revolveAxis: [number, number] | null;
+  /** Asks for a click in the view, and puts the axis there. */
+  onPickAxis(): void;
   onRevolveAxis(axis: [number, number]): void;
   /** The camera's block. */
   here: Vec3 | null;
@@ -263,6 +267,8 @@ interface Props {
   worldVersion: string | null;
   /** The pasted box's lowest corner. */
   pasteAt: Vec3 | null;
+  /** Puts the paste where the view looks. */
+  onBringPaste(): void;
   onPasteAt(at: Vec3): void;
   quarters: Quarters;
   onTurn(by: 1 | -1): void;
@@ -372,21 +378,6 @@ const SHAPES: [BrushShape, string][] = [
   ['cylinder', 'Cylinder'],
   ['cube', 'Cube'],
 ];
-
-/** A choice of a few values as a row of buttons. */
-export function Choice<T extends string>(props: { label: string; value: T; options: readonly (readonly [T, string, string?])[]; onChange(v: T): void; className?: string }) {
-  return (
-    <div className={`segmented${props.className ? ` ${props.className}` : ''}`} role="radiogroup" aria-label={props.label}>
-      {props.options.map(([v, text, title]) => (
-        <button key={v} role="radio" aria-checked={props.value === v} className={props.value === v ? 'active' : ''} title={title} onClick={() => props.onChange(v)}>
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** A whole number field that keeps half-typed text and commits on Enter or leaving it. */
 
 /** The inspector: what the tool in hand or the operation on the selection does, with its preview. */
 /** What pasting a clipboard made in another game version or edition does: translated, converted, left out, carried over as written. */
@@ -565,7 +556,12 @@ export function EditPanel(props: Props) {
               onFocus={() => props.onActiveRow(i)}
               onChange={(e) => setRow(i, { block: e.target.value })}
             />
-            <input className="edit-weight mono" aria-label={`Weight of block ${i + 1}`} value={r.weight} inputMode="numeric" onChange={(e) => setRow(i, { weight: e.target.value })} />
+            <input className="edit-weight mono" aria-label={`Weight of block ${i + 1}`} value={r.weight} inputMode="numeric" title={`${STEP_HINT}.`} onChange={(e) => setRow(i, { weight: e.target.value })} onKeyDown={(e) => {
+              const next = stepText(r.weight, e, { min: 0 });
+              if (next === null) return;
+              e.preventDefault();
+              setRow(i, { weight: next });
+            }} />
             <span className="edit-share" aria-label={`${share[i]} percent`} title={`${share[i]}% of the blocks placed`}>
               <span style={{ width: `${share[i]}%` }} />
             </span>
@@ -691,11 +687,11 @@ export function EditPanel(props: Props) {
             <span className="edit-axis">Z</span>
             <span className="edit-coord-label">From</span>
             {[0, 1, 2].map((i) => (
-              <NumberField key={`min${i}`} label={`From ${'XYZ'[i]}`} value={box.min[i]!} onCommit={(v) => setCorner('min', i, v)} />
+              <NumberField key={`min${i}`} label={`From ${'XYZ'[i]}`} value={box.min[i]!} onPoint={(p) => props.onCorners({ a: p, b: [...box.max] })} onCommit={(v) => setCorner('min', i, v)} />
             ))}
             <span className="edit-coord-label">To</span>
             {[0, 1, 2].map((i) => (
-              <NumberField key={`max${i}`} label={`To ${'XYZ'[i]}`} value={box.max[i]!} onCommit={(v) => setCorner('max', i, v)} />
+              <NumberField key={`max${i}`} label={`To ${'XYZ'[i]}`} value={box.max[i]!} onPoint={(p) => props.onCorners({ a: [...box.min], b: p })} onCommit={(v) => setCorner('max', i, v)} />
             ))}
           </div>
           <p className="edit-meta">
@@ -819,6 +815,9 @@ export function EditPanel(props: Props) {
       <section className="edit-section" aria-labelledby="edit-paste-at">
         <div className="edit-section-head">
           <h3 id="edit-paste-at">Paste at</h3>
+          <button className="link-button edit-link" title="Puts the paste where the view looks" onClick={props.onBringPaste}>
+            Bring here
+          </button>
         </div>
         {props.pasteAt ? (
           <>
@@ -829,7 +828,7 @@ export function EditPanel(props: Props) {
               <span className="edit-axis">Z</span>
               <span className="edit-coord-label">Corner</span>
               {[0, 1, 2].map((i) => (
-                <NumberField key={i} label={`Paste ${'XYZ'[i]}`} value={props.pasteAt![i]!} onCommit={(v) => props.onPasteAt(props.pasteAt!.map((c, j) => (j === i ? v : c)) as Vec3)} />
+                <NumberField key={i} label={`Paste ${'XYZ'[i]}`} value={props.pasteAt![i]!} onPoint={props.onPasteAt} onCommit={(v) => props.onPasteAt(props.pasteAt!.map((c, j) => (j === i ? v : c)) as Vec3)} />
               ))}
             </div>
             <p className="edit-meta">{pastedSize(clip.size, props.quarters).join(' x ')} from this corner</p>
@@ -1021,14 +1020,19 @@ export function EditPanel(props: Props) {
     <section className="edit-section" aria-labelledby="edit-revolve">
       <div className="edit-section-head">
         <h3 id="edit-revolve">Around an axis</h3>
-        <button
-          className="link-button edit-link"
-          disabled={!props.here}
-          title="Puts the axis through the camera's block"
-          onClick={() => props.here && props.onRevolveAxis([props.here[0], props.here[2]])}
-        >
-          At the camera
-        </button>
+        <span className="edit-head-links">
+          <button
+            className="link-button edit-link"
+            disabled={!props.here}
+            title="Puts the axis through the camera's block"
+            onClick={() => props.here && props.onRevolveAxis([props.here[0], props.here[2]])}
+          >
+            At the camera
+          </button>
+          <button className="link-button edit-link" title="Puts the axis through a block clicked in the view" onClick={props.onPickAxis}>
+            Pick in the view
+          </button>
+        </span>
       </div>
       <div className="edit-field-row" title="How many stand around the axis, the selection the first">
         <span>Copies</span>
@@ -1037,7 +1041,7 @@ export function EditPanel(props: Props) {
       {(['X', 'Z'] as const).map((name, i) => (
         <div key={name} className="edit-field-row" title="A whole number is the middle of that block, a half the border to the next">
           <span>Axis {name}</span>
-          <NumberField label={`Axis ${name}`} value={axis?.[i] ?? (bounds ? bounds.min[i * 2]! : 0)} decimals={1} onCommit={(v) => setAxis(i, v)} />
+          <NumberField label={`Axis ${name}`} value={axis?.[i] ?? (bounds ? bounds.min[i * 2]! : 0)} decimals={1} fine={0.5} onCommit={(v) => setAxis(i, v)} />
         </div>
       ))}
       <p className="edit-meta">
@@ -1367,7 +1371,20 @@ export function EditPanel(props: Props) {
             <NumberField key={i} label={`Move by ${'XYZ'[i]}`} value={by[i]!} onCommit={(v) => props.onMoveBy(by.map((c, j) => (j === i ? v : c)) as Vec3)} />
           ))}
         </div>
-        {bounds && by.some((v) => v !== 0) && <p className="edit-meta">To {movedBox(bounds, by).min.join(' ')}, the amber box</p>}
+        {bounds && (
+          <p className="edit-meta">
+            {by.some((v) => v !== 0) ? (
+              <>
+                To {movedBox(bounds, by).min.join(' ')}, the amber box.{' '}
+                <button className="link-button" onClick={() => props.onMoveBy([0, 0, 0])}>
+                  Put it back
+                </button>
+              </>
+            ) : (
+              'Drag the selection by a side in the view, or use the arrow keys.'
+            )}
+          </p>
+        )}
         <label className="checkbox edit-option">
           <input type="checkbox" checked={props.moveAir} onChange={(e) => props.onMoveAir(e.target.checked)} />
           Move air too, clearing what is there
@@ -1439,7 +1456,7 @@ export function EditPanel(props: Props) {
               <span className="edit-axis">Z</span>
               <span className="edit-coord-label">{s.kind === 'ellipsoid' ? 'Centre' : 'Base'}</span>
               {[0, 1, 2].map((i) => (
-                <NumberField key={i} label={`Placed at ${'XYZ'[i]}`} value={props.shapeAt![i]!} onCommit={(v) => props.onShapeAt(props.shapeAt!.map((c, j) => (j === i ? v : c)) as Vec3)} />
+                <NumberField key={i} label={`Placed at ${'XYZ'[i]}`} value={props.shapeAt![i]!} onPoint={props.onShapeAt} onCommit={(v) => props.onShapeAt(props.shapeAt!.map((c, j) => (j === i ? v : c)) as Vec3)} />
               ))}
             </div>
             {props.placedBlocks !== null && props.placedBlocks > 0 && <p className="edit-meta">{formatCount(props.placedBlocks)} blocks, the amber outline</p>}

@@ -85,6 +85,16 @@ export function BlockPalette({ entries, tabs, sheet, version, recent, current, o
     e.preventDefault();
   };
 
+  /** From the search: up and down choose among what it found, Enter takes it, Escape clears it. Left and right stay the text's. */
+  const onSearchKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') onKey(e);
+    else if (e.key === 'Enter' && query.trim()) onKey(e);
+    else if (e.key === 'Escape' && query) {
+      e.preventDefault();
+      setQuery('');
+    }
+  };
+
   return (
     <section className="palette" aria-labelledby={`${uid}-palette-title`}>
       <div className="edit-section-head">
@@ -97,7 +107,7 @@ export function BlockPalette({ entries, tabs, sheet, version, recent, current, o
       </div>
       <div className="palette-filters">
         <label className="field palette-search">
-          <input value={query} placeholder="Search, or #tag" aria-label="Search blocks" title="Part of a name, such as stone brick, or of a tag after #, such as #logs" spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
+          <input value={query} placeholder="Search, or #tag" aria-label="Search blocks" title="Part of a name, such as stone brick, or of a tag after #, such as #logs" spellCheck={false} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} />
         </label>
         <select className="select palette-category" aria-label="Category" title={`${category.name}: ${formatCount(category.blocks.length)} blocks`} value={category.id} onChange={(e) => choose(e.target.value)}>
           {all.map((c) => (

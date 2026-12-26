@@ -21,6 +21,9 @@ export function BiomePicker({ biomes, value, onChange, label }: Props) {
   const [query, setQuery] = useState('');
   const matches = filterBiomes(biomes, query);
   const [active, setActive] = useState(0);
+  /** Whether the arrow keys are choosing; what is typed chooses too. */
+  const [moving, setMoving] = useState(false);
+  const choosing = moving || query !== '';
   const list = useRef<HTMLDivElement | null>(null);
   useEffect(() => setActive(0), [query]);
   useEffect(() => {
@@ -30,6 +33,7 @@ export function BiomePicker({ biomes, value, onChange, label }: Props) {
   const choose = (b: string) => {
     onChange(b);
     setQuery('');
+    setMoving(false);
   };
   return (
     <div className="biome-picker">
@@ -43,14 +47,23 @@ export function BiomePicker({ biomes, value, onChange, label }: Props) {
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') {
             e.preventDefault();
-            setActive((a) => Math.min(a + 1, matches.length - 1));
+            // The first press lights the biome that is set, or the first one.
+            if (choosing) setActive((a) => Math.min(a + 1, matches.length - 1));
+            else setActive(Math.max(0, matches.indexOf(value)));
+            setMoving(true);
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
             setActive((a) => Math.max(a - 1, 0));
           } else if (e.key === 'Enter') {
             e.preventDefault();
+            // Nothing is lit, nothing is taken.
+            if (!choosing) return;
             const pick = matches[active] ?? (query.includes(':') ? biomeId(query) : null);
             if (pick) choose(pick);
+          } else if (e.key === 'Escape' && (query || moving)) {
+            e.preventDefault();
+            setQuery('');
+            setMoving(false);
           }
         }}
       />
@@ -64,7 +77,7 @@ export function BiomePicker({ biomes, value, onChange, label }: Props) {
               data-index={i}
               role="option"
               aria-selected={b === value}
-              className={`biome-row${b === value ? ' selected' : ''}${i === active && query ? ' active' : ''}`}
+              className={`biome-row${b === value ? ' selected' : ''}${i === active && choosing ? ' active' : ''}`}
               title={b}
               onClick={() => choose(b)}
             >

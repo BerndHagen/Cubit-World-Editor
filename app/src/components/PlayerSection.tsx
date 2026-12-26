@@ -25,6 +25,7 @@ import {
   playerValue,
   slotName,
   slotState,
+  dimensionId,
   type Pending,
   type Spawn,
 } from '../lib/worldData';
@@ -34,6 +35,8 @@ import { BlockIcon } from './BlockPalette';
 import { Icon } from './Icon';
 import { ItemDetailsEditor } from './ItemDetailsEditor';
 import { ItemPicker } from './ItemPicker';
+import type { PickedPlace, PickPlace } from './WorldDataPage';
+import { Choice } from './Choice';
 import { NumberField } from './NumberField';
 
 export const PLAYER_LABEL: Record<string, string> = {
@@ -100,6 +103,10 @@ interface Props {
   onWantAllIcons(): void;
   /** Where the camera is, in the world view; absent in the library. */
   camera?: (() => { position: [number, number, number]; dimension: Spawn['dimension'] } | null) | undefined;
+  /** Lets a place be clicked in the 3D view; absent in the library. */
+  onPickPlace?: PickPlace | undefined;
+  /** Stands the player in a block; returns why not where they cannot go there. */
+  onStandAt(place: PickedPlace): string | null;
   /** Shows the player in the 3D view (the world view), or opens the world there (the library). */
   onShow?: (() => void) | undefined;
   showLabel: string;
@@ -107,7 +114,9 @@ interface Props {
   bedrock?: boolean;
 }
 
-export function PlayerSection({ info, data, error, face, icons, pending, spawn, onSet, onRespawn, items, enchantments, dataVersion, onRemove, onPut, onCount, onDetails, onUndoSlot, onWantAllIcons, camera, onShow, showLabel, bedrock = false }: Props) {
+export function PlayerSection({ info, data, error, face, icons, pending, spawn, onSet, onRespawn, items, enchantments, dataVersion, onRemove, onPut, onCount, onDetails, onUndoSlot, onWantAllIcons, camera, onPickPlace, onStandAt, onShow, showLabel, bedrock = false }: Props) {
+  /** Why a place chosen in the view was not taken. */
+  const [placeProblem, setPlaceProblem] = useState<string | null>(null);
   const [container, setContainer] = useState<ItemContainer>('inventory');
   const [selected, setSelected] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -196,7 +205,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
   const setNumber = (key: string, n: number) => onSet(key, { kind: kindOf(key) === 'float' ? 'float' : 'int', value: String(n) });
   const numberField = (key: string, opts: { min: number; max: number; decimals?: number; label?: string }) => (
     <span className={changed(key) ? 'world-data-changed-field' : ''}>
-      <NumberField label={opts.label ?? PLAYER_LABEL[key] ?? key} value={num(key)} min={opts.min} max={opts.max} decimals={opts.decimals ?? 0} readOnly={locked(key)} onCommit={(n) => setNumber(key, n)} />
+      <NumberField label={opts.label ?? PLAYER_LABEL[key] ?? key} value={num(key)} min={opts.min} max={opts.max} decimals={opts.decimals ?? 0} readOnly={locked(key)} onPoint={key.startsWith('pos_') ? (p) => moveTo(...p) : undefined} onCommit={(n) => setNumber(key, n)} />
     </span>
   );
   const flag = (key: string) =>
@@ -222,7 +231,6 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
   // The respawn point: as it will be, and what changed of it.
   const respawn = respawnOf(data, pending);
   const respawnChanged = JSON.stringify(respawn) !== JSON.stringify(data.respawn);
-  const dimensionId = (d: Spawn['dimension']) => (d === 'nether' ? 'minecraft:the_nether' : d === 'end' ? 'minecraft:the_end' : 'minecraft:overworld');
   const keepsDimension = bedrock || dataVersion >= RESPAWN_DIMENSION_FORM;
   // Bedrock keeps a respawn point's block and dimension only: no facing, and Cubit sets it as /spawnpoint does.
   const keepsFacing = !bedrock && keepsDimension;
@@ -259,6 +267,7 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
                   value={respawn.pos[i]!}
                   min={i === 1 ? -2048 : -30_000_000}
                   max={i === 1 ? 2047 : 30_000_000}
+                  onPoint={(p) => setRespawn({ pos: p })}
                   onCommit={(n) => setRespawn({ pos: respawn.pos.map((v, j) => (j === i ? n : v)) as [number, number, number] })}
                 />
               </span>
@@ -342,6 +351,21 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
             Where the camera is
           </button>
         )}
+        {onPickPlace && (
+          <button
+            className="button small"
+            title="Opens the view: click the block to come back on, in any dimension this version keeps"
+            onClick={() =>
+              onPickPlace(`Click the block ${name} should come back on.`, (place) => {
+                const wrong = !keepsDimension && place.dimension !== 'overworld';
+                setPlaceProblem(wrong ? 'Before 1.16 a respawn point is always in the overworld.' : null);
+                if (!wrong) respawnAt(place.block, dimensionId(place.dimension), yaw, 0);
+              })
+            }
+          >
+            Pick in the view
+          </button>
+        )}
         {respawn && (
           <button className="button small" onClick={() => onRespawn(null)} title="They come back at the world spawn">
             Clear
@@ -395,7 +419,18 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
               Where the camera is
             </button>
           )}
+          {onPickPlace && (
+            <button className="button small" title="Opens the view: click the block to stand on, and come back here" onClick={() => onPickPlace(`Click the block ${name} should stand on.`, (place) => setPlaceProblem(onStandAt(place)))}>
+              Pick in the view
+            </button>
+          )}
         </div>
+        )}
+        {placeProblem && <span className="world-data-k" />}
+        {placeProblem && (
+          <span className="world-data-error" role="alert">
+            {placeProblem}
+          </span>
         )}
         {respawnRows}
       </div>
@@ -413,13 +448,13 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
               <span>{gameModeName(num('game_mode'))}</span>
             ) : (
             <div className="world-data-inline">
-              <div className={`segmented${changed('game_mode') ? ' world-data-changed-field' : ''}`} role="radiogroup" aria-label="Player game mode">
-                {modes.map(([n, m]) => (
-                  <button key={m} role="radio" aria-checked={num('game_mode') === n} className={num('game_mode') === n ? 'active' : ''} title={n === 5 ? "Plays in the world's game mode" : undefined} onClick={() => onSet('game_mode', { kind: 'int', value: String(n) })}>
-                    {m}
-                  </button>
-                ))}
-              </div>
+              <Choice
+                label="Player game mode"
+                className={changed('game_mode') ? 'world-data-changed-field' : undefined}
+                value={num('game_mode')}
+                onChange={(n) => onSet('game_mode', { kind: 'int', value: String(n) })}
+                options={modes.map(([n, m]) => [n, m, n === 5 ? "Plays in the world's game mode" : undefined] as const)}
+              />
               {was('game_mode')}
             </div>
             )}
@@ -559,14 +594,15 @@ export function PlayerSection({ info, data, error, face, icons, pending, spawn, 
     <section className="world-data-card" aria-labelledby="wd-p-inv">
       <h2 id="wd-p-inv">
         Items
-        <div className="segmented" role="radiogroup" aria-label="Container">
-          <button role="radio" aria-checked={container === 'inventory'} className={container === 'inventory' ? 'active' : ''} onClick={() => setContainer('inventory')}>
-            Inventory {inventoryCount}
-          </button>
-          <button role="radio" aria-checked={container === 'ender_chest'} className={container === 'ender_chest' ? 'active' : ''} onClick={() => setContainer('ender_chest')}>
-            Ender chest {enderCount}
-          </button>
-        </div>
+        <Choice
+          label="Container"
+          value={container}
+          onChange={setContainer}
+          options={[
+            ['inventory', `Inventory ${inventoryCount}`],
+            ['ender_chest', `Ender chest ${enderCount}`],
+          ]}
+        />
       </h2>
       <div className="world-data-items">
         {container === 'inventory' ? (

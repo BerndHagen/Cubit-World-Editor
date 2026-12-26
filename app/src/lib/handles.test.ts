@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { dragAlong, faceLines, keyDirection, move, rayBox, resize } from './handles.ts';
+import { dragWithin, dragAlong, faceLines, keyDirection, rayBox, resize } from './handles.ts';
 
 const box = { min: [0, 0, 0] as [number, number, number], max: [3, 1, 4] as [number, number, number] };
 
@@ -26,11 +26,10 @@ test('a drag along the face axis is the closest pass of the pointer ray', () => 
   assert.equal(dragAlong(0, [4, 1, 2], [10, 1, 2], [-1, 0, 0]), 0);
 });
 
-test('faces move, the box keeps a block, and moves keep its size', () => {
+test('faces move, and the box keeps a block', () => {
   assert.deepEqual(resize(box, { axis: 0, side: 1 }, 2), { min: [0, 0, 0], max: [5, 1, 4] });
   assert.deepEqual(resize(box, { axis: 1, side: -1 }, -3), { min: [0, -3, 0], max: [3, 1, 4] });
   assert.deepEqual(resize(box, { axis: 0, side: 1 }, -10), { min: [0, 0, 0], max: [0, 1, 4] });
-  assert.deepEqual(move(box, 2, -6), { min: [0, 0, -6], max: [3, 1, -2] });
 });
 
 test('a face outline is its rectangle and diagonals, on the face', () => {
@@ -46,4 +45,15 @@ test('arrow keys follow the camera on the ground; page keys go up and down', () 
   assert.deepEqual(keyDirection('ArrowUp', Math.PI / 2), { axis: 0, sign: -1 });
   assert.deepEqual(keyDirection('PageDown', 1), { axis: 1, sign: -1 });
   assert.equal(keyDirection('KeyW', 0), null);
+});
+
+test('a drag within a side keeps the point grabbed under the pointer', () => {
+  // The top, from 10 above and 10 south, looking down along -z at 45 degrees, then further left.
+  assert.deepEqual(dragWithin(1, [0, 0, 0], [0, 10, 10], [0, -1, -1]), [0, 0, 0]);
+  assert.deepEqual(dragWithin(1, [0, 0, 0], [0, 10, 10], [-0.5, -1, -1]), [-5, 0, 0]);
+  // The south wall, looked at straight on: sideways and up.
+  assert.deepEqual(dragWithin(2, [0, 0, 0], [0, 0, 10], [0.3, 0.2, -1]), [3, 2, 0]);
+  // Above the horizon, or too flat to tell: nowhere.
+  assert.equal(dragWithin(1, [0, 0, 0], [0, 10, 10], [0, 1, -1]), null);
+  assert.equal(dragWithin(1, [0, 0, 0], [0, 10, 10], [0, -0.001, -1]), null);
 });

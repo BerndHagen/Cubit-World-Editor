@@ -26,6 +26,7 @@ import {
   detailsChange,
   detailsKey,
   detailsWords,
+  DIMENSION_WORDS,
   dimensionOf,
   itemIn,
   itemName,
@@ -50,6 +51,7 @@ import {
   type Spawn,
 } from '../lib/worldData';
 export type { Spawn };
+import { isTyping } from '../lib/keys';
 import type { RawNode } from '../shared/api';
 import type { DataRule, DataValue, EnchantmentTableEntry, ItemContainer, ItemDetails, ItemStack, ItemTableEntry, PlayerData, PlayerInfo, RespawnPoint, ViewStart, WorldData, WorldInfo } from '../shared/api';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -57,7 +59,9 @@ import { faceUrl } from './faceUrl';
 import { PLAYER_LABEL, PlayerSection, playerShown } from './PlayerSection';
 import { RawDataSection, type KnownTag, type RawSource } from './RawDataSection';
 import { Icon } from './Icon';
+import { Choice } from './Choice';
 import { NumberField } from './NumberField';
+import { usePending } from './usePending';
 import './WorldDataPage.css';
 
 /** general, rules, or player:<file>. */
@@ -69,6 +73,21 @@ export interface Marks {
   players: Spawn[];
   /** The respawn points of the players read, with the changes waiting. */
   respawns: Spawn[];
+}
+
+/** A place chosen in the 3D view: a block to stand in. */
+export interface PickedPlace {
+  block: [number, number, number];
+  dimension: Spawn['dimension'];
+}
+
+/** Asks for a click in the 3D view, saying what for; `done` hears the place, and nothing when it was called off. */
+export type PickPlace = (ask: string, done: (place: PickedPlace) => void) => void;
+
+/** A place given to this page by the view's own commands: the world spawn's, or a player's by their file. */
+export interface PlaceRequest extends PickedPlace {
+  id: number;
+  player: { file: string; name: string } | null;
 }
 
 interface Props {
@@ -99,6 +118,11 @@ interface Props {
   onOpenAt?(start: ViewStart): void;
   /** Where the camera is (the world view), for "Where the camera is". */
   camera?(): { position: [number, number, number]; dimension: Spawn['dimension'] } | null;
+  /** Lets a place be clicked in the 3D view (the world view), then comes back to this page. */
+  onPickPlace?: PickPlace;
+  /** A place set from the view while this page is hidden, and what became of it. */
+  request?: PlaceRequest | null;
+  onRequestDone?(text: string, error: boolean): void;
 }
 
 const SETTING_LABEL: Record<string, string> = {
@@ -139,11 +163,11 @@ function shown(key: string, v: DataValue): string {
 
 type PlayerState = { data: PlayerData | null; error: string | null };
 
-export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, onSaved, onData, hidden = false, onPendingChange, onMarks, onShowPlace, onOpenAt, camera }: Props) {
+export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, onSaved, onData, hidden = false, onPendingChange, onMarks, onShowPlace, onOpenAt, camera, onPickPlace, request, onRequestDone }: Props) {
   const [data, setData] = useState<WorldData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [section, setSection] = useState<Section>('general');
-  const [pending, setPending] = useState<Pending>({});
+  const { pending, setPending, undo, redo, clear: clearPending } = usePending();
   const [filter, setFilter] = useState('');
   const [changedOnly, setChangedOnly] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -290,6 +314,44 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
     setNotice(null);
     setPending((p) => withEdit(p, { target: 'setting', key, value, from: s.value, label: SETTING_LABEL[key] ?? key, section: 'general', where: 'General', writtenTo: s.file }));
   };
+  /** Puts the world spawn in a block; why not, where it cannot go there. */
+  const spawnTo = ({ block, dimension }: PickedPlace): string | null => {
+    const keys = ['spawn_x', 'spawn_y', 'spawn_z'] as const;
+    const found = keys.map((k) => data?.settings.find((s) => s.key === k));
+    if (!data || found.some((s) => !s?.editable)) return "Cubit does not change this world's spawn.";
+    const now = spawnOf(data, pending);
+    if (now && now.dimension !== dimension) return `This world's spawn is in ${DIMENSION_WORDS[now.dimension]}; choose a block there.`;
+    keys.forEach((k, i) => setSetting(k, { kind: found[i]!.value.kind, value: String(block[i]) }));
+    return null;
+  };
+  /** Stands a player in the middle of a block's floor; why not, where they cannot go there. */
+  const playerTo = (file: string, { block, dimension }: PickedPlace): string | null => {
+    const player = playerData[file]?.data;
+    const keys = ['pos_x', 'pos_y', 'pos_z'] as const;
+    const found = keys.map((k) => player?.values.find((v) => v.key === k));
+    if (!player || found.some((v) => !v?.editable)) return 'Cubit does not move this player.';
+    const now = playerBlock(player, pending);
+    if (now && now.dimension !== dimension) return `They are in ${DIMENSION_WORDS[now.dimension]}, and Cubit does not move players between dimensions.`;
+    keys.forEach((k, i) => setPlayerValue(file, k, { kind: found[i]!.value.kind, value: String(k === 'pos_y' ? block[i] : block[i]! + 0.5) }));
+    return null;
+  };
+  // A place given by the view's commands, set once the page has read what it changes.
+  const handled = useRef(0);
+  useEffect(() => {
+    if (!request || request.id === handled.current) return;
+    const { player } = request;
+    const failed = loadError ?? (player ? playerData[player.file]?.error : null);
+    if (!failed && (!data || (player && !playerData[player.file]?.data))) {
+      if (data && player && !playerData[player.file]) readPlayer(player.file);
+      return;
+    }
+    handled.current = request.id;
+    const problem = failed ?? (player ? playerTo(player.file, request) : spawnTo(request));
+    const at = request.block.join(' ');
+    onRequestDone?.(problem ? `Not set: ${problem}` : `${player ? `${player.name} stands` : 'The world spawn is'} at ${at}. World data keeps the change until you save it there.`, problem !== null);
+    // Run again as what it waits for is read; the rest is as of then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, data, loadError, playerData]);
   const setRule = (rule: DataRule, value: DataValue) => {
     if (!data) return;
     setNotice(null);
@@ -520,7 +582,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
           ...(e.rawKey !== undefined ? { rawKey: e.rawKey } : {}),
         })),
       );
-      setPending({});
+      clearPending();
       load();
       onSaved?.();
       setNotice({ text: `Saved ${r.edits} ${r.edits === 1 ? 'change' : 'changes'} into the world. A backup was taken first.`, error: false });
@@ -535,14 +597,30 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
   const leaveBy = (go: () => void, words = 'Discard and go back') => (count > 0 && !keeps ? setConfirmLeave({ go, words }) : go());
   const leave = () => leaveBy(onClose);
 
-  // Ctrl+S saves while the page is shown.
+  // Ctrl+S saves while the page is shown, Ctrl+Z and Ctrl+Y undo and redo its changes, Alt+Left goes back.
   useEffect(() => {
     if (hidden) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void save();
+        return;
       }
+      if (confirmLeave || document.querySelector('[role="dialog"]')) return;
+      if (e.altKey && !e.ctrlKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        leave();
+        return;
+      }
+      // While text is being typed, undo is the text's; a number stepped or committed is a change of the page.
+      const field = e.target instanceof HTMLElement && e.target.classList.contains('number-field') && !e.target.dataset.typing;
+      if (isTyping(e.target) && !field && !(e.target instanceof HTMLInputElement && e.target.type === 'checkbox')) return;
+      const key = (e.ctrlKey || e.metaKey) && !e.altKey ? e.key.toLowerCase() : '';
+      if (key === 'z' && !e.shiftKey) undo();
+      else if (key === 'y' || key === 'z') redo();
+      else return;
+      setNotice(null);
+      e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -556,7 +634,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
   return (
     <div className="world-data" hidden={hidden}>
       <div className="world-data-toolbar">
-        <button className="button quiet world-data-back" onClick={leave}>
+        <button className="button quiet world-data-back" onClick={leave} title="Alt+Left">
           <Icon name="arrowLeft" />
           {backLabel}
         </button>
@@ -633,7 +711,7 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
           ) : !data ? (
             <p className="world-data-muted">Reading the world's data...</p>
           ) : section === 'general' ? (
-            <General data={data} world={world} folder={folder} pending={pending} onSet={setSetting} onShowSpawn={onShowSpawn} readOnly={readOnly} />
+            <General data={data} world={world} folder={folder} pending={pending} onSet={setSetting} onShowSpawn={onShowSpawn} onSpawnAt={spawnTo} camera={camera} onPickPlace={onPickPlace} readOnly={readOnly} />
           ) : section === 'raw' && !readOnly && !bedrock ? (
             <RawDataSection source={rawSource} epoch={epoch} pending={pending} known={knownTag} fileLabel={rawPlayerOf} {...rawHandlers} />
           ) : section === 'rules' ? (
@@ -658,6 +736,8 @@ export function WorldDataPage({ folder, world, backLabel, onClose, onShowSpawn, 
                   pending={pending}
                   spawn={spawnNow}
                   camera={camera}
+                  onPickPlace={onPickPlace}
+                  onStandAt={(place) => playerTo(info.file, place)}
                   onSet={(key, value) => setPlayerValue(info.file, key, value)}
                   onRespawn={(r) => setRespawn(info.file, r)}
                   items={itemTable}
@@ -765,11 +845,18 @@ interface GeneralProps {
   pending: Pending;
   onSet(key: string, value: DataValue): void;
   onShowSpawn?: ((spawn: Spawn) => void) | undefined;
+  /** Puts the spawn in a block; returns why not where it cannot go there. */
+  onSpawnAt(place: PickedPlace): string | null;
+  camera?: Props['camera'] | undefined;
+  onPickPlace?: PickPlace | undefined;
   /** Every value shown, none offered to change. */
   readOnly: boolean;
 }
 
-function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }: GeneralProps) {
+function General({ data, world, folder, pending, onSet, onShowSpawn, onSpawnAt, camera, onPickPlace, readOnly }: GeneralProps) {
+  /** Why the place chosen for the spawn was not taken. */
+  const [spawnProblem, setSpawnProblem] = useState<string | null>(null);
+  const spawnAt = (place: PickedPlace) => setSpawnProblem(onSpawnAt(place));
   const value = (key: string) => settingValue(data, pending, key);
   /** A setting shown but not offered to change: all of a read-only world's, and those the world keeps as they are (a Bedrock world's hardcore). */
   const locked = (key: string) => readOnly || !data.settings.find((s) => s.key === key)?.editable;
@@ -834,13 +921,13 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
               <span>{gameModeName(num('game_mode'))}</span>
             ) : (
               <div className="world-data-inline">
-                <div className={`segmented${changed('game_mode') ? ' world-data-changed-field' : ''}`} role="radiogroup" aria-label="Game mode">
-                  {modes.map(([n, m]) => (
-                    <button key={m} role="radio" aria-checked={num('game_mode') === n} className={num('game_mode') === n ? 'active' : ''} onClick={() => onSet('game_mode', { kind: 'int', value: String(n) })}>
-                      {m}
-                    </button>
-                  ))}
-                </div>
+                <Choice
+                  label="Game mode"
+                  className={changed('game_mode') ? 'world-data-changed-field' : undefined}
+                  value={num('game_mode')}
+                  onChange={(n) => onSet('game_mode', { kind: 'int', value: String(n) })}
+                  options={modes}
+                />
                 {was('game_mode')}
               </div>
             )}
@@ -853,13 +940,13 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
               <span>{title(value('difficulty')?.value ?? '')}</span>
             ) : (
               <div className="world-data-inline">
-                <div className={`segmented${changed('difficulty') ? ' world-data-changed-field' : ''}`} role="radiogroup" aria-label="Difficulty">
-                  {DIFFICULTIES.map((d) => (
-                    <button key={d} role="radio" aria-checked={value('difficulty')?.value === d} className={value('difficulty')?.value === d ? 'active' : ''} onClick={() => onSet('difficulty', { kind: 'text', value: d })}>
-                      {title(d)}
-                    </button>
-                  ))}
-                </div>
+                <Choice
+                  label="Difficulty"
+                  className={changed('difficulty') ? 'world-data-changed-field' : undefined}
+                  value={value('difficulty')?.value ?? null}
+                  onChange={(d) => onSet('difficulty', { kind: 'text', value: d })}
+                  options={DIFFICULTIES.map((d) => [d as string, title(d)] as const)}
+                />
                 {was('difficulty')}
               </div>
             )}
@@ -952,11 +1039,39 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
             <span key={k} className="world-data-inline">
               <span className="world-data-muted">{'XYZ'[i]}</span>
               <span className={changed(k) ? 'world-data-changed-field' : ''}>
-                <NumberField label={SETTING_LABEL[k]!} value={num(k)} min={-30_000_000} max={30_000_000} readOnly={locked(k)} onCommit={(v) => int(k, v)} />
+                <NumberField label={SETTING_LABEL[k]!} value={num(k)} min={-30_000_000} max={30_000_000} readOnly={locked(k)} onPoint={(p) => spawn && spawnAt({ block: p, dimension: spawn.dimension })} onCommit={(v) => int(k, v)} />
               </span>
             </span>
           ))}
         </div>
+        {onPickPlace && !locked('spawn_x') && (
+          <>
+            <span className="world-data-k" />
+            <div className="world-data-inline world-data-wrap">
+              <button className="button small" title="Opens the view: click the block to spawn on, and come back here" onClick={() => onPickPlace('Click the block the world spawn should stand on.', spawnAt)}>
+                Pick in the view
+              </button>
+              <button
+                className="button small"
+                title="The block the camera is in"
+                onClick={() => {
+                  const cam = camera?.();
+                  if (cam) spawnAt({ block: cam.position.map(Math.floor) as [number, number, number], dimension: cam.dimension });
+                }}
+              >
+                Where the camera is
+              </button>
+            </div>
+            {spawnProblem && (
+              <>
+                <span className="world-data-k" />
+                <span className="world-data-error" role="alert">
+                  {spawnProblem}
+                </span>
+              </>
+            )}
+          </>
+        )}
         {has('spawn_angle') && (
           <>
             <span className="world-data-k">Facing</span>
@@ -1002,13 +1117,13 @@ function General({ data, world, folder, pending, onSet, onShowSpawn, readOnly }:
             {locked('raining') ? (
               <span>{title(weather)}</span>
             ) : (
-              <div className={`segmented${changed('raining') || changed('thundering') ? ' world-data-changed-field' : ''}`} role="radiogroup" aria-label="Weather">
-                {(['clear', 'rain', 'thunder'] as const).map((w) => (
-                  <button key={w} role="radio" aria-checked={weather === w} className={weather === w ? 'active' : ''} onClick={() => setWeather(w)}>
-                    {title(w)}
-                  </button>
-                ))}
-              </div>
+              <Choice
+                label="Weather"
+                className={changed('raining') || changed('thundering') ? 'world-data-changed-field' : undefined}
+                value={weather}
+                onChange={setWeather}
+                options={(['clear', 'rain', 'thunder'] as const).map((w) => [w, title(w)] as const)}
+              />
             )}
           </>
         )}
@@ -1076,14 +1191,15 @@ function Rules({ data, pending, filter, onFilter, changedOnly, onChangedOnly, on
           <Icon name="search" />
           <input value={filter} placeholder="Filter rules: name, id or what they do" aria-label="Filter rules" onChange={(e) => onFilter(e.target.value)} />
         </label>
-        <div className="segmented" role="radiogroup" aria-label="Show rules">
-          <button role="radio" aria-checked={!changedOnly} className={!changedOnly ? 'active' : ''} onClick={() => onChangedOnly(false)}>
-            All {data.rules.length}
-          </button>
-          <button role="radio" aria-checked={changedOnly} className={changedOnly ? 'active' : ''} onClick={() => onChangedOnly(true)}>
-            Changed from default {offCount}
-          </button>
-        </div>
+        <Choice
+          label="Show rules"
+          value={changedOnly ? 'changed' : 'all'}
+          onChange={(v) => onChangedOnly(v === 'changed')}
+          options={[
+            ['all', `All ${data.rules.length}`],
+            ['changed', `Changed from default ${offCount}`],
+          ]}
+        />
       </div>
       <div className="world-data-table-wrap">
         <table className="world-data-table">

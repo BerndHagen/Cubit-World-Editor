@@ -9,6 +9,7 @@ import { Icon } from './components/Icon';
 import { LibraryWelcome } from './components/LibraryWelcome';
 import { SourceTabs, sourceLabel } from './components/SourceTabs';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
+import { Choice } from './components/Choice';
 import { Splitter, usePanelSize } from './components/Splitter';
 import { LIBRARY_SHORTCUTS } from './lib/shortcuts';
 import { TitleBar } from './components/TitleBar';
@@ -294,6 +295,14 @@ export function App() {
                   ref={filterInput}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    // As in any filtered list: Down goes into it, Enter opens the world chosen, Escape shows every world again.
+                    if (e.key === 'ArrowDown') document.querySelector<HTMLElement>('.world-grid, .world-table [tabindex="0"]')?.focus();
+                    else if (e.key === 'Enter' && entry?.world) open(entry.folder);
+                    else if (e.key === 'Escape' && query) setQuery('');
+                    else return;
+                    e.preventDefault();
+                  }}
                   placeholder="Filter worlds"
                   aria-label="Filter worlds by name, folder or version"
                   spellCheck={false}
@@ -317,14 +326,16 @@ export function App() {
                   ))}
                 </select>
               </label>
-              <div className="segmented app-view" role="radiogroup" aria-label="Show worlds as">
-                <button role="radio" aria-checked={view === 'grid'} className={view === 'grid' ? 'active' : ''} onClick={() => chooseView('grid')} title="Pictures" aria-label="Pictures">
-                  <Icon name="grid" size={14} />
-                </button>
-                <button role="radio" aria-checked={view === 'list'} className={view === 'list' ? 'active' : ''} onClick={() => chooseView('list')} title="List" aria-label="List">
-                  <Icon name="list" size={14} />
-                </button>
-              </div>
+              <Choice
+                label="Show worlds as"
+                className="app-view"
+                value={view}
+                onChange={chooseView}
+                options={[
+                  { value: 'grid', text: <Icon name="grid" size={14} />, title: 'Pictures', label: 'Pictures' },
+                  { value: 'list', text: <Icon name="list" size={14} />, title: 'List', label: 'List' },
+                ]}
+              />
               <button className="icon-button" onClick={reload} title="Reload the library (F5)" aria-label="Reload the library">
                 <Icon name="refresh" />
               </button>

@@ -33,7 +33,7 @@ import {
   type BoxPart,
   type ShapeSettings,
 } from '../lib/regions';
-import { dragAlong, faceLines, keyDirection, move as moveBox, rayBox, resize as resizeBox, type Face } from '../lib/handles';
+import { dragAlong, dragWithin, faceLines, keyDirection, rayBox, resize as resizeBox, type Face } from '../lib/handles';
 import { formatBytes, formatCount, formatDate } from '../lib/format';
 import { FLY_SPEEDS, keptSpeed, stepSpeed } from '../lib/flight';
 import { loadHotbar, placeInHotbar, saveHotbar, slotForKey, type Hotbar as HotbarState } from '../lib/hotbar';
@@ -61,13 +61,15 @@ import { biomeCell, biomeColor, biomeLabel, biomeOperation, biomeProblem, CELL_W
 import { addBookmark, gridLines, loadBookmarks, regionFile, playerPlace, removeBookmark, renameBookmark, saveBookmarks, spawnPlace, standingAt, type Bookmark, type Place } from '../lib/places';
 import { Hotbar } from './Hotbar';
 import { useScripts } from './useScripts';
+import { Choice } from './Choice';
 import { Splitter, usePanelSize } from './Splitter';
 import { useContextMenu } from './ContextMenu';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { VIEW_SHORTCUTS } from '../lib/shortcuts';
-import { WorldDataPage, type Marks } from './WorldDataPage';
+import { isTyping, usesArrows } from '../lib/keys';
+import { WorldDataPage, type Marks, type PlaceRequest } from './WorldDataPage';
 import { ChunkDataPage } from './ChunkDataPage';
-import { lookoutFor, markerLines, ofOldForm, onlyAroundSpawn, petOwnerKey, readsOnly, seedVersions, spawnOf } from '../lib/worldData';
+import { lookoutFor, markerLines, ofOldForm, playerLabel, onlyAroundSpawn, petOwnerKey, readsOnly, seedVersions, spawnOf } from '../lib/worldData';
 import { Icon, type IconName } from './Icon';
 import { useMaskCheck } from './useMaskCheck';
 import { DEFAULT_FORMULA, deformOperation, formulaRegion, generateOperation, revolveLines, revolveOperation, type FormulaSettings } from '../lib/formula';
@@ -94,6 +96,8 @@ const SPRINT = 2;
 /** How quickly flight reaches its speed, and how quickly it glides to a stop (per second). */
 const ACCELERATE = 10;
 const GLIDE = 5;
+/** How far ahead a paste goes where the view looks at nothing near. */
+const PASTE_AHEAD = 24;
 /** Keys that fly; the rest of the keyboard is left to the shortcuts. */
 /**
  * How soon after Shift a key makes Shift a shortcut's (Shift+F) rather than sinking: about the time a
@@ -184,6 +188,29 @@ interface ViewControl {
   /** Draws a meshed structure file as a picture for the schematic library; null when it cannot. */
   drawStructure(preview: StructurePreview): Promise<Blob | null>;
 }
+
+/**
+ * A box in the view that the mouse and the arrow keys move: dragged by a
+ * face, or a block at a time. A selection's faces also resize it.
+ */
+interface Held {
+  what: 'selection' | 'paste' | 'move' | 'shape' | 'point' | 'object';
+  box: Box;
+  /** Puts it `by` blocks from where it is as this was made: a drag keeps the one it began with. */
+  move(by: Vec3): void;
+  resize?(box: Box): void;
+}
+
+/** A place asked for with a click in the view, whatever tool is in hand. */
+interface Pointing {
+  ask: string;
+  /** What is marked under the cursor: the block to stand in, or the block itself. */
+  marks: 'above' | 'block';
+  done(block: Vec3): void;
+  cancelled?(): void;
+}
+
+const plus = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 
 type Phase =
   | { kind: 'loading'; message: string; progress?: ViewerProgress }
@@ -284,6 +311,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   const [dataMounted, setDataMounted] = useState(false);
   const [dataPending, setDataPending] = useState(0);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  /** A place given to World data from the view, for it to set. */
+  const [placeRequest, setPlaceRequest] = useState<PlaceRequest | null>(null);
   const openData = () => {
     setDataMounted(true);
     setDataOpen(true);
@@ -591,9 +620,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       : [Math.floor((bounds.min[0] + bounds.max[0]) / 2), bounds.min[1], Math.floor((bounds.min[2] + bounds.max[2]) / 2)]
     : null;
   /** A finished box selection whose faces can be dragged, with Box select in hand. */
-  const handleBox = tool === 'select' && mode !== 'paste' && !shape && corners?.b ? currentBounds : null;
-  const handleBoxRef = useRef(handleBox);
-  handleBoxRef.current = handleBox;
+  const handleBox = tool === 'select' && mode !== 'paste' && mode !== 'move' && !shape && corners?.b ? currentBounds : null;
+  /** A click asked for in the view, for World data, an axis or a mob. */
+  const [pointing, setPointing] = useState<Pointing | null>(null);
+  const pointingRef = useRef(pointing);
+  pointingRef.current = pointing;
+  const heldRef = useRef<Held | null>(null);
   /** The face under the pointer, ready to drag. */
   const [grab, setGrab] = useState<Face | null>(null);
   const yawRef = useRef(0);
@@ -877,7 +909,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           : null;
   const placedKey = placedRegion ? JSON.stringify(placedRegion) : '';
   // `key` names the region it was made for: the outline may lag a step behind, its count may not.
-  const [placed, setPlaced] = useState<{ key: string; points: Vec3[] | null; blocks: number; bounds: Box | null } | null>(null);
+  const [placed, setPlaced] = useState<{ key: string; points: Vec3[] | null; blocks: number; bounds: Box | null; at?: Vec3 | null } | null>(null);
   useEffect(() => {
     if (!placedRegion) {
       setPlaced(null);
@@ -887,7 +919,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const ask = () =>
       api.editor
         .regionOutline(placedRegion)
-        .then((r) => !stale && setPlaced(r ? { key: placedKey, points: outlinePoints(r.outline, OUTLINE_PAD), blocks: r.blocks, bounds: { min: r.from, max: r.to } } : { key: placedKey, points: null, blocks: 0, bounds: null }))
+        .then((r) => !stale && setPlaced(r ? { key: placedKey, points: outlinePoints(r.outline, OUTLINE_PAD), blocks: r.blocks, bounds: { min: r.from, max: r.to }, at: placedRegion.kind === 'shape' ? shapeAt : null } : { key: placedKey, points: null, blocks: 0, bounds: null }))
         .catch(() => !stale && setPlaced(null));
     // A formula is computed for every block: once it is typed, not at each letter.
     const timer = setTimeout(() => void ask(), placedRegion.kind === 'formula' ? 200 : 0);
@@ -957,7 +989,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     // One tree: the block it grows on.
     const oneTree = tool === 'brush' && brush.action === 'tree';
     c.setLines('brush', PAINTING(tool) && hover ? tipLines(tipAt([...hover.block] as Vec3, hover.face, oneTree ? 'on' : brush.place), tip, tool === 'pencil' || oneTree) : null, TIP_COLOR);
-    c.setLines('handle', grab && handleBox ? faceLines(handleBox, grab, OUTLINE_PAD * 2) : null, HANDLE_COLOR);
+    const held = heldRef.current;
+    c.setLines('handle', grab && held ? faceLines(held.box, grab, OUTLINE_PAD * 2) : null, HANDLE_COLOR);
+    c.setLines('pick', pointing && hover ? markerLines(pointedAt(pointing, hover)) : null, HANDLE_COLOR);
     const grid = chunkGrid && cameraChunk ? gridLines(cameraChunk[0], cameraChunk[1], GRID_RADIUS, gridRange[0], gridRange[1] + 1) : null;
     c.setLines('grid', grid?.chunks ?? null, GRID_COLOR);
     c.setLines('gridRegion', grid?.regions ?? null, GRID_REGION_COLOR);
@@ -988,7 +1022,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   const overlaysRef = useRef(drawOverlays);
   overlaysRef.current = drawOverlays;
-  useEffect(drawOverlays, [corners, shape, form, parts, lassoOutline, formOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, revolveCount, revolveAxis, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, chunkLook, chunkOpen, dimension, find.result, tool, nearby, picked, pickedView, draft]);
+  useEffect(drawOverlays, [corners, shape, form, parts, lassoOutline, formOutline, mode, clipboard, pasteAt, quarters, stackDirection, stackCount, revolveCount, revolveAxis, tool, measure, hover, brush, grab, placed, linePoints, moveBy, chunkGrid, cameraChunk?.[0], cameraChunk?.[1], gridRange, cut, marks, dataOpen, dataLook, chunkLook, chunkOpen, dimension, find.result, tool, nearby, picked, pickedView, draft, pointing]);
   // The see-through preview: meshed again when what is pasted or how it is
   // turned changes; moved, not meshed, when only where changes.
   const ghostWanted = mode === 'paste' && clipboard !== null && pasteAt !== null && showGhost && phase.kind === 'ready';
@@ -1506,13 +1540,14 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       setClipboard(c);
       setQuarters(0);
       setMirror('none');
+      // Where the view looks at first; a click, a drag or the arrow keys place it.
       setPasteAt(null);
-      // A click places it, which Box select does.
+      void bringPaste(c, 0);
       setMode('paste');
       setTool('select');
       const mobs = c.entities;
       const withEntities = mobs > 0 ? ` and ${formatCount(mobs)} ${mobs === 1 ? 'entity' : 'entities'}` : '';
-      setNotice({ text: `Opened ${c.source}: ${c.size.join(' x ')}, ${formatCount(c.blocks)} blocks${withEntities}. Click a block to paste onto it.`, error: false });
+      setNotice({ text: `Opened ${c.source}: ${c.size.join(' x ')}, ${formatCount(c.blocks)} blocks${withEntities}. Drag it by a side or click a block to place it, then Enter.`, error: false });
     } catch (e) {
       setNotice({ text: (e as Error).message, error: true });
     }
@@ -1535,6 +1570,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     void run('apply', op.name, () => api.editor.apply(op));
   };
   const openMenu = useContextMenu();
+  /** The player the view's menu moves: the world's host, or its only one. On a server's world each has their page. */
+  const mainPlayer = players.find((p) => p.host) ?? (players.length === 1 ? players[0]! : null);
   /** The view's commands at a right click: for the selection, the copy and the block under the cursor. */
   const viewMenuRef = useRef<(e: MouseEvent, hit: PickHit | null) => void>(() => {});
   viewMenuRef.current = (e, hit) => {
@@ -1564,6 +1601,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             { label: `Select ${name} at ${hit.block.join(' ')}`, run: () => { setTool('select'); setShape(null); setParts([]); setCorners({ a: hit.block as Vec3, b: hit.block as Vec3 }); } },
             { label: `Use ${name} as the block`, keys: 'Middle click', run: () => pickBlock(hit.state) },
             { label: 'Go onto this block', keys: 'J', disabled: phase.kind !== 'ready', run: () => void doMove('onto') },
+            { label: 'Paste here', disabled: !clipboard, run: () => { chooseMode('paste'); setTool('select'); if (clipboard) setPasteAt(pasteAtClick([...hit.block] as Vec3, hit.face, clipboard.size, quarters)); } },
+            'separator',
+            { label: 'Set the world spawn here', disabled: readsOnly(world), run: () => setPlace(tipAt([...hit.block] as Vec3, hit.face, 'against'), null) },
+            ...(mainPlayer ? [{ label: `Move ${playerLabel(mainPlayer)} here`, disabled: readsOnly(world), run: () => setPlace(tipAt([...hit.block] as Vec3, hit.face, 'against'), { file: mainPlayer.file, name: playerLabel(mainPlayer) }) }] : []),
             { label: 'Copy its coordinates', run: () => void api.copyText(hit.block.join(' ')) },
             'separator',
           ] as const)
@@ -1573,8 +1614,55 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   };
   const startPaste = () => {
     if (!clipboard) return;
+    const again = mode === 'paste' && tool === 'select' && pasteAt !== null;
     chooseMode('paste');
-    if (!pasteAt) setPasteAt(bounds ? [bounds.max[0] + 1, bounds.min[1], bounds.min[2]] : null);
+    // Clicks place it, which Box select does.
+    setTool('select');
+    // Pressed once more, it comes to the block under the cursor.
+    if (again && hover) setPasteAt(pasteAtClick([...hover.block] as Vec3, hover.face, clipboard.size, quarters));
+    else if (!pasteAt && bounds) setPasteAt([bounds.max[0] + 1, bounds.min[1], bounds.min[2]]);
+    else if (!pasteAt) void bringPaste(clipboard, quarters);
+  };
+  /** Puts the paste where the view looks: on the block there, or in the air ahead where there is none near. */
+  const bringPaste = async (copy: ClipboardInfo, turned: Quarters) => {
+    const c = control.current?.camera();
+    if (!c) return;
+    const way = forward(c.yaw, c.pitch);
+    const eye: Vec3 = [c.x, c.y, c.z];
+    const hit = await api.viewer.pick(eye, way, distanceRef.current * 16, false).catch(() => null);
+    const ahead = eye.map((v, i) => Math.floor(v + way[i]! * PASTE_AHEAD)) as Vec3;
+    setPasteAt(hit ? pasteAtClick([...hit.block] as Vec3, hit.face, copy.size, turned) : pasteAtClick(ahead, 'up', copy.size, turned));
+  };
+  /** Asks for a click in the view: the mouse is let go, and any tool waits until the place is given or Esc. */
+  const pointAt = (ask: Pointing) => {
+    if (document.pointerLockElement) document.exitPointerLock();
+    setPointing(ask);
+    canvas.current?.focus({ focusVisible: false } as FocusOptions);
+  };
+  const stopPointing = () => {
+    setPointing(null);
+    pointing?.cancelled?.();
+  };
+  /** World data asks for a place: the view shows, and the page comes back with it, or as it was. */
+  const pickForData = (ask: string, done: (place: { block: [number, number, number]; dimension: Dimension }) => void) => {
+    setDataOpen(false);
+    setDataLook(true);
+    pointAt({
+      ask,
+      marks: 'above',
+      done: (block) => {
+        setDataOpen(true);
+        done({ block, dimension: dimensionRef.current! });
+      },
+      cancelled: () => setDataOpen(true),
+    });
+  };
+  /** Gives World data a place without opening it: the world spawn, or a player's. */
+  const setPlace = (block: Vec3, player: PlaceRequest['player']) => {
+    if (!dimension) return;
+    setDataMounted(true);
+    setDataLook(true);
+    setPlaceRequest((r) => ({ id: (r?.id ?? 0) + 1, block, dimension, player }));
   };
 
   /** A stroke of the pencil or the brush, finished: one operation. */
@@ -1709,6 +1797,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** What a click on a block does with the tool in hand. */
   const onBlockClick = (hit: PickHit) => {
     const block = [...hit.block] as Vec3;
+    if (pointing) {
+      setPointing(null);
+      pointing.done(pointedAt(pointing, hit));
+      return;
+    }
     const t = toolRef.current;
     if (t === 'select' && mode === 'paste' && clipboard) {
       setPasteAt(pasteAtClick(block, hit.face, clipboard.size, quarters));
@@ -1736,7 +1829,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   /** Box select by dragging: whether a press may start one now, and the box it makes, from the block pressed to the block under the cursor. */
   const boxDragRef = useRef<{ allowed(): boolean; set(a: Vec3, b: Vec3): void }>({ allowed: () => false, set: () => {} });
   boxDragRef.current = {
-    allowed: () => toolRef.current === 'select' && mode !== 'paste',
+    allowed: () => toolRef.current === 'select' && mode !== 'paste' && !pointingRef.current,
     set: (a, b) => {
       setShape(null);
       setCorners({ a, b });
@@ -1751,6 +1844,40 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const moved = [...draft].reverse().find((e) => e.kind === 'position');
     return moved && moved.kind === 'position' ? moved.numbers : picked.position;
   })();
+  // What the mouse and the arrow keys move, for the tool and operation in hand.
+  const entityPicked = tool === 'inspect' && picked?.key.uuid && pickedView?.entity && pickedPosition ? pickedPosition : null;
+  const lineEnd = tool === 'line' ? linePoints[linePoints.length - 1] : undefined;
+  const held: Held | null = ((): Held | null => {
+    if (pointing) return null;
+    if (tool === 'select' && mode === 'paste') return clipboard && pasteAt ? { what: 'paste', box: pasteBox(pasteAt, clipboard.size, quarters), move: (by) => setPasteAt(plus(pasteAt, by)) } : null;
+    // The blocks to move, whatever selected them; while a box still wants its second corner, nothing.
+    if ((tool === 'select' || tool === 'lasso' || tool === 'wand') && mode === 'move')
+      return bounds && region && (!corners || corners.b) ? { what: 'move', box: movedBox(bounds, moveBy), move: (by) => setMoveBy(plus(moveBy, by)) } : null;
+    if (handleBox) {
+      const set = (b: Box) => setCorners({ a: b.min, b: b.max });
+      return { what: 'selection', box: handleBox, move: (by) => set(movedBox(handleBox, by)), resize: set };
+    }
+    // Its outline may be a step behind where it stands.
+    if (tool === 'shape' && shapeAt && placed?.bounds && placed.at)
+      return { what: 'shape', box: movedBox(placed.bounds, plus(shapeAt, placed.at.map((v) => -v) as Vec3)), move: (by) => setShapeAt(plus(shapeAt, by)) };
+    if (lineEnd) return { what: 'point', box: { min: lineEnd, max: lineEnd }, move: (by) => setLinePoints([...linePoints.slice(0, -1), plus(lineEnd, by)]) };
+    if (entityPicked) {
+      const b = objectBox({ id: pickedView!.id, key: picked!.key, position: entityPicked });
+      return {
+        what: 'object',
+        // A held box counts its last block in; an entity's ends where it ends.
+        box: { min: b.min, max: b.max.map((v) => v - 1) as Vec3 },
+        move: (by) => setDraft((d) => withEdit(d, { kind: 'position', numbers: plus(entityPicked, by) })),
+      };
+    }
+    return null;
+  })();
+  heldRef.current = held;
+  // A tool or an operation taken up instead calls off the click that was asked for.
+  useEffect(() => setPointing(null), [tool, mode]);
+  // Nothing held, no face lit.
+  const holds = held?.what ?? null;
+  useEffect(() => setGrab(null), [holds]);
   /** The picked block and its properties. */
   const [pickedState, setPickedState] = useState<BlockStateView | null>(null);
   const pickReads = useRef(0);
@@ -2030,8 +2157,20 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       return;
     }
     const target = e.target as HTMLElement | null;
-    const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
+    const typing = isTyping(target);
     const ctrl = e.ctrlKey || e.metaKey;
+    // Done with a field, Escape gives the keyboard back to the view.
+    if (typing && e.key === 'Escape' && !e.defaultPrevented && target!.tagName !== 'SELECT' && target!.closest('.world-view-work') && !target!.closest('[role="dialog"]')) {
+      e.preventDefault();
+      canvas.current?.focus({ focusVisible: false } as FocusOptions);
+      return;
+    }
+    if (e.defaultPrevented) return;
+    if (pointing && e.key === 'Escape') {
+      e.preventDefault();
+      stopPointing();
+      return;
+    }
     // The hotbar's keys work while flying too, as in the game.
     const slot = slotForKey(e.key);
     if (slot !== null && usesBlocks && !typing && !ctrl && !e.altKey) {
@@ -2047,6 +2186,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       void doMove(move);
       return;
     }
+    // A click is waited for: the tools' keys wait too.
+    if (pointing) return;
     if (document.pointerLockElement) {
       // A tool's key while flying lets the mouse go and takes the tool, so
       // nobody has to know Esc first; the view's own toggles keep flying.
@@ -2085,13 +2226,15 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       setActivityTab('find');
       requestAnimationFrame(() => findRef.current?.focus());
     } else if (ctrl && key === 'd') bookmarkHere();
-    else if (handleBox && !e.shiftKey && (target === canvas.current || target === document.body) && keyDirection(e.key, yawRef.current)) {
-      // Arrows move the box a block; with Ctrl its face that way grows, with Alt it shrinks.
-      // (Not Shift: on its own it sinks the camera.) Only for the view: lists and grids keep their arrows.
+    else if (held && !e.shiftKey && !(held.what !== 'selection' && e.altKey) && !usesArrows(target) && keyDirection(e.key, yawRef.current)) {
+      // Arrows move what is held a block. With Ctrl a selection's face that way grows, with Alt it shrinks; what only
+      // moves goes ten blocks with Ctrl. (Not Shift: on its own it sinks the camera.) Fields, lists and grids keep their arrows.
       const d = keyDirection(e.key, yawRef.current)!;
-      const next = ctrl ? resizeBox(handleBox, { axis: d.axis, side: d.sign }, 1) : e.altKey ? resizeBox(handleBox, { axis: d.axis, side: d.sign }, -1) : moveBox(handleBox, d.axis, d.sign);
-      setCorners({ a: next.min, b: next.max });
-    } else if (ctrl || e.altKey) return;
+      const face: Face = { axis: d.axis, side: d.sign };
+      if (held.resize && (ctrl || e.altKey)) held.resize(resizeBox(held.box, face, ctrl ? 1 : -1));
+      else held.move([0, 1, 2].map((i) => (i === d.axis ? d.sign * (ctrl ? 10 : 1) : 0)) as Vec3);
+    } else if (e.key === 'Enter' && held && held.what !== 'selection' && (target === canvas.current || target === document.body)) doApply();
+    else if (ctrl || e.altKey) return;
     else if (tool === 'brush' && (e.key === ']' || e.key === '[')) setBrush((b) => ({ ...b, radius: nextRadius(b.radius, e.key === ']' ? 1 : -1) }));
     else if (mode === 'paste' && e.key === ']') turn(1);
     else if (mode === 'paste' && e.key === '[') turn(-1);
@@ -2130,6 +2273,9 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     else if (key === 'v') chooseMode('move');
     else if (e.key === 'Backspace' && tool === 'lasso' && shape && shape.kind !== 'wand') setShape(lassoUndo(shape));
     else if (e.key === 'Backspace' && tool === 'line' && linePoints.length > 0) setLinePoints(linePoints.slice(0, -1));
+    // Before the selection, Esc puts back what was placed or moved of it.
+    else if (e.key === 'Escape' && held?.what === 'paste') setPasteAt(null);
+    else if (e.key === 'Escape' && held?.what === 'move' && moveBy.some((v) => v !== 0)) setMoveBy([0, 0, 0]);
     // Esc lets go of what is under way first: the points, the place, the measure, the selection; then of the tool.
     else if (e.key === 'Escape' && tool === 'line' && linePoints.length > 0) setLinePoints([]);
     else if (e.key === 'Escape' && tool === 'shape' && shapeAt) setShapeAt(null);
@@ -2530,8 +2676,8 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const keyUp = onKey(false);
     // Holding the right button looks around without capturing the pointer.
     let dragLook = false;
-    // Dragging a face of the selection: which face, where the drag began, the box then, and whether it moves the whole box.
-    let faceDrag: { face: Face; start: Vec3; box: Box; whole: boolean; x: number; y: number; moved: boolean } | null = null;
+    // Dragging a face of the selection: which face, where the drag began, what was held then, and whether Ctrl moves the whole box.
+    let faceDrag: { face: Face; start: Vec3; held: Held; whole: boolean; x: number; y: number; moved: boolean } | null = null;
     let swallowClick = false;
     let grabbed: Face | null = null;
     const pointerRay = (e: MouseEvent): [number, number, number] => {
@@ -2548,14 +2694,22 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       if (faceDrag) {
         const d = faceDrag;
         if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 3) d.moved = true;
-        const blocks = Math.round(dragAlong(d.face.axis, d.start, [camera.x, camera.y, camera.z], pointerRay(e)));
-        const next = d.whole ? moveBox(d.box, d.face.axis, blocks) : resizeBox(d.box, d.face, blocks);
-        if (d.moved) setCorners({ a: next.min, b: next.max });
+        if (!d.moved) return;
+        const eye: Vec3 = [camera.x, camera.y, camera.z];
+        // What only moves follows the pointer within the side held; Ctrl pushes or pulls it.
+        if (!d.whole && !d.held.resize) {
+          const to = dragWithin(d.face.axis, d.start, eye, pointerRay(e));
+          if (to) d.held.move(to.map(Math.round) as Vec3);
+          return;
+        }
+        const blocks = Math.round(dragAlong(d.face.axis, d.start, eye, pointerRay(e)));
+        if (d.held.resize && !d.whole) d.held.resize(resizeBox(d.held.box, d.face, blocks));
+        else d.held.move([0, 1, 2].map((i) => (i === d.face.axis ? blocks : 0)) as Vec3);
         return;
       }
       if (!dragLook && document.pointerLockElement !== element) {
-        const hb = handleBoxRef.current;
-        setGrabbed(hb ? (rayBox([camera.x, camera.y, camera.z], pointerRay(e), hb)?.face ?? null) : null);
+        const h = heldRef.current;
+        setGrabbed(h ? (rayBox([camera.x, camera.y, camera.z], pointerRay(e), h.box)?.face ?? null) : null);
       }
       if (dragLook) {
         camera.yaw -= e.movementX * 0.0025;
@@ -2579,7 +2733,10 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       // A step of the speeds offered, as the game's spectator mode does; said over the view.
-      if (e.deltaY !== 0) setFlySpeedRef.current(stepSpeed(flySpeedRef.current, e.deltaY < 0 ? 1 : -1), true);
+      if (e.deltaY === 0) return;
+      // With Ctrl and the brush in hand, its size, as in painting programs.
+      if (e.ctrlKey && toolRef.current === 'brush' && document.pointerLockElement !== element) setBrush((b) => ({ ...b, radius: nextRadius(b.radius, e.deltaY < 0 ? 1 : -1) }));
+      else setFlySpeedRef.current(stepSpeed(flySpeedRef.current, e.deltaY < 0 ? 1 : -1), true);
     };
     const onLeave = () => {
       cursor = null;
@@ -2612,6 +2769,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         return;
       }
       const t = toolRef.current;
+      if (pointingRef.current) {
+        pickAtClick(e)
+          .then((hit) => !disposed && hit && clickRef.current(hit))
+          .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
+        return;
+      }
       // The pencil and the brush work on press, drag and release, not on clicks.
       if (PAINTING(t)) return;
       if (t === 'inspect') {
@@ -2703,11 +2866,11 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
       element.focus({ focusVisible: false } as FocusOptions);
       // A press starts afresh: a drag let go outside the view left no click to swallow.
       swallowClick = false;
-      const hb = handleBoxRef.current;
-      if (e.button === 0 && hb && document.pointerLockElement !== element) {
-        const hit = rayBox([camera.x, camera.y, camera.z], pointerRay(e), hb);
+      const h = heldRef.current;
+      if (e.button === 0 && h && document.pointerLockElement !== element) {
+        const hit = rayBox([camera.x, camera.y, camera.z], pointerRay(e), h.box);
         if (hit) {
-          faceDrag = { face: hit.face, start: hit.point, box: hb, whole: e.ctrlKey || e.metaKey, x: e.clientX, y: e.clientY, moved: false };
+          faceDrag = { face: hit.face, start: hit.point, held: h, whole: e.ctrlKey || e.metaKey, x: e.clientX, y: e.clientY, moved: false };
           return;
         }
       }
@@ -2724,7 +2887,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           })
           .catch((err: Error) => !disposed && setPhase({ kind: 'error', message: err.message }));
       }
-      if (e.button === 0 && PAINTING(toolRef.current) && document.pointerLockElement !== element && paintableRef.current && !stroke) {
+      if (e.button === 0 && PAINTING(toolRef.current) && !pointingRef.current && document.pointerLockElement !== element && paintableRef.current && !stroke) {
         const pencil = toolRef.current === 'pencil';
         const once = !pencil && ['tree', 'heightmap', 'clipboard'].includes(brushRef.current.action);
         stroke = { points: [], picking: false, next: null, ending: false, cover: once ? null : new StrokeCover(brushRef.current, pencil) };
@@ -2829,25 +2992,15 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         <span className="world-view-name" title={name}>
           {name}
         </span>
-        <div className="segmented" role="radiogroup" aria-label="Dimension">
-          {DIMENSIONS.map((d) => {
-            // aria-disabled rather than disabled, so the tooltip still shows.
-            const empty = d.chunks(world) === 0;
-            return (
-              <button
-                key={d.id}
-                role="radio"
-                aria-checked={dimension === d.id}
-                aria-disabled={empty}
-                className={dimension === d.id ? 'active' : ''}
-                title={empty ? `${name} has no chunks in the ${d.label} yet` : `${formatCount(d.chunks(world))} chunks`}
-                onClick={() => !empty && setDimension(d.id)}
-              >
-                {d.label}
-              </button>
-            );
+        <Choice
+          label="Dimension"
+          value={dimension}
+          onChange={setDimension}
+          options={DIMENSIONS.map((d) => {
+            const off = d.chunks(world) === 0;
+            return { value: d.id, text: d.label, off, title: off ? `${name} has no chunks in the ${d.label} yet` : `${formatCount(d.chunks(world))} chunks` };
           })}
-        </div>
+        />
         <label className="world-view-distance" title="Flying speed: how fast W A S D fly. The mouse wheel over the view changes it a step at a time; Ctrl held flies twice as fast.">
           <span className="world-view-label">Flying speed</span>
           <select className="select" aria-label="Flying speed" value={flySpeed} onChange={(e) => setFlySpeed(Number(e.target.value))}>
@@ -2999,29 +3152,37 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             {viewNotice.text}
           </div>
         )}
-        {viewing && !locked && tool === 'look' && (
+        {viewing && pointing && (
+          <div className="world-view-hint waiting" role="status">
+            {pointing.ask} Fly with W A S D, look around with the right mouse button; <span className="kbd">Esc</span> calls it off.
+          </div>
+        )}
+        {viewing && !locked && !pointing && tool === 'look' && (
           <div className="world-view-hint">Click to look around; W A S D to fly, Space and Shift to rise and sink, Esc to let go. To edit, select blocks with Box select (B).</div>
         )}
-        {viewing && locked && (
+        {viewing && locked && !pointing && (
           <div className="world-view-hint locked" role="status">
             <span className="kbd">Esc</span> frees the mouse for the tools and panels · <span className="kbd">Ctrl</span> flies faster · the wheel changes speed
           </div>
         )}
-        {viewing && tool !== 'look' && (
+        {viewing && !pointing && tool !== 'look' && (
           <div className={`world-view-hint${tool === 'select' && mode !== 'paste' && corners && !corners.b ? ' waiting' : ''}`} role="status">
-            {tool === 'select' && mode !== 'paste' && !shape ? boxHint(corners, form) : tool === 'brush' && brush.action === 'tree' ? 'Click the ground to grow a tree there.' : tool === 'brush' && brush.action === 'feature' ? 'Click a block to make a feature there.' : tool === 'brush' && brush.action === 'flood' ? 'Click a block to fill it and every one of its kind joined to it.' : toolHint(tool, mode)}
+            {tool === 'select' && mode !== 'paste' && held?.what !== 'move' && !shape ? boxHint(corners, form) : tool === 'brush' && brush.action === 'tree' ? 'Click the ground to grow a tree there.' : tool === 'brush' && brush.action === 'feature' ? 'Click a block to make a feature there.' : tool === 'brush' && brush.action === 'flood' ? 'Click a block to fill it and every one of its kind joined to it.' : toolHint(tool, mode, held?.what === 'move')}
           </div>
         )}
         {mapOpen && viewing && (
           <div className="world-map" role="region" aria-label="Map">
             <div className="world-map-head">
-              <div className="segmented world-map-layer" role="radiogroup" aria-label="Map layer">
-                {(['terrain', 'biomes'] as const).map((l) => (
-                  <button key={l} role="radio" aria-checked={mapLayer === l} className={mapLayer === l ? 'active' : ''} onClick={() => setMapLayer(l)}>
-                    {l === 'terrain' ? 'Terrain' : 'Biomes'}
-                  </button>
-                ))}
-              </div>
+              <Choice
+                label="Map layer"
+                className="world-map-layer"
+                value={mapLayer}
+                onChange={setMapLayer}
+                options={[
+                  ['terrain', 'Terrain'],
+                  ['biomes', 'Biomes'],
+                ]}
+              />
               <span className="world-map-spacer" />
               <button className="icon-button" aria-label="Zoom out" title="Show more land" disabled={mapSpan >= MAP_SPANS[MAP_SPANS.length - 1]!} onClick={() => setMapSpan(MAP_SPANS[MAP_SPANS.indexOf(mapSpan) + 1] ?? mapSpan)}>
                 <Icon name="minus" size={14} />
@@ -3181,6 +3342,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
           draft={draft}
           onEdit={(e) => setDraft((d) => withEdit(d, e))}
           onDiscard={() => setDraft([])}
+          onPickPlace={() => pointAt({ ask: 'Click the block it should stand on.', marks: 'above', done: (b) => setDraft((d) => withEdit(d, { kind: 'position', numbers: [b[0] + 0.5, b[1], b[2] + 0.5] })) })}
           onApply={applyObject}
           onClose={closePicked}
           items={objectItems}
@@ -3304,6 +3466,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         onRevolveCount={setRevolveCount}
         revolveAxis={revolveAxis}
         onRevolveAxis={setRevolveAxis}
+        onPickAxis={() => pointAt({ ask: 'Click the block the axis should go through.', marks: 'block', done: (b) => setRevolveAxis([b[0], b[2]]) })}
         here={hereBlock}
         fluidAction={fluidAction}
         onFluidAction={setFluidAction}
@@ -3350,6 +3513,7 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
         worldVersion={world.version ?? null}
         pasteAt={pasteAt}
         onPasteAt={setPasteAt}
+        onBringPaste={() => clipboard && void bringPaste(clipboard, quarters)}
         quarters={quarters}
         onTurn={turn}
         mirror={mirror}
@@ -3433,6 +3597,12 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
             onMarks={setMarks}
             onShowSpawn={(s) => lookFromData({ dimension: s.dimension, ...lookoutFor(s.block) })}
             onShowPlace={lookFromData}
+            onPickPlace={pickForData}
+            request={placeRequest}
+            onRequestDone={(text, error) => {
+              setNotice({ text, error });
+              sayOverView(text);
+            }}
             camera={() => (stats && dimension ? { position: [stats.camera.x, stats.camera.y - EYE_HEIGHT, stats.camera.z], dimension } : null)}
           />
         </div>
@@ -3498,19 +3668,26 @@ export function WorldView({ folder, world, start: startAt, onClose }: Props) {
   );
 }
 
+/** The block a click asked for would give: the one to stand in, against the face, or the block itself. */
+function pointedAt(ask: Pointing, hit: PickHit): Vec3 {
+  return tipAt([...hit.block] as Vec3, hit.face, ask.marks === 'above' ? 'against' : 'on');
+}
+
 /** What a click in the view does now, for the hint over the view. */
-function toolHint(tool: Tool, mode: Mode): string {
+function toolHint(tool: Tool, mode: Mode, moving: boolean): string {
   switch (tool) {
     case 'select':
       return mode === 'paste'
-        ? 'Click a block to place the paste there, then Apply (Ctrl+Enter) to paste it; [ and ] turn it.'
+        ? 'Click a block to place it there, drag it by a side (Ctrl+drag pushes or pulls) or use the arrow keys; [ and ] turn it, Enter pastes.'
+        : mode === 'move' && moving
+          ? 'Drag the box by a side to move the blocks (Ctrl+drag pushes or pulls), or use the arrow keys; Enter moves them, Esc puts them back.'
         : 'Drag from one block to another, or click a block for each corner; drag a face to resize, Ctrl+drag to move, or use the arrow keys (Ctrl grows, Alt shrinks).';
     case 'lasso':
       return 'Click blocks for the corners; Backspace takes the last one back, Esc clears them.';
     case 'wand':
       return 'Click a block to select every block joined to it that is the same, or with Hole the air of a hole from the face clicked.';
     case 'inspect':
-      return 'Click a block to change its state and what it holds, or an outlined mob or item to edit it; Esc closes it.';
+      return 'Click a block to change its state and what it holds, or an outlined mob or item to edit it and drag it by its box; Esc closes it.';
     case 'pencil':
       return 'Hold the left button and draw over blocks; each stroke is one operation.';
     case 'brush':
@@ -3518,9 +3695,9 @@ function toolHint(tool: Tool, mode: Mode): string {
     case 'ruler':
       return 'Click a block, then another, to measure between them; Esc clears.';
     case 'shape':
-      return 'Click a block to place the shape against its face; click again to move it. Esc clears.';
+      return 'Click a block to place the shape against its face; drag it by a side or use the arrow keys. Enter applies, Esc clears.';
     case 'line':
-      return 'Click blocks for the points of the line; Backspace takes the last one back, Esc clears.';
+      return 'Click blocks for the points of the line; Backspace takes the last one back, the arrow keys move it, Esc clears.';
     default:
       return '';
   }

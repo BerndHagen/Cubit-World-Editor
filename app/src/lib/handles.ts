@@ -1,7 +1,10 @@
 /**
- * Changing a box selection in the view: its faces are handles. Drag a face to
- * move that face (the box grows or shrinks), or with Ctrl to move the whole
- * box; the arrow keys do the same a block at a time.
+ * Boxes held in the view: their faces are handles. A selection's face is
+ * dragged to grow or shrink it, or with Ctrl to move the whole box; what has
+ * its size already (a paste, the blocks of Move, a shape, a mob) follows the
+ * pointer by any face: the top across the ground, a wall sideways, up and
+ * down; with Ctrl it is pushed or pulled the way the face looks. The arrow
+ * keys do the same a block at a time.
  */
 import type { Box, Vec3 } from './edit';
 
@@ -68,21 +71,30 @@ export function dragAlong(axis: 0 | 1 | 2, start: V, origin: V, dir: V): number 
   return (b * f - c * d) / denominator;
 }
 
+/** A side is seen too flat past this slope for a drag on it to say where to. */
+const FLATTEST = 0.02;
+/** The farthest one drag goes. */
+const FARTHEST = 1024;
+
+/**
+ * How far a drag goes within the side it holds, so the point grabbed stays
+ * under the pointer: from `start`, along the two axes the side spans; null
+ * where the ray does not meet the side's plane ahead.
+ */
+export function dragWithin(axis: 0 | 1 | 2, start: V, origin: V, dir: V): Vec3 | null {
+  if (Math.abs(dir[axis]) < FLATTEST * Math.hypot(dir[0], dir[1], dir[2])) return null;
+  const t = (start[axis] - origin[axis]) / dir[axis];
+  if (t <= 0) return null;
+  const by = [0, 1, 2].map((i) => (i === axis ? 0 : origin[i]! + dir[i]! * t - start[i]!)) as Vec3;
+  return Math.hypot(...by) > FARTHEST ? null : by;
+}
+
 /** The box with one face moved by `blocks`; it keeps at least one block. */
 export function resize(box: Box, face: Face, blocks: number): Box {
   const min = [...box.min] as Vec3;
   const max = [...box.max] as Vec3;
   if (face.side === 1) max[face.axis] = Math.max(min[face.axis]!, max[face.axis]! + blocks);
   else min[face.axis] = Math.min(max[face.axis]!, min[face.axis]! + blocks);
-  return { min, max };
-}
-
-/** The box moved along an axis by `blocks`. */
-export function move(box: Box, axis: 0 | 1 | 2, blocks: number): Box {
-  const min = [...box.min] as Vec3;
-  const max = [...box.max] as Vec3;
-  min[axis] += blocks;
-  max[axis] += blocks;
   return { min, max };
 }
 

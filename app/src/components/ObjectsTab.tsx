@@ -1,3 +1,4 @@
+import { rowKeys } from '../lib/keys';
 import type { ObjectEntry, ObjectKey } from '../shared/api';
 import { formatCount } from '../lib/format';
 import { keyText, kindName, sameKey } from '../lib/objects';
@@ -39,17 +40,19 @@ export function ObjectsTab({ entries, where, picked, onPick, onGo, onRefresh, re
             <span role="columnheader">X Y Z</span>
             <span role="columnheader" />
           </div>
-          <div className="places-body">
+          <div className="places-body" tabIndex={0} aria-label="Objects; the arrow keys choose one, Enter opens it" onKeyDown={rowKeys}>
             {entries.map((e) => (
               <div
                 key={keyText(e.key)}
                 className={`places-row objects-row${sameKey(e.key, picked) ? ' objects-picked' : ''}`}
                 role="row"
+                data-row
+                tabIndex={-1}
                 aria-selected={sameKey(e.key, picked)}
                 onClick={() => onPick(e)}
               >
                 <span role="cell" className="places-name">
-                  <button className="link-button objects-pick" onClick={(ev) => { ev.stopPropagation(); onPick(e); }} title={e.id}>
+                  <button className="link-button objects-pick" data-open tabIndex={-1} onClick={(ev) => { ev.stopPropagation(); onPick(e); }} title={e.id}>
                     {kindName(e.id)}
                   </button>
                 </span>

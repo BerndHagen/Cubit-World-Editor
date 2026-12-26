@@ -261,6 +261,12 @@ export function respawnWords(r: RespawnPoint | null): string {
 }
 
 /** The view's dimension for a dimension's id; a dimension of a data pack or server is shown as the folder's own. */
+/** A dimension in a sentence: "in the Nether". */
+export const DIMENSION_WORDS: Record<Spawn['dimension'], string> = { overworld: 'the Overworld', nether: 'the Nether', end: 'the End' };
+
+/** The dimension's id in the world's data. */
+export const dimensionId = (d: Spawn['dimension']) => (d === 'nether' ? 'minecraft:the_nether' : d === 'end' ? 'minecraft:the_end' : 'minecraft:overworld');
+
 export function dimensionOf(id: string | undefined): Spawn['dimension'] {
   return id === 'minecraft:the_nether' ? 'nether' : id === 'minecraft:the_end' ? 'end' : 'overworld';
 }

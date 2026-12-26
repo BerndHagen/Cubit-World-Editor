@@ -25,6 +25,8 @@ import { BiomePicker } from './BiomePicker';
 import { BlockIcon, BlockPalette } from './BlockPalette';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Icon } from './Icon';
+import { rowKeys } from '../lib/keys';
+import { Choice } from './Choice';
 import { NumberField } from './NumberField';
 import { RawDataSection, type KnownTag, type RawSource } from './RawDataSection';
 import './WorldDataPage.css';
@@ -206,6 +208,17 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
       setApplying(false);
     }
   };
+  // Alt+Left goes back, as World data does.
+  useEffect(() => {
+    if (hidden) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.key !== 'ArrowLeft' || document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      leave();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
   // Ctrl+Enter applies while the page is shown.
   useEffect(() => {
     if (hidden || readOnly) return;
@@ -227,7 +240,7 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
   return (
     <div className="world-data chunk-data" hidden={hidden}>
       <div className="world-data-toolbar">
-        <button className="button quiet world-data-back" onClick={leave}>
+        <button className="button quiet world-data-back" onClick={leave} title="Alt+Left">
           <Icon name="arrowLeft" />
           World
         </button>
@@ -333,14 +346,17 @@ export function ChunkDataPage({ world, dimension, start, opened, palette, biomes
           </dl>
         </nav>
         <main className="world-data-content raw chunk-main">
-          <div className="segmented chunk-views" role="tablist" aria-label="Show">
-            <button role="tab" aria-selected={view === 'tags'} className={view === 'tags' ? 'active' : ''} onClick={() => setView('tags')}>
-              Tags
-            </button>
-            <button role="tab" aria-selected={view === 'sections'} className={view === 'sections' ? 'active' : ''} onClick={() => setView('sections')} disabled={!data || data.sections.length === 0}>
-              Blocks by section
-            </button>
-          </div>
+          <Choice
+            tabs
+            label="Show"
+            className="chunk-views"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: 'tags', text: 'Tags' },
+              { value: 'sections', text: 'Blocks by section', off: !data || data.sections.length === 0 },
+            ]}
+          />
           {loadError ? (
             <p className="world-data-error chunk-wide" role="alert">
               Chunk {at[0]}, {at[1]} could not be read: {loadError}
@@ -632,7 +648,7 @@ function SectionsView({ readOnly, projected, replacements, palette, biomes, rece
               onClick={() => setChosen(p.section.y)}
               onKeyDown={(e) => {
                 const i = ordered.indexOf(p);
-                const next = e.key === 'ArrowDown' ? ordered[i + 1] : e.key === 'ArrowUp' ? ordered[i - 1] : undefined;
+                const next = { ArrowDown: ordered[i + 1], ArrowUp: ordered[i - 1], Home: ordered[0], End: ordered[ordered.length - 1] }[e.key];
                 if (!next) return;
                 e.preventDefault();
                 setChosen(next.section.y);
@@ -661,14 +677,15 @@ function SectionsView({ readOnly, projected, replacements, palette, biomes, rece
         </div>
         {hasBiomes && (
           <div className="raw-tools">
-            <div className="segmented" role="radiogroup" aria-label="Kinds of">
-              <button role="radio" aria-checked={shownKind === 'block'} className={shownKind === 'block' ? 'active' : ''} onClick={() => setKind('block')}>
-                Blocks
-              </button>
-              <button role="radio" aria-checked={shownKind === 'biome'} className={shownKind === 'biome' ? 'active' : ''} onClick={() => setKind('biome')} title="In cells of 4 by 4 by 4 blocks">
-                Biomes
-              </button>
-            </div>
+            <Choice
+              label="Kinds of"
+              value={shownKind}
+              onChange={setKind}
+              options={[
+                ['block', 'Blocks'],
+                ['biome', 'Biomes', 'In cells of 4 by 4 by 4 blocks'],
+              ]}
+            />
           </div>
         )}
         <div className="raw-table-pane">
@@ -682,7 +699,7 @@ function SectionsView({ readOnly, projected, replacements, palette, biomes, rece
                 <th aria-label="Actions" />
               </tr>
             </thead>
-            <tbody>
+            <tbody onKeyDown={rowKeys}>
               {rows.map((r) => {
                 const { id, properties } = splitState(r.id);
                 const changed = r.from.length > 0;
@@ -691,6 +708,7 @@ function SectionsView({ readOnly, projected, replacements, palette, biomes, rece
                   <tr
                     key={r.id}
                     className={`raw-row${changed ? ' set' : ''}`}
+                    data-row
                     tabIndex={0}
                     onKeyDown={(e) => {
                       if (e.target !== e.currentTarget) return;

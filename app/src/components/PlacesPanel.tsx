@@ -1,9 +1,12 @@
 import { useEffect, useState, type RefObject } from 'react';
 
 import { formatBytes, formatCount, formatDate } from '../lib/format';
+import { openRow, rowKeys } from '../lib/keys';
+import { pointIn, stepText } from '../lib/number';
 import { chunkOf, duration, facing, parseGoTo, regionFile } from '../lib/places';
 import type { Dimension, MoveKind, PlaceInfo } from '../shared/api';
 import { Icon } from './Icon';
+import { NumberField } from './NumberField';
 import './PlacesPanel.css';
 
 /** A place in the list: the spawn, a player, or a bookmark. */
@@ -57,19 +60,41 @@ export function PlacesPanel(props: Props) {
     setProblem(null);
     props.onGoTo(target.x, target.y, target.z);
   };
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') go();
-  };
   const block = here ? here.position.map(Math.floor) : null;
+  /** A coordinate to go to: empty until typed; the arrow keys step it, from where the camera is. */
+  const coordinate = (axis: 0 | 1 | 2, value: string, set: (v: string) => void) => ({
+    className: 'mono',
+    'aria-label': `Go to ${'XYZ'[axis]}`,
+    placeholder: 'XYZ'[axis],
+    title: `${axis === 1 ? 'Empty to land on the ground. ' : ''}Up and Down change it by 1, with Shift by 10; pasting three coordinates fills all three.`,
+    value,
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => set(e.target.value),
+    onPaste: (e: React.ClipboardEvent) => {
+      const p = pointIn(e.clipboardData.getData('text'));
+      if (!p) return;
+      e.preventDefault();
+      setX(String(p[0]));
+      setY(String(p[1]));
+      setZ(String(p[2]));
+      setProblem(null);
+    },
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') return go();
+      const next = stepText(value, e, { decimals: 2, from: block?.[axis] });
+      if (next === null) return;
+      e.preventDefault();
+      set(next);
+    },
+  });
   const chunk = info?.chunk ?? null;
   return (
     <div className="places">
       <div className="places-here">
         <div className="places-goto" role="group" aria-label="Go to">
           <span className="places-label">Go to</span>
-          <input ref={props.goToRef} className="mono" aria-label="Go to X" placeholder="X" value={x} onChange={(e) => setX(e.target.value)} onKeyDown={onKey} />
-          <input className="mono" aria-label="Go to Y" placeholder="Y" title="Empty to land on the ground" value={y} onChange={(e) => setY(e.target.value)} onKeyDown={onKey} />
-          <input className="mono" aria-label="Go to Z" placeholder="Z" value={z} onChange={(e) => setZ(e.target.value)} onKeyDown={onKey} />
+          <input ref={props.goToRef} {...coordinate(0, x, setX)} />
+          <input {...coordinate(1, y, setY)} />
+          <input {...coordinate(2, z, setZ)} />
           <button className="button" disabled={props.disabled} onClick={go} title="Enter; leave Y empty to land on the ground">
             Go
           </button>
@@ -135,8 +160,10 @@ export function PlacesPanel(props: Props) {
           <label className="checkbox places-cut" title="Leaves out every block above this height, to see inside buildings and caves. X turns it on at the camera's height.">
             <input type="checkbox" checked={props.cut.on} onChange={(e) => props.onCut({ ...props.cut, on: e.target.checked })} />
             Cut away above Y
-            <CutField value={props.cut.y} onCommit={(v) => props.onCut({ on: true, y: v })} />
           </label>
+          <span className="places-cut-y">
+            <NumberField label="Cut height" value={props.cut.y} min={-4096} max={4096} onCommit={(v) => props.onCut({ on: true, y: v })} />
+          </span>
           <div className="places-moves" role="group" aria-label="Move">
             <button className="icon-button" disabled={props.disabled} aria-label="Up a floor" title="Up a floor: through the ceiling, onto the floor above  E" onClick={() => props.onMove('up')}>
               <Icon name="floorUp" />
@@ -167,12 +194,12 @@ export function PlacesPanel(props: Props) {
               <span className="visually-hidden">Actions</span>
             </span>
           </div>
-          <div className="places-body">
+          <div className="places-body" tabIndex={0} aria-label="Places; the arrow keys choose one, Enter goes there, F2 renames a bookmark, Delete removes it" onKeyDown={rowKeys}>
             {props.places.length === 0 ? (
               <p className="places-muted places-empty">No spawn, players or bookmarks yet.</p>
             ) : (
               props.places.map((row) => (
-                <div key={row.id} className="places-row" role="row">
+                <div key={row.id} className="places-row" role="row" data-row tabIndex={-1} onDoubleClick={openRow}>
                   <span role="cell" className="places-name">
                     {row.kind === 'bookmark' ? (
                       <NameField value={row.name} onCommit={(name) => props.onRename(row.id, name)} />
@@ -188,11 +215,11 @@ export function PlacesPanel(props: Props) {
                     {row.position.map(Math.floor).join(' ')}
                   </span>
                   <span role="cell" className="places-actions">
-                    <button className="link-button" disabled={props.disabled} onClick={() => props.onGo(row)} aria-label={`Go to ${row.name}`}>
+                    <button className="link-button" data-open tabIndex={-1} disabled={props.disabled} onClick={() => props.onGo(row)} aria-label={`Go to ${row.name}`}>
                       Go
                     </button>
                     {row.kind === 'bookmark' ? (
-                      <button className="icon-button" aria-label={`Remove ${row.name}`} title="Remove" onClick={() => props.onRemove(row.id)}>
+                      <button className="icon-button" data-remove tabIndex={-1} aria-label={`Remove ${row.name}`} title="Remove  Del" onClick={() => props.onRemove(row.id)}>
                         <Icon name="close" size={14} />
                       </button>
                     ) : (
@@ -217,6 +244,9 @@ function NameField({ value, onCommit }: { value: string; onCommit(name: string):
   return (
     <input
       className="places-name-input"
+      data-rename
+      tabIndex={-1}
+      title="F2 renames it"
       aria-label={`Name of ${value}`}
       value={text}
       maxLength={80}
@@ -230,28 +260,6 @@ function NameField({ value, onCommit }: { value: string; onCommit(name: string):
           (e.target as HTMLInputElement).blur();
         }
       }}
-    />
-  );
-}
-
-/** The cut height: a whole number committed on Enter or leaving the field. */
-function CutField({ value, onCommit }: { value: number; onCommit(v: number): void }) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
-  const commit = () => {
-    if (/^-?\d+$/.test(text.trim()) && Math.abs(Number(text)) <= 4096) onCommit(Number(text));
-    else setText(String(value));
-  };
-  return (
-    <input
-      className="places-cut-y mono"
-      aria-label="Cut height"
-      value={text}
-      inputMode="numeric"
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => e.key === 'Enter' && commit()}
-      onClick={(e) => e.preventDefault()}
     />
   );
 }

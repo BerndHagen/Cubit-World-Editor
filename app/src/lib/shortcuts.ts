@@ -35,6 +35,19 @@ export const VIEW_SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
+    title: 'Fields and lists',
+    shortcuts: [
+      { keys: 'Up / Down', does: 'A number one more or less' },
+      { keys: 'Shift+Up', does: 'By ten, as PgUp and PgDn' },
+      { keys: 'Ctrl+Up', does: 'By a tenth, if allowed' },
+      { keys: 'Ctrl+V', does: 'Three coordinates at once' },
+      { keys: 'Esc', does: 'Put back, then to the view' },
+      { keys: 'Arrow keys', does: 'Choose in a list' },
+      { keys: 'Enter', does: 'Go there or open it' },
+      { keys: 'F2 / Del', does: 'Rename, remove a bookmark' },
+    ],
+  },
+  {
     title: 'Tools',
     shortcuts: [
       { keys: 'L', does: 'Look' },
@@ -52,6 +65,18 @@ export const VIEW_SHORTCUTS: ShortcutGroup[] = [
       { keys: 'Middle click', does: 'Take the block under the cursor' },
       { keys: '[', does: 'Brush smaller; turn the paste counterclockwise' },
       { keys: ']', does: 'Brush larger; turn the paste clockwise' },
+      { keys: 'Ctrl+Wheel', does: 'Brush larger or smaller' },
+    ],
+  },
+  {
+    title: 'A paste, a move, a shape or a mob',
+    shortcuts: [
+      { keys: 'Left drag', does: 'Move it by a side; with Ctrl, push or pull it' },
+      { keys: 'Arrow keys', does: 'Move it a block; with Ctrl, ten' },
+      { keys: 'PgUp / PgDn', does: 'Move it up or down' },
+      { keys: 'Ctrl+V', does: 'Again: the paste to the block under the cursor' },
+      { keys: 'Enter', does: 'Apply it' },
+      { keys: 'Esc', does: 'Put it back' },
     ],
   },
   {
@@ -78,13 +103,25 @@ export const VIEW_SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
+    title: 'View',
+    shortcuts: [
+      { keys: 'C', does: 'Chunk grid' },
+      { keys: 'Shift+M', does: 'Map' },
+      { keys: 'X', does: 'Cut away above the camera' },
+      { keys: 'Ctrl+F', does: 'Find blocks' },
+      { keys: 'F1', does: 'This list' },
+    ],
+  },
+  {
     title: 'Selection and editing',
     shortcuts: [
       { keys: 'Del', does: 'Delete the selected blocks' },
       { keys: 'Esc', does: 'Clear the selection' },
       { keys: 'Arrow keys', does: 'Move the box a block' },
+      { keys: 'PgUp / PgDn', does: 'Move it up or down' },
       { keys: 'Ctrl+Arrow', does: 'Grow the box that way' },
       { keys: 'Alt+Arrow', does: 'Shrink the box that way' },
+      { keys: 'Left drag', does: 'Resize it by a side; with Ctrl, move it' },
       { keys: 'Backspace', does: "Take back the lasso's or line's last point" },
       { keys: 'Ctrl+C', does: 'Copy the selection' },
       { keys: 'Ctrl+X', does: 'Cut the selection' },
@@ -96,16 +133,6 @@ export const VIEW_SHORTCUTS: ShortcutGroup[] = [
       { keys: 'Ctrl+Shift+S', does: 'Save the copy as a file' },
       { keys: 'Ctrl+O', does: 'Schematic library' },
       { keys: 'Right click', does: 'Commands for the selection and the block under the cursor' },
-    ],
-  },
-  {
-    title: 'View',
-    shortcuts: [
-      { keys: 'C', does: 'Chunk grid' },
-      { keys: 'Shift+M', does: 'Map' },
-      { keys: 'X', does: 'Cut away above the camera' },
-      { keys: 'Ctrl+F', does: 'Find blocks' },
-      { keys: 'F1', does: 'This list' },
     ],
   },
 ];
@@ -134,9 +161,9 @@ export const LIBRARY_SHORTCUTS: ShortcutGroup[] = [
 export type KeyToken = { kind: 'key' | 'text' | 'plus' | 'sep'; text: string };
 
 /** Mouse actions, said in words rather than drawn as keys. */
-const MOUSE = /^(click the view|right drag|mouse wheel|middle click|right click|double click)$/i;
+const MOUSE = /^(click the view|right drag|left drag|mouse wheel|middle click|right click|double click)$/i;
 /** Words that qualify a key rather than name one: "Ctrl held", "1 to 9", "Arrow keys". */
-const QUALIFIERS = new Set(['held', 'to', 'keys']);
+const QUALIFIERS = new Set(['held', 'to', 'keys', 'wheel']);
 
 /** The pieces of `keys`, such as "Ctrl+Y or Ctrl+Shift+Z", in order. */
 export function keyTokens(keys: string): KeyToken[] {

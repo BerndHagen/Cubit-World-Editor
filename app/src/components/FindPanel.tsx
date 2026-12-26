@@ -1,3 +1,4 @@
+import { openRow, rowKeys } from '../lib/keys';
 import { useMemo, type RefObject } from 'react';
 
 import { formatCount } from '../lib/format';
@@ -90,11 +91,11 @@ export function FindPanel({ state, onText, onScope, onFind, onClear, onGo, here,
             <span role="columnheader">Distance</span>
             <span role="columnheader" />
           </div>
-          <div className="places-body">
+          <div className="places-body" tabIndex={0} aria-label="Found blocks; the arrow keys choose one, Enter goes there" onKeyDown={rowKeys}>
             {rows.map((b) => {
               const d = distance(b.x, b.y, b.z);
               return (
-                <div key={`${b.x} ${b.y} ${b.z}`} className="places-row find-row" role="row">
+                <div key={`${b.x} ${b.y} ${b.z}`} className="places-row find-row" role="row" data-row tabIndex={-1} onDoubleClick={openRow}>
                   <span role="cell" className="places-name mono" title={b.block}>
                     {b.block.replace(/^minecraft:/, '')}
                   </span>
@@ -103,7 +104,7 @@ export function FindPanel({ state, onText, onScope, onFind, onClear, onGo, here,
                   </span>
                   <span role="cell">{d === null ? '' : `${formatCount(d)} blocks`}</span>
                   <span role="cell" className="places-actions">
-                    <button className="link-button" onClick={() => onGo(b.x, b.y, b.z)} aria-label={`Go to ${b.x} ${b.y} ${b.z}`}>
+                    <button className="link-button" data-open tabIndex={-1} onClick={() => onGo(b.x, b.y, b.z)} aria-label={`Go to ${b.x} ${b.y} ${b.z}`}>
                       Go
                     </button>
                   </span>

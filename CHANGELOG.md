@@ -2,6 +2,21 @@
 
 All notable changes to Cubit are listed here, newest first. Versions follow [Semantic Versioning](https://semver.org/); until 1.0, a minor version may change how things work.
 
+## Unreleased
+
+### Added
+
+- A paste, the target of a move, a shape and a mob opened in Inspect are moved in the view: drag them by any side, with Ctrl to push or pull. Arrow keys and PgUp or PgDn move them a block, with Ctrl ten. Enter applies, Esc puts back.
+- The world spawn is set where you point: right-click a block and choose Set the world spawn here, or use Pick in the view in World data. Players, their respawn points, the axis of Revolve and mobs are placed the same way. World data keeps the change until you save it there, as before.
+- Number fields take Up and Down, with Shift or PgUp and PgDn by ten, and with Ctrl by a tenth where a field takes decimals. Esc puts the old value back. Three coordinates pasted into one of X, Y and Z fill all three, also as F3+C copies them in the game.
+- World data has undo and redo (Ctrl+Z, Ctrl+Y) for changes not saved yet.
+- Lists of places, finds, objects, chunks and raw data work from the keyboard: arrows, Home and End to choose, Enter to go or open, F2 to rename a bookmark, Del to remove it. Rows of buttons where one is chosen are one Tab stop and take the arrows.
+- Ctrl and the mouse wheel size the brush. Alt+Left leaves World data and Chunk data.
+
+### Changed
+
+- A paste, and a structure opened from a file or the library, starts where you are looking instead of waiting for a click. Ctrl+V again takes it to the block under the cursor.
+
 ## 0.4.0 - 2026-12-23
 
 Conversions between Java and Bedrock that keep far more: paintings, marks on maps, scoreboards, recipes, and command blocks whose commands Bedrock understands. If you have converted a world between Java and Bedrock, read about the levers below.

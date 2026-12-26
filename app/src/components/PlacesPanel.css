@@ -32,7 +32,6 @@
 }
 
 .places-goto input,
-.places-cut-y,
 .places-name-input:focus {
   height: 24px;
   min-width: 0;
@@ -92,9 +91,9 @@
   gap: 2px;
 }
 
-.places-cut-y {
+.places-cut-y .number-field {
   width: 56px;
-  text-align: right;
+  height: 24px;
 }
 
 .places-list {
@@ -152,6 +151,17 @@
 
 .places-body .places-row:hover {
   background: var(--surface-hover);
+}
+
+/* The row the arrow keys are on, or the list before they choose one. */
+.places-body:focus-visible,
+.places-body .places-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent-line);
+}
+
+.places-body .places-row:focus {
+  background: var(--accent-tint);
 }
 
 .places-name {

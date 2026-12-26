@@ -6,7 +6,7 @@ import { formatCount } from '../lib/format';
 import { DYES, draftSlots, draftValue, kindName, plainLine } from '../lib/objects';
 import { detailsChange } from '../lib/worldData';
 import { BlockIcon } from './BlockPalette';
-import { Choice } from './EditPanel';
+import { Choice } from './Choice';
 import { Icon } from './Icon';
 import { ItemDetailsEditor } from './ItemDetailsEditor';
 import { ItemPicker } from './ItemPicker';
@@ -57,6 +57,8 @@ interface Props {
   onCount(): void;
   onRemove(): void;
   busy: boolean;
+  /** Asks for a click in the view, and stands the entity there. */
+  onPickPlace(): void;
   note: string | null;
   error: string | null;
 }
@@ -369,10 +371,13 @@ export function ObjectPanel(props: Props) {
       <section key="where" className="edit-section" aria-labelledby="object-where">
         <div className="edit-section-head">
           <h3 id="object-where">Where</h3>
+          <button className="link-button edit-link" title="Click a block in the view for it to stand on; or drag it by its box, or use the arrow keys" onClick={props.onPickPlace}>
+            Pick in the view
+          </button>
         </div>
         <div className="object-coords" role="group" aria-label="Position">
           {(['X', 'Y', 'Z'] as const).map((axis, i) => (
-            <NumberField key={axis} label={`Position ${axis}`} value={pos[i]!} decimals={2} onCommit={(v) => onEdit({ kind: 'position', numbers: pos.map((p, j) => (j === i ? v : p)) as [number, number, number] })} />
+            <NumberField key={axis} label={`Position ${axis}`} value={pos[i]!} decimals={2} onPoint={(p) => onEdit({ kind: 'position', numbers: p })} onCommit={(v) => onEdit({ kind: 'position', numbers: pos.map((p, j) => (j === i ? v : p)) as [number, number, number] })} />
           ))}
         </div>
         <div className="edit-field-row object-field">

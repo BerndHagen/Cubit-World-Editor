@@ -9,10 +9,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { rowKeys } from '../lib/keys';
+import { stepNotation } from '../lib/number';
 import { nodeAt, rowsOf, toSnbt, type RawRow } from '../lib/rawData';
 import type { Pending, PendingEdit } from '../lib/worldData';
 import { api } from '../api';
 import type { RawFileEntry, RawNode, SnbtValue } from '../shared/api';
+import { Choice } from './Choice';
 import { Icon } from './Icon';
 import './RawDataSection.css';
 
@@ -218,7 +221,12 @@ export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd,
     const at = navigable.findIndex((i) => i.key === selectedKey);
     const item = navigable[at];
     const go = (i: (typeof navigable)[number] | undefined) => i && choose(i.file, i.path);
-    if (e.key === 'ArrowDown') go(navigable[Math.min(navigable.length - 1, at + 1)]);
+    const child = navigable[at + 1];
+    if (e.key === 'ArrowDown') go(child);
+    else if (e.key === 'Home') go(navigable[0]);
+    else if (e.key === 'End') go(navigable[navigable.length - 1]);
+    // Right opens a branch, and from an open one goes into it, as in Explorer.
+    else if (e.key === 'ArrowRight' && item?.expandable && open.has(item.key)) go(child);
     else if (e.key === 'ArrowUp') go(navigable[Math.max(0, at - 1)]);
     else if (e.key === 'ArrowRight' && item?.expandable) toggle(item.key, true);
     else if (e.key === 'ArrowLeft' && item) {
@@ -315,14 +323,15 @@ export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd,
                 <Icon name="search" />
                 <input value={filter} placeholder="Filter by name or value" aria-label="Filter tags" spellCheck={false} onChange={(e) => (setFilter(e.target.value), setShown(PAGE))} />
               </label>
-              <div className="segmented" role="radiogroup" aria-label="Show">
-                <button role="radio" aria-checked={mode === 'table'} className={mode === 'table' ? 'active' : ''} onClick={() => setMode('table')}>
-                  Table
-                </button>
-                <button role="radio" aria-checked={mode === 'notation'} className={mode === 'notation' ? 'active' : ''} onClick={() => setMode('notation')} title="As the game's commands write it">
-                  Notation
-                </button>
-              </div>
+              <Choice
+                label="Show"
+                value={mode}
+                onChange={setMode}
+                options={[
+                  ['table', 'Table'],
+                  ['notation', 'Notation', "As the game's commands write it"],
+                ]}
+              />
               <span className="world-data-spacer" />
               {mode === 'table' && !readOnly && (
                 <button className="button small" onClick={() => setAdding(true)} disabled={adding || !canAdd} title={canAdd ? undefined : lockedBy ? known(lockedBy, file).why : 'This list keeps its items as they are'}>
@@ -353,7 +362,7 @@ export function RawDataSection({ source, epoch, pending, onSet, onRemove, onAdd,
                       <th aria-label="Actions" />
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody onKeyDown={rowKeys}>
                     {filtered.slice(0, shown).map((r) => (
                       <Row
                         key={r.path.join('\u0000') + r.state}
@@ -467,9 +476,18 @@ function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, 
       {value}
     </span>
   );
+  // Done with the value, the row has the keyboard again: the arrow keys go on from it.
+  const line = useRef<HTMLTableRowElement | null>(null);
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (wasEditing.current && !editing && (document.activeElement === document.body || !document.activeElement)) line.current?.focus({ focusVisible: true } as FocusOptions);
+    wasEditing.current = editing;
+  }, [editing]);
   return (
     <tr
+      ref={line}
       className={`raw-row ${row.state}`}
+      data-row
       tabIndex={0}
       onKeyDown={(e) => {
         if (editing || e.target !== e.currentTarget) return;
@@ -500,6 +518,12 @@ function Row({ row, listKind, editing, onEdit, onOpen, onSet, onRemove, onUndo, 
               onChange={(e) => (setText(e.target.value), setError(null))}
               onBlur={() => void commit()}
               onKeyDown={(e) => {
+                const next = stepNotation(text, e);
+                if (next !== null) {
+                  e.preventDefault();
+                  setText(next);
+                  setError(null);
+                }
                 if (e.key === 'Enter') void commit();
                 if (e.key === 'Escape') {
                   e.stopPropagation();

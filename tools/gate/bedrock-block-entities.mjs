@@ -105,7 +105,7 @@ const javaAt = (n) => [100 + 2 * n, 200, 100];
 const index = (name) => made.findIndex(([n]) => n === name);
 const LAST = javaAt(made.length - 1)[0];
 
-const J = prepareJava(out, 'block-entities-java', '26.3', 25681);
+const J = prepareJava(out, 'block-entities-java', '26.4.1', 25681);
 const jlog = await runServer(J.dir, J.java, [
   'forceload add 96 96 160 112',
   'say LOADED',
@@ -199,7 +199,7 @@ await s.command(`scriptevent cubit:record ${ownAt('jukebox').join(' ')} minecraf
 await touch(s, chunks);
 await s.stop();
 
-const J2 = prepareJava(out, 'block-entities-java-target', '26.3', 25682);
+const J2 = prepareJava(out, 'block-entities-java-target', '26.4.1', 25682);
 const fit2 = negative ? paste(B2.world, J2.world, [0, 199, 0, 12, 199, 2], [100, 199, 100]) : paste(B2.world, J2.world, [0, 199, 0, 12, 200, 2], [100, 199, 100]);
 console.log(`      to Java: ${fit2?.convertedBlocks} block entities; left out: ${lostText(fit2)}`);
 // The row of the first part, as the Bedrock server saved it, at z 110.

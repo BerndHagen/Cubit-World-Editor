@@ -103,7 +103,7 @@ const sorted = (text) => {
   return m ? (m[2] ? `${m[1]} [${[...m[2].matchAll(/"[^"]+"=(?:"[^"]*"|[^,]+)/g)].map((p) => p[0]).sort().join(',')}]` : m[1]) : '';
 };
 const javaStates = [];
-for (const l of lines('5023.blocks.txt')) {
+for (const l of lines('5141.blocks.txt')) {
   const [name, ...props] = l.split(' ');
   let states = [[]];
   for (const p of props) {
@@ -316,20 +316,26 @@ if (ours.length) {
 
 // ----- 5. After the server saved: the heights, the chest, the database.
 const placedOk = placedB.filter((a) => a === 'Block placed').length;
-const aRead = read(heightStates.map((_, i) => aAt(i)));
+// Cubit's as it wrote them: the server, loading a chunk, works some out anew (live coral's out of water).
+const wrote = new Map(written.map((b, i) => [b.at.join(' '), reads[i]]));
+const aRead = heightStates.map((_, i) => wrote.get(aAt(i).join(' ')));
 const bRead = read(heightStates.map((_, i) => bAt(i)));
 // Where the server's block is gone, its height says nothing of it: coral it
 // places with nothing to hold on to breaks into water, which washes signs and
 // fire beside it away.
 const kept = (i) => !/^minecraft:(flowing_)?water\b/.test(bRead[i]?.block ?? '');
 const washed = heightStates.filter((_, i) => placedB[i] === 'Block placed' && !kept(i)).length;
-const compared = heightStates.map((j, i) => ({ j, a: aRead[i]?.height, b: bRead[i]?.height, placed: placedB[i] === 'Block placed' && kept(i) })).filter((c) => c.placed);
+// Nor where it is a tripwire the server changed after it stored the height (it takes connections and hangs or lies):
+// asked of each state alone (tools/registry/bedrock-heights.mjs), the game passes over 127 of its 128.
+const rewired = (i) => /^minecraft:trip_wire\b/.test(bRead[i]?.block ?? '') && sorted(bRead[i].block) !== sorted(expect({ java: heightStates[i] }));
+const wires = heightStates.filter((_, i) => placedB[i] === 'Block placed' && rewired(i)).length;
+const compared = heightStates.map((j, i) => ({ j, a: aRead[i]?.height, b: bRead[i]?.height, placed: placedB[i] === 'Block placed' && kept(i) && !rewired(i) })).filter((c) => c.placed);
 const differ = compared.filter((c) => c.a !== c.b);
 for (const c of differ.slice(0, 10)) console.log(`      height differs: ${c.j}: Cubit ${c.a}, the game ${c.b}; there now: ${bRead[heightStates.indexOf(c.j)]?.block}`);
 check(
   "Each column's height is the one the game stores for the same block",
   floor.includes('blocks filled') && compared.length >= 450 && differ.length === 0,
-  `${compared.length - differ.length} of ${compared.length} (${placedOk} placed by the server, ${washed} of them washed away)${differ[0] ? `; first ${differ[0].j}: Cubit ${differ[0].a}, the game ${differ[0].b}` : ''}`,
+  `${compared.length - differ.length} of ${compared.length} (${placedOk} placed by the server, ${washed} of them washed away, ${wires} tripwires changed)${differ[0] ? `; first ${differ[0].j}: Cubit ${differ[0].a}, the game ${differ[0].b}` : ''}`,
 );
 const verifyAfter = cubit(['verify', world]);
 check('cubit verify: every record writes back byte for byte after the server saved', verifyAfter.status === 0);

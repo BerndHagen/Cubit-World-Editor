@@ -63,8 +63,8 @@ const numberOf = new Map(
 const box = (from, size = [4, 4, 4]) => ({ from, to: from.map((v, i) => v + size[i] - 1) });
 /** Each cell the gate writes: the box of its blocks and its Java biome. */
 const cells = [...numberOf.keys()].map((biome, i) => ({ ...box([(i % 8) * 12, 64, Math.floor(i / 8) * 12]), biome }));
-// Not on cell borders: the app sets the cells the box reaches, 100..103 x 200..203 x 100..103.
-cells.push({ ...box([100, 200, 100]), biome: 'minecraft:desert', given: { from: [100, 201, 100], to: [101, 202, 101] } });
+// Off the 4 x 4 x 4 grid Java kept biomes in before 26.4: these blocks change and none beside them.
+cells.push({ ...box([101, 201, 101], [2, 3, 5]), biome: 'minecraft:desert' });
 // High above the land, where the sub-chunks above are stored as 'the same as below'.
 cells.push({ ...box([0, 200, 100]), biome: 'minecraft:jungle' });
 // Stone and a biome in one chunk.
@@ -74,11 +74,14 @@ const fills = [{ from: [104, 70, 104], to: [107, 70, 107], block: 'stone' }];
 const untouched = [
   ...cells.slice(0, numberOf.size).flatMap((c) => [box([c.from[0] + 4, 64, c.from[2]]), box([c.from[0], 60, c.from[2]])]),
   box([0, 208, 100], [4, 32, 4]),
+  ...[[100, 201, 101], [103, 201, 101]].map((at) => box(at, [1, 3, 5])),
+  ...[[101, 200, 101], [101, 204, 101]].map((at) => box(at, [2, 1, 5])),
+  ...[[101, 201, 100], [101, 201, 106]].map((at) => box(at, [2, 3, 1])),
 ];
 const planFile = path.join(dir, 'plan.json');
 writeFileSync(
   planFile,
-  JSON.stringify({ fills, biomes: cells.map((c) => ({ ...(c.given ?? c), biome: c.biome })), refused: ['minecraft:the_void'] }),
+  JSON.stringify({ fills, biomes: cells, refused: ['minecraft:the_void'] }),
 );
 const area = [0, 0, 111, 111];
 

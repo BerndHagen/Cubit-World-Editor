@@ -1,6 +1,6 @@
 // Feature gate: Cubit's natural features (crates/cubit-world/src/feature.rs)
-// against those the 26.3 server places (feature-samples.mjs), 192 of each of
-// 23 kinds in the surroundings each is for, and 1,500 of Cubit's in the same
+// against those the game's server places (feature-samples.mjs), 192 of each of
+// 30 kinds in the surroundings each is for, and 1,500 of Cubit's in the same
 // (`cubit feature-samples`).
 //
 // For every block at every place around the middle, how often it is there
@@ -8,17 +8,19 @@
 // in their spread, and how many find no place: each within what chance
 // allows (4.5 standard errors for a place, of which a few in a thousand may
 // pass it; 4 for the averages, 5 for the spread). Block states are compared
-// by name; which way what lies turned (logs, hay) as well.
+// by name; which way what lies turned (logs, hay) as well. An ice crevasse
+// has the amounts and the spread of the game's; of its places 8 in 100 may
+// differ, as how the game winds it was worked out from the ones it placed.
 //
 //   node tools/gate/features.mjs [kind]... [--negative] [--samples <folder>]
 //
-// With --negative each kind is compared with the one after it. Samples in
+// With --negative each kind is compared with the next that is another feature. Samples in
 // the folder are used again; without it they are made anew.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { featureSamples, FEATURES } from './feature-samples.mjs';
+import { featureSamples, FEATURES, versionOf } from './feature-samples.mjs';
 import { cubit } from './lib.mjs';
 
 const argv = process.argv.slice(2);
@@ -67,15 +69,20 @@ const stat = (t, b) => {
 const sampleOf = (kind) => path.join(out, `feature-${kind[0]}.json`);
 // Five kinds are what one run of the server has time for.
 const missing = kinds.filter((k) => !existsSync(sampleOf(k)));
-for (let i = 0; i < missing.length; i += 5) await featureSamples(out, missing.slice(i, i + 5));
+for (const version of new Set(missing.map(versionOf))) {
+  const its = missing.filter((k) => versionOf(k) === version);
+  for (let i = 0; i < its.length; i += 5) await featureSamples(out, its.slice(i, i + 5));
+}
 
 let ok = true;
 for (const [i, kind] of kinds.entries()) {
   const made = JSON.parse(readFileSync(sampleOf(kind), 'utf8'));
   // Sampled in areas of 64.
   const failed = (64 - (made.length % 64)) % 64;
-  const mine = negative ? kinds[(i + 1) % kinds.length][0] : kind[0];
-  const r = cubit(['feature-samples', mine, '1500', kind[2], kind[3], ...(kind[4] ? [String(kind[4])] : [])]);
+  const featureOf = (k) => k[5]?.kind ?? k[0];
+  const next = negative ? [...kinds.slice(i + 1), ...kinds].find((k) => featureOf(k) !== featureOf(kind)) : kind;
+  const mine = featureOf(next);
+  const r = cubit(['feature-samples', mine, '1500', kind[2], kind[3], ...(kind[4] ? [String(kind[4])] : []), ...(kind[5]?.ceiling ? [kind[5].ceiling] : [])]);
   if (!r.ok) throw new Error(r.out.slice(0, 300));
   const all = r.out.split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
   const [g, c] = [tally(made), tally(all.filter(Boolean))];
@@ -95,7 +102,7 @@ for (const [i, kind] of kinds.entries()) {
   }
   const none = [failed / (failed + made.length), 1 - c.n / all.length];
   if (Math.abs(none[0] - none[1]) > 4 * Math.sqrt(0.25 / (failed + made.length))) notes.push(`no place ${none.map((f) => f.toFixed(2)).join(' and ')}`);
-  const same = made.length > 0 && apart.length <= Math.max(1, keys.size * 0.002) && notes.length === 0;
+  const same = made.length > 0 && apart.length <= Math.max(1, keys.size * (kind[5]?.near ?? 0.002)) && notes.length === 0;
   if (same === negative) ok = false;
   console.log(`${same ? 'same   ' : 'DIFFERS'}  ${kind[0]}: ${keys.size} places, ${apart.length} apart${notes.length ? `; ${notes.join('; ')}` : ''}`);
   if (!same && !negative) for (const [, l] of apart.sort((a, b) => b[0] - a[0]).slice(0, Number(process.env.SHOW ?? 3))) console.log(`           ${l} (the game's and Cubit's)`);

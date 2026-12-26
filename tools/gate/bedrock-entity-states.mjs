@@ -111,7 +111,7 @@ const made = [
 const cell = (n) => [100 + 5 * (n % 5), 100 + 5 * Math.floor(n / 5)];
 const ROWS = Math.ceil(made.length / 5);
 const box = [100, 199, 100, 124, 203, 100 + 5 * ROWS - 1];
-const J = prepareJava(out, 'entity-states-java', '26.3', 25651);
+const J = prepareJava(out, 'entity-states-java', '26.4.1', 25651);
 const summons = made.map(([name, s], n) => {
   const [x, z] = cell(n);
   const [type, nbt] = [s.slice(0, s.indexOf(' ')), s.slice(s.indexOf(' ') + 1)];
@@ -219,7 +219,7 @@ await new Promise((r) => setTimeout(r, 2000));
 const bedrockSeen = await gameEntities(s);
 await touch(s, chunks2);
 await s.stop();
-const J2 = prepareJava(out, 'entity-states-java-target', '26.3', 25652);
+const J2 = prepareJava(out, 'entity-states-java-target', '26.4.1', 25652);
 // A Java player's UUID: 00000001-0002-0003-0004-000000000005, the ints 1, 131075, 262144, 5.
 const javaOwner = '00000001-0002-0003-0004-000000000005';
 const fitBJ = negative ? paste(B2.world, J2.world, [0, 199, 0, 0, 199, 0], [100, 199, 100], javaOwner) : paste(B2.world, J2.world, [0, 199, 0, 39, 203, 4], [100, 199, 100], javaOwner);

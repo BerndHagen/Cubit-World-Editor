@@ -32,7 +32,7 @@ pub fn is_bedrock_frame(state: &BlockState) -> bool {
     matches!(state.name.as_str(), FRAME | GLOW_FRAME)
 }
 
-/// The block a Java frame (of the form of Java 26.3) hangs in; `None` where
+/// The block a Java frame (of the form of Java 26.4.1) hangs in; `None` where
 /// it does not say.
 pub fn place_of(j: &Compound) -> Option<[i32; 3]> {
     match j.get("block_pos") {
@@ -76,7 +76,7 @@ pub fn bedrock_frame(j: &Compound, left_out: &mut Vec<String>) -> (BlockState, C
 }
 
 /// A Bedrock frame at `at`, as its block is read and with its block entity
-/// where it has one, as the Java entity (of the form of Java 26.3), which
+/// where it has one, as the Java entity (of the form of Java 26.4.1), which
 /// has no `UUID` yet.
 pub fn java_frame(
     state: &BlockState,

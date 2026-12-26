@@ -14,7 +14,7 @@
 //!
 //! - **Bedrock structure** (`.mcstructure`), as structure blocks and
 //!   `/structure` save them ([`cubit_bedrock::structure`]): read with its
-//!   blocks as Java 26.3 states and its block entities and entities carried
+//!   blocks as Java 26.4.1 states and its block entities and entities carried
 //!   as Bedrock keeps them, as a copy from a Bedrock world holds them.
 //!   Written from any copy: Java block entities and entities converted to
 //!   Bedrock's ([`Clipboard::for_world`]).
@@ -24,7 +24,7 @@
 //!   form as the game flattens a chunk from before 1.13 ([`cubit_datafix::legacy`]).
 //!
 //! A copy holding Bedrock data saved in one of the Java formats has it
-//! converted to Java 26.3's first.
+//! converted to Java 26.4.1's first.
 //!
 //! Positions of entities and block entities are relative to the box's lowest
 //! corner in every format; a clipboard read from a file has its origin at
@@ -995,7 +995,7 @@ fn bedrock_error(e: cubit_bedrock::Error) -> Error {
     }
 }
 
-/// A Bedrock structure as a copy from a Bedrock world holds it: Java 26.3
+/// A Bedrock structure as a copy from a Bedrock world holds it: Java 26.4.1
 /// states, block entities and entities carried as Bedrock data.
 fn read_bedrock(bytes: &[u8]) -> Result<Clipboard> {
     let s = cubit_bedrock::structure::read(bytes).map_err(bedrock_error)?;

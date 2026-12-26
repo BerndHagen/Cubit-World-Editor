@@ -60,7 +60,7 @@ const run = (args, env) => {
 };
 
 // ----- Java to Bedrock: Java's row, x 100 to 108 at y 200, z 100; the floor at y 199.
-const J = prepareJava(out, 'structures-java', '26.3', 25691);
+const J = prepareJava(out, 'structures-java', '26.4.1', 25691);
 const row = [
   ['chest', 'chest[facing=south]{Items:[{Slot:4b,id:"minecraft:diamond",count:5}]}'],
   ['sign', 'oak_sign[rotation=0]{front_text:{messages:["Hello","","",""]}}'],
@@ -166,7 +166,7 @@ await s.stop();
 void sheep;
 
 // ----- The Java server places Cubit's .nbt of Bedrock's row at 100 199 120.
-const J2 = prepareJava(out, 'structures-java-target', '26.3', 25692);
+const J2 = prepareJava(out, 'structures-java-target', '26.4.1', 25692);
 const templates = path.join(J2.world, 'generated', 'minecraft', 'structure');
 mkdirSync(templates, { recursive: true });
 copyFileSync(forJava, path.join(templates, 'bedrock_row.nbt'));

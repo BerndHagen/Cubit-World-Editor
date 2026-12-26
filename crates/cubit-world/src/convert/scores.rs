@@ -444,7 +444,7 @@ fn to_bedrock(data: &Compound, from: i32, known: &Known<'_>, lost: &mut Lost) ->
     Ok(out)
 }
 
-/// The `data` of a Java scoreboard in the form of 26.3.
+/// The `data` of a Java scoreboard in the form of 26.4.1.
 fn to_java(data: &Compound, known: &Known<'_>, lost: &mut Lost) -> Result<Compound> {
     let mut who: HashMap<i64, String> = HashMap::new();
     for e in compound_list(data, "Entries") {

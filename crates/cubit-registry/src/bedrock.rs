@@ -34,9 +34,9 @@ use cubit_chunk::BlockState;
 /// The Bedrock version the tables are for.
 pub const BEDROCK_VERSION: &str = "1.26.70";
 /// The Java version Bedrock states are read as.
-pub const JAVA_VERSION: &str = "26.3";
+pub const JAVA_VERSION: &str = "26.4.1";
 /// Its data version, which decides the Java tables used with a Bedrock world.
-pub const JAVA_DATA_VERSION: i32 = 5023;
+pub const JAVA_DATA_VERSION: i32 = 5141;
 
 const BLOCKS: &str = include_str!("../data/bedrock-1.26.70.block-map.txt");
 const BIOMES: &str = include_str!("../data/bedrock-1.26.70.biome-map.txt");
@@ -961,7 +961,7 @@ mod tests {
     #[test]
     fn every_java_state_is_written_as_a_bedrock_state_that_reads_back() {
         let all = every_java_state();
-        assert_eq!(all.len(), 35_723, "the Java block table and the mappings are of the same version");
+        assert_eq!(all.len(), 37_840, "the Java block table and the mappings are of the same version");
         let mut same = 0;
         for java in &all {
             let b = bedrock_state(java).unwrap_or_else(|| panic!("{java} has no Bedrock state"));
@@ -978,7 +978,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(same, 17_832, "each Bedrock state reads back as exactly one Java state");
+        assert_eq!(same, 18_896, "each Bedrock state reads back as exactly one Java state");
         // Commands keep back the end gateway and the double slabs of wool and concrete, but the game has them.
         let missing: std::collections::BTreeSet<&str> =
             all.iter().filter_map(bedrock_state).map(|b| b.name).filter(|n| !in_game(n)).collect();

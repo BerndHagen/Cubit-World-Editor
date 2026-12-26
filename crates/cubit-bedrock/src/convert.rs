@@ -337,7 +337,7 @@ pub fn java_stack(b: &Compound, left_out: &mut Vec<String>) -> Option<Compound> 
 /// each of its five scales.
 pub const MAP_IDS: i64 = 5;
 
-/// A Java stack (of the form of Java 26.3) as a Bedrock stack, the item a
+/// A Java stack (of the form of Java 26.4.1) as a Bedrock stack, the item a
 /// new stack of it as the game stores one; `None` for an item Bedrock has
 /// not (named in `left_out`).
 pub fn bedrock_stack(j: &Compound, left_out: &mut Vec<String>) -> Option<Compound> {
@@ -522,7 +522,7 @@ fn health_attribute(c: &Compound) -> Option<&Compound> {
 }
 
 /// A carried Bedrock entity ([`BEDROCK_ENTITY`]) as a Java entity of the
-/// form of Java 26.3, its riders left to the caller; `None` for a type
+/// form of Java 26.4.1, its riders left to the caller; `None` for a type
 /// Java has not (named in `left_out`).
 pub fn java_entity(wrapper: &Compound, left_out: &mut Vec<String>) -> Option<Compound> {
     java_entity_for(wrapper, &mut Pets::default(), left_out)
@@ -631,7 +631,7 @@ pub fn java_entity_for(wrapper: &Compound, pets: &mut Pets, left_out: &mut Vec<S
     Some(j)
 }
 
-/// A Java entity of the form of Java 26.3, its `Passengers` left to the
+/// A Java entity of the form of Java 26.4.1, its `Passengers` left to the
 /// caller, as a new Bedrock entity carried for the stage
 /// ([`BEDROCK_ENTITY`]), made from the record the game stores for a new
 /// one of its type; `None` for a type Bedrock has not or one the game

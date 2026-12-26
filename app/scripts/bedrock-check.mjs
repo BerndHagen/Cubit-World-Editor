@@ -176,7 +176,7 @@ try {
   await page.getByLabel('Search biomes').fill('');
   check(
     'Y chooses Biome, listing the biomes Bedrock has: not the void or the End\'s islands and highlands',
-    pressed.includes('Biome') && biomeRows === 62 && voidRows === 0 && endRows.length === 1 && /The End/i.test(endRows[0] ?? ''),
+    pressed.includes('Biome') && biomeRows === 63 && voidRows === 0 && endRows.length === 1 && /The End/i.test(endRows[0] ?? ''),
     `${pressed.join(', ')}; ${biomeRows} biomes; ${voidRows} void; end: ${endRows.join(' | ')}`,
   );
   await page.getByRole('button', { name: 'Brush' }).click();
@@ -236,10 +236,15 @@ try {
     `${againNotice}; ${diamond.trim().replace(/\s+/g, ' ')}`,
   );
 
-  // The box's biome set to desert from the list, saved: every block of the cells it reaches is desert (Bedrock 2), and a block beyond keeps its biome.
+  // The box's biome set to desert from the list, saved: its nine blocks are desert (Bedrock 2), every block around them keeps its biome.
   const beyond = '310 150 110';
   const biomeOf = (input) => spawnSync(cubitExe, ['block-at', path.join(saves, 'Bedrock world'), '-'], { input, encoding: 'utf8' }).stdout.trim().split(/\r?\n/).map((l) => l.split('\t')[5]);
-  const [beyondBefore] = biomeOf(beyond);
+  // The box is 300..302 x 150 x 100..102; one block more on each side.
+  const inBox = [];
+  const around = [];
+  for (let x = 299; x <= 303; x++) for (let y = 149; y <= 151; y++) for (let z = 99; z <= 103; z++) (x >= 300 && x <= 302 && y === 150 && z >= 100 && z <= 102 ? inBox : around).push(`${x} ${y} ${z}`);
+  around.push(beyond);
+  const aroundBefore = biomeOf(around.join('\n'));
   await page.locator('.world-view-canvas').focus();
   await page.keyboard.press('y');
   await page.getByLabel('Search biomes').fill('desert');
@@ -250,15 +255,13 @@ try {
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   const biomeSaved = await page.waitForFunction(() => /No unsaved changes/.test(document.querySelector('.world-view-edit-state .badge')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true).catch(() => false);
   const biomeNotice = await page.locator('.history-notice').innerText().catch(() => '');
-  // The box 300..302 x 150 x 100..102 reaches the cells 300..303 x 148..151 x 100..103.
-  const inCells = [];
-  for (let x = 300; x <= 303; x++) for (let y = 148; y <= 151; y++) for (let z = 100; z <= 103; z++) inCells.push(`${x} ${y} ${z}`);
-  const desert = biomeOf(inCells.join('\n'));
-  const [beyondAfter] = biomeOf(beyond);
+  const desert = biomeOf(inBox.join('\n'));
+  const aroundAfter = biomeOf(around.join('\n'));
+  const strayed = aroundAfter.filter((b, i) => b !== aroundBefore[i] || b === '2').length;
   check(
-    'A biome set from the list saves into the world: the cells the box reaches are desert, block by block, and a block beyond keeps its biome',
-    biomeStaged && biomeSaved && /Saved 1 operation/.test(biomeNotice) && desert.length === 64 && desert.every((b) => b === '2') && beyondAfter === beyondBefore && beyondBefore !== '2',
-    `${biomeNotice}; ${desert.filter((b) => b === '2').length} of ${desert.length} desert; beyond ${beyondBefore} -> ${beyondAfter}`,
+    'A biome set from the list saves into the world: the blocks of the box are desert, and every block around it keeps its biome',
+    biomeStaged && biomeSaved && /Saved 1 operation/.test(biomeNotice) && desert.length === 9 && desert.every((b) => b === '2') && aroundAfter.length === 67 && strayed === 0,
+    `${biomeNotice}; ${desert.filter((b) => b === '2').length} of ${desert.length} desert; ${strayed} of ${aroundAfter.length} around it changed`,
   );
   check('cubit verify: every record writes back byte for byte after the biome', spawnSync(cubitExe, ['verify', path.join(saves, 'Bedrock world')], { encoding: 'utf8' }).status === 0);
 

@@ -5,7 +5,7 @@
 
 export interface WorldInfo {
   folder: string;
-  /** Bedrock worlds are shown, read as Java 26.3's blocks, and not edited yet. */
+  /** Bedrock worlds are shown, read as Java 26.4.1's blocks. */
   edition: 'java' | 'bedrock';
   /** The Java version whose blocks and game files the world is read and drawn as when not its own: a Bedrock world's, and 1.13.2 for a Java world from before 1.13. */
   drawnAs?: string | undefined;

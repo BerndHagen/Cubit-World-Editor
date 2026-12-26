@@ -10,7 +10,7 @@
 //     on its own, such as a projectile), and for a new young one (`-` for a
 //     type without young), in Cubit's notation.
 //
-// The Java types are the Java 26.3 server's registry (its data reports in
+// The Java types are the Java 26.4.1 server's registry (its data reports in
 // the corpus). Most have the same id in both editions; RENAMED names those
 // that differ, and BOATS the boats, one Bedrock `boat` or `chest_boat` of
 // a wood. The Bedrock types and their records are the game's: the server
@@ -45,7 +45,7 @@ import { gameEntityTypes, loaded, prepare, scriptProbe, server, serverVersion, t
 import { corpus, repo } from '../gate/lib.mjs';
 
 const BEDROCK = '1.26.70';
-const JAVA = '26.3';
+const JAVA = '26.4.1';
 const argv = process.argv.slice(2);
 const opt = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
 const version = serverVersion(opt('--server'));

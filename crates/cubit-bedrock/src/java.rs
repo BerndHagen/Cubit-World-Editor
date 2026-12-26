@@ -5,8 +5,8 @@
 //! ([`cubit_registry::bedrock::java_state`]) and its indices reordered from
 //! Bedrock's `(x * 16 + z) * 16 + y` to Java's `(y * 16 + z) * 16 + x`. Water
 //! in the second layer makes the block waterlogged, where the Java block can
-//! be. Biomes are sampled into Java's 4 x 4 x 4 cells at each cell's lowest
-//! corner, numbers read as Java biomes. A block Java does not have keeps its
+//! be. Both keep a biome for each block (Java since 26.4), numbers read as
+//! Java biomes. A block Java does not have keeps its
 //! Bedrock name, as an unknown block. Where Bedrock keeps part of a block's
 //! Java state in its block entity (a bed's colour, a chest's half), the
 //! block is read as its block entity says ([`crate::block_data`]).
@@ -26,7 +26,7 @@ pub struct JavaSection {
     pub palette: Vec<BlockState>,
     /// Java order: `(y * 16 + z) * 16 + x`.
     pub indices: Vec<u16>,
-    /// Biome names and the 64 cells' indices, `(y * 4 + z) * 4 + x`.
+    /// Biome names and each block's index, in Java order as `indices`.
     pub biomes: Option<(Vec<String>, Vec<u16>)>,
     /// For each palette entry: whether the world leaves unsaid how it joins
     /// the blocks beside it ([`unsaid`]).
@@ -354,31 +354,34 @@ fn list_of(items: Vec<Tag>) -> Result<List> {
         .map_err(|e| Error::Corrupt { what: "a Java chunk document".to_owned(), reason: e.to_string() })
 }
 
-/// A sub-chunk's biomes as Java's 4 x 4 x 4 cells, sampled at each cell's
-/// lowest corner: names, and the 64 cells' indices; `sub` counts from the
-/// dimension's lowest sub-chunk. `None` without a `Data3D` record.
+/// A sub-chunk's biomes as Java keeps them since 26.4: names, and an index
+/// for each block; `sub` counts from the dimension's lowest sub-chunk.
+/// `None` without a `Data3D` record.
 fn java_biomes(data: Option<&Data3d>, sub: i32) -> Option<(Vec<String>, Vec<u16>)> {
     let d = data?;
     let sub = usize::try_from(sub).ok()?;
+    let values = d.biome_values(sub)?;
     let mut names: Vec<String> = Vec::new();
-    let mut cells = vec![0u16; 64];
-    for cy in 0..4 {
-        for cz in 0..4 {
-            for cx in 0..4 {
-                let id = d.biome(sub, cx * 4, cy * 4, cz * 4)?;
-                let name = cubit_registry::bedrock::java_biome(id).unwrap_or("minecraft:plains").to_owned();
-                let at = names.iter().position(|n| *n == name).unwrap_or_else(|| {
-                    names.push(name);
-                    names.len() - 1
-                });
-                cells[(cy * 4 + cz) * 4 + cx] = u16::try_from(at).unwrap_or(0);
-            }
-        }
+    let mut slots: Vec<(u32, u16)> = Vec::new();
+    let mut indices = Vec::with_capacity(storage::VOLUME);
+    for i in 0..storage::VOLUME {
+        let id = *values.get(storage::index(i % 16, i / 256, i / 16 % 16))?;
+        let slot = slots.iter().find(|(of, _)| *of == id).map(|(_, slot)| *slot).unwrap_or_else(|| {
+            let name = cubit_registry::bedrock::java_biome(id).unwrap_or("minecraft:plains");
+            let at = names.iter().position(|n| n == name).unwrap_or_else(|| {
+                names.push(name.to_owned());
+                names.len() - 1
+            });
+            let slot = u16::try_from(at).unwrap_or(0);
+            slots.push((id, slot));
+            slot
+        });
+        indices.push(slot);
     }
-    Some((names, cells))
+    Some((names, indices))
 }
 
-/// A section as the game writes it since 1.18: `Y`, `block_states` and
+/// A section as the game writes it since 26.4: `Y`, `block_states` and
 /// `biomes`, each a palette with its indices packed into longs (blocks at
 /// least 4 bits, none for a palette of one), plains where no biome is known;
 /// each block state as the game stores it at [`JAVA_DOCUMENT_VERSION`]
@@ -418,8 +421,10 @@ fn section_nbt(section: &JavaSection) -> Result<Compound> {
         .collect();
     let n = section.palette.len();
     let block_bits = if n == 1 { 0 } else { bits_for(n).max(4) };
-    let (names, cells) =
-        section.biomes.clone().unwrap_or_else(|| (vec!["minecraft:plains".to_owned()], vec![0; 64]));
+    let (names, cells) = section
+        .biomes
+        .clone()
+        .unwrap_or_else(|| (vec!["minecraft:plains".to_owned()], vec![0; storage::VOLUME]));
     let biome_bits = bits_for(names.len());
     let mut out = Compound::new();
     out.insert("Y", Tag::Byte(i8::try_from(section.y).unwrap_or(0)));

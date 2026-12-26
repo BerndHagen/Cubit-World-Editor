@@ -12,10 +12,19 @@ All notable changes to Cubit are listed here, newest first. Versions follow [Sem
 - World data has undo and redo (Ctrl+Z, Ctrl+Y) for changes not saved yet.
 - Lists of places, finds, objects, chunks and raw data work from the keyboard: arrows, Home and End to choose, Enter to go or open, F2 to rename a bookmark, Del to remove it. Rows of buttons where one is chosen are one Tab stop and take the arrows.
 - Ctrl and the mouse wheel size the brush. Alt+Left leaves World data and Chunk data.
+- What Minecraft 26.4 added is now in Bedrock worlds too: the packed ice, snow, calcite and soulshale blocks, icicles and ice crystals, ice balls, the frostbite and the ice caves. They convert between Java and Bedrock both ways.
+- Natural features have the ice caves' own: ice crystals, crevasses, clusters of icicles and large icicles, and the dripstone clusters and large dripstone of dripstone caves.
 
 ### Changed
 
+- Biomes of Bedrock worlds are set block by block, as the game keeps them, no longer in cells of 4 by 4 by 4 blocks. Converting between Bedrock and Java 26.4 keeps the biome of every block.
+- Converting a world of 26.4 to an older version puts the closest block in place of each new one, such as packed ice for packed ice bricks, and names each in the report. The ice caves become snowy plains.
 - A paste, and a structure opened from a file or the library, starts where you are looking instead of waiting for a click. Ctrl+V again takes it to the block under the cursor.
+
+### Fixed
+
+- Converting to Java 1.15, 1.16 or 1.17 could give the land above a cave the cave's biome. It now takes the biome at sea level.
+- Inspect outlines the frostbite in its own size.
 
 ## 0.4.0 - 2026-12-23
 

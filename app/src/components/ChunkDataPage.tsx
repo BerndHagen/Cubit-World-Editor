@@ -616,6 +616,8 @@ function SectionsView({ readOnly, projected, replacements, palette, biomes, rece
   if (!current) return <p className="world-data-muted">No section holds blocks.</p>;
   const hasBiomes = current.section.biomes.length > 0;
   const shownKind = hasBiomes ? kind : 'block';
+  // 64 cells of 4 x 4 x 4 blocks in a section, or since 26.4 a biome for each of its 4096 blocks.
+  const biomeBlocks = current.section.biomes.reduce((n, b) => n + b.count, 0) > 64;
   const rows = (shownKind === 'block' ? current.blocks : current.biomes).rows;
   const total = rows.reduce((n, r) => n + r.count, 0);
   const sample = (id: string) => palette?.entries.find((e) => e.id === id)?.state ?? null;
@@ -683,7 +685,7 @@ function SectionsView({ readOnly, projected, replacements, palette, biomes, rece
               onChange={setKind}
               options={[
                 ['block', 'Blocks'],
-                ['biome', 'Biomes', 'In cells of 4 by 4 by 4 blocks'],
+                ['biome', 'Biomes', biomeBlocks ? 'One for each block' : 'In cells of 4 by 4 by 4 blocks'],
               ]}
             />
           </div>
@@ -694,7 +696,7 @@ function SectionsView({ readOnly, projected, replacements, palette, biomes, rece
               <tr>
                 <th>{shownKind === 'block' ? 'Block' : 'Biome'}</th>
                 <th>{shownKind === 'block' ? 'State' : 'Id'}</th>
-                <th>{shownKind === 'block' ? 'Blocks' : 'Cells'}</th>
+                <th>{shownKind === 'block' || biomeBlocks ? 'Blocks' : 'Cells'}</th>
                 <th>Share</th>
                 <th aria-label="Actions" />
               </tr>

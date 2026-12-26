@@ -2435,8 +2435,7 @@ impl Stage {
     /// What saving writes to a Bedrock world, as `world` is now: each
     /// staged chunk's blocks that differ from the world's, as the Java
     /// states staged, the Bedrock block entities a copy or a move carried
-    /// to new places, and each 4 x 4 x 4 cell whose biome differs, set
-    /// whole ([`cubit_bedrock::World::edit`]), and its entities, kept,
+    /// to new places, and each biome that differs ([`cubit_bedrock::World::edit`]), and its entities, kept,
     /// removed and copied ([`cubit_bedrock::World::entity_edit`]), and the
     /// chunks deleted, each whole with its entities
     /// ([`cubit_bedrock::World::delete_chunks`]). Refused where the world's
@@ -2891,7 +2890,13 @@ impl Stage {
             let by_column = flat
                 || storage == Some(cubit_chunk::BiomeStorage::Cells) && op.dimension == Dimension::Overworld;
             let column_layers: Vec<i32> = if flat {
-                chunk.sections().iter().flat_map(|s| (0..4).map(move |n| s.y * 16 + n * 4)).collect()
+                // Every height a biome is stored for: each block's, or a cell's in a chunk staged by Cubit 0.4.0.
+                let step = if storage == Some(cubit_chunk::BiomeStorage::Blocks) { 1 } else { 4 };
+                chunk
+                    .sections()
+                    .iter()
+                    .flat_map(|s| (0..16).step_by(step).map(move |n| s.y * 16 + n))
+                    .collect()
             } else {
                 let layers =
                     chunk.legacy_biomes().map_or(0, |ids| i32::try_from(ids.len() / 16).unwrap_or(0));
@@ -5693,11 +5698,8 @@ fn java_block_entity_data(entity: &Compound) -> bool {
 
 /// What a staged chunk of a Bedrock world changes from the world's, added
 /// to `edits`: each block that differs, as the staged Java state; each
-/// Bedrock block entity that is not where the world has it; each biome
-/// cell that differs, as the box of its 4 x 4 x 4 blocks (the world's
-/// cells are read from their lowest corner, so a cell left as it was keeps
-/// whatever biomes Bedrock has within it). Refused for Java block entity
-/// data.
+/// Bedrock block entity that is not where the world has it; each biome that
+/// differs, as boxes of blocks. Refused for Java block entity data.
 fn bedrock_differences(
     dimension: Dimension,
     before: &Chunk,
@@ -5723,23 +5725,33 @@ fn bedrock_differences(
                 edits.blocks.push(cubit_bedrock::SetBlock { dimension: bd, at, state: now.into_owned() });
             }
         }
-        for cell in 0..64usize {
-            let (x, z, y) = ((cell % 4) * 4, ((cell / 4) % 4) * 4, i32::try_from(cell / 16).unwrap_or(0) * 4);
-            let now = after.biome(x, y0 + y, z);
-            if let Some(now) = now
-                && now != before.biome(x, y0 + y, z).unwrap_or_default()
-            {
-                let from = [
-                    cx * 16 + i32::try_from(x).unwrap_or(0),
-                    y0 + y,
-                    cz * 16 + i32::try_from(z).unwrap_or(0),
-                ];
+        // Runs of one new biome up each column, each one box. A chunk staged by Cubit 0.4.0 has its biomes in cells
+        // of 4 x 4 x 4, each as the world's block at its lowest corner was: a cell that still is changes nothing.
+        let side = if after.biome_storage() == Some(cubit_chunk::BiomeStorage::Blocks) { 1 } else { 4 };
+        for column in 0..256usize {
+            let (x, z) = (column % 16, column / 16);
+            let changed = |y: i32| {
+                let now = after.biome(x, y0 + y, z)?;
+                let was =
+                    before.biome(x - x % side, y0 + y - y % i32::try_from(side).unwrap_or(1), z - z % side);
+                (now != was.unwrap_or_default()).then_some(now)
+            };
+            let mut y = 0;
+            while y < 16 {
+                let Some(now) = changed(y) else {
+                    y += 1;
+                    continue;
+                };
+                let end = (y..16).take_while(|y| changed(*y) == Some(now)).last().unwrap_or(y);
+                let [x, z] =
+                    [cx * 16 + i32::try_from(x).unwrap_or(0), cz * 16 + i32::try_from(z).unwrap_or(0)];
                 edits.biomes.push(cubit_bedrock::SetBiome {
                     dimension: bd,
-                    from,
-                    to: from.map(|v| v + 3),
+                    from: [x, y0 + y, z],
+                    to: [x, y0 + end, z],
                     biome: now.to_owned(),
                 });
+                y = end + 1;
             }
         }
     }
@@ -6439,4 +6451,43 @@ fn record_from_nbt(c: &Compound) -> Option<Record> {
         regions.insert(path.to_string(), d.as_str().and_then(Digest::from_hex)?);
     }
     Some(Record { summary, chunks, regions })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bedrock_chunk_staged_by_0_4_0_keeps_the_biomes_within_its_cells() {
+        let chunk = |version: i32, biomes: &str| {
+            let text = format!(
+                r#"{{DataVersion: {version}, xPos: 0, zPos: 0, yPos: 0, Status: "minecraft:full", sections: [{{Y: 0b, block_states: {{palette: [{{Name: "minecraft:stone"}}]}}, biomes: {biomes}}}], block_entities: []}}"#
+            );
+            let doc = cubit_nbt::snbt::parse(&text).unwrap();
+            Chunk::from_nbt(cubit_nbt::NamedTag::new(doc)).unwrap()
+        };
+        // In the world desert at x 3 of every row, within the first cells; plains elsewhere.
+        let row = format!("{}L, ", 0x0008_0008_0008_0008_i64).repeat(64);
+        let world = chunk(
+            cubit_chunk::BLOCK_BIOMES,
+            &format!(
+                r#"{{palette: ["minecraft:plains", "minecraft:desert"], data: [L; {}]}}"#,
+                row.trim_end_matches(", ")
+            ),
+        );
+        assert_eq!(world.biome(3, 9, 9), Some("minecraft:desert"));
+        assert_eq!(world.biome(2, 9, 9), Some("minecraft:plains"));
+        // Staged in cells, the second of the lowest layer made desert.
+        let staged = chunk(5023, r#"{palette: ["minecraft:plains", "minecraft:desert"], data: [L; 2L]}"#);
+        assert_eq!(staged.biome(4, 0, 0), Some("minecraft:desert"));
+        let mut edits = cubit_bedrock::Edits::default();
+        bedrock_differences(Dimension::Overworld, &world, &staged, &mut edits).unwrap();
+        assert!(edits.blocks.is_empty());
+        let mut boxes: Vec<_> = edits.biomes.iter().map(|b| (b.from, b.to, b.biome.as_str())).collect();
+        boxes.sort_unstable();
+        let mut wanted: Vec<_> =
+            (4..8).flat_map(|x| (0..4).map(move |z| ([x, 0, z], [x, 3, z], "minecraft:desert"))).collect();
+        wanted.sort_unstable();
+        assert_eq!(boxes, wanted);
+    }
 }

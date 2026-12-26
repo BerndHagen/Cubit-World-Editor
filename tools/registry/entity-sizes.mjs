@@ -4,7 +4,7 @@
 //
 //   node tools/registry/entity-sizes.mjs [version]
 //
-// From 26.3's client jar unless another version is named
+// From 26.4.1's client jar unless another version is named
 // (java/cubit/tools/EntitySizes.java). Kinds the table lacks (newer or
 // older ones) are drawn as a block.
 import { writeFileSync } from 'node:fs';
@@ -12,7 +12,7 @@ import path from 'node:path';
 
 import { compileTools, jdk, repo, runGameTool } from './lib.mjs';
 
-const version = process.argv[2] ?? '26.3';
+const version = process.argv[2] ?? '26.4.1';
 const bin = await jdk();
 const { classes, remove } = compileTools(bin, 'entity-sizes');
 try {

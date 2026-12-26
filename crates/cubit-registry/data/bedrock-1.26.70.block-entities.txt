@@ -1,4 +1,4 @@
-# Java 26.3 and Bedrock 1.26.70.3: block entities as each game makes them for a block placed. Written by tools/registry/bedrock-block-entities.mjs.
+# Java 26.4.1 and Bedrock 1.26.70.3: block entities as each game makes them for a block placed. Written by tools/registry/bedrock-block-entities.mjs.
 # Java block, Java block entity id, Java block entity (without id and position), Bedrock record (without position; - for none)
 minecraft:acacia_hanging_sign	minecraft:hanging_sign	{back_text: {has_glowing_text: 0b, color: "black", messages: ["", "", "", ""]}, components: {}, is_waxed: 0b, front_text: {has_glowing_text: 0b, color: "black", messages: ["", "", "", ""]}}	{BackText: {FilteredText: "", HideGlowOutline: 0b, IgnoreLighting: 0b, PersistFormatting: 1b, SignTextColor: -16777216, Text: "", TextOwner: ""}, BlockEntityVersion: 0, FrontText: {FilteredText: "", HideGlowOutline: 0b, IgnoreLighting: 0b, PersistFormatting: 1b, SignTextColor: -16777216, Text: "", TextOwner: ""}, IsWaxed: 0b, id: "HangingSign"}
 minecraft:acacia_shelf	minecraft:shelf	{components: {}, align_items_to_bottom: 0b, Items: []}	{BlockEntityVersion: 0, id: "Shelf"}

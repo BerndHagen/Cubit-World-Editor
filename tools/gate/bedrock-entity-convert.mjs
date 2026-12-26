@@ -71,7 +71,7 @@ const paste = (from, to, box, at) => {
 const lostText = (fit) => (fit?.dataLost ?? []).map((l) => `${l.what} x${l.count}`).join('; ');
 
 // ----- Java to Bedrock.
-const J = prepareJava(out, 'entity-convert-java', '26.3', 25611);
+const J = prepareJava(out, 'entity-convert-java', '26.4.1', 25611);
 // Cells along x from 100, at z 100 and 104: a floor at y 199, walls and a roof of stone, open to the south.
 const cells = [];
 for (let i = 0; i < 6; i++) {
@@ -194,7 +194,7 @@ const made = await gameEntities(s);
 await touch(s, chunks2);
 await s.stop();
 const madeBob = made.find((e) => e.type === 'minecraft:zombie' && e.name === 'Bob');
-const J2 = prepareJava(out, 'entity-convert-java-target', '26.3', 25612);
+const J2 = prepareJava(out, 'entity-convert-java-target', '26.4.1', 25612);
 const fitBJ = negative ? paste(B2.world, J2.world, [0, 199, 0, 0, 199, 0], [100, 199, 100]) : paste(B2.world, J2.world, [0, 199, 0, 22, 205, 2], [100, 199, 100]);
 console.log(`      converted ${fitBJ?.converted}; left out: ${lostText(fitBJ)}`);
 // Only the entities in the pasted box: the world has others of the same types (a kelp item in its sea).

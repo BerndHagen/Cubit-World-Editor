@@ -60,3 +60,4 @@
 193 minecraft:pale_garden
 194 minecraft:sulfur_caves
 195 minecraft:dappled_forest
+196 minecraft:ice_caves

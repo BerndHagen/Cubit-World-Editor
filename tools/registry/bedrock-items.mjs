@@ -46,8 +46,8 @@ import { blockInfo, loaded, prepare, scriptProbe, server, serverVersion } from '
 import { corpus, repo } from '../gate/lib.mjs';
 
 const BEDROCK = '1.26.70';
-const COMMIT = '03224e6f18805cfccff3bea37770320cb62193d2';
-const ITEMS_SHA = '89ec17a95b005e5dac170d7834a18da79952c914e8f29201f6fe9a1cdb992179';
+const COMMIT = 'cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7';
+const ITEMS_SHA = 'f3abd216ba30269595532f4aaa9aaa0c27df4bacab1146892bbfcfc1e1fb4454';
 const argv = process.argv.slice(2);
 const opt = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
 const version = serverVersion(opt('--server'));

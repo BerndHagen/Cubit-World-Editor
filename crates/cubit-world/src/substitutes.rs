@@ -22,6 +22,23 @@ const PARTS: &[(&str, &str)] = &[
     ("bamboo_mosaic", "bamboo_planks"),
     ("bamboo_planks_slab", "bamboo_slab"),
     ("bamboo_planks_stairs", "bamboo_stairs"),
+    // What 26.4 added. Packed ice for brittle ice, as ice would melt to water beside a light.
+    ("packed_ice_bricks", "packed_ice"),
+    ("chiseled_packed_ice", "packed_ice"),
+    ("packed_ice_brick_wall", "prismarine_wall"),
+    ("packed_ice_brick", "prismarine_brick"),
+    ("snow_bricks", "snow_block"),
+    ("snow_brick_wall", "diorite_wall"),
+    ("snow_brick", "quartz"),
+    ("brittle_ice", "packed_ice"),
+    ("ice_crystal", "amethyst_cluster"),
+    ("minecraft:icicle", "minecraft:air"),
+    ("polished_calcite_bricks", "polished_diorite"),
+    ("polished_calcite_brick_wall", "diorite_wall"),
+    ("polished_calcite_brick", "polished_diorite"),
+    ("polished_calcite_wall", "diorite_wall"),
+    ("calcite_pillar", "calcite"),
+    ("chiseled_soulshale", "chiseled_deepslate"),
     // Deepslate.
     ("cracked_deepslate_tiles", "cracked_stone_bricks"),
     ("cracked_deepslate_bricks", "cracked_stone_bricks"),
@@ -273,6 +290,8 @@ const OLDER_BIOMES: &[(&str, &str)] = &[
     ("mangrove_swamp", "swamp"),
     ("dappled_forest", "birch_forest"),
     ("bamboo_jungle", "jungle"),
+    ("ice_caves", "snowy_plains"),
+    ("ice_caves", "snowy_tundra"),
 ];
 
 /// The biome of a version that knows `knows` for `biome`, and whether it is
@@ -291,8 +310,8 @@ pub fn biome(biome: &str, dimension: Dimension, knows: &dyn Fn(&str) -> bool) ->
     if let Some(n) = renamed.map(full).filter(|n| knows(n)) {
         return (n, true);
     }
-    if let Some(n) = OLDER_BIOMES.iter().find(|(new, _)| *new == plain).map(|(_, old)| full(old))
-        && knows(&n)
+    if let Some(n) =
+        OLDER_BIOMES.iter().filter(|(new, _)| *new == plain).map(|(_, old)| full(old)).find(|n| knows(n))
     {
         return (n, false);
     }
@@ -348,6 +367,42 @@ mod tests {
         assert_eq!(stands_in("minecraft:dried_ghast", 2586), "minecraft:stone");
         let small = block(&BlockState::new("minecraft:glow_lichen"), 2586, Dimension::Nether, false);
         assert_eq!(small.name, "minecraft:air");
+    }
+
+    #[test]
+    fn what_26_4_added_has_a_likeness_in_older_versions() {
+        for (new, target, old) in [
+            ("packed_ice_bricks", 1976, "packed_ice"),
+            ("chiseled_packed_ice", 5023, "packed_ice"),
+            ("packed_ice_brick_slab", 1976, "prismarine_brick_slab"),
+            ("packed_ice_brick_wall", 1976, "prismarine_wall"),
+            ("snow_bricks", 1976, "snow_block"),
+            ("snow_brick_stairs", 4671, "quartz_stairs"),
+            ("snow_brick_wall", 1976, "diorite_wall"),
+            ("brittle_ice", 1976, "packed_ice"),
+            ("ice_crystal", 2730, "amethyst_cluster"),
+            ("ice_crystal", 2586, "air"),
+            ("icicle", 5023, "air"),
+            ("calcite_pillar", 5023, "calcite"),
+            ("calcite_pillar", 2586, "diorite"),
+            ("calcite_slab", 5023, "diorite_slab"),
+            ("polished_calcite", 5023, "polished_diorite"),
+            ("polished_calcite_bricks", 5023, "polished_diorite"),
+            ("polished_calcite_brick_stairs", 1976, "polished_diorite_stairs"),
+            ("polished_calcite_brick_wall", 1976, "diorite_wall"),
+            ("chiseled_soulshale", 5023, "chiseled_deepslate"),
+            ("chiseled_soulshale", 2586, "chiseled_stone_bricks"),
+        ] {
+            let state =
+                cubit_registry::complete(&BlockState::new(format!("minecraft:{new}")), 5141).into_owned();
+            let whole = cubit_registry::collision(&state, 5141) == cubit_registry::Collision::Full;
+            let found = block(&state, target, Dimension::Overworld, whole).name;
+            assert_eq!(found, format!("minecraft:{old}"), "{new} in {target}");
+        }
+        for (target, found) in [(5023, "minecraft:snowy_plains"), (2586, "minecraft:snowy_tundra")] {
+            let knows = |n: &str| cubit_registry::biomes(target).knows(n);
+            assert_eq!(biome("minecraft:ice_caves", Dimension::Overworld, &knows), (found.to_owned(), false));
+        }
     }
 
     #[test]

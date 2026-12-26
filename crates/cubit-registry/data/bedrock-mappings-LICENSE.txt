@@ -1,6 +1,6 @@
 The Bedrock tables bedrock-*.block-map.txt and bedrock-*.biome-map.txt are
 derived by tools/registry/bedrock.mjs from GeyserMC's mappings
-(https://github.com/GeyserMC/mappings, commit 03224e6f18805cfccff3bea37770320cb62193d2),
+(https://github.com/GeyserMC/mappings, commit cf670a09c538424ed3fa6f80cdf5f27d2f29d5a7),
 which are under the following licence. GeyserMC does not relicense Minecraft
 or its data, which belong to Mojang and Microsoft.
 

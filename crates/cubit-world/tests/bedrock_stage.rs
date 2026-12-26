@@ -93,7 +93,7 @@ fn a_bedrock_world_is_edited_in_a_stage_and_saved_into_its_database() {
     )
     .unwrap();
     stage.apply(&moving).unwrap();
-    // Desert in the gold's cells; the void, which Bedrock does not have, refused before it is done.
+    // Desert where the gold is; the void, which Bedrock does not have, refused before it is done.
     let biome =
         Operation::set_biome("Biome", Dimension::Overworld, Region::Box(gold), "desert", None).unwrap();
     assert!(stage.apply(&biome).unwrap().biomes > 0);
@@ -154,22 +154,20 @@ fn a_bedrock_world_is_edited_in_a_stage_and_saved_into_its_database() {
         world.block_entity_at(cubit_bedrock::Dimension::OVERWORLD, chest).unwrap().is_none(),
         "none left behind"
     );
-    // Each cell the gold reaches is desert, every block of it; every other block keeps its biome.
+    // Every block of the gold is desert; every other block keeps its biome.
     let desert = cubit_registry::bedrock::bedrock_biome("minecraft:desert");
-    let cell = |p: [i32; 3]| p.map(|v| v.div_euclid(4));
-    let reached =
-        |p: [i32; 3]| (0..3).all(|i| cell(gold.min)[i] <= cell(p)[i] && cell(p)[i] <= cell(gold.max)[i]);
+    let reached = |p: [i32; 3]| (0..3).all(|i| gold.min[i] <= p[i] && p[i] <= gold.max[i]);
     let after = numbers(&world);
     let mut desert_blocks = 0;
     for ((p, was), now) in around_gold.iter().zip(&before).zip(&after) {
         if reached(*p) {
-            assert_eq!(*now, desert, "at {p:?}, in a cell the gold reaches");
+            assert_eq!(*now, desert, "at {p:?}, where the gold is");
             desert_blocks += 1;
         } else {
-            assert_eq!(now, was, "at {p:?}, outside the cells the gold reaches");
+            assert_eq!(now, was, "at {p:?}, outside the gold");
         }
     }
-    assert!(desert_blocks >= 75, "{desert_blocks}");
+    assert_eq!(desert_blocks, (0..3).map(|i| gold.max[i] - gold.min[i] + 1).product::<i32>());
     assert_ne!(before, after);
     // Every record still reads and writes back byte for byte.
     let report = cubit_bedrock::verify(&world);

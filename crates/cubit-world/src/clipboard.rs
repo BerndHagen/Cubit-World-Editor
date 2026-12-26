@@ -527,10 +527,10 @@ impl Clipboard {
     /// between the editions where the copy comes from the other one
     /// ([`cubit_bedrock::convert`]), then everything brought into the
     /// target version's form ([`Clipboard::for_version`]). Into a Bedrock
-    /// world, Java entities are brought to Java 26.3's form first, then
+    /// world, Java entities are brought to Java 26.4.1's form first, then
     /// made Bedrock entities, each rider of a Java entity's `Passengers` an
     /// entity of its own its vehicle links. Into a Java world, Bedrock
-    /// entities become Java entities of 26.3's form, each rider in its
+    /// entities become Java entities of 26.4.1's form, each rider in its
     /// vehicle's `Passengers`, then that version's form. What does not
     /// convert is counted in [`Translation::data_lost`].
     pub fn for_world(
@@ -601,7 +601,7 @@ impl Clipboard {
         (clip, t)
     }
 
-    /// Its Java item frames (of Java 26.3's form) as Bedrock's blocks with
+    /// Its Java item frames (of Java 26.4.1's form) as Bedrock's blocks with
     /// what they hold; one in a place Bedrock has no room for a frame is
     /// named. Returns how many became blocks.
     fn frames_to_bedrock(&mut self, lost: &mut Vec<String>) -> usize {
@@ -636,7 +636,7 @@ impl Clipboard {
         converted
     }
 
-    /// Its Bedrock item frames as Java's entities (of Java 26.3's form), air
+    /// Its Bedrock item frames as Java's entities (of Java 26.4.1's form), air
     /// where they were. Returns how many there were.
     pub(crate) fn frames_to_java(&mut self, lost: &mut Vec<String>) -> usize {
         let frames: Vec<bool> = self.palette.iter().map(cubit_bedrock::frames::is_bedrock_frame).collect();
@@ -684,7 +684,7 @@ impl Clipboard {
         u16::try_from(at).ok().filter(|i| *i != NOTHING)
     }
 
-    /// Bedrock's items may be of kinds newer than Java 26.3, whose form a
+    /// Bedrock's items may be of kinds newer than Java 26.4.1, whose form a
     /// conversion passes through: an older target does not get them.
     fn without_newer_kinds(&mut self, target: i32, lost: &mut Vec<String>) {
         for c in &mut self.entities {
@@ -701,7 +701,7 @@ impl Clipboard {
         }
     }
 
-    /// Its Java block entities (of Java 26.3's form) as Bedrock records
+    /// Its Java block entities (of Java 26.4.1's form) as Bedrock records
     /// carried for the stage ([`cubit_bedrock::BEDROCK_BLOCK_ENTITY`]): each
     /// the record Bedrock makes for its block with what it holds
     /// ([`cubit_bedrock::block_entities`]); one Bedrock keeps none for goes,
@@ -733,7 +733,7 @@ impl Clipboard {
     }
 
     /// Its Bedrock block entities carried along as Java block entities of
-    /// Java 26.3's form ([`cubit_bedrock::block_entities`]); one Java keeps
+    /// Java 26.4.1's form ([`cubit_bedrock::block_entities`]); one Java keeps
     /// none for goes. Returns how many converted.
     fn block_entities_to_java(&mut self, lost: &mut Vec<String>) -> usize {
         let mut converted = 0;
@@ -1063,7 +1063,7 @@ mod tests {
         let text = |c: &Clipboard| format!("{:?}", c.block_entity_list());
         assert!(text(&bedrock).contains("Short(47)"), "{}", text(&bedrock));
         assert!(text(&bedrock.for_world(newest, false, None).0).contains("minecraft:freezing"));
-        let (older, t) = bedrock.for_world(v, false, None);
+        let (older, t) = bedrock.for_world(5023, false, None);
         assert!(!text(&older).contains("freezing"));
         assert_eq!(t.data_lost, [("potion minecraft:freezing".to_owned(), 1)]);
     }

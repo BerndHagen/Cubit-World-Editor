@@ -494,7 +494,8 @@ fn main() -> ExitCode {
             Ok(true)
         }
         ["feature-samples", kind, count, ground, medium, rest @ ..] => {
-            feature_samples(kind, count, ground, medium, rest.first().copied()).map(|()| true)
+            feature_samples(kind, count, ground, medium, rest.first().copied(), rest.get(1).copied())
+                .map(|()| true)
         }
         ["verify", world] => verify(Path::new(world), MAX_LISTED),
         ["verify", "--all", world] => verify(Path::new(world), usize::MAX),
@@ -2119,13 +2120,21 @@ fn tree_samples(kind: &str, count: &str) -> Result<()> {
 
 /// Features in the surroundings `tools/gate/feature-samples.mjs` gives the
 /// game's, one a line as [`tree_samples`] prints trees; not in the usage text.
-fn feature_samples(kind: &str, count: &str, ground: &str, medium: &str, roof: Option<&str>) -> Result<()> {
+fn feature_samples(
+    kind: &str,
+    count: &str,
+    ground: &str,
+    medium: &str,
+    roof: Option<&str>,
+    ceiling: Option<&str>,
+) -> Result<()> {
     let kind = &feature_kinds(kind)?[0];
     let count: u64 = count.parse().map_err(|_| "how many features is a whole number")?;
     let roof = roof.map(whole_number).transpose()?;
     let mut out = std::io::stdout().lock();
     for seed in 0..count {
-        let Some(blocks) = cubit_world::feature::sample(kind, seed, 5023, ground, medium, roof) else {
+        let Some(blocks) = cubit_world::feature::sample(kind, seed, 5141, ground, medium, roof, ceiling)
+        else {
             writeln!(out, "null")?;
             continue;
         };

@@ -9,7 +9,7 @@
 //     (without its position; `-` where Bedrock keeps none), in Cubit's
 //     notation.
 //
-// The Java 26.3 server places every block of its registry in its default
+// The Java 26.4.1 server places every block of its registry in its default
 // state (`setblock`, on a stone floor, two apart) and says which has a
 // block entity and what it holds (`data get block`). Each of those is
 // written with Cubit into a world the Bedrock Dedicated Server made, read
@@ -33,7 +33,7 @@ import { loaded, prepare as prepareBedrock, server, serverVersion, touch } from 
 import { corpus, prepare as prepareJava, repo, runServer } from '../gate/lib.mjs';
 
 const BEDROCK = '1.26.70';
-const JAVA = '26.3';
+const JAVA = '26.4.1';
 const argv = process.argv.slice(2);
 const opt = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
 const version = serverVersion(opt('--server'));

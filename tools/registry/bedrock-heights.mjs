@@ -21,7 +21,7 @@
 // The world is kept: --world judges it again without the server.
 //
 //   cargo build --release -p cubit-cli
-//   node tools/registry/bedrock-heights.mjs [--out <folder>] [--server <version>] [--world <folder>]
+//   node tools/registry/bedrock-heights.mjs [--out <folder>] [--server <version>] [--world <folder>] [--only <block>,<block>...]
 //
 // Running the server accepts the Minecraft EULA and Privacy Policy.
 import { spawnSync } from 'node:child_process';
@@ -49,10 +49,13 @@ const types = new Map(
     .filter(Boolean)
     .map((l) => l.split(' ')),
 );
-const states = readFileSync(path.join(data, `bedrock-${BEDROCK}.block-map.txt`), 'utf8')
+const all = readFileSync(path.join(data, `bedrock-${BEDROCK}.block-map.txt`), 'utf8')
   .split(/\r?\n/)
   .filter(Boolean)
   .map((l) => l.split('\t')[0]);
+// With --only, the blocks named; what the file says of the others stays.
+const only = opt('--only')?.split(',').map((n) => `minecraft:${n}`);
+const states = only ? all.filter((k) => only.includes(k.split('[')[0])) : all;
 const command = (key) => {
   const m = /^([^[]+)(?:\[(.*)\])?$/.exec(key);
   if (!m[2]) return m[1];
@@ -226,8 +229,9 @@ for (const [name, keys] of byName) {
     console.log(`  ${name}: ${minority} of ${judged.length} states judged the other way, the majority stands`);
   }
 }
-skip.sort();
 const file = path.join(data, `bedrock-${BEDROCK}.height-skip.txt`);
+if (only) skip.push(...readFileSync(file, 'utf8').split(/\r?\n/).filter((n) => n && !only.includes(n)));
+skip.sort();
 writeFileSync(file, `${skip.join('\n')}\n`);
 console.log(`${path.relative(repo, file)}: ${skip.length} lines`);
 if (notJudged.length) console.log(`Not judged, counted (full blocks, or blocks no world keeps): ${notJudged.join(', ')}`);

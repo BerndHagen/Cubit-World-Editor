@@ -3,7 +3,7 @@
 //!
 //! The sizes, the blocks and what a feature may replace are those of the
 //! game's own definitions (`data/minecraft/worldgen/feature/*.json` in
-//! 26.3); the shapes are written anew and compared with features the
+//! 26.3, and in 26.4.1 for the ice caves); the shapes are written anew and compared with features the
 //! game's server placed, block by block and 192 of each kind
 //! (`tools/gate/features.mjs`).
 //!
@@ -71,6 +71,37 @@ enum Shape {
     Bamboo,
     Cactus,
     SugarCane,
+    /// One block of itself on the ground.
+    Crystal {
+        block: &'static str,
+    },
+    /// A winding crack in the ground, thin ice over it and water in it.
+    Crevasse,
+    /// A cone of blocks from the floor of a cave and one from its roof.
+    LargeSpike {
+        base: &'static str,
+        into: &'static [&'static str],
+    },
+    Cluster(Spikes),
+}
+
+/// Pointed blocks in a cave, the most and the longest in the middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Spikes {
+    pointed: &'static str,
+    /// What they grow from.
+    base: &'static str,
+    /// What becomes `base` where they grow; without any they grow only where it is already.
+    into: &'static [&'static str],
+    radius: (i32, i32),
+    height: (i32, i32),
+    /// How far up and down the roof and the floor may be.
+    search: i32,
+    layer: (i32, i32),
+    /// Whether they stand on the floor too.
+    floor: bool,
+    /// Whether pools form under them.
+    pools: bool,
 }
 
 /// Where a feature is put.
@@ -105,6 +136,20 @@ const SOIL: &[&str] = &["dirt", "grass_block"];
 const ICY: &[&str] = &["dirt", "grass_block", "podzol", "coarse_dirt", "mycelium", "snow_block", "ice"];
 const STONE: &[&str] = &["stone", "granite", "diorite", "andesite", "tuff", "deepslate"];
 const NETHER: &[&str] = &["netherrack"];
+/// What a crevasse breaks open: the game's, and the other ice and snow.
+const CRACKS: &[&str] = &[
+    "packed_ice",
+    "calcite",
+    "stone",
+    "granite",
+    "diorite",
+    "andesite",
+    "tuff",
+    "deepslate",
+    "ice",
+    "blue_ice",
+    "snow_block",
+];
 
 const fn k(
     id: &'static str,
@@ -129,7 +174,7 @@ const fn vein(
 }
 
 /// Every kind, in the order a list shows them.
-pub const KINDS: [KindInfo; 44] = [
+pub const KINDS: [KindInfo; 50] = [
     k("boulder", "Boulder", "On the ground", Spot::Ground, "mossy_cobblestone", Shape::Boulder),
     k("ice_spike", "Ice spike", "On the ground", Spot::Ground, "packed_ice", Shape::IceSpike),
     k("lava_lake", "Lava lake", "On the ground", Spot::Ground, "lava", Shape::Lake { fluid: "lava" }),
@@ -260,6 +305,68 @@ pub const KINDS: [KindInfo; 44] = [
         Spot::Rock,
         "blackstone",
         Shape::Blob { block: "blackstone" },
+    ),
+    k(
+        "ice_crystal",
+        "Ice crystal",
+        "On the ground",
+        Spot::Ground,
+        "ice_crystal",
+        Shape::Crystal { block: "ice_crystal" },
+    ),
+    k("ice_crevasse", "Ice crevasse", "On the ground", Spot::Ground, "brittle_ice", Shape::Crevasse),
+    k(
+        "icicle_cluster",
+        "Icicles",
+        "Under a roof",
+        Spot::Roof,
+        "icicle",
+        Shape::Cluster(Spikes {
+            pointed: "icicle",
+            base: "packed_ice",
+            into: &[],
+            radius: (6, 6),
+            height: (3, 5),
+            search: 32,
+            layer: (2, 3),
+            floor: false,
+            pools: false,
+        }),
+    ),
+    // The game has them from 26.4 on, of blocks every version has.
+    k(
+        "large_icicle",
+        "Large icicle",
+        "Under a roof",
+        Spot::Roof,
+        "packed_ice",
+        Shape::LargeSpike { base: "packed_ice", into: &["calcite", "stone", "deepslate"] },
+    ),
+    k(
+        "dripstone_cluster",
+        "Dripstone",
+        "Under a roof",
+        Spot::Roof,
+        "pointed_dripstone",
+        Shape::Cluster(Spikes {
+            pointed: "pointed_dripstone",
+            base: "dripstone_block",
+            into: STONE,
+            radius: (2, 8),
+            height: (3, 6),
+            search: 12,
+            layer: (2, 4),
+            floor: true,
+            pools: true,
+        }),
+    ),
+    k(
+        "large_dripstone",
+        "Large dripstone",
+        "Under a roof",
+        Spot::Roof,
+        "dripstone_block",
+        Shape::LargeSpike { base: "dripstone_block", into: STONE },
     ),
     k("glowstone", "Glowstone", "Under a roof", Spot::Roof, "glowstone", Shape::Glowstone),
     k("end_island", "Small End island", "In the air", Spot::Air, "end_stone", Shape::EndIsland),
@@ -445,6 +552,10 @@ fn make(b: &mut Blocks, kind: &KindInfo, at: Pos, seed: u64) -> Option<BTreeMap<
         Shape::Bamboo => bamboo(&mut s, at),
         Shape::Cactus => cactus(&mut s, at),
         Shape::SugarCane => sugar_cane(&mut s, at),
+        Shape::Crystal { block } => crystal(&mut s, at, block),
+        Shape::Crevasse => crevasse(&mut s, at),
+        Shape::LargeSpike { base, into } => large_spike(&mut s, at, base, into),
+        Shape::Cluster(spikes) => cluster(&mut s, at, &spikes),
     };
     let made = s.made;
     if !done || made.is_empty() {
@@ -1195,6 +1306,394 @@ fn sugar_cane(s: &mut Site<'_>, at: Pos) -> bool {
     true
 }
 
+fn crystal(s: &mut Site<'_>, at: Pos, block: &str) -> bool {
+    if !s.air(at) || !s.solid(plus(at, [0, -1, 0])) {
+        return false;
+    }
+    s.state(at, with(block, &[("facing", "up"), ("waterlogged", "false")]));
+    true
+}
+
+/// A crack winding both ways from its middle, narrower and shallower to its
+/// ends: 6 to 10 blocks deep, brittle ice over it, water from 4 to 6 down.
+fn crevasse(s: &mut Site<'_>, at: Pos) -> bool {
+    // Half a block a step, and how the width and the depth taper over them, as the game's do.
+    const STEPS: i32 = 14;
+    const TAPERED: f64 = 14.5;
+    const LEAST: usize = 10;
+    let deepest = f64::from(s.within((6, 10)));
+    let fill = s.within((4, 6));
+    let first = s.unit() * std::f64::consts::TAU;
+    // For each column how deep it is, and the height the crack runs at there.
+    let mut columns: BTreeMap<[i32; 2], (i32, i32)> = BTreeMap::new();
+    for side in [0.0, std::f64::consts::PI] {
+        let (mut x, mut z, mut angle, mut turn) = (0.0f64, 0.0f64, first + side, 0.0f64);
+        let mut y = at[1] - 1;
+        for step in 0..=STEPS {
+            let Some(top) = surface(s, [at[0] + floor(x), at[2] + floor(z)], y) else { break };
+            y = top;
+            let left = 1.0 - 0.6 * f64::from(step) / TAPERED;
+            let r = 2.0 * left.sqrt();
+            let deep = floor(deepest * left + 0.5);
+            for i in floor(x - r)..=ceil(x + r) {
+                for j in floor(z - r)..=ceil(z + r) {
+                    if (f64::from(i) + 0.5 - x).powi(2) + (f64::from(j) + 0.5 - z).powi(2) <= r * r {
+                        let c = columns.entry([at[0] + i, at[2] + j]).or_insert((deep, y));
+                        if deep > c.0 {
+                            *c = (deep, y);
+                        }
+                    }
+                }
+            }
+            x += angle.cos() * 0.5;
+            z += angle.sin() * 0.5;
+            angle += turn * 0.05;
+            let push = (s.unit() - s.unit()) * s.unit() * 4.0;
+            turn = turn * 0.75 + push;
+        }
+    }
+    // Each column from its own ground down, as far as it can be broken.
+    let mut water = Vec::new();
+    let mut opened = Vec::new();
+    for ([x, z], (deep, y)) in columns {
+        let Some(top) = surface(s, [x, z], y) else { continue };
+        let depth = (0..deep).take_while(|d| s.is([x, top - d, z], CRACKS)).count();
+        if depth == 0 {
+            continue;
+        }
+        opened.push([x, top, z]);
+        // Water stands level: counted from the height of the middle.
+        let surface_of_water = at[1] - fill;
+        for d in 1..i32::try_from(depth).unwrap_or(0) {
+            let p = [x, top - d, z];
+            s.set(p, "air");
+            if p[1] <= surface_of_water {
+                water.push(p);
+            }
+        }
+    }
+    if opened.len() < LEAST {
+        return false;
+    }
+    for p in opened {
+        s.state(p, with("brittle_ice", &[("age", "0")]));
+    }
+    // No higher than it stays in: a layer that would run out into a cave takes all above it along.
+    let wet: HashSet<Pos> = water.iter().copied().collect();
+    let leaks = |s: &Site<'_>, p: Pos| {
+        SIDES.iter().chain(&[[0, -1, 0]]).any(|d| {
+            let q = plus(p, *d);
+            !wet.contains(&q) && !s.solid(q) && !s.water(q)
+        })
+    };
+    let dry = water.iter().filter(|p| leaks(s, **p)).map(|p| p[1]).min().unwrap_or(i32::MAX);
+    for p in water {
+        if p[1] < dry {
+            s.state(p, with("water", &[("level", "0")]));
+        }
+    }
+    true
+}
+
+/// The highest block of the ground nearest `y` in a column, at most 8 up or down, that a crevasse breaks.
+fn surface(s: &Site<'_>, [x, z]: [i32; 2], y: i32) -> Option<i32> {
+    (0..=8)
+        .flat_map(|d| [y - d, y + d])
+        .find(|&y| s.open([x, y + 1, z]) && !s.open([x, y, z]))
+        .filter(|&y| s.is([x, y, z], CRACKS))
+}
+
+/// The lowest and highest free block of a cave's column around `at`, each
+/// at most `reach` away; `None` for an end not found.
+fn cave(s: &Site<'_>, at: Pos, reach: i32) -> Option<(Option<i32>, Option<i32>)> {
+    let free = |y: i32| s.air([at[0], y, at[2]]) || s.water([at[0], y, at[2]]);
+    if !free(at[1]) {
+        return None;
+    }
+    let end = |way: i32| {
+        (1..reach).map(|n| at[1] + n * way).find(|&y| !free(y)).and_then(|y| {
+            // Where nothing was read there is no end.
+            s.name([at[0], y, at[2]]).map(|_| y - way)
+        })
+    };
+    Some((end(-1), end(1)))
+}
+
+/// One of the two cones of a large spike.
+struct Cone {
+    /// Its widest layer's middle.
+    root: Pos,
+    /// 1 up from the floor, -1 down from the roof.
+    way: i32,
+    radius: i32,
+    blunt: f64,
+    scale: f64,
+}
+
+impl Cone {
+    /// How long it is at `r` from its middle: a spire, its point as blunt as `blunt` says.
+    fn length(&self, r: f64) -> i32 {
+        const FULL: f64 = 0.384;
+        let wide = f64::from(self.radius);
+        let at = r.max(self.blunt) / wide * FULL;
+        let long = 0.75 * at.powf(4.0 / 3.0) - at.powf(2.0 / 3.0) - at.ln() / 3.0;
+        floor((self.scale * long).max(0.0) / FULL * wide)
+    }
+}
+
+/// How the wind of a cave leans its spikes: sideways a block of height.
+type Lean = Option<(i32, [f64; 2])>;
+
+fn leaning(p: Pos, lean: Lean) -> Pos {
+    lean.map_or(p, |(from, [x, z])| {
+        let up = f64::from(from - p[1]);
+        plus(p, [floor(x * up), 0, floor(z * up)])
+    })
+}
+
+fn large_spike(s: &mut Site<'_>, at: Pos, base: &'static str, into: &[&str]) -> bool {
+    let Some((Some(low), Some(high))) = cave(s, at, 30) else { return false };
+    let height = high - low + 1;
+    if height < 4 {
+        return false;
+    }
+    let of = |s: &Site<'_>, y: i32| s.is([at[0], y, at[2]], into) || s.is([at[0], y, at[2]], &[base]);
+    if !of(s, low - 1) || !of(s, high + 1) {
+        return false;
+    }
+    let widest = floor(f64::from(height) * 0.33).clamp(3, 16);
+    let radius = s.within((3, widest));
+    let mut cone = |y: i32, way: i32, (least, most): (f64, f64)| Cone {
+        root: [at[0], y, at[2]],
+        way,
+        radius,
+        blunt: least + s.unit() * (most - least),
+        scale: 0.4 + s.unit() * 1.6,
+    };
+    let mut hanging = cone(high, -1, (0.3, 0.9));
+    let mut standing = cone(low, 1, (0.4, 1.0));
+    let windy = radius >= 4 && hanging.blunt >= 0.6 && standing.blunt >= 0.6;
+    let lean = windy.then(|| {
+        let (speed, angle) = (s.unit() * 0.3, s.unit() * std::f64::consts::PI);
+        (at[1], [angle.cos() * speed, angle.sin() * speed])
+    });
+    let mut made = false;
+    for c in [&mut hanging, &mut standing] {
+        if rooted(s, c, lean) {
+            made |= raise(s, c, base, into, lean);
+        }
+    }
+    made
+}
+
+/// Moves a cone back into the rock until its widest layer stands in it, narrower where it never does.
+fn rooted(s: &Site<'_>, c: &mut Cone, lean: Lean) -> bool {
+    let held = |middle: Pos, radius: i32| {
+        let filled = |p: Pos| s.name(p).is_some() && !s.air(p) && !s.water(p) && !s.is(p, &["lava"]);
+        let r = f64::from(radius);
+        let step = 6.0 / r;
+        let mut angle = 0.0;
+        while angle < std::f64::consts::TAU {
+            let p = plus(middle, [toward_zero(angle.cos() * r), 0, toward_zero(angle.sin() * r)]);
+            if !filled(p) {
+                return false;
+            }
+            angle += step;
+        }
+        filled(middle)
+    };
+    while c.radius > 1 {
+        for back in 0..c.length(0.0).min(10) {
+            let p = plus(c.root, [0, -c.way * back, 0]);
+            if s.is(p, &["lava"]) {
+                return false;
+            }
+            if held(leaning(p, lean), c.radius) {
+                c.root = p;
+                return true;
+            }
+        }
+        c.radius /= 2;
+    }
+    false
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn toward_zero(v: f64) -> i32 {
+    v as i32
+}
+
+fn raise(s: &mut Site<'_>, c: &Cone, base: &str, into: &[&str], lean: Lean) -> bool {
+    let mut made = false;
+    for x in -c.radius..=c.radius {
+        for z in -c.radius..=c.radius {
+            let r = f64::from(x * x + z * z).sqrt();
+            if r > f64::from(c.radius) {
+                continue;
+            }
+            let mut long = c.length(r);
+            if long <= 0 {
+                continue;
+            }
+            if s.unit() < 0.2 {
+                long = floor(f64::from(long) * (0.8 + s.unit() * 0.2));
+            }
+            let mut out = false;
+            for n in 0..long {
+                let p = leaning(plus(c.root, [x, n * c.way, z]), lean);
+                if s.air(p) || s.water(p) || s.is(p, &["lava"]) {
+                    out = true;
+                    made = true;
+                    s.set(p, base);
+                } else if out && s.is(p, into) {
+                    break;
+                }
+            }
+        }
+    }
+    made
+}
+
+/// A number around `mean` as chance spreads them, within the bounds.
+fn around(s: &mut Site<'_>, mean: f64, spread: f64, (low, high): (f64, f64)) -> f64 {
+    let far = (-2.0 * (1.0 - s.unit()).ln()).sqrt() * (s.unit() * std::f64::consts::TAU).cos();
+    (mean + far * spread).clamp(low, high)
+}
+
+fn cluster(s: &mut Site<'_>, at: Pos, k: &Spikes) -> bool {
+    if !s.air(at) && !s.water(at) {
+        return false;
+    }
+    let height = s.within(k.height);
+    let wetness = if k.pools { around(s, 0.1, 0.3, (0.1, 0.9)) } else { 0.0 };
+    let density = 0.3 + s.unit() * 0.4;
+    let [rx, rz] = [s.within(k.radius), s.within(k.radius)];
+    for x in -rx..=rx {
+        for z in -rz..=rz {
+            // Fewer in the last three blocks to its edge.
+            let inward = f64::from((rx - x.abs()).min(rz - z.abs())).min(3.0) / 3.0;
+            spikes(s, plus(at, [x, 0, z]), [x, z], k, (height, density, wetness, 0.1 + 0.9 * inward));
+        }
+    }
+    true
+}
+
+/// How long a spike is at a place of the cluster: none as often as the density says.
+fn spike(s: &mut Site<'_>, [x, z]: [i32; 2], density: f64, height: i32) -> i32 {
+    if s.unit() > density || height <= 0 {
+        return 0;
+    }
+    let near = 1.0 - f64::from((x.abs() + z.abs()).min(8)) / 8.0;
+    toward_zero(around(s, f64::from(height) / 2.0 * near, 3.0, (0.0, f64::from(height))))
+}
+
+/// The spikes of one column of a cluster.
+fn spikes(
+    s: &mut Site<'_>,
+    at: Pos,
+    off: [i32; 2],
+    k: &Spikes,
+    (height, density, wetness, chance): (i32, f64, f64, f64),
+) {
+    let Some((mut low, high)) = cave(s, at, k.search) else { return };
+    if low.is_none() && high.is_none() {
+        return;
+    }
+    let p = |y: i32| [at[0], y, at[2]];
+    if k.pools
+        && s.unit() < wetness
+        && let Some(l) = low
+        && holds_pool(s, p(l - 1), k)
+    {
+        s.state(p(l - 1), with("water", &[("level", "0")]));
+        low = Some(l - 1);
+    }
+    // The rock they grow from becomes their own, and how long they are.
+    let coat = |s: &mut Site<'_>, y: i32, way: i32| {
+        for n in 0..s.within(k.layer) {
+            let q = p(y + n * way);
+            if !s.is(q, k.into) {
+                break;
+            }
+            s.set(q, k.base);
+        }
+    };
+    let mut down = 0;
+    if s.unit() < chance
+        && let Some(h) = high
+    {
+        coat(s, h + 1, 1);
+        let room = low.map_or(height, |l| height.min(h - l + 2));
+        down = spike(s, off, density, room);
+    }
+    let mut up = 0;
+    if k.floor
+        && s.unit() < chance
+        && let Some(l) = low
+    {
+        coat(s, l - 1, -1);
+        up = if high.is_some() { (down + s.within((-1, 1))).max(0) } else { spike(s, off, density, height) };
+    }
+    let mut merged = false;
+    if let (Some(l), Some(h)) = (low, high) {
+        let room = h - l + 1;
+        if down + up > room {
+            // They share the column where they would meet.
+            let lowest = (h + 1 - down).max(l);
+            let highest = (l - 1 + up).min(h);
+            let point = s.within((lowest.min(highest + 1), lowest.max(highest + 1)));
+            down = h + 1 - point;
+            up = point - l;
+        }
+        merged = s.below(2) == 0 && down > 0 && up > 0 && down + up == room;
+    }
+    if let Some(h) = high {
+        grow(s, p(h), -1, down, merged, k);
+    }
+    if let Some(l) = low {
+        grow(s, p(l), 1, up, merged, k);
+    }
+}
+
+/// Whether the floor there holds a pool: rock around and under it.
+fn holds_pool(s: &Site<'_>, p: Pos, k: &Spikes) -> bool {
+    let holds = |s: &Site<'_>, q: Pos| s.is(q, k.into) || s.water(q);
+    s.is(p, k.into)
+        && !s.water(plus(p, [0, 1, 0]))
+        && SIDES.iter().chain(&[[0, -1, 0]]).all(|d| holds(s, plus(p, *d)))
+}
+
+/// A pointed spike of `long` blocks from `p` on.
+fn grow(s: &mut Site<'_>, p: Pos, way: i32, long: i32, merged: bool, k: &Spikes) {
+    let from = plus(p, [0, -way, 0]);
+    if !s.is(from, &[k.base]) && !s.is(from, k.into) {
+        return;
+    }
+    for n in 0..long {
+        let q = plus(p, [0, n * way, 0]);
+        let wet = s.water(q);
+        let thickness = match long - n {
+            1 if merged => "tip_merge",
+            1 => "tip",
+            2 => "frustum",
+            _ if n == 0 => "base",
+            _ => "middle",
+        };
+        let mut state = with(
+            k.pointed,
+            &[
+                ("thickness", thickness),
+                ("vertical_direction", if way > 0 { "up" } else { "down" }),
+                ("waterlogged", if wet { "true" } else { "false" }),
+            ],
+        );
+        if k.pointed == "icicle" {
+            state.properties.insert(0, ("attached".into(), (n == 0).to_string()));
+        }
+        s.state(q, state);
+    }
+}
+
 /// Ground a plant of the game stays on.
 fn stands_on(shape: Shape, ground: &str) -> bool {
     let soil = matches!(
@@ -1309,7 +1808,7 @@ fn place(
 
 /// One feature in the surroundings `tools/gate/feature-samples.mjs` gives
 /// the game's: `ground` below the place, `medium` at it and above, a roof
-/// `roof` blocks up. What is not as it was; `None` where none was made.
+/// `roof` blocks up, of one layer or, of `ceiling`, all from there on. What is not as it was; `None` where none was made.
 #[doc(hidden)]
 pub fn sample(
     kind: &KindInfo,
@@ -1318,15 +1817,17 @@ pub fn sample(
     ground: &str,
     medium: &str,
     roof: Option<i32>,
+    ceiling: Option<&str>,
 ) -> Option<Vec<(Pos, BlockState)>> {
+    let roofed = |y: i32| roof.is_some_and(|r| y == r || (y > r && ceiling.is_some()));
     let mut b = Blocks::new([-24, -26, -24], [24, 34, 24], data_version);
-    let [g, m, r] =
-        [ground, medium, "netherrack"].map(|n| b.intern(&BlockState::new(format!("minecraft:{n}"))));
+    let [g, m, r] = [ground, medium, ceiling.unwrap_or("netherrack")]
+        .map(|n| b.intern(&BlockState::new(format!("minecraft:{n}"))));
     for y in -26..=34 {
         for z in -24..=24 {
             for x in -24..=24 {
                 let Some(i) = b.slot([x, y, z]) else { continue };
-                b.states[i] = if Some(y) == roof {
+                b.states[i] = if roofed(y) {
                     r
                 } else if y < 0 {
                     g
@@ -1339,8 +1840,8 @@ pub fn sample(
     }
     let made = make(&mut b, kind, [0, 0, 0], seed)?;
     let was = |p: &Pos| {
-        if Some(p[1]) == roof {
-            "netherrack"
+        if roofed(p[1]) {
+            ceiling.unwrap_or("netherrack")
         } else if p[1] < 0 {
             ground
         } else {
@@ -1406,13 +1907,52 @@ mod tests {
     }
 
     #[test]
+    fn ice_caves_grow_where_there_is_ice_and_a_crevasse_keeps_its_water() {
+        let make_in = |id: &str, ground: &str, ceiling: Option<&str>| {
+            let kind = KindInfo::parse(id).unwrap();
+            (0..40)
+                .filter_map(|n| sample(kind, n, 5141, ground, "air", ceiling.map(|_| 14), ceiling))
+                .collect::<Vec<_>>()
+        };
+        // Icicles hang from packed ice and from nothing else, the one at the roof holding the others.
+        assert!(make_in("icicle_cluster", "stone", Some("stone")).is_empty());
+        for (p, s) in make_in("icicle_cluster", "stone", Some("packed_ice")).concat() {
+            assert_eq!(s.property("attached"), Some(if p[1] == 13 { "true" } else { "false" }));
+            assert_eq!(cubit_registry::state_problem(5141, &s), None, "{s}");
+        }
+        // A large icicle needs a floor and a roof.
+        assert!(make_in("large_icicle", "stone", None).is_empty());
+        assert_eq!(make_in("large_icicle", "stone", Some("stone")).len(), 40);
+        // Water lies in rock or beside water, under brittle ice.
+        let cracks = make_in("ice_crevasse", "packed_ice", None);
+        assert_eq!(cracks.len(), 40);
+        for crack in cracks {
+            let of: BTreeMap<Pos, String> =
+                crack.iter().map(|(p, s)| (*p, plain(&s.name).to_owned())).collect();
+            assert!(of.iter().any(|(_, n)| n == "water") && of.iter().any(|(_, n)| n == "brittle_ice"));
+            for (p, _) in of.iter().filter(|(_, n)| *n == "water") {
+                for d in SIDES.iter().chain(&[[0, -1, 0]]) {
+                    assert_ne!(
+                        of.get(&plus(*p, *d)).map(String::as_str),
+                        Some("air"),
+                        "water runs out at {p:?}"
+                    );
+                }
+            }
+        }
+        assert!(make_in("ice_crevasse", "dirt", None).is_empty());
+    }
+
+    #[test]
     fn a_version_gets_only_kinds_it_has_blocks_for() {
         let has = |id: &str, v: i32| KindInfo::parse(id).unwrap().in_version(v);
         assert!(has("boulder", 1631) && has("coral", 1631) && has("bamboo", 1976));
+        assert!(has("large_icicle", 1631) && !has("icicle_cluster", 5023) && has("icicle_cluster", 5141));
+        assert!(!has("dripstone_cluster", 2586) && has("dripstone_cluster", 2730));
         let answers =
             [has("geode", 2586), has("geode", 2730), has("bamboo", 1631), has("basalt_columns", 1631)];
         assert_eq!(answers, [false, true, false, false]);
-        for version in [1631, 2586, 3465, 5023] {
+        for version in [1631, 2586, 3465, 5023, 5141] {
             for (p, s) in scatter(&all(0.03, 1), &mut land(version)).blocks {
                 assert_eq!(cubit_registry::state_problem(version, &s), None, "{version}: {s} at {p:?}");
             }

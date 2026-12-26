@@ -119,7 +119,7 @@ const javaCells = (n, water) => {
 const box = [100, 199, 100, 124, 203, 100 + 5 * ROWS - 1];
 
 // ----- Java to Bedrock.
-const J = prepareJava(out, 'entity-looks-java', '26.3', 25631);
+const J = prepareJava(out, 'entity-looks-java', '26.4.1', 25631);
 const summons = made.map(([name, s], n) => {
   const [x, z] = cell(n);
   const [type, nbt] = [s.slice(0, s.indexOf(' ')), s.slice(s.indexOf(' ') + 1)];
@@ -200,7 +200,7 @@ await touch(s, chunks);
 await s.stop();
 
 // ----- Bedrock to Java.
-const J2 = prepareJava(out, 'entity-looks-java-back', '26.3', 25632);
+const J2 = prepareJava(out, 'entity-looks-java-back', '26.4.1', 25632);
 const fitBJ = negative ? paste(B.world, J2.world, [0, 199, 0, 0, 199, 0], [100, 199, 100]) : paste(B.world, J2.world, [0, 199, 0, 24, 203, 5 * ROWS - 1], [100, 199, 100]);
 console.log(`      back to Java: converted ${fitBJ?.converted}; left out: ${lostText(fitBJ)}`);
 const fitBJ2 = negative ? paste(B.world, J2.world, [0, 199, 32, 0, 199, 32], [100, 199, 140]) : paste(B.world, J2.world, [0, 199, 32, 39, 203, 46], [100, 199, 140]);

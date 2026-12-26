@@ -287,9 +287,30 @@ struct Conversion<'a> {
 /// A source chunk in the target's form.
 struct Converted {
     clip: Clipboard,
-    /// The biome of each 4 x 4 x 4 cell of the target's heights, by name: y, then z, then x.
-    biomes: Vec<String>,
+    biomes: Biomes,
     inhabited: i64,
+}
+
+/// The biomes of a converted chunk over the target's heights, by name.
+struct Biomes {
+    /// How many blocks a value covers each way: 1 where both the source and
+    /// the target keep a biome for each block (Java since 26.4, Bedrock),
+    /// else 4.
+    side: usize,
+    names: Vec<String>,
+    /// An index into `names` for each place: y, then z, then x.
+    values: Vec<u16>,
+}
+
+impl Biomes {
+    /// How many values lie side by side in a chunk.
+    fn width(&self) -> usize {
+        16 / self.side
+    }
+
+    fn name(&self, value: usize) -> &str {
+        &self.names[usize::from(self.values[value])]
+    }
 }
 
 impl Conversion<'_> {
@@ -532,49 +553,59 @@ impl Conversion<'_> {
         clip.with_palette(fits.into_iter().map(|(s, _)| s).collect())
     }
 
-    /// The biome of each cell of the target's heights, by its name there.
+    /// The biomes of the target's heights, by their names there.
     fn biomes(
         &self,
         chunk: &Chunk,
         dimension: Dimension,
         (low, high): (i32, i32),
         own: &mut Tally,
-    ) -> Vec<String> {
+    ) -> Biomes {
         let from = cubit_registry::biomes(chunk.data_version());
         let to = cubit_registry::biomes(self.target.form());
         let is_bedrock = self.target == Target::Bedrock;
         let knows = |n: &str| {
             if is_bedrock { cubit_registry::bedrock::bedrock_biome(n).is_some() } else { to.knows(n) }
         };
-        let mut known: HashMap<String, String> = HashMap::new();
-        let ground = substitutes::biome("", dimension, &knows).0;
-        let mut out: Vec<String> = Vec::with_capacity(1536);
-        for y in (low..=high).step_by(4) {
-            for z in (0..16).step_by(4) {
-                for x in (0..16).step_by(4) {
+        let by_block = self.target.form() >= cubit_chunk::BLOCK_BIOMES
+            && chunk.biome_storage() == Some(BiomeStorage::Blocks);
+        let side = if by_block { 1 } else { 4 };
+        let layer = (16 / side) * (16 / side);
+        let mut known: HashMap<String, u16> = HashMap::new();
+        // The ground's first, for what lies below everything the source keeps.
+        let mut names = vec![substitutes::biome("", dimension, &knows).0];
+        let mut out: Vec<u16> = Vec::new();
+        for y in (low..=high).step_by(side) {
+            for z in (0..16).step_by(side) {
+                for x in (0..16).step_by(side) {
                     let stored = match chunk.stored_biome(x, y, z) {
                         Some(StoredBiome::Name(n)) => Some(n),
                         Some(StoredBiome::Id(id)) => from.name_of(id),
                         None => None,
                     };
                     let Some(name) = stored else {
-                        // Below or above what the source keeps: as the cell under it, else the ground's.
-                        let under = out.len().checked_sub(16).map(|i: usize| out[i].clone());
-                        out.push(under.unwrap_or_else(|| ground.clone()));
+                        // Below or above what the source keeps: as the place under it, else the ground's.
+                        out.push(out.len().checked_sub(layer).map_or(0, |under| out[under]));
                         continue;
                     };
-                    let found = known.entry(name.to_owned()).or_insert_with(|| {
+                    let found = known.get(name).copied().unwrap_or_else(|| {
                         let (found, same) = substitutes::biome(name, dimension, &knows);
                         if !same {
                             own.biomes.insert((name.to_owned(), found.clone()), ());
                         }
-                        found
+                        let at = names.iter().position(|n| *n == found).unwrap_or_else(|| {
+                            names.push(found);
+                            names.len() - 1
+                        });
+                        let at = u16::try_from(at).unwrap_or(0);
+                        known.insert(name.to_owned(), at);
+                        at
                     });
-                    out.push(found.clone());
+                    out.push(found);
                 }
             }
         }
-        out
+        Biomes { side, names, values: out }
     }
 
     // ----- Java
@@ -693,12 +724,14 @@ impl Conversion<'_> {
                 PalettedContainer::from_parts(own, values).map_err(chunk_error)?;
         }
         let table = cubit_registry::biomes(version);
-        for (i, name) in c.biomes.iter().enumerate() {
-            let (x, z) = (i % 4 * 4, i / 4 % 4 * 4);
-            let y = low + i32::try_from(i / 16).unwrap_or(0) * 4;
+        let (side, width) = (c.biomes.side, c.biomes.width());
+        for i in 0..c.biomes.values.len() {
+            let name = c.biomes.name(i);
+            let (x, z) = (i % width * side, i / width % width * side);
+            let y = low + i32::try_from(i / (width * width) * side).unwrap_or(0);
             if !table.numeric() {
-                // Since 26.4 every block has its own: the whole cell gets it.
-                let side = if chunk.biome_storage() == Some(BiomeStorage::Blocks) { 4 } else { 1 };
+                // Since 26.4 every block has its own: all a value covers get it.
+                let side = if chunk.biome_storage() == Some(BiomeStorage::Blocks) { side } else { 1 };
                 for dy in 0..i32::try_from(side).unwrap_or(1) {
                     for (dx, dz) in (0..side * side).map(|n| (n % side, n / side)) {
                         chunk.set_biome(x + dx, y + dy, z + dz, StoredBiome::Name(name));
@@ -707,8 +740,15 @@ impl Conversion<'_> {
                 continue;
             }
             let Some(id) = table.id_of(name) else { continue };
-            if version >= BIOME_CELLS {
+            if version >= BIOME_CELLS && dimension != Dimension::Overworld {
                 chunk.set_biome(x, y, z, StoredBiome::Id(id));
+            } else if version >= BIOME_CELLS {
+                // The game reads a column's biome from its lowest cell there, where a cave's may be: the land's at sea level.
+                if y == 64 {
+                    for y in (low..=high).step_by(4) {
+                        chunk.set_biome(x, y, z, StoredBiome::Id(id));
+                    }
+                }
             } else if y == 64 {
                 // By column, as the land is at sea level.
                 for (dx, dz) in (0..16).map(|n| (n % 4, n / 4)) {
@@ -935,21 +975,26 @@ fn bedrock_edits(dimension: bedrock::Dimension, low: i32, cx: i32, cz: i32, c: &
             });
         }
     }
-    // Runs of one biome up a column of cells, each one box.
-    let layers = c.biomes.len() / 16;
-    for cell in 0..16 {
+    // Runs of one biome up a column, each one box.
+    let (side, width) = (c.biomes.side, c.biomes.width());
+    let layer = width * width;
+    let layers = c.biomes.values.len() / layer;
+    for cell in 0..layer {
         let mut start = 0;
         while start < layers {
-            let name = &c.biomes[start * 16 + cell];
-            let end =
-                (start..layers).take_while(|l| c.biomes[l * 16 + cell] == *name).last().unwrap_or(start);
-            let at = |v: usize| i32::try_from(v).unwrap_or(0) * 4;
-            let from = [x + at(cell % 4), low + at(start), z + at(cell / 4)];
+            let value = c.biomes.values[start * layer + cell];
+            let end = (start..layers)
+                .take_while(|l| c.biomes.values[l * layer + cell] == value)
+                .last()
+                .unwrap_or(start);
+            let at = |v: usize| i32::try_from(v * side).unwrap_or(0);
+            let from = [x + at(cell % width), low + at(start), z + at(cell / width)];
+            let last = at(1) - 1;
             edits.biomes.push(bedrock::SetBiome {
                 dimension,
                 from,
-                to: [from[0] + 3, low + at(end) + 3, from[2] + 3],
-                biome: name.clone(),
+                to: [from[0] + last, low + at(end) + last, from[2] + last],
+                biome: c.biomes.name(start * layer + cell).to_owned(),
             });
             start = end + 1;
         }
